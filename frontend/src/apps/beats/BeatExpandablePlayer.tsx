@@ -9,9 +9,9 @@ import {
   Play,
   Send,
   Trash2,
+  X,
 } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
-import { Button, Modal, OledDisplay } from "../../core/ui";
 import {
   addBeatComment,
   addSharedComment,
@@ -22,6 +22,7 @@ import {
   getSharedVersionDownloadUrl,
 } from "../../lib/api";
 import type { BeatComment, BeatTrack, BeatVersion, SampleItem } from "../../lib/types";
+import { useBeatsTheme } from "./theme";
 
 export function beatTrackToSampleItem(track: BeatTrack, projectTitle: string): SampleItem {
   const ver = track.active_version;
@@ -76,6 +77,7 @@ export function BeatExpandablePlayer({
   onSwitchVersion,
   onCommentCountChange,
 }: BeatExpandablePlayerProps) {
+  const [theme] = useBeatsTheme();
   const { currentSample, isPlaying, currentTime, duration, playSample, togglePlayPause, seekTo } =
     useGlobalPlayer();
 
@@ -116,7 +118,7 @@ export function BeatExpandablePlayer({
     void loadComments();
   }, [loadComments]);
 
-  if (!track) return null;
+  if (!open || !track) return null;
 
   function handlePlayOrToggle() {
     if (!track) return;
@@ -192,21 +194,45 @@ export function BeatExpandablePlayer({
       : getBeatVersionDownloadUrl(activeVer.id));
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={track.title}
-      subtitle={`${projectTitle}${track.bpm ? ` • ${track.bpm} BPM` : ""}${track.musical_key ? ` • ${track.musical_key}` : ""}`}
-      maxWidthClass="max-w-2xl"
+    <div
+      className="beats-theme fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      data-beats-theme={theme}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="space-y-4">
-        {/* Controles principales + Selector de versión */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div
+        className="beats-card w-full max-w-2xl p-6 shadow-2xl"
+        style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="truncate text-[22px] font-semibold text-[var(--beats-ink)]">
+              {track.title}
+            </h2>
+            <p className="mt-0.5 text-[13px] text-[var(--beats-slate)]">
+              {projectTitle}
+              {track.bpm ? ` · ${track.bpm} BPM` : ""}
+              {track.musical_key ? ` · ${track.musical_key}` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="rounded-full p-2 text-[var(--beats-slate)] hover:bg-[var(--beats-control)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Controles + Versión */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={handlePlayOrToggle}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent)] text-black transition-transform hover:scale-105"
+              className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--beats-ink)] text-[var(--beats-canvas)] transition-transform active:scale-95"
               aria-label={isThisPlaying ? "Pausar" : "Reproducir"}
             >
               {isThisPlaying ? (
@@ -215,12 +241,10 @@ export function BeatExpandablePlayer({
                 <Play className="h-5 w-5 translate-x-[1px]" />
               )}
             </button>
-
-            <div className="font-mono text-xs tabular-nums text-[var(--text-secondary)]">
-              <span className="text-[var(--text-primary)]">{formatTimeSec(trackTimeSec)}</span>
-              {" / "}
-              <span>{formatTimeSec(trackDurationSec)}</span>
-            </div>
+            <span className="text-[13px] text-[var(--beats-slate)] tabular-nums">
+              <strong className="text-[var(--beats-ink)]">{formatTimeSec(trackTimeSec)}</strong> /{" "}
+              {formatTimeSec(trackDurationSec)}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -229,7 +253,7 @@ export function BeatExpandablePlayer({
                 aria-label="Seleccionar versión"
                 value={activeVer?.id || ""}
                 onChange={(e) => void onSwitchVersion(track.id, e.target.value)}
-                className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                className="rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-3 py-1.5 text-xs font-medium text-[var(--beats-ink)] focus:outline-none"
               >
                 {track.versions.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -243,7 +267,7 @@ export function BeatExpandablePlayer({
               <a
                 href={downloadUrl}
                 download={activeVer?.original_filename || track.title}
-                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className="beats-pill-outline"
               >
                 <Download className="h-3.5 w-3.5" />
                 Original
@@ -251,28 +275,28 @@ export function BeatExpandablePlayer({
             )}
 
             {!shareMode && (
-              <Link
-                to="/visuals"
-                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              >
-                <Film className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <Link to="/visuals" className="beats-pill-outline">
+                <Film className="h-3.5 w-3.5" />
                 Visuals 9:16
               </Link>
             )}
           </div>
         </div>
 
-        {/* Waveform interactivo con picos reales */}
-        <OledDisplay className="p-3">
+        {/* Waveform */}
+        <div
+          className="mt-4 rounded-2xl p-4"
+          style={{ backgroundColor: "var(--beats-mist)" }}
+        >
           <div
             role="slider"
-            aria-label="Línea de tiempo del beat"
+            aria-label="Línea de tiempo"
             aria-valuenow={Math.round(progressPct)}
             aria-valuemin={0}
             aria-valuemax={100}
             tabIndex={0}
             onClick={handleWaveformClick}
-            className="relative flex h-20 cursor-pointer items-center gap-[2px] select-none"
+            className="flex h-20 cursor-pointer items-center gap-[2px] select-none"
           >
             {peaks.map((amp, idx) => {
               const barPct = ((idx + 0.5) / peaks.length) * 100;
@@ -280,46 +304,46 @@ export function BeatExpandablePlayer({
               return (
                 <span
                   key={idx}
-                  style={{ height: `${Math.max(10, Math.round(amp * 100))}%` }}
-                  className={`flex-1 rounded-full transition-colors ${
-                    passed ? "bg-[var(--accent)]" : "bg-[#2E3442]"
-                  }`}
+                  style={{
+                    height: `${Math.max(10, Math.round(amp * 100))}%`,
+                    backgroundColor: passed ? "var(--beats-accent)" : "var(--beats-hairline)",
+                  }}
+                  className="flex-1 rounded-full transition-colors"
                 />
               );
             })}
           </div>
           {activeVer?.notes && (
-            <p className="mt-2 border-t border-[var(--border-subtle)] pt-2 font-mono text-[11px] text-[var(--text-muted)]">
+            <p className="mt-2 text-xs text-[var(--beats-slate)]">
               v{activeVer.version_number}: {activeVer.notes}
             </p>
           )}
-        </OledDisplay>
+        </div>
 
-        {/* Comentarios con marca de tiempo */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              <MessageSquare className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Comentarios ({comments.length})
-            </h3>
-          </div>
+        {/* Comentarios */}
+        <div className="mt-5 space-y-3">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--beats-slate)]">
+            <MessageSquare className="h-3.5 w-3.5" />
+            Comentarios ({comments.length})
+          </h3>
 
-          <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
             {loadingComments ? (
-              <p className="py-3 text-center text-xs text-[var(--text-muted)]">Cargando comentarios...</p>
+              <p className="py-3 text-center text-xs text-[var(--beats-slate)]">Cargando...</p>
             ) : comments.length === 0 ? (
-              <p className="py-3 text-center text-xs text-[var(--text-muted)]">
-                Sin comentarios todavía. Añade notas de mezcla o feedback en un segundo concreto.
+              <p className="py-3 text-center text-xs text-[var(--beats-slate)]">
+                Sin comentarios todavía.
               </p>
             ) : (
               comments.map((c) => (
                 <div
                   key={c.id}
-                  className="oled-well flex items-start justify-between gap-3 rounded-lg px-3 py-2"
+                  className="flex items-start justify-between gap-3 rounded-2xl px-3.5 py-2.5"
+                  style={{ backgroundColor: "var(--beats-mist)" }}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      <span className="text-xs font-semibold text-[var(--beats-ink)]">
                         {c.author_name}
                       </span>
                       {c.timestamp_sec !== null && (
@@ -329,22 +353,21 @@ export function BeatExpandablePlayer({
                             if (!isThisTrackLoaded) handlePlayOrToggle();
                             setTimeout(() => seekTo(c.timestamp_sec ?? 0), 120);
                           }}
-                          className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)] hover:bg-amber-500/25"
+                          className="inline-flex items-center gap-1 rounded-full bg-[var(--beats-accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--beats-accent)]"
                         >
                           <Clock className="h-2.5 w-2.5" />
                           {formatTimeSec(c.timestamp_sec)}
                         </button>
                       )}
                     </div>
-                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{c.body}</p>
+                    <p className="mt-1 text-xs text-[var(--beats-deep)]">{c.body}</p>
                   </div>
 
                   {!shareMode && (
                     <button
                       type="button"
                       onClick={() => void handleDeleteComment(c.id)}
-                      aria-label="Eliminar comentario"
-                      className="text-[var(--text-muted)] hover:text-rose-400"
+                      className="text-[var(--beats-steel)] hover:text-red-500"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -362,7 +385,7 @@ export function BeatExpandablePlayer({
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Tu nombre (opcional)"
-                  className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2 text-xs text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
                 />
               )}
               <div className="flex items-center gap-2">
@@ -370,32 +393,27 @@ export function BeatExpandablePlayer({
                   type="text"
                   value={commentBody}
                   onChange={(e) => setCommentBody(e.target.value)}
-                  placeholder="Escribe feedback o nota de mezcla..."
-                  className="h-9 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  placeholder="Escribe feedback o nota..."
+                  className="flex-1 rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2 text-xs text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
                 />
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                <label className="flex cursor-pointer items-center gap-1 text-[11px] text-[var(--beats-slate)]">
                   <input
                     type="checkbox"
                     checked={pinTimestamp}
                     onChange={(e) => setPinTimestamp(e.target.checked)}
-                    className="accent-[var(--accent)]"
+                    className="accent-[var(--beats-accent)]"
                   />
                   <span>{isThisTrackLoaded ? formatTimeSec(trackTimeSec) : "Marca"}</span>
                 </label>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  loading={submitting}
-                  leftIcon={<Send className="h-3.5 w-3.5" />}
-                >
+                <button type="submit" disabled={submitting} className="beats-pill-blue">
+                  <Send className="h-3.5 w-3.5" />
                   Enviar
-                </Button>
+                </button>
               </div>
             </form>
           )}
         </div>
       </div>
-    </Modal>
+    </div>
   );
 }

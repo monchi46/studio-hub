@@ -112,7 +112,7 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
 
             CREATE TABLE IF NOT EXISTS beats.tracks (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                project_id UUID NOT NULL REFERENCES beats.projects(id) ON DELETE CASCADE,
+                project_id UUID REFERENCES beats.projects(id) ON DELETE CASCADE,
                 title TEXT NOT NULL,
                 bpm INTEGER,
                 musical_key TEXT,
@@ -120,6 +120,10 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
                 active_version_id UUID,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES beats.projects(id) ON DELETE CASCADE;
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS active_version_id UUID;
 
             CREATE TABLE IF NOT EXISTS beats.track_versions (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

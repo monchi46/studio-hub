@@ -121,6 +121,125 @@
   }
 }
 
+/* ============================================================================
+ * Beats Studio — Galería Minimalista Original (Light por defecto / Dark opcional)
+ * ============================================================================ */
+.beats-theme {
+  --beats-canvas: #ffffff;
+  --beats-mist: #f5f5f7;
+  --beats-frost: rgba(250, 250, 252, 0.85);
+  --beats-hairline: #d6d6d6;
+  --beats-control: #e8e8ed;
+  --beats-deep: #474747;
+  --beats-ink: #1d1d1f;
+  --beats-slate: #707070;
+  --beats-steel: #777779;
+  --beats-accent: #0071e3;
+  --beats-link: #0066cc;
+  color-scheme: light;
+  background-color: var(--beats-canvas);
+  color: var(--beats-ink);
+  font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, Inter, "Helvetica Neue", Arial, sans-serif;
+}
+
+.beats-theme[data-beats-theme="dark"] {
+  --beats-canvas: #09090b;
+  --beats-mist: #161618;
+  --beats-frost: rgba(22, 22, 24, 0.85);
+  --beats-hairline: #3a3a3c;
+  --beats-control: #2c2c2e;
+  --beats-deep: #c7c7cc;
+  --beats-ink: #f5f5f7;
+  --beats-slate: #a1a1a6;
+  --beats-steel: #8e8e93;
+  --beats-accent: #0071e3;
+  --beats-link: #2997ff;
+  color-scheme: dark;
+}
+
+.beats-pill-blue {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  background-color: var(--beats-accent);
+  padding: 0.375rem 0.875rem;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 500;
+  color: #ffffff;
+  transition: filter 150ms ease;
+}
+.beats-pill-blue:hover {
+  filter: brightness(1.08);
+}
+.beats-pill-blue:disabled {
+  opacity: 0.4;
+}
+
+.beats-pill-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  border: 1px solid var(--beats-hairline);
+  background-color: transparent;
+  padding: 0.375rem 0.875rem;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--beats-ink);
+  transition: background-color 150ms ease;
+}
+.beats-pill-outline:hover {
+  background-color: var(--beats-control);
+}
+
+.beats-btn-blue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 980px;
+  background-color: var(--beats-accent);
+  padding: 11px 18px;
+  font-size: 16px;
+  font-weight: 500;
+  color: #ffffff;
+  transition: filter 150ms ease, transform 150ms ease;
+}
+.beats-btn-blue:hover {
+  filter: brightness(1.08);
+}
+.beats-btn-blue:active {
+  transform: scale(0.98);
+}
+.beats-btn-blue:disabled {
+  opacity: 0.4;
+}
+
+.beats-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 980px;
+  border: 1px solid var(--beats-ink);
+  background-color: transparent;
+  padding: 10px 18px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--beats-ink);
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+.beats-btn-ghost:hover {
+  background-color: var(--beats-control);
+}
+
+.beats-card {
+  border-radius: 28px;
+}
+
 /* Scrollbars discretas de estudio */
 ::-webkit-scrollbar {
   width: 6px;

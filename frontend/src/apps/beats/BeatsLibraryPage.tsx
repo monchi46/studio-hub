@@ -1,31 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Disc, Globe, Lock, Music, Plus, UserCheck } from "lucide-react";
-import {
-  AlertBanner,
-  Button,
-  EmptyState,
-  Modal,
-  Skeleton,
-  SurfaceCard,
-  TagBadge,
-} from "../../core/ui";
-import { createBeatProject, fetchBeatProjects } from "../../lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Disc3, Plus, Search, Trash2, X } from "lucide-react";
+import { createBeatProject, deleteBeatProject, fetchBeatProjects } from "../../lib/api";
 import type { BeatProject } from "../../lib/types";
-import { COVER_FINISHES, resolveCoverGradient } from "./coverFinishes";
+import { BeatsBottomNav } from "./BeatsBottomNav";
+import { COVER_FINISHES, finishFor, projectInitials } from "./coverFinishes";
+import { useBeatsTheme } from "./theme";
 
 export default function BeatsLibraryPage() {
   const navigate = useNavigate();
-  const [projects, setProjects] = useState<BeatProject[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [theme] = useBeatsTheme();
 
-  // Modal crear proyecto
-  const [createOpen, setCreateOpen] = useState(false);
+  const [projects, setProjects] = useState<BeatProject[]>([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(searchParams.get("new") === "1");
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [coverFinish, setCoverFinish] = useState(COVER_FINISHES[0].id);
+  const [coverFinish, setCoverFinish] = useState<string>(COVER_FINISHES[0].id);
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -44,20 +40,37 @@ export default function BeatsLibraryPage() {
     void loadProjects();
   }, [loadProjects]);
 
+  useEffect(() => {
+    if (searchParams.get("new") === "1") {
+      setShowCreate(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const filteredProjects = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        (p.description || "").toLowerCase().includes(q)
+    );
+  }, [projects, query]);
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
-    setCreating(true);
     setError(null);
+    setCreating(true);
     try {
       const res = await createBeatProject({
         title: title.trim(),
         description: description.trim() || undefined,
         cover_finish: coverFinish,
       });
-      setCreateOpen(false);
       setTitle("");
       setDescription("");
+      setShowCreate(false);
       navigate(`/beats/${res.project.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo crear el proyecto");
@@ -66,215 +79,269 @@ export default function BeatsLibraryPage() {
     }
   }
 
-  return (
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Beats &amp; Masters
-          </h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Proyectos privados tipo [untitled] • Versionado v1/v2 • Comentarios con marca de tiempo
-            • Enlaces compartidos
-          </p>
-        </div>
+  async function handleDelete(project: BeatProject) {
+    if (!window.confirm(`¿Eliminar "${project.title}"?`)) return;
+    try {
+      await deleteBeatProject(project.id);
+      setProjects((prev) => prev.filter((p) => p.id !== project.id));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Error al eliminar");
+    }
+  }
 
-        <div className="flex items-center gap-2">
-          <Link
-            to="/profile"
-            className="oled-well inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          >
-            <UserCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
-            Mi Perfil / Cuota
-          </Link>
-          <Button
-            id="beats-new-project-btn"
-            variant="primary"
-            leftIcon={<Plus className="h-4 w-4" />}
-            onClick={() => setCreateOpen(true)}
-          >
-            Nuevo Proyecto
-          </Button>
+  return (
+    <div
+      className="beats-theme min-h-screen pb-44"
+      data-beats-theme={theme}
+    >
+      {/* Barra superior minimalista */}
+      <header
+        className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
+        style={{ backgroundColor: "var(--beats-frost)" }}
+      >
+        <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-4">
+          <span className="text-[19px] font-semibold tracking-tight text-[var(--beats-ink)]">
+            Beats
+          </span>
+          <button type="button" onClick={() => setShowCreate(true)} className="beats-pill-blue">
+            <Plus className="h-3.5 w-3.5" />
+            Nuevo proyecto
+          </button>
         </div>
       </header>
 
-      {error && (
-        <div className="mt-4">
-          <AlertBanner tone="error">{error}</AlertBanner>
-        </div>
-      )}
+      <main>
+        {/* Cabecera blanca de galería */}
+        <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pb-12 pt-10 sm:flex-row sm:items-end sm:justify-between sm:px-6 sm:pb-14 sm:pt-14">
+          <div>
+            <h1 className="text-[40px] font-bold leading-[1.07] tracking-[-0.02em] text-[var(--beats-ink)] sm:text-[56px]">
+              Biblioteca.
+            </h1>
+            {!loading && (
+              <p className="mt-3 text-[19px] text-[var(--beats-slate)] tabular-nums">
+                {filteredProjects.length}{" "}
+                {filteredProjects.length === 1 ? "proyecto" : "proyectos"}
+              </p>
+            )}
+          </div>
 
-      {loading ? (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-56 w-full rounded-xl" />
-          ))}
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--beats-steel)]" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar proyectos"
+              aria-label="Buscar proyectos"
+              className="w-full rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] py-2.5 pl-10 pr-4 text-[15px] text-[var(--beats-ink)] placeholder-[var(--beats-steel)] focus:border-[var(--beats-accent)] focus:bg-[var(--beats-canvas)] focus:outline-none"
+            />
+          </div>
         </div>
-      ) : projects.length === 0 ? (
-        <SurfaceCard className="mt-6">
-          <EmptyState
-            icon={<Disc className="h-5 w-5" />}
-            title="Aún no tienes proyectos en Beats & Masters"
-            description="Crea tu primer proyecto para subir maquetas, gestionar versiones (v1, v2...) y compartir enlaces privados."
-            action={
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Plus className="h-3.5 w-3.5" />}
-                onClick={() => setCreateOpen(true)}
-              >
-                Crear primer proyecto
-              </Button>
-            }
-          />
-        </SurfaceCard>
-      ) : (
-        <section aria-label="Proyectos de Beats" className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {projects.map((proj) => (
-            <Link
-              key={proj.id}
-              to={`/beats/${proj.id}`}
-              className="studio-panel group flex flex-col overflow-hidden rounded-xl transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
-            >
-              <div
-                className="relative h-40 w-full overflow-hidden border-b border-[var(--border-subtle)]"
-                style={
-                  proj.cover_url
-                    ? undefined
-                    : { background: resolveCoverGradient(proj.cover_finish, proj.id) }
-                }
-              >
-                {proj.cover_url ? (
-                  <img
-                    src={proj.cover_url}
-                    alt={proj.title}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-black/20">
-                    <Disc className="h-12 w-12 text-white/40" />
+
+        {/* Banda alterna gris suave (mist) */}
+        <section
+          className="min-h-[52vh] py-12 sm:py-16"
+          style={{ backgroundColor: "var(--beats-mist)" }}
+        >
+          <div className="mx-auto max-w-5xl px-4 sm:px-6">
+            {error && (
+              <div className="mb-6 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {error}
+              </div>
+            )}
+
+            {loading ? (
+              <div className="grid grid-cols-2 gap-x-5 gap-y-8 md:grid-cols-4 lg:grid-cols-5">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="space-y-2">
+                    <div
+                      className="beats-card aspect-square animate-pulse"
+                      style={{ backgroundColor: "var(--beats-control)" }}
+                    />
+                    <div
+                      className="h-3.5 w-3/4 animate-pulse rounded-full"
+                      style={{ backgroundColor: "var(--beats-control)" }}
+                    />
                   </div>
+                ))}
+              </div>
+            ) : filteredProjects.length === 0 ? (
+              <div
+                className="beats-card flex flex-col items-center justify-center px-6 py-20 text-center"
+                style={{ backgroundColor: "var(--beats-canvas)" }}
+              >
+                <Disc3 className="mb-5 h-12 w-12 text-[var(--beats-steel)]" />
+                <h2 className="text-[28px] font-semibold tracking-tight text-[var(--beats-ink)]">
+                  {query.trim() ? "Sin resultados." : "Tu primer proyecto."}
+                </h2>
+                <p className="mt-3 max-w-sm text-[17px] text-[var(--beats-slate)]">
+                  {query.trim()
+                    ? `Nada coincide con "${query.trim()}". Prueba con otro título.`
+                    : "Crea un proyecto, elige una portada y empieza a subir beats."}
+                </p>
+                {!query.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCreate(true)}
+                    className="beats-btn-blue mt-8"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Nuevo proyecto
+                  </button>
                 )}
-
-                <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                  {proj.has_password && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 font-mono text-[10px] text-amber-300 backdrop-blur">
-                      <Lock className="h-2.5 w-2.5" />
-                      Clave
-                    </span>
-                  )}
-                  <TagBadge tone={proj.is_public ? "accent" : "neutral"}>
-                    {proj.is_public ? (
-                      <>
-                        <Globe className="h-2.5 w-2.5" />
-                        Compartible
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="h-2.5 w-2.5" />
-                        Privado
-                      </>
-                    )}
-                  </TagBadge>
-                </div>
               </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-x-5 gap-y-8 md:grid-cols-4 lg:grid-cols-5">
+                {filteredProjects.map((project) => {
+                  const finish = finishFor(project.id, project.cover_finish);
+                  return (
+                    <div
+                      key={project.id}
+                      role="link"
+                      tabIndex={0}
+                      onClick={() => navigate(`/beats/${project.id}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") navigate(`/beats/${project.id}`);
+                      }}
+                      className="beats-card group relative flex cursor-pointer flex-col focus-visible:outline-offset-4"
+                    >
+                      <div
+                        className="beats-card relative aspect-square overflow-hidden"
+                        style={project.cover_url ? { backgroundColor: "var(--beats-control)" } : { backgroundColor: finish.bg }}
+                      >
+                        {project.cover_url ? (
+                          <img
+                            src={project.cover_url}
+                            alt={project.title}
+                            className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-full w-full items-center justify-center"
+                            style={{ color: finish.fg }}
+                          >
+                            <span className="text-[36px] font-bold tracking-tight opacity-70">
+                              {projectInitials(project.title)}
+                            </span>
+                          </div>
+                        )}
 
-              <div className="flex flex-1 flex-col justify-between p-4">
-                <div>
-                  <h2 className="truncate text-base font-semibold text-[var(--text-primary)] group-hover:text-white">
-                    {proj.title}
-                  </h2>
-                  {proj.description && (
-                    <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">
-                      {proj.description}
-                    </p>
-                  )}
-                </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDelete(project);
+                          }}
+                          aria-label="Eliminar proyecto"
+                          className="absolute right-3 top-3 rounded-full bg-white/85 p-2 text-[#1d1d1f] backdrop-blur-[20px] transition-opacity hover:text-red-600 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 font-mono text-[11px] text-[var(--text-muted)]">
-                  <span className="inline-flex items-center gap-1">
-                    <Music className="h-3 w-3 text-[var(--accent)]" />
-                    {proj.track_count} {proj.track_count === 1 ? "pista" : "pistas"}
-                  </span>
-                  <span>{new Date(proj.updated_at).toLocaleDateString("es-ES")}</span>
-                </div>
+                      <div className="mt-3 px-1">
+                        <p className="truncate text-[16px] font-semibold text-[var(--beats-ink)]">
+                          {project.title}
+                        </p>
+                        <p className="mt-1 text-[13px] text-[var(--beats-slate)] tabular-nums">
+                          {project.track_count} {project.track_count === 1 ? "pista" : "pistas"}
+                          {!project.is_public ? " · Privado" : ""}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            </Link>
-          ))}
+            )}
+          </div>
         </section>
-      )}
+      </main>
 
       {/* Modal Nuevo Proyecto */}
-      <Modal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Nuevo Proyecto de Beats"
-        subtitle="Organiza tus maquetas, versiones y comparte un enlace limpio."
-      >
-        <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-              Título del proyecto
-            </label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ej: Nocturne EP / Pack Beats Dic"
-              className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-              Descripción (opcional)
-            </label>
-            <textarea
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Notas para colaboradores o clientes..."
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] p-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="mb-2 block text-xs font-medium text-[var(--text-secondary)]">
-              Acabado de portada inicial
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {COVER_FINISHES.map((fin) => (
-                <button
-                  key={fin.id}
-                  type="button"
-                  onClick={() => setCoverFinish(fin.id)}
-                  className={`flex items-center gap-2 rounded-lg border p-2 text-left text-[11px] transition-colors ${
-                    coverFinish === fin.id
-                      ? "border-[var(--accent)] bg-amber-500/10 text-[var(--text-primary)]"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <span
-                    className="h-4 w-4 shrink-0 rounded"
-                    style={{ background: fin.gradient }}
-                  />
-                  <span className="truncate">{fin.label}</span>
-                </button>
-              ))}
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div
+            className="beats-card w-full max-w-md p-6 shadow-xl"
+            style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[22px] font-semibold">Nuevo proyecto</h2>
+              <button
+                type="button"
+                onClick={() => setShowCreate(false)}
+                className="rounded-full p-2 text-[var(--beats-slate)] hover:bg-[var(--beats-control)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit" variant="primary" loading={creating}>
-              Crear Proyecto
-            </Button>
+            <form onSubmit={(e) => void handleCreate(e)} className="mt-5 space-y-4">
+              {error && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>
+              )}
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--beats-slate)]">
+                  Título
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ej: Nocturne EP"
+                  className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2.5 text-[15px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--beats-slate)]">
+                  Descripción (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Notas para colaboradores..."
+                  className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-2 block text-xs font-medium text-[var(--beats-slate)]">
+                  Acabado de portada
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {COVER_FINISHES.map((fin) => (
+                    <button
+                      key={fin.id}
+                      type="button"
+                      onClick={() => setCoverFinish(fin.id)}
+                      aria-label={fin.id}
+                      className={`h-8 w-8 rounded-full border-2 transition-transform ${
+                        coverFinish === fin.id ? "scale-110 border-[var(--beats-accent)]" : "border-transparent"
+                      }`}
+                      style={{ backgroundColor: fin.bg }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(false)}
+                  className="beats-pill-outline"
+                >
+                  Cancelar
+                </button>
+                <button type="submit" disabled={creating} className="beats-pill-blue">
+                  {creating ? "Creando..." : "Crear proyecto"}
+                </button>
+              </div>
+            </form>
           </div>
-        </form>
-      </Modal>
-    </main>
+        </div>
+      )}
+
+      <BeatsBottomNav onCreateProject={() => setShowCreate(true)} />
+    </div>
   );
 }
