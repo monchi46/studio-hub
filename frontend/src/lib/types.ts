@@ -90,6 +90,19 @@ export interface AdminOverview {
     backblaze_b2: string;
     google_drive_oauth: string;
   };
+  server?: {
+    uptime_seconds: number;
+    db_latency_ms: number;
+    b2_bucket: string;
+  };
+  storage?: {
+    neon_db_bytes: number;
+    splice_bytes: number;
+    beats_bytes: number;
+    total_media_bytes: number;
+    beats_projects_count: number;
+    beats_versions_count: number;
+  };
   stats: {
     users_count: number;
     pending_requests_count: number;
@@ -119,6 +132,12 @@ export interface AdminUserItem {
   username: string;
   role: string;
   created_at: string;
+  samples_count?: number;
+  splice_bytes?: number;
+  beats_projects_count?: number;
+  beats_tracks_count?: number;
+  beats_bytes?: number;
+  total_bytes?: number;
 }
 
 export interface BeatVersion {

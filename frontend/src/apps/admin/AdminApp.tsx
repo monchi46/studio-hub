@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   Bug,
   Check,
   Database,
@@ -11,6 +12,8 @@ import {
   Mail,
   MessageSquare,
   RefreshCw,
+  Search,
+  Server,
   ShieldCheck,
   Trash2,
   User as UserIcon,
@@ -31,6 +34,7 @@ import {
   adminLogin,
   approveAccessRequest,
   createAdminUser,
+  deleteAccessRequest,
   deleteAdminFeedback,
   deleteAdminUser,
   fetchAccessRequests,
@@ -49,6 +53,24 @@ import type {
   FeedbackItem,
   User,
 } from "../../lib/types";
+
+function formatBytes(bytes = 0): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const val = bytes / Math.pow(1024, idx);
+  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+}
+
+function formatUptime(sec = 0): string {
+  if (!Number.isFinite(sec) || sec < 0) return "—";
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${sec % 60}s`;
+}
 
 const HUB_APP_CONTROLS = [
   { id: "splice", label: "Splice Vault", desc: "Librería de samples, DSP y Kit Builder" },
@@ -84,6 +106,14 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   const [banner, setBanner] = useState<{ tone: "error" | "success" | "info"; text: string } | null>(
     null
   );
+
+  // Filtros de solicitudes y usuarios
+  const [requestFilter, setRequestFilter] = useState<"all" | "pending" | "approved" | "rejected">(
+    "all"
+  );
+  const [requestSearch, setRequestSearch] = useState("");
+  const [approveRoles, setApproveRoles] = useState<Record<string, "producer" | "admin">>({});
+  const [userSearch, setUserSearch] = useState("");
 
   // Estado de botones por solicitud
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
@@ -196,11 +226,12 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   async function handleApprove(req: AccessRequestItem) {
     setBusyRequestId(req.id);
     setBanner(null);
+    const chosenRole = approveRoles[req.id] || "producer";
     try {
-      await approveAccessRequest(req.id);
+      await approveAccessRequest(req.id, { role: chosenRole });
       setBanner({
         tone: "success",
-        text: `Cuenta aprobada y activada para ${req.username}.`,
+        text: `Cuenta aprobada (${chosenRole}) y activada para ${req.username}.`,
       });
       await loadDashboard();
     } catch (err) {
@@ -224,6 +255,22 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
       setBanner({
         tone: "error",
         text: err instanceof Error ? err.message : "No se pudo rechazar la solicitud",
+      });
+    } finally {
+      setBusyRequestId(null);
+    }
+  }
+
+  async function handleDeleteRequest(req: AccessRequestItem) {
+    setBusyRequestId(req.id);
+    setBanner(null);
+    try {
+      await deleteAccessRequest(req.id);
+      setRequests((prev) => prev.filter((item) => item.id !== req.id));
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text: err instanceof Error ? err.message : "No se pudo eliminar la solicitud",
       });
     } finally {
       setBusyRequestId(null);
@@ -268,6 +315,27 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
       });
     }
   }
+
+  const filteredRequests = useMemo(() => {
+    const q = requestSearch.trim().toLowerCase();
+    return requests.filter((req) => {
+      if (requestFilter !== "all" && req.status !== requestFilter) return false;
+      if (!q) return true;
+      return (
+        req.username.toLowerCase().includes(q) ||
+        (req.message || "").toLowerCase().includes(q) ||
+        (req.email || "").toLowerCase().includes(q)
+      );
+    });
+  }, [requestFilter, requestSearch, requests]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+      (u) => u.username.toLowerCase().includes(q) || u.role.toLowerCase().includes(q)
+    );
+  }, [userSearch, users]);
 
   if (!isAdmin) {
     return (
@@ -368,23 +436,38 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
       {banner && <AlertBanner tone={banner.tone}>{banner.text}</AlertBanner>}
 
-      {/* Estado general de la infraestructura y métricas */}
+      {/* Estado de servidores, almacenamiento global y métricas */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <SurfaceCard padding="md">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Base de Datos & Storage
+              Estado de Servidores
             </span>
-            <Database className="h-4 w-4 text-[var(--accent)]" />
+            <Server className="h-4 w-4 text-[var(--accent)]" />
           </div>
           <div className="mt-3 space-y-1.5 text-xs">
             <div className="flex items-center justify-between">
+              <span className="text-[var(--text-secondary)]">API Backend</span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-400">
+                <Activity className="h-3 w-3" />
+                {overview?.server ? formatUptime(overview.server.uptime_seconds) : "..."}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">Neon PostgreSQL</span>
-              <TagBadge>{overview?.services.neon_db || "..."}</TagBadge>
+              <span className="font-mono text-[11px] text-[var(--text-primary)]">
+                {overview?.services.neon_db === "connected"
+                  ? `OK · ${overview?.server?.db_latency_ms ?? 0}ms`
+                  : overview?.services.neon_db || "..."}
+              </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">Backblaze B2</span>
-              <TagBadge>{overview?.services.backblaze_b2 || "..."}</TagBadge>
+              <TagBadge>
+                {overview?.services.backblaze_b2 === "configured"
+                  ? overview?.server?.b2_bucket || "OK"
+                  : "off"}
+              </TagBadge>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">Google Drive</span>
@@ -396,31 +479,70 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
         <SurfaceCard padding="md">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Solicitudes Pendientes
+              Almacenamiento Global
+            </span>
+            <HardDrive className="h-4 w-4 text-[var(--accent)]" />
+          </div>
+          <OledDisplay className="mt-3 px-3 py-2 font-mono text-xl font-semibold tabular-nums text-[var(--text-primary)]">
+            {formatBytes(overview?.storage?.total_media_bytes ?? 0)}
+          </OledDisplay>
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+            {(() => {
+              const total = Math.max(1, overview?.storage?.total_media_bytes ?? 0);
+              const splicePct = ((overview?.storage?.splice_bytes ?? 0) / total) * 100;
+              const beatsPct = ((overview?.storage?.beats_bytes ?? 0) / total) * 100;
+              return (
+                <div className="flex h-full w-full">
+                  <div className="bg-[var(--accent)]" style={{ width: `${splicePct}%` }} />
+                  <div className="bg-sky-400" style={{ width: `${beatsPct}%` }} />
+                </div>
+              );
+            })()}
+          </div>
+          <div className="mt-2 space-y-1 font-mono text-[11px] tabular-nums">
+            <div className="flex items-center justify-between">
+              <span className="font-sans text-[var(--text-secondary)]">● Splice</span>
+              <span>{formatBytes(overview?.storage?.splice_bytes ?? 0)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-sans text-sky-400">● Beats</span>
+              <span>{formatBytes(overview?.storage?.beats_bytes ?? 0)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-sans text-[var(--text-muted)]">Neon DB</span>
+              <span>{formatBytes(overview?.storage?.neon_db_bytes ?? 0)}</span>
+            </div>
+          </div>
+        </SurfaceCard>
+
+        <SurfaceCard padding="md">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Solicitudes & Cola
             </span>
             <Mail className="h-4 w-4 text-[var(--accent)]" />
           </div>
           <OledDisplay className="mt-3 px-3 py-2 font-mono text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
             {pendingCount}
           </OledDisplay>
-          <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-            Esperando aprobación y contraseña
-          </p>
-        </SurfaceCard>
-
-        <SurfaceCard padding="md">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Cuentas Activas
-            </span>
-            <Users className="h-4 w-4 text-[var(--accent)]" />
+          <div className="mt-2 space-y-1 text-[11px] text-[var(--text-muted)]">
+            <div className="flex items-center justify-between">
+              <span>Pendientes</span>
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">{pendingCount}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Feedback abierto</span>
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                {overview?.stats.open_feedback_count ?? 0}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Cuentas activas</span>
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                {overview?.stats.users_count ?? 0}
+              </span>
+            </div>
           </div>
-          <OledDisplay className="mt-3 px-3 py-2 font-mono text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
-            {overview?.stats.users_count ?? 0}
-          </OledDisplay>
-          <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-            Productores y administradores en Neon
-          </p>
         </SurfaceCard>
 
         <SurfaceCard padding="md">
@@ -428,7 +550,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Catálogo en la Nube
             </span>
-            <HardDrive className="h-4 w-4 text-[var(--accent)]" />
+            <Database className="h-4 w-4 text-[var(--accent)]" />
           </div>
           <div className="mt-3 space-y-1.5 font-mono text-xs tabular-nums">
             <div className="flex items-center justify-between">
@@ -436,8 +558,14 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
               <span>{overview?.stats.samples_count ?? 0}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="font-sans text-[var(--text-secondary)]">Favoritos</span>
-              <span>{overview?.stats.favorites_count ?? 0}</span>
+              <span className="font-sans text-[var(--text-secondary)]">Proyectos Beats</span>
+              <span>{overview?.storage?.beats_projects_count ?? 0}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-sans text-[var(--text-secondary)]">Pistas / Versiones</span>
+              <span>
+                {overview?.stats.beats_count ?? 0} / {overview?.storage?.beats_versions_count ?? 0}
+              </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="font-sans text-[var(--text-secondary)]">Radar Items</span>
@@ -511,27 +639,70 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
         {/* Solicitudes de acceso */}
         <section className="lg:col-span-7">
           <SurfaceCard padding="lg">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                   Solicitudes de Acceso
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Aprueba o rechaza solicitudes (el usuario ya eligió su contraseña).
+                  Filtra, asigna rol al aprobar o limpia el historial de solicitudes.
                 </p>
               </div>
-              <TagBadge>{requests.length} total</TagBadge>
+              <TagBadge>
+                {requests.filter((r) => r.status === "pending").length} pendientes / {requests.length} total
+              </TagBadge>
             </div>
 
-            {requests.length === 0 ? (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    { id: "all", label: "Todas" },
+                    { id: "pending", label: "Pendientes" },
+                    { id: "approved", label: "Aprobadas" },
+                    { id: "rejected", label: "Rechazadas" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setRequestFilter(tab.id)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      requestFilter === tab.id
+                        ? "studio-control text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-48">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <input
+                  type="text"
+                  value={requestSearch}
+                  onChange={(e) => setRequestSearch(e.target.value)}
+                  placeholder="Buscar usuario..."
+                  className="oled-well h-8 w-full rounded-lg pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {filteredRequests.length === 0 ? (
               <EmptyState
                 icon={<Mail className="h-5 w-5" />}
-                title="Sin solicitudes todavía"
-                description="Cuando alguien pulse 'Pedir acceso' en el login del Hub aparecerá aquí."
+                title={requests.length === 0 ? "Sin solicitudes todavía" : "Sin resultados con este filtro"}
+                description={
+                  requests.length === 0
+                    ? "Cuando alguien pulse 'Pedir acceso' en el login del Hub aparecerá aquí."
+                    : "Prueba cambiando el filtro de estado o el texto de búsqueda."
+                }
               />
             ) : (
-              <div className="space-y-3">
-                {requests.map((req) => (
+              <div className="max-h-[34rem] space-y-3 overflow-y-auto pr-1">
+                {filteredRequests.map((req) => (
                   <div
                     key={req.id}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3.5"
@@ -554,33 +725,70 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                           <p className="mt-1 text-xs text-[var(--text-muted)]">“{req.message}”</p>
                         )}
                       </div>
-                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                        {new Date(req.created_at).toLocaleDateString("es-ES")}
-                      </span>
+                      <div className="text-right font-mono text-[11px] text-[var(--text-muted)]">
+                        <div>{new Date(req.created_at).toLocaleDateString("es-ES")}</div>
+                        {req.reviewed_at && (
+                          <div className="text-[10px]">
+                            Rev: {new Date(req.reviewed_at).toLocaleDateString("es-ES")}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    {req.status === "pending" && (
-                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          loading={busyRequestId === req.id}
-                          onClick={() => void handleApprove(req)}
-                          leftIcon={<Check className="h-3.5 w-3.5" />}
-                        >
-                          Aprobar
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busyRequestId === req.id}
-                          onClick={() => void handleReject(req)}
-                          leftIcon={<X className="h-3.5 w-3.5" />}
-                        >
-                          Rechazar
-                        </Button>
-                      </div>
-                    )}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                      {req.status === "pending" ? (
+                        <>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label={`Rol para ${req.username}`}
+                              value={approveRoles[req.id] || "producer"}
+                              onChange={(e) =>
+                                setApproveRoles((prev) => ({
+                                  ...prev,
+                                  [req.id]: e.target.value as "producer" | "admin",
+                                }))
+                              }
+                              className="oled-well h-8 rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                            >
+                              <option value="producer">Rol: Productor</option>
+                              <option value="admin">Rol: Admin</option>
+                            </select>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              loading={busyRequestId === req.id}
+                              onClick={() => void handleApprove(req)}
+                              leftIcon={<Check className="h-3.5 w-3.5" />}
+                            >
+                              Aprobar
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyRequestId === req.id}
+                              onClick={() => void handleReject(req)}
+                              leftIcon={<X className="h-3.5 w-3.5" />}
+                            >
+                              Rechazar
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          Solicitud procesada
+                        </span>
+                      )}
+
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busyRequestId === req.id}
+                        onClick={() => void handleDeleteRequest(req)}
+                        title="Eliminar del historial"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      </Button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -647,41 +855,93 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
           </SurfaceCard>
 
           <SurfaceCard padding="lg">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Cuentas Registradas
-              </h2>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-[var(--accent)]" />
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Cuentas & Almacenamiento
+                </h2>
+              </div>
               <TagBadge>{users.length}</TagBadge>
             </div>
-            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-              {users.map((u) => (
-                <div
-                  key={u.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-xs font-medium text-[var(--text-primary)]">
-                        {u.username}
-                      </span>
-                      <TagBadge>{u.role}</TagBadge>
+
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Filtrar por usuario o rol..."
+                className="oled-well h-8 w-full rounded-lg pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+            </div>
+
+            <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+              {filteredUsers.map((u) => {
+                const maxUserBytes = Math.max(
+                  1,
+                  ...users.map((item) => item.total_bytes ?? 0)
+                );
+                const totalBytes = u.total_bytes ?? 0;
+                const spliceBytes = u.splice_bytes ?? 0;
+                const beatsBytes = u.beats_bytes ?? 0;
+                const splicePct = (spliceBytes / maxUserBytes) * 100;
+                const beatsPct = (beatsBytes / maxUserBytes) * 100;
+
+                return (
+                  <div
+                    key={u.id}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                            {u.username}
+                          </span>
+                          <TagBadge>{u.role}</TagBadge>
+                        </div>
+                        <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                          Alta: {new Date(u.created_at).toLocaleDateString("es-ES")}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
+                          {formatBytes(totalBytes)}
+                        </span>
+                        {u.id !== user?.id && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="Eliminar usuario"
+                            onClick={() => void handleDeleteUser(u)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                      Alta: {new Date(u.created_at).toLocaleDateString("es-ES")}
-                    </p>
+
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                      <div className="flex h-full w-full">
+                        <div className="bg-[var(--accent)]" style={{ width: `${splicePct}%` }} />
+                        <div className="bg-sky-400" style={{ width: `${beatsPct}%` }} />
+                      </div>
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-muted)]">
+                      <span>
+                        Splice: {u.samples_count ?? 0} ({formatBytes(spliceBytes)})
+                      </span>
+                      <span>
+                        Beats: {u.beats_projects_count ?? 0}p · {u.beats_tracks_count ?? 0}t (
+                        {formatBytes(beatsBytes)})
+                      </span>
+                    </div>
                   </div>
-                  {u.id !== user?.id && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      title="Eliminar usuario"
-                      onClick={() => void handleDeleteUser(u)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-400" />
-                    </Button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </SurfaceCard>
         </section>

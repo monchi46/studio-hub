@@ -186,17 +186,24 @@ export async function fetchAccessRequests(): Promise<{ items: AccessRequestItem[
 }
 
 export async function approveAccessRequest(
-  requestId: string
+  requestId: string,
+  payload?: { role?: "producer" | "admin"; password?: string }
 ): Promise<{ ok: boolean; user: AdminUserItem }> {
   return apiFetch(`/api/admin/requests/${requestId}/approve`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify(payload || {}),
   });
 }
 
 export async function rejectAccessRequest(requestId: string): Promise<{ ok: boolean }> {
   return apiFetch(`/api/admin/requests/${requestId}/reject`, {
     method: "POST",
+  });
+}
+
+export async function deleteAccessRequest(requestId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/admin/requests/${requestId}`, {
+    method: "DELETE",
   });
 }
 

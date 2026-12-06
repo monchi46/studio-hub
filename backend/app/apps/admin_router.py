@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -17,6 +18,7 @@ from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+_PROCESS_START = time.monotonic()
 
 
 class AdminLoginRequest(BaseModel):
@@ -26,6 +28,7 @@ class AdminLoginRequest(BaseModel):
 
 class ApproveRequestPayload(BaseModel):
     password: str | None = Field(default=None, max_length=128)
+    role: Literal["producer", "admin"] = "producer"
 
 
 class CreateUserPayload(BaseModel):
@@ -79,7 +82,9 @@ async def admin_login(payload: AdminLoginRequest):
 async def admin_overview(_admin: dict = Depends(get_current_admin)):
     settings = get_settings()
     pool = get_db_pool()
+    t0 = time.perf_counter()
     db_ok = await check_db_health()
+    db_latency_ms = round((time.perf_counter() - t0) * 1000, 1)
 
     async with pool.acquire() as conn:
         counts = await conn.fetchrow(
@@ -91,10 +96,22 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
                 (SELECT COUNT(*) FROM splice.favorites) AS favorites_count,
                 (SELECT COUNT(*) FROM splice.radar_items) AS radar_items_count,
                 (SELECT COUNT(*) FROM beats.tracks) AS beats_count,
-                (SELECT COUNT(*) FROM core.feedback WHERE status = 'open') AS open_feedback_count
+                (SELECT COUNT(*) FROM beats.projects) AS beats_projects_count,
+                (SELECT COUNT(*) FROM beats.track_versions) AS beats_versions_count,
+                (SELECT COUNT(*) FROM core.feedback WHERE status = 'open') AS open_feedback_count,
+                pg_database_size(current_database())::bigint AS neon_db_bytes,
+                (SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM splice.samples) AS splice_bytes,
+                (SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM beats.track_versions) AS beats_bytes
             """
         )
         hidden_apps = await get_hidden_apps(conn)
+
+    c = dict(counts) if counts else {}
+    neon_db_bytes = int(c.pop("neon_db_bytes", 0) or 0)
+    splice_bytes = int(c.pop("splice_bytes", 0) or 0)
+    beats_bytes = int(c.pop("beats_bytes", 0) or 0)
+    beats_projects_count = int(c.pop("beats_projects_count", 0) or 0)
+    beats_versions_count = int(c.pop("beats_versions_count", 0) or 0)
 
     return {
         "services": {
@@ -102,7 +119,20 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
             "backblaze_b2": "configured" if b2_storage.enabled else "not_configured",
             "google_drive_oauth": "configured" if drive_storage.enabled else "not_configured",
         },
-        "stats": dict(counts) if counts else {},
+        "server": {
+            "uptime_seconds": int(time.monotonic() - _PROCESS_START),
+            "db_latency_ms": db_latency_ms,
+            "b2_bucket": settings.b2_bucket_name if b2_storage.enabled else "",
+        },
+        "storage": {
+            "neon_db_bytes": neon_db_bytes,
+            "splice_bytes": splice_bytes,
+            "beats_bytes": beats_bytes,
+            "total_media_bytes": splice_bytes + beats_bytes,
+            "beats_projects_count": beats_projects_count,
+            "beats_versions_count": beats_versions_count,
+        },
+        "stats": c,
         "hidden_apps": hidden_apps,
     }
 
@@ -215,15 +245,17 @@ async def approve_access_request(
         else:
             raise HTTPException(status_code=400, detail="Indica una contraseña para esta solicitud")
 
+        assigned_role = payload.role if payload else "producer"
         user_row = await conn.fetchrow(
             """
             INSERT INTO core.users (email, username, password_hash, role)
-            VALUES ($1, $2, $3, 'producer')
+            VALUES ($1, $2, $3, $4)
             RETURNING id::text, COALESCE(email, '') AS email, username, role, created_at
             """,
             req["email"],
             req["username"],
             pw_hash,
+            assigned_role,
         )
         await conn.execute(
             "UPDATE core.access_requests SET status = 'approved', reviewed_at = NOW() WHERE id = $1::uuid",
@@ -253,15 +285,61 @@ async def reject_access_request(
     return {"ok": True}
 
 
+@router.delete("/requests/{request_id}")
+async def delete_access_request(
+    request_id: str,
+    _admin: dict = Depends(get_current_admin),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        res = await conn.execute(
+            "DELETE FROM core.access_requests WHERE id = $1::uuid",
+            request_id,
+        )
+    if res.endswith("0"):
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada")
+    return {"ok": True}
+
+
 @router.get("/users")
 async def list_users(_admin: dict = Depends(get_current_admin)):
     pool = get_db_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT id::text, COALESCE(email, '') AS email, username, role, created_at
-            FROM core.users
-            ORDER BY created_at DESC
+            WITH splice_agg AS (
+                SELECT user_id,
+                       COUNT(*)::int AS samples_count,
+                       COALESCE(SUM(size_bytes), 0)::bigint AS splice_bytes
+                FROM splice.samples
+                WHERE user_id IS NOT NULL
+                GROUP BY user_id
+            ),
+            beats_agg AS (
+                SELECT p.user_id,
+                       COUNT(DISTINCT p.id)::int AS beats_projects_count,
+                       COUNT(DISTINCT t.id)::int AS beats_tracks_count,
+                       COALESCE(SUM(v.size_bytes), 0)::bigint AS beats_bytes
+                FROM beats.projects p
+                LEFT JOIN beats.tracks t ON t.project_id = p.id
+                LEFT JOIN beats.track_versions v ON v.track_id = t.id
+                GROUP BY p.user_id
+            )
+            SELECT u.id::text,
+                   COALESCE(u.email, '') AS email,
+                   u.username,
+                   u.role,
+                   u.created_at,
+                   COALESCE(s.samples_count, 0) AS samples_count,
+                   COALESCE(s.splice_bytes, 0)::bigint AS splice_bytes,
+                   COALESCE(b.beats_projects_count, 0) AS beats_projects_count,
+                   COALESCE(b.beats_tracks_count, 0) AS beats_tracks_count,
+                   COALESCE(b.beats_bytes, 0)::bigint AS beats_bytes,
+                   (COALESCE(s.splice_bytes, 0) + COALESCE(b.beats_bytes, 0))::bigint AS total_bytes
+            FROM core.users u
+            LEFT JOIN splice_agg s ON s.user_id = u.id
+            LEFT JOIN beats_agg b ON b.user_id = u.id
+            ORDER BY total_bytes DESC, u.created_at DESC
             """
         )
     return {"items": [dict(r) for r in rows]}
