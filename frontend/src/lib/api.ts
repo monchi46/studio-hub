@@ -230,8 +230,31 @@ export async function fetchRadarSources(): Promise<{ sources: RadarSourceStat[] 
   return apiFetch("/api/splice/radar/sources");
 }
 
-export async function syncRadarLive(): Promise<{ fetched: number; inserted: number }> {
+export async function syncRadarLive(): Promise<{
+  fetched: number;
+  inserted: number;
+  by_source?: Record<string, number>;
+}> {
   return apiFetch("/api/splice/radar/sync", { method: "POST" });
+}
+
+export async function ingestBrowserRadarItems(
+  items: Array<{
+    title: string;
+    source: string;
+    category: string;
+    url: string;
+    author: string | null;
+    thumbnail_url: string | null;
+    summary: string | null;
+    created_utc: number | null;
+  }>
+): Promise<{ ingested: number; inserted: number }> {
+  if (items.length === 0) return { ingested: 0, inserted: 0 };
+  return apiFetch("/api/splice/radar/ingest", {
+    method: "POST",
+    body: JSON.stringify({ items: items.slice(0, 150) }),
+  });
 }
 
 export async function searchRadarSourcesLive(params: {

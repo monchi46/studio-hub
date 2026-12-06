@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArchiveRestore,
   Bookmark,
@@ -25,23 +25,29 @@ import {
   fetchRadarItems,
   fetchRadarSources,
   fetchRecommendedRadarItems,
+  ingestBrowserRadarItems,
   restoreRadarItem,
   searchRadarSourcesLive,
   syncRadarLive,
   toggleSaveRadarItem,
 } from "../../lib/api";
+import {
+  candidatesToRadarItems,
+  fetchLatestRedditFromBrowser,
+  searchRedditFromBrowser,
+} from "../../lib/redditBrowserClient";
 import type { RadarItem, RadarSourceStat } from "../../lib/types";
 
 const DEFAULT_SOURCES = [
   "r/Drumkits",
   "r/freedrumkits",
+  "r/LoopKits",
   "r/SerumPresets",
   "r/VitalSynth",
   "r/FreeVST",
   "r/AudioProductionDeals",
-  "r/SamplePacks",
-  "Kits4Beats",
   "AudioTools",
+  "Kits4Beats",
 ];
 
 const CATEGORIES = [
@@ -125,6 +131,21 @@ const DEMO_RADAR_ITEMS: RadarItem[] = [
   },
 ];
 
+function mergeRadarLists(hubItems: RadarItem[], browserFallback: RadarItem[]): RadarItem[] {
+  const byUrl = new Map<string, RadarItem>();
+  for (const item of hubItems) {
+    byUrl.set(item.url, item);
+  }
+  for (const bItem of browserFallback) {
+    if (!byUrl.has(bItem.url)) {
+      byUrl.set(bItem.url, bItem);
+    }
+  }
+  return Array.from(byUrl.values()).sort(
+    (a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
+  );
+}
+
 export default function RadarView({ initialDemoMode = false }: { initialDemoMode?: boolean }) {
   const [items, setItems] = useState<RadarItem[]>([]);
   const [recommended, setRecommended] = useState<RadarItem[]>([]);
@@ -144,6 +165,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [liveSearchInfo, setLiveSearchInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const didInitialBrowserBoost = useRef(false);
 
   const loadSources = useCallback(async () => {
     if (demoMode) {
@@ -201,16 +223,51 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     setError(null);
     try {
       if (cleanQ.length >= 2) {
-        const res = await searchRadarSourcesLive({
-          q: cleanQ,
-          source,
-          category,
-          includeDismissed,
-          savedOnly,
-        });
-        setItems(res.items);
+        // Búsqueda dual en paralelo:
+        // 1) Navegador -> Reddit search.json (hasta 100 resultados exactos en todos los subreddits)
+        // 2) Backend Hub -> Arctic Shift + AudioTools + Kits4Beats + caché completo en Neon
+        const [browserCandidates, hubSearchRes] = await Promise.all([
+          savedOnly ? Promise.resolve([]) : searchRedditFromBrowser(cleanQ, source),
+          searchRadarSourcesLive({
+            q: cleanQ,
+            source,
+            category,
+            includeDismissed,
+            savedOnly,
+          }),
+        ]);
+
+        let finalItems = hubSearchRes.items;
+
+        if (browserCandidates.length > 0 && !savedOnly) {
+          // Persistir resultados frescos de Reddit en Neon y volver a leer o combinar
+          await ingestBrowserRadarItems(browserCandidates).catch(() => null);
+          const refreshed = await fetchRadarItems({
+            source,
+            category,
+            q: cleanQ,
+            includeDismissed,
+            savedOnly,
+          }).catch(() => null);
+
+          if (refreshed && refreshed.items.length >= finalItems.length) {
+            finalItems = refreshed.items;
+          } else {
+            let fallbackItems = candidatesToRadarItems(browserCandidates);
+            if (category !== "all") {
+              fallbackItems = fallbackItems.filter((i) => i.category === category);
+            }
+            if (source !== "all") {
+              fallbackItems = fallbackItems.filter((i) => i.source === source);
+            }
+            finalItems = mergeRadarLists(finalItems, fallbackItems);
+          }
+        }
+
+        const uniqueSources = new Set(finalItems.map((i) => i.source)).size;
+        setItems(finalItems);
         setLiveSearchInfo(
-          `Búsqueda en vivo en todas las fuentes: ${res.count} resultados para "${cleanQ}" (${res.live_fetched} obtenidos en directo)`
+          `Búsqueda en todas las fuentes: ${finalItems.length} resultados para "${cleanQ}" en ${uniqueSources} ${uniqueSources === 1 ? "fuente" : "fuentes"}`
         );
         void loadSources();
       } else {
@@ -233,28 +290,68 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     } finally {
       setLoading(false);
     }
-  }, [demoMode, source, category, query, includeDismissed, savedOnly, demoDismissedIds, demoSavedIds, loadSources]);
+  }, [
+    demoMode,
+    source,
+    category,
+    query,
+    includeDismissed,
+    savedOnly,
+    demoDismissedIds,
+    demoSavedIds,
+    loadSources,
+  ]);
 
   useEffect(() => {
-    const delay = query.trim().length >= 2 ? 450 : 150;
+    const delay = query.trim().length >= 2 ? 400 : 120;
     const timer = setTimeout(() => {
       void loadRadar();
     }, delay);
     return () => clearTimeout(timer);
   }, [loadRadar, query]);
 
+  // Refresco complementario desde el navegador al abrir el Radar por primera vez
+  useEffect(() => {
+    if (demoMode || didInitialBrowserBoost.current) return;
+    didInitialBrowserBoost.current = true;
+    void (async () => {
+      const candidates = await fetchLatestRedditFromBrowser("all");
+      if (candidates.length > 0) {
+        const res = await ingestBrowserRadarItems(candidates).catch(() => null);
+        if (res && res.inserted > 0) {
+          void loadSources();
+          if (!query.trim()) {
+            void loadRadar();
+          }
+        }
+      }
+    })();
+  }, [demoMode, loadRadar, loadSources, query]);
+
   async function handleLiveSync() {
     if (demoMode) {
-      setSyncNotice("Modo demo activo. Inicia sesión con tu cuenta real para sincronizar las 11 fuentes en vivo.");
+      setSyncNotice(
+        "Modo demo activo. Inicia sesión con tu cuenta real para sincronizar las 9 fuentes en vivo."
+      );
       return;
     }
     setSyncing(true);
     setSyncNotice(null);
     setError(null);
     try {
-      const res = await syncRadarLive();
+      const [browserCandidates, serverSync] = await Promise.all([
+        fetchLatestRedditFromBrowser("all"),
+        syncRadarLive(),
+      ]);
+      let browserInserted = 0;
+      if (browserCandidates.length > 0) {
+        const ing = await ingestBrowserRadarItems(browserCandidates).catch(() => null);
+        browserInserted = ing?.inserted ?? 0;
+      }
+      const totalFetched = serverSync.fetched + browserCandidates.length;
+      const totalInserted = serverSync.inserted + browserInserted;
       setSyncNotice(
-        `Radar sincronizado en vivo: ${res.fetched} publicaciones consultadas, ${res.inserted} nuevas añadidas.`
+        `Radar actualizado: ${totalFetched} publicaciones revisadas (Reddits + AudioTools + Kits4Beats), ${totalInserted} nuevas añadidas.`
       );
       await Promise.all([loadRadar(), loadSources()]);
     } catch (err) {
@@ -265,7 +362,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   }
 
   async function handleToggleSave(item: RadarItem) {
-    if (demoMode || item.id.startsWith("radar-demo-")) {
+    if (demoMode || item.id.startsWith("radar-demo-") || item.id.startsWith("live-reddit-")) {
       setDemoSavedIds((prev) => {
         const next = new Set(prev);
         if (next.has(item.id)) next.delete(item.id);
@@ -288,13 +385,14 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   }
 
   async function handleToggleDismiss(item: RadarItem) {
-    if (demoMode || item.id.startsWith("radar-demo-")) {
+    if (demoMode || item.id.startsWith("radar-demo-") || item.id.startsWith("live-reddit-")) {
       setDemoDismissedIds((prev) => {
         const next = new Set(prev);
         if (next.has(item.id)) next.delete(item.id);
         else next.add(item.id);
         return next;
       });
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
       return;
     }
 
@@ -318,8 +416,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             Radar de Descubrimiento
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            9 fuentes activas (Reddits de producción + Kits4Beats + AudioTools) actualizadas cada 6h
-            y con búsqueda en vivo.
+            Últimos posts de los Reddits de producción, AudioTools y Kits4Beats con búsqueda
+            unificada en tiempo real.
           </p>
         </div>
 
@@ -367,12 +465,12 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
         </div>
       )}
 
-      {/* Destacados recientes */}
-      {!loading && recommended.length > 0 && !savedOnly && (
+      {/* Destacados recientes (1 por fuente) */}
+      {!loading && recommended.length > 0 && !savedOnly && !query.trim() && (
         <section aria-label="Recomendados del Radar" className="mt-5">
           <div className="mb-2.5 flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
             <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Destacados recientes</span>
+            <span>Últimos destacados por fuente</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             {recommended.map((item) => (
@@ -406,7 +504,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               id="radar-search-input"
               value={query}
               onChange={setQuery}
-              placeholder="Buscar en vivo en los Reddits, Kits4Beats y AudioTools (ej: serum, vital, 808)..."
+              placeholder="Buscar en los Reddits, AudioTools y Kits4Beats (ej: serum, vital, 808, kontakt)..."
             />
             {liveSearchInfo && (
               <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--accent)]">
@@ -497,10 +595,20 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
         <SurfaceCard className="mt-6">
           <EmptyState
             icon={<Radar className="h-5 w-5" />}
-            title={savedOnly ? "No tienes publicaciones guardadas" : "Sin publicaciones registradas"}
-            description="Pulsa 'Sincronizar ahora' para traer las últimas novedades de Reddit y blogs de producción."
+            title={
+              savedOnly
+                ? "No tienes publicaciones guardadas"
+                : query.trim()
+                  ? `Sin resultados para "${query.trim()}"`
+                  : "Sin publicaciones registradas"
+            }
+            description={
+              query.trim()
+                ? "Prueba con otro término o cambia el filtro de fuente/categoría."
+                : "Pulsa 'Sincronizar ahora' para traer las últimas novedades de los Reddits y AudioTools."
+            }
             action={
-              !demoMode ? (
+              !demoMode && !query.trim() ? (
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="primary"

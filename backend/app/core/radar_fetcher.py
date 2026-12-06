@@ -14,21 +14,24 @@ import httpx
 REDDIT_SOURCES = [
     {"subreddit": "Drumkits", "category": "drumkit"},
     {"subreddit": "freedrumkits", "category": "drumkit"},
+    {"subreddit": "LoopKits", "category": "pack"},
     {"subreddit": "SerumPresets", "category": "preset"},
     {"subreddit": "VitalSynth", "category": "preset"},
     {"subreddit": "FreeVST", "category": "plugin"},
     {"subreddit": "AudioProductionDeals", "category": "plugin"},
-    {"subreddit": "SamplePacks", "category": "pack"},
 ]
 
 RSS_SOURCES = [
-    {"name": "Kits4Beats", "url": "https://kits4beats.com/feed/", "category": "pack"},
-    {"name": "AudioTools", "url": "https://audiotools.me/feed/", "category": "plugin"},
+    {"name": "AudioTools", "url": "https://audiotools.me/feed/", "category": "plugin", "pages": 5},
+    {"name": "Kits4Beats", "url": "https://kits4beats.com/feed/", "category": "pack", "pages": 1},
 ]
 
 ALL_RADAR_SOURCE_NAMES = [f"r/{s['subreddit']}" for s in REDDIT_SOURCES] + [s["name"] for s in RSS_SOURCES]
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -38,7 +41,7 @@ _IMG_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
 def clean_html_summary(raw: str | None, max_len: int = 320) -> str | None:
     if not raw:
         return None
-    text = html.unescape(_TAG_RE.sub(" ", raw))
+    text = html.unescape(_TAG_RE.sub(" ", raw)).replace("\x00", "")
     text = _WS_RE.sub(" ", text).strip()
     if not text:
         return None
@@ -53,7 +56,7 @@ def classify_category(title: str, default_category: str) -> str:
         return "drumkit"
     if any(k in t for k in ("serum", "vital", "preset", "wavetable", "bank", "synth patch", "midi")):
         return "preset"
-    if any(k in t for k in ("vst", "au", "plugin", "plug-in", "freeware", "synth", "compressor", "eq", "reverb")):
+    if any(k in t for k in ("vst", "au", "plugin", "plug-in", "freeware", "compressor", "eq", "reverb")):
         return "plugin"
     if any(k in t for k in ("sample pack", "loop", "loops", "stems", "samplepack")):
         return "pack"
@@ -96,57 +99,102 @@ def _parse_rss_date(raw: str | None) -> datetime:
 def _parse_reddit_posts(posts: list[dict[str, Any]], subreddit: str, category: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for post in posts:
-        if post.get("stickied"):
+        if not isinstance(post, dict) or post.get("stickied"):
             continue
         permalink = post.get("permalink", "")
         post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
         if not post_url:
             continue
-        title = (post.get("title") or "Untitled")[:300]
+        raw_title = (post.get("title") or "Untitled").replace("\x00", "").strip()
+        if not raw_title or raw_title.lower() in ("[deleted]", "[removed]"):
+            continue
+        title = html.unescape(raw_title)[:300]
         created_utc = post.get("created_utc")
         published_at = (
             datetime.fromtimestamp(float(created_utc), tz=timezone.utc)
             if created_utc
             else datetime.now(timezone.utc)
         )
+        selftext = post.get("selftext")
+        if selftext in ("[deleted]", "[removed]"):
+            selftext = None
         items.append(
             {
                 "title": title,
                 "source": f"r/{subreddit}",
                 "category": classify_category(title, category),
-                "url": post_url,
+                "url": post_url.strip(),
                 "author": post.get("author"),
                 "thumbnail_url": _extract_reddit_thumbnail(post),
-                "summary": clean_html_summary(post.get("selftext")),
+                "summary": clean_html_summary(selftext),
                 "published_at": published_at,
             }
         )
     return items
 
 
-async def _fetch_reddit(client: httpx.AsyncClient, subreddit: str, category: str) -> list[dict[str, Any]]:
-    pullpush_url = (
+async def _fetch_single_subreddit(
+    client: httpx.AsyncClient, subreddit: str, category: str, limit: int = 45
+) -> list[dict[str, Any]]:
+    """
+    Consulta Arctic Shift con reintentos ante 422 (rate-limit suave),
+    con fallback a PullPush y Reddit JSON. Sin semáforos globales ligados a un loop.
+    """
+    as_url = f"https://arctic-shift.photon-reddit.com/api/posts/search?subreddit={subreddit}&limit={limit}&sort=desc"
+    for attempt in range(3):
+        try:
+            resp = await client.get(as_url, timeout=14.0)
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                if isinstance(data, list) and data:
+                    return _parse_reddit_posts(data, subreddit, category)
+                break
+            if resp.status_code in (422, 429, 502, 503, 504):
+                await asyncio.sleep(1.6 * (attempt + 1))
+                continue
+        except Exception:
+            await asyncio.sleep(1.2 * (attempt + 1))
+
+    pp_url = (
         f"https://api.pullpush.io/reddit/search/submission/"
-        f"?subreddit={subreddit}&sort=desc&sort_type=created_utc&size=20"
+        f"?subreddit={subreddit}&sort=desc&sort_type=created_utc&size={min(limit, 25)}"
     )
     try:
-        resp = await client.get(pullpush_url, timeout=12.0)
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        if isinstance(data, list) and data:
-            return _parse_reddit_posts(data, subreddit, category)
+        resp = await client.get(pp_url, timeout=10.0)
+        if resp.status_code == 200:
+            data = resp.json().get("data") or []
+            if isinstance(data, list) and data:
+                return _parse_reddit_posts(data, subreddit, category)
     except Exception:
         pass
 
-    reddit_url = f"https://www.reddit.com/r/{subreddit}/new.json?limit=20"
+    reddit_url = f"https://www.reddit.com/r/{subreddit}/new.json?limit={min(limit, 25)}&raw_json=1"
     try:
-        resp = await client.get(reddit_url, timeout=12.0)
-        resp.raise_for_status()
-        children = resp.json().get("data", {}).get("children", [])
-        posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
-        return _parse_reddit_posts(posts, subreddit, category)
+        resp = await client.get(reddit_url, timeout=8.0)
+        if resp.status_code == 200:
+            children = resp.json().get("data", {}).get("children", [])
+            posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
+            return _parse_reddit_posts(posts, subreddit, category)
     except Exception:
-        return []
+        pass
+
+    return []
+
+
+async def _fetch_all_reddit_paced(client: httpx.AsyncClient, limit_per_sub: int = 45) -> list[dict[str, Any]]:
+    """
+    Recorre los subreddits secuencialmente con una pausa breve para respetar
+    el rate-limit de Arctic Shift y evitar respuestas 422.
+    """
+    out: list[dict[str, Any]] = []
+    for idx, src in enumerate(REDDIT_SOURCES):
+        if idx > 0:
+            await asyncio.sleep(0.9)
+        sub_items = await _fetch_single_subreddit(
+            client, src["subreddit"], src["category"], limit=limit_per_sub
+        )
+        out.extend(sub_items)
+    return out
 
 
 def _find_child_text(el: ET.Element, *names: str) -> str | None:
@@ -164,7 +212,7 @@ def _extract_rss_thumbnail(el: ET.Element, raw_html: str) -> str | None:
             u = child.attrib["url"]
             if u.startswith("http"):
                 return u
-        if tag == "enclosure" and (child.attrib.get("type", "").startswith("image/")):
+        if tag == "enclosure" and child.attrib.get("type", "").startswith("image/"):
             u = child.attrib.get("url", "")
             if u.startswith("http"):
                 return u
@@ -174,7 +222,9 @@ def _extract_rss_thumbnail(el: ET.Element, raw_html: str) -> str | None:
     return None
 
 
-async def _fetch_rss(client: httpx.AsyncClient, source_name: str, feed_url: str, category: str) -> list[dict[str, Any]]:
+async def _fetch_rss_single_page(
+    client: httpx.AsyncClient, source_name: str, feed_url: str, category: str
+) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     try:
         resp = await client.get(feed_url, timeout=12.0)
@@ -186,7 +236,7 @@ async def _fetch_rss(client: httpx.AsyncClient, source_name: str, feed_url: str,
             entries = [el for el in root.iter() if el.tag.split("}", 1)[-1] == "entry"]
             is_atom = True
 
-        for entry in entries[:20]:
+        for entry in entries[:25]:
             if is_atom:
                 title = _find_child_text(entry, "title") or "Untitled"
                 link = None
@@ -200,14 +250,14 @@ async def _fetch_rss(client: httpx.AsyncClient, source_name: str, feed_url: str,
             else:
                 title = _find_child_text(entry, "title") or "Untitled"
                 link = _find_child_text(entry, "link")
-                raw_summary = _find_child_text(entry, "description", "encoded") or ""
+                raw_summary = _find_child_text(entry, "encoded", "description") or ""
                 pub_raw = _find_child_text(entry, "pubDate", "date")
                 author = _find_child_text(entry, "creator", "author") or source_name
 
             if not link:
                 continue
 
-            title_clean = html.unescape(title)[:300]
+            title_clean = html.unescape(title).replace("\x00", "").strip()[:300]
             items.append(
                 {
                     "title": title_clean,
@@ -225,14 +275,29 @@ async def _fetch_rss(client: httpx.AsyncClient, source_name: str, feed_url: str,
     return items
 
 
-async def fetch_all_radar_items() -> list[dict[str, Any]]:
+async def _fetch_rss_multi_page(
+    client: httpx.AsyncClient, source_name: str, feed_url: str, category: str, pages: int = 1
+) -> list[dict[str, Any]]:
+    all_rss: list[dict[str, Any]] = []
+    for p in range(1, max(1, pages) + 1):
+        page_url = feed_url if p == 1 else f"{feed_url.rstrip('/')}/?paged={p}"
+        batch = await _fetch_rss_single_page(client, source_name, page_url, category)
+        if not batch:
+            break
+        all_rss.extend(batch)
+    return all_rss
+
+
+async def fetch_all_radar_items(limit_per_sub: int = 45) -> list[dict[str, Any]]:
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-        tasks = [
-            _fetch_reddit(client, src["subreddit"], src["category"]) for src in REDDIT_SOURCES
-        ] + [
-            _fetch_rss(client, src["name"], src["url"], src["category"]) for src in RSS_SOURCES
+        reddit_task = _fetch_all_reddit_paced(client, limit_per_sub=limit_per_sub)
+        rss_tasks = [
+            _fetch_rss_multi_page(
+                client, src["name"], src["url"], src["category"], pages=int(src.get("pages", 1))
+            )
+            for src in RSS_SOURCES
         ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(reddit_task, *rss_tasks, return_exceptions=True)
 
     all_items: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
@@ -245,116 +310,163 @@ async def fetch_all_radar_items() -> list[dict[str, Any]]:
     return all_items
 
 
-async def _search_reddit(
+async def _search_single_subreddit(
     client: httpx.AsyncClient, subreddit: str, category: str, query: str, limit: int = 25
 ) -> list[dict[str, Any]]:
     encoded_q = quote_plus(query)
-    urls = [
-        f"https://arctic-shift.photon-reddit.com/api/posts/search?subreddit={subreddit}&title={encoded_q}&limit={limit}&sort=desc",
-        f"https://api.pullpush.io/reddit/search/submission/?subreddit={subreddit}&q={encoded_q}&sort=desc&sort_type=created_utc&size={limit}",
-    ]
-    async with _REDDIT_SEM:
-        for url in urls:
-            try:
-                resp = await client.get(url, timeout=12.0)
-                resp.raise_for_status()
-                data = resp.json().get("data", [])
-                if isinstance(data, list) and data:
-                    return _parse_reddit_posts(data, subreddit, category)
-            except Exception:
-                continue
+    tokens = [t.lower() for t in query.split() if t.strip()]
 
-        reddit_url = f"https://www.reddit.com/r/{subreddit}/search.json?q={encoded_q}&restrict_sr=1&sort=new&limit={limit}"
-        try:
-            resp = await client.get(reddit_url, timeout=10.0)
-            resp.raise_for_status()
-            children = resp.json().get("data", {}).get("children", [])
-            posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
-            return _parse_reddit_posts(posts, subreddit, category)
-        except Exception:
-            return []
-
-
-async def _search_wordpress(
-    client: httpx.AsyncClient, source_name: str, feed_url: str, category: str, query: str, limit: int = 20
-) -> list[dict[str, Any]]:
-    base = feed_url.split("/feed")[0].rstrip("/")
-    encoded_q = quote_plus(query)
-    rss_search_url = f"{base}/?s={encoded_q}&feed=rss2"
-    items = await _fetch_rss(client, source_name, rss_search_url, category)
-    if items:
-        return items[:limit]
-
-    # Fallback a WP REST API v2
-    wp_url = f"{base}/wp-json/wp/v2/posts?search={encoded_q}&per_page={limit}&_embed=1"
-    wp_items: list[dict[str, Any]] = []
+    # 1. Búsqueda directa por título reciente en Arctic Shift (rápida en partición 2026)
+    as_search_url = (
+        f"https://arctic-shift.photon-reddit.com/api/posts/search"
+        f"?subreddit={subreddit}&title={encoded_q}&after=2026-01-01&limit={limit}&sort=desc"
+    )
     try:
-        resp = await client.get(wp_url, timeout=10.0)
-        resp.raise_for_status()
-        posts = resp.json()
-        if not isinstance(posts, list):
-            return []
-        for post in posts:
-            link = post.get("link")
-            if not link:
-                continue
-            raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
-            title_clean = html.unescape(_TAG_RE.sub("", raw_title))[:300]
-            raw_excerpt = (post.get("excerpt") or {}).get("rendered") or ""
-            thumb = None
-            embedded = post.get("_embedded") or {}
-            media = embedded.get("wp:featuredmedia") or []
-            if media and isinstance(media[0], dict):
-                src = media[0].get("source_url")
-                if isinstance(src, str) and src.startswith("http"):
-                    thumb = src
-            wp_items.append(
-                {
-                    "title": title_clean,
-                    "source": source_name,
-                    "category": classify_category(title_clean, category),
-                    "url": link.strip(),
-                    "author": source_name,
-                    "thumbnail_url": thumb,
-                    "summary": clean_html_summary(raw_excerpt),
-                    "published_at": _parse_rss_date(post.get("date_gmt") or post.get("date")),
-                }
-            )
+        resp = await client.get(as_search_url, timeout=4.0)
+        if resp.status_code == 200:
+            data = resp.json().get("data") or []
+            if isinstance(data, list) and data:
+                return _parse_reddit_posts(data, subreddit, category)
     except Exception:
         pass
 
-    # Fallback 3: leer el feed principal y filtrar localmente por las palabras buscadas
-    if not wp_items:
-        feed_items = await _fetch_rss(client, source_name, feed_url, category)
-        tokens = [t.lower() for t in query.split() if t.strip()]
-        for it in feed_items:
-            hay = f"{it['title']} {it.get('summary') or ''}".lower()
-            if all(tok in hay for tok in tokens):
-                wp_items.append(it)
-    return wp_items[:limit]
+    # 2. Fallback por índice primario (últimos 60 posts del subreddit, <0.5s) y filtrado local
+    as_recent_url = (
+        f"https://arctic-shift.photon-reddit.com/api/posts/search"
+        f"?subreddit={subreddit}&limit=60&sort=desc"
+    )
+    try:
+        resp = await client.get(as_recent_url, timeout=3.5)
+        if resp.status_code == 200:
+            data = resp.json().get("data") or []
+            if isinstance(data, list) and data:
+                parsed = _parse_reddit_posts(data, subreddit, category)
+                return [
+                    it
+                    for it in parsed
+                    if all(tok in f"{it['title']} {it.get('summary') or ''}".lower() for tok in tokens)
+                ][:limit]
+    except Exception:
+        pass
+
+    return []
 
 
-async def search_all_radar_sources(query: str, limit_per_source: int = 25) -> list[dict[str, Any]]:
+async def _search_wordpress(
+    client: httpx.AsyncClient, source_name: str, feed_url: str, category: str, query: str, limit: int = 25
+) -> list[dict[str, Any]]:
+    base = feed_url.split("/feed")[0].rstrip("/")
+    encoded_q = quote_plus(query)
+
+    rss_search_url = f"{base}/?s={encoded_q}&feed=rss2"
+    items = await _fetch_rss_single_page(client, source_name, rss_search_url, category)
+    if items:
+        return items[:limit]
+
+    wp_url = f"{base}/wp-json/wp/v2/posts?search={encoded_q}&per_page={limit}&_embed=1"
+    wp_items: list[dict[str, Any]] = []
+    try:
+        resp = await client.get(wp_url, timeout=4.0)
+        if resp.status_code == 200:
+            posts = resp.json()
+            if isinstance(posts, list):
+                for post in posts:
+                    link = post.get("link")
+                    if not link:
+                        continue
+                    raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
+                    title_clean = html.unescape(_TAG_RE.sub("", raw_title)).replace("\x00", "")[:300]
+                    raw_excerpt = (post.get("excerpt") or {}).get("rendered") or ""
+                    thumb = None
+                    embedded = post.get("_embedded") or {}
+                    media = embedded.get("wp:featuredmedia") or []
+                    if media and isinstance(media[0], dict):
+                        src = media[0].get("source_url")
+                        if isinstance(src, str) and src.startswith("http"):
+                            thumb = src
+                    wp_items.append(
+                        {
+                            "title": title_clean,
+                            "source": source_name,
+                            "category": classify_category(title_clean, category),
+                            "url": link.strip(),
+                            "author": source_name,
+                            "thumbnail_url": thumb,
+                            "summary": clean_html_summary(raw_excerpt),
+                            "published_at": _parse_rss_date(post.get("date_gmt") or post.get("date")),
+                        }
+                    )
+    except Exception:
+        pass
+
+    if wp_items:
+        return wp_items[:limit]
+
+    # Fallback: escanear páginas recientes del feed RSS y filtrar por tokens
+    feed_items = await _fetch_rss_multi_page(client, source_name, feed_url, category, pages=4)
+    tokens = [t.lower() for t in query.split() if t.strip()]
+    matched = [
+        it
+        for it in feed_items
+        if all(tok in f"{it['title']} {it.get('summary') or ''}".lower() for tok in tokens)
+    ]
+    return matched[:limit]
+
+
+async def search_all_radar_sources(
+    query: str, target_source: str = "all", limit_per_source: int = 25
+) -> list[dict[str, Any]]:
     clean_q = query.strip()
     if not clean_q:
         return []
-    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-        tasks = [
-            _search_reddit(client, src["subreddit"], src["category"], clean_q, limit=limit_per_source)
-            for src in REDDIT_SOURCES
-        ] + [
-            _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source)
-            for src in RSS_SOURCES
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
 
-    all_items: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    for res in results:
+    q_lower = clean_q.lower()
+    if target_source.startswith("r/"):
+        sub_name = target_source[2:]
+        reddit_targets = [s for s in REDDIT_SOURCES if s["subreddit"].lower() == sub_name.lower()]
+        rss_targets: list[dict[str, Any]] = []
+    elif target_source != "all":
+        reddit_targets = []
+        rss_targets = [s for s in RSS_SOURCES if s["name"].lower() == target_source.lower()]
+    else:
+        reddit_targets = sorted(
+            REDDIT_SOURCES,
+            key=lambda s: 0 if q_lower in s["subreddit"].lower() else 1,
+        )
+        rss_targets = list(RSS_SOURCES)
+
+    collected_reddit: list[dict[str, Any]] = []
+
+    async def _paced_reddit_search(client: httpx.AsyncClient) -> None:
+        for idx, src in enumerate(reddit_targets):
+            if idx > 0:
+                await asyncio.sleep(0.45)
+            hits = await _search_single_subreddit(
+                client, src["subreddit"], src["category"], clean_q, limit=limit_per_source
+            )
+            collected_reddit.extend(hits)
+
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
+        rss_tasks = [
+            asyncio.wait_for(
+                _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source),
+                timeout=7.0,
+            )
+            for src in rss_targets
+        ]
+        reddit_bounded = asyncio.wait_for(_paced_reddit_search(client), timeout=8.5)
+        results = await asyncio.gather(reddit_bounded, *rss_tasks, return_exceptions=True)
+
+    all_items: list[dict[str, Any]] = list(collected_reddit)
+    for res in results[1:]:
         if isinstance(res, list):
-            for item in res:
-                if item["url"] not in seen_urls:
-                    seen_urls.add(item["url"])
-                    all_items.append(item)
-    all_items.sort(key=lambda x: x["published_at"], reverse=True)
-    return all_items
+            all_items.extend(res)
+
+    deduped: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for item in all_items:
+        if item["url"] not in seen_urls:
+            seen_urls.add(item["url"])
+            deduped.append(item)
+    deduped.sort(key=lambda x: x["published_at"], reverse=True)
+    return deduped

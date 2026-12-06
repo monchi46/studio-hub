@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import shutil
 import tempfile
 import time
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,13 @@ from app.core.audio_processor import (
 )
 from app.core.auth import get_current_user, get_current_user_for_stream
 from app.core.db import get_db_pool
-from app.core.radar_fetcher import ALL_RADAR_SOURCE_NAMES, fetch_all_radar_items, search_all_radar_sources
+from app.core.radar_fetcher import (
+    ALL_RADAR_SOURCE_NAMES,
+    classify_category,
+    clean_html_summary,
+    fetch_all_radar_items,
+    search_all_radar_sources,
+)
 from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
 
@@ -524,6 +532,7 @@ async def export_custom_kit_zip(
 
 
 _last_radar_auto_sync: float | None = None
+_radar_sync_running: bool = False
 
 
 async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
@@ -544,9 +553,9 @@ async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
                 item["source"],
                 item["category"],
                 item["url"],
-                item["author"],
-                item["thumbnail_url"],
-                item["summary"],
+                item.get("author"),
+                item.get("thumbnail_url"),
+                item.get("summary"),
                 item["published_at"],
             )
             if res:
@@ -556,6 +565,24 @@ async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
     return inserted
 
 
+async def _background_radar_sync() -> None:
+    global _last_radar_auto_sync, _radar_sync_running
+    if _radar_sync_running:
+        return
+    _radar_sync_running = True
+    try:
+        fresh = await fetch_all_radar_items(limit_per_sub=40)
+        if fresh:
+            pool = get_db_pool()
+            async with pool.acquire() as conn:
+                await _upsert_radar_items(conn, fresh)
+            _last_radar_auto_sync = time.monotonic()
+    except Exception:
+        pass
+    finally:
+        _radar_sync_running = False
+
+
 @router.get("/radar")
 async def list_radar_items(
     source: str = Query(default="all"),
@@ -563,33 +590,35 @@ async def list_radar_items(
     q: str = Query(default="", max_length=120),
     include_dismissed: bool = Query(default=False),
     saved_only: bool = Query(default=False),
-    limit: int = Query(default=100, ge=1, le=250),
+    limit: int = Query(default=120, ge=1, le=250),
     user: dict = Depends(get_current_user),
 ):
     """
-    Flujo D: Devuelve los últimos posts de los Reddits, AudioTools y Kits4Beats.
-    Si el caché en Neon está vacío o lleva >10 min sin refrescarse, sincroniza en vivo automáticamente.
+    Flujo D: Devuelve por defecto los últimos posts combinados de los Reddits,
+    AudioTools y Kits4Beats equilibrados por fuente para que ninguna tape a las demás.
     """
     global _last_radar_auto_sync
     pool = get_db_pool()
     user_id = user["sub"]
 
     now = time.monotonic()
-    should_auto_sync = _last_radar_auto_sync is None or (now - _last_radar_auto_sync) > 600
-    async with pool.acquire() as conn:
-        if not should_auto_sync:
-            total_in_db = await conn.fetchval("SELECT COUNT(*) FROM splice.radar_items")
-            if not total_in_db:
-                should_auto_sync = True
+    is_stale = _last_radar_auto_sync is None or (now - _last_radar_auto_sync) > 900
 
-        if should_auto_sync:
+    async with pool.acquire() as conn:
+        reddit_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM splice.radar_items WHERE source LIKE 'r/%'"
+        )
+        if not reddit_count and not _radar_sync_running:
+            # Si la BD aún no tiene posts de Reddit, sincronizar una vez al instante
             try:
-                fresh = await fetch_all_radar_items()
+                fresh = await fetch_all_radar_items(limit_per_sub=25)
                 if fresh:
                     await _upsert_radar_items(conn, fresh)
                     _last_radar_auto_sync = time.monotonic()
             except Exception:
                 pass
+        elif is_stale and not _radar_sync_running:
+            asyncio.create_task(_background_radar_sync())
 
         conditions = ["1=1"]
         params: list[Any] = [user_id]
@@ -605,31 +634,59 @@ async def list_radar_items(
             params.append(category)
             conditions.append(f"r.category = ${len(params)}")
         if q.strip():
-            params.append(f"%{q.strip()}%")
-            conditions.append(
-                f"(r.title ILIKE ${len(params)} OR COALESCE(r.summary, '') ILIKE ${len(params)} OR r.source ILIKE ${len(params)})"
-            )
+            for tok in q.strip().split()[:5]:
+                params.append(f"%{tok}%")
+                p_idx = len(params)
+                conditions.append(
+                    f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx} OR r.source ILIKE ${p_idx})"
+                )
 
         where_sql = " AND ".join(conditions)
         params.append(limit)
 
-        rows = await conn.fetch(
-            f"""
-            SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
-                   r.thumbnail_url, r.summary, r.published_at,
-                   (d.radar_item_id IS NOT NULL) AS is_dismissed,
-                   (sv.radar_item_id IS NOT NULL) AS is_saved
-            FROM splice.radar_items r
-            LEFT JOIN splice.radar_dismissed d
-                   ON d.radar_item_id = r.id AND d.user_id = $1::uuid
-            LEFT JOIN splice.radar_saved sv
-                   ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
-            WHERE {where_sql}
-            ORDER BY r.published_at DESC
-            LIMIT ${len(params)}
-            """,
-            *params,
-        )
+        if source == "all" and not q.strip() and not saved_only:
+            # Intercala de 2 en 2 los posts más recientes de cada fuente activa
+            rows = await conn.fetch(
+                f"""
+                WITH ranked AS (
+                    SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
+                           r.thumbnail_url, r.summary, r.published_at,
+                           (d.radar_item_id IS NOT NULL) AS is_dismissed,
+                           (sv.radar_item_id IS NOT NULL) AS is_saved,
+                           ROW_NUMBER() OVER (PARTITION BY r.source ORDER BY r.published_at DESC) AS rn
+                    FROM splice.radar_items r
+                    LEFT JOIN splice.radar_dismissed d
+                           ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+                    LEFT JOIN splice.radar_saved sv
+                           ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
+                    WHERE {where_sql}
+                )
+                SELECT id, title, source, category, url, author, thumbnail_url, summary,
+                       published_at, is_dismissed, is_saved
+                FROM ranked
+                ORDER BY ((rn - 1) / 2) ASC, published_at DESC
+                LIMIT ${len(params)}
+                """,
+                *params,
+            )
+        else:
+            rows = await conn.fetch(
+                f"""
+                SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
+                       r.thumbnail_url, r.summary, r.published_at,
+                       (d.radar_item_id IS NOT NULL) AS is_dismissed,
+                       (sv.radar_item_id IS NOT NULL) AS is_saved
+                FROM splice.radar_items r
+                LEFT JOIN splice.radar_dismissed d
+                       ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+                LEFT JOIN splice.radar_saved sv
+                       ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
+                WHERE {where_sql}
+                ORDER BY r.published_at DESC
+                LIMIT ${len(params)}
+                """,
+                *params,
+            )
     return {"items": [dict(r) for r in rows], "count": len(rows)}
 
 
@@ -655,23 +712,87 @@ async def list_radar_sources(user: dict = Depends(get_current_user)):
     return {"sources": sources}
 
 
+class BrowserRadarItemIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=300)
+    source: str = Field(..., min_length=1, max_length=80)
+    category: str = Field(default="pack", max_length=40)
+    url: str = Field(..., min_length=5, max_length=1000)
+    author: str | None = Field(default=None, max_length=120)
+    thumbnail_url: str | None = Field(default=None, max_length=1000)
+    summary: str | None = Field(default=None, max_length=600)
+    created_utc: float | None = None
+
+
+class BrowserRadarIngestRequest(BaseModel):
+    items: list[BrowserRadarItemIn] = Field(default_factory=list, max_length=150)
+
+
+@router.post("/radar/ingest")
+async def ingest_browser_radar_items(
+    payload: BrowserRadarIngestRequest,
+    _user: dict = Depends(get_current_user),
+):
+    """
+    Recibe resultados consultados directamente desde el navegador del usuario (IP residencial
+    contra Reddit JSON) y los persiste en Neon sin duplicados para unificar todo en el Hub.
+    """
+    if not payload.items:
+        return {"ingested": 0, "inserted": 0}
+
+    allowed_sources = set(ALL_RADAR_SOURCE_NAMES)
+    normalized: list[dict[str, Any]] = []
+    for raw in payload.items:
+        if raw.source not in allowed_sources or not raw.url.startswith("http"):
+            continue
+        pub_dt = (
+            datetime.fromtimestamp(raw.created_utc, tz=timezone.utc)
+            if raw.created_utc
+            else datetime.now(timezone.utc)
+        )
+        title_clean = raw.title.replace("\x00", "").strip()[:300]
+        normalized.append(
+            {
+                "title": title_clean,
+                "source": raw.source,
+                "category": classify_category(title_clean, raw.category),
+                "url": raw.url.strip(),
+                "author": raw.author,
+                "thumbnail_url": raw.thumbnail_url if (raw.thumbnail_url or "").startswith("http") else None,
+                "summary": clean_html_summary(raw.summary),
+                "published_at": pub_dt,
+            }
+        )
+
+    if not normalized:
+        return {"ingested": 0, "inserted": 0}
+
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        inserted = await _upsert_radar_items(conn, normalized)
+    return {"ingested": len(normalized), "inserted": inserted}
+
+
 @router.post("/radar/sync")
 async def sync_radar_live(_user: dict = Depends(get_current_user)):
     """
     Sincronización en vivo bajo demanda desde el botón del Radar.
-    Consulta todas las fuentes Reddit + RSS en paralelo y guarda novedades en Neon.
+    Consulta todas las fuentes Reddit + RSS y guarda novedades en Neon.
     """
     global _last_radar_auto_sync
-    all_items = await fetch_all_radar_items()
+    all_items = await fetch_all_radar_items(limit_per_sub=40)
     if not all_items:
-        return {"fetched": 0, "inserted": 0}
+        return {"fetched": 0, "inserted": 0, "by_source": {}}
+
+    by_source: dict[str, int] = {}
+    for it in all_items:
+        by_source[it["source"]] = by_source.get(it["source"], 0) + 1
 
     pool = get_db_pool()
     async with pool.acquire() as conn:
         inserted = await _upsert_radar_items(conn, all_items)
     _last_radar_auto_sync = time.monotonic()
 
-    return {"fetched": len(all_items), "inserted": inserted}
+    return {"fetched": len(all_items), "inserted": inserted, "by_source": by_source}
 
 
 @router.get("/radar/search")
@@ -685,11 +806,11 @@ async def search_radar_sources_live(
     user: dict = Depends(get_current_user),
 ):
     """
-    Busca en vivo en todas las fuentes (Reddit search + RSS/WP search),
+    Busca en vivo en las fuentes configuradas (Reddit + AudioTools + Kits4Beats),
     guarda los resultados nuevos en Neon y devuelve todos los resultados combinados.
     """
     clean_q = q.strip()
-    live_items = await search_all_radar_sources(clean_q, limit_per_source=25)
+    live_items = await search_all_radar_sources(clean_q, target_source=source, limit_per_source=25)
 
     pool = get_db_pool()
     user_id = user["sub"]
@@ -712,15 +833,20 @@ async def search_radar_sources_live(
             params.append(category)
             conditions.append(f"r.category = ${len(params)}")
 
-        for token in clean_q.split()[:5]:
-            params.append(f"%{token}%")
+        tokens = clean_q.split()[:5]
+        first_token_idx = 0
+        for tok in tokens:
+            params.append(f"%{tok}%")
             p_idx = len(params)
+            if first_token_idx == 0:
+                first_token_idx = p_idx
             conditions.append(
                 f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx} OR r.source ILIKE ${p_idx})"
             )
 
         where_sql = " AND ".join(conditions)
         params.append(limit)
+        title_boost = f"(CASE WHEN r.title ILIKE ${first_token_idx} THEN 0 ELSE 1 END)," if first_token_idx else ""
 
         rows = await conn.fetch(
             f"""
@@ -734,7 +860,7 @@ async def search_radar_sources_live(
             LEFT JOIN splice.radar_saved sv
                    ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
             WHERE {where_sql}
-            ORDER BY r.published_at DESC
+            ORDER BY {title_boost} r.published_at DESC
             LIMIT ${len(params)}
             """,
             *params,
@@ -757,17 +883,24 @@ async def list_recommended_radar_items(
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
-                   r.thumbnail_url, r.summary, r.published_at, FALSE AS is_dismissed,
-                   (sv.radar_item_id IS NOT NULL) AS is_saved
-            FROM splice.radar_items r
-            LEFT JOIN splice.radar_dismissed d
-                   ON d.radar_item_id = r.id AND d.user_id = $1::uuid
-            LEFT JOIN splice.radar_saved sv
-                   ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
-            WHERE d.radar_item_id IS NULL
-              AND r.category IN ('drumkit', 'preset', 'pack', 'plugin')
-            ORDER BY r.published_at DESC
+            WITH top_per_source AS (
+                SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
+                       r.thumbnail_url, r.summary, r.published_at, FALSE AS is_dismissed,
+                       (sv.radar_item_id IS NOT NULL) AS is_saved,
+                       ROW_NUMBER() OVER (PARTITION BY r.source ORDER BY r.published_at DESC) AS rn
+                FROM splice.radar_items r
+                LEFT JOIN splice.radar_dismissed d
+                       ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+                LEFT JOIN splice.radar_saved sv
+                       ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
+                WHERE d.radar_item_id IS NULL
+                  AND r.category IN ('drumkit', 'preset', 'pack', 'plugin')
+            )
+            SELECT id, title, source, category, url, author, thumbnail_url, summary,
+                   published_at, is_dismissed, is_saved
+            FROM top_per_source
+            WHERE rn = 1
+            ORDER BY published_at DESC
             LIMIT $2
             """,
             user_id,
