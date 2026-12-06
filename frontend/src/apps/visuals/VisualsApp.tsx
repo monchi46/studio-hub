@@ -54,57 +54,72 @@ function hexToRgbString(hex: string): string {
   return `${r}, ${g}, ${b}`;
 }
 
-/** Extrae el color vibrante dominante de una portada usando un lienzo 24×24. */
+/** Extrae el color principal dominante de una portada usando histograma cuantizado ponderado. */
 function extractDominantRgb(img: HTMLImageElement): string {
   try {
     const c = document.createElement("canvas");
-    c.width = 24;
-    c.height = 24;
+    c.width = 32;
+    c.height = 32;
     const ctx = c.getContext("2d");
     if (!ctx) return "245, 158, 11";
-    ctx.drawImage(img, 0, 0, 24, 24);
-    const data = ctx.getImageData(0, 0, 24, 24).data;
+    ctx.drawImage(img, 0, 0, 32, 32);
+    const data = ctx.getImageData(0, 0, 32, 32).data;
 
-    let bestScore = -1;
-    let bestR = 245;
-    let bestG = 158;
-    let bestB = 11;
-    let sumR = 0;
-    let sumG = 0;
-    let sumB = 0;
-    let count = 0;
+    const buckets = new Map<
+      number,
+      { count: number; weight: number; rSum: number; gSum: number; bSum: number }
+    >();
 
     for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 128) continue;
+
       const r = data[i];
       const g = data[i + 1];
       const b = data[i + 2];
       const max = Math.max(r, g, b);
       const min = Math.min(r, g, b);
-      const lum = (r + g + b) / 3;
       const sat = max === 0 ? 0 : (max - min) / max;
 
-      sumR += r;
-      sumG += g;
-      sumB += b;
-      count++;
+      // Penalizar negros puros, blancos puros y grises apagados salvo que dominen toda la portada
+      const isNeutral = max < 24 || min > 235 || sat < 0.12;
+      const pixelWeight = isNeutral ? 0.08 : 1 + sat * 2.5;
 
-      // Priorizar colores vivos que no sean blanco/negro puro
-      if (lum > 28 && lum < 232) {
-        const score = sat * 2.2 + (1 - Math.abs(lum - 128) / 128) * 0.4;
-        if (score > bestScore) {
-          bestScore = score;
-          bestR = r;
-          bestG = g;
-          bestB = b;
-        }
+      const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      const entry = buckets.get(key);
+      if (entry) {
+        entry.count += 1;
+        entry.weight += pixelWeight;
+        entry.rSum += r;
+        entry.gSum += g;
+        entry.bSum += b;
+      } else {
+        buckets.set(key, { count: 1, weight: pixelWeight, rSum: r, gSum: g, bSum: b });
       }
     }
 
-    if (bestScore > 0.25) {
-      return `${bestR}, ${bestG}, ${bestB}`;
+    let best: { count: number; weight: number; rSum: number; gSum: number; bSum: number } | null =
+      null;
+    for (const bucket of buckets.values()) {
+      if (!best || bucket.weight > best.weight) {
+        best = bucket;
+      }
     }
-    if (count > 0) {
-      return `${Math.round(sumR / count)}, ${Math.round(sumG / count)}, ${Math.round(sumB / count)}`;
+
+    if (best && best.count > 0) {
+      let r = Math.round(best.rSum / best.count);
+      let g = Math.round(best.gSum / best.count);
+      let b = Math.round(best.bSum / best.count);
+
+      // Si el color principal es muy oscuro, subir proporcionalmente su brillo manteniendo el tono
+      const maxCh = Math.max(r, g, b);
+      if (maxCh > 0 && maxCh < 95) {
+        const scale = 95 / maxCh;
+        r = Math.min(255, Math.round(r * scale));
+        g = Math.min(255, Math.round(g * scale));
+        b = Math.min(255, Math.round(b * scale));
+      }
+      return `${r}, ${g}, ${b}`;
     }
   } catch {
     // Fallback seguro
@@ -223,6 +238,7 @@ export default function VisualsApp() {
   const [strokeScale, setStrokeScale] = useState<number>(1.0);
   const [showTimecode, setShowTimecode] = useState<boolean>(true);
   const [showCoverInWave, setShowCoverInWave] = useState<boolean>(false);
+  const [showWatermark, setShowWatermark] = useState<boolean>(true);
 
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -246,6 +262,11 @@ export default function VisualsApp() {
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const streamDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const rafRef = useRef<number | null>(null);
+  const drawFrameRef = useRef<(timeSec: number, customBins?: Uint8Array, customTimeDomain?: Float32Array) => void>(() => {});
+  const startOffsetRef = useRef(startOffset);
+  const clipDurationRef = useRef(clipDuration);
+  startOffsetRef.current = startOffset;
+  clipDurationRef.current = clipDuration;
 
   function handleAudioSelect(file: File | undefined) {
     if (!file) return;
@@ -305,7 +326,7 @@ export default function VisualsApp() {
 
   /** Pre-renderiza la capa estática de cada plantilla para evitar draw calls repetidos por frame. */
   const getStaticBackground = useCallback((): HTMLCanvasElement => {
-    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}`;
+    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showWatermark}`;
     if (bgCacheCanvasRef.current && bgCacheKeyRef.current === cacheKey) {
       return bgCacheCanvasRef.current;
     }
@@ -337,15 +358,17 @@ export default function VisualsApp() {
       bctx.fill();
       bctx.restore();
 
-      const rawTag = (handle || "[monchihub]").trim();
-      const tagLabel =
-        rawTag.startsWith("[") && rawTag.endsWith("]")
-          ? rawTag
-          : `[${rawTag.replace(/^@/, "")}]`;
-      bctx.textAlign = "right";
-      bctx.fillStyle = isDarkCard ? "#F5F5F7" : "#1D1D1F";
-      bctx.font = "700 46px Inter, -apple-system, sans-serif";
-      bctx.fillText(tagLabel, CANVAS_W - 88, 138);
+      if (showWatermark) {
+        const rawTag = (handle || "[monchihub]").trim();
+        const tagLabel =
+          rawTag.startsWith("[") && rawTag.endsWith("]")
+            ? rawTag
+            : `[${rawTag.replace(/^@/, "")}]`;
+        bctx.textAlign = "right";
+        bctx.fillStyle = isDarkCard ? "#F5F5F7" : "#1D1D1F";
+        bctx.font = "700 46px Inter, -apple-system, sans-serif";
+        bctx.fillText(tagLabel, CANVAS_W - 88, 138);
+      }
 
       if (showCoverInWave && coverImg) {
         const cs = 220;
@@ -399,15 +422,17 @@ export default function VisualsApp() {
       bctx.font = "700 54px Inter, sans-serif";
       bctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
 
-      bctx.fillStyle = "#a0a6b2";
-      bctx.font = "500 32px 'JetBrains Mono', monospace";
-      bctx.fillText(handle, CANVAS_W / 2, 1470);
+      if (showWatermark) {
+        bctx.fillStyle = "#a0a6b2";
+        bctx.font = "500 32px 'JetBrains Mono', monospace";
+        bctx.fillText(handle, CANVAS_W / 2, 1470);
+      }
     }
 
     bgCacheCanvasRef.current = bg;
     bgCacheKeyRef.current = cacheKey;
     return bg;
-  }, [coverImg, customAccent, customBg, handle, showCoverInWave, template, title]);
+  }, [coverImg, customAccent, customBg, handle, showCoverInWave, showWatermark, template, title]);
 
   // Renderizado optimizado en Canvas 1080x1920
   const drawFrame = useCallback(
@@ -483,14 +508,14 @@ export default function VisualsApp() {
 
         const grad = ctx.createRadialGradient(
           CANVAS_W / 2,
-          CANVAS_H * 0.42,
-          80,
+          CANVAS_H * 0.4,
+          60,
           CANVAS_W / 2,
-          CANVAS_H * 0.42,
-          920
+          CANVAS_H * 0.4,
+          1120
         );
-        grad.addColorStop(0, `rgba(${glowRgb}, ${Math.min(0.68, 0.24 + bassNorm * 0.34)})`);
-        grad.addColorStop(0.55, `rgba(${glowRgb}, ${Math.min(0.24, 0.06 + bassNorm * 0.12)})`);
+        grad.addColorStop(0, `rgba(${glowRgb}, ${Math.min(0.82, 0.34 + bassNorm * 0.4)})`);
+        grad.addColorStop(0.5, `rgba(${glowRgb}, ${Math.min(0.36, 0.14 + bassNorm * 0.18)})`);
         grad.addColorStop(1, customBg || "#09090b");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -498,6 +523,15 @@ export default function VisualsApp() {
         const coverSize = 560 + bassNorm * 44;
         const cx = (CANVAS_W - coverSize) / 2;
         const cy = 420 - (coverSize - 560) / 2;
+
+        ctx.save();
+        ctx.shadowColor = `rgba(${glowRgb}, ${Math.min(0.75, 0.35 + bassNorm * 0.35)})`;
+        ctx.shadowBlur = 55 + bassNorm * 40;
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, coverSize, coverSize, 28);
+        ctx.fillStyle = "#09090b";
+        ctx.fill();
+        ctx.restore();
 
         ctx.save();
         ctx.beginPath();
@@ -519,9 +553,11 @@ export default function VisualsApp() {
         ctx.font = "700 54px Inter, sans-serif";
         ctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
 
-        ctx.fillStyle = "#a0a6b2";
-        ctx.font = "500 32px 'JetBrains Mono', monospace";
-        ctx.fillText(handle, CANVAS_W / 2, 1470);
+        if (showWatermark) {
+          ctx.fillStyle = "#a0a6b2";
+          ctx.font = "500 32px 'JetBrains Mono', monospace";
+          ctx.fillText(handle, CANVAS_W / 2, 1470);
+        }
       } else {
         ctx.drawImage(getStaticBackground(), 0, 0);
       }
@@ -582,6 +618,7 @@ export default function VisualsApp() {
       intensity,
       showCoverInWave,
       showTimecode,
+      showWatermark,
       startOffset,
       strokeScale,
       template,
@@ -589,9 +626,13 @@ export default function VisualsApp() {
     ]
   );
 
+  drawFrameRef.current = drawFrame;
+
   useEffect(() => {
-    drawFrame(0);
-  }, [drawFrame]);
+    if (!isPreviewing) {
+      drawFrame(0);
+    }
+  }, [drawFrame, isPreviewing]);
 
   function stopPlayback() {
     if (rafRef.current) {
@@ -614,18 +655,18 @@ export default function VisualsApp() {
       await graph.ctx.resume();
     }
 
-    audioElRef.current.currentTime = startOffset;
+    audioElRef.current.currentTime = startOffsetRef.current;
     await audioElRef.current.play();
     setIsPreviewing(true);
 
     const tick = () => {
       if (!audioElRef.current) return;
-      const elapsed = audioElRef.current.currentTime - startOffset;
-      if (elapsed >= clipDuration || audioElRef.current.ended) {
+      const elapsed = audioElRef.current.currentTime - startOffsetRef.current;
+      if (elapsed >= clipDurationRef.current || audioElRef.current.ended) {
         stopPlayback();
         return;
       }
-      drawFrame(elapsed);
+      drawFrameRef.current(elapsed);
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -710,7 +751,11 @@ export default function VisualsApp() {
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const maxStart = Math.max(0, audioDuration - 1);
     const next = Math.round(ratio * maxStart * 2) / 2;
-    setStartOffset(Math.max(0, Math.min(maxStart, next)));
+    const clamped = Math.max(0, Math.min(maxStart, next));
+    setStartOffset(clamped);
+    if (isPreviewing && audioElRef.current) {
+      audioElRef.current.currentTime = clamped;
+    }
   }
 
   const startPct = audioDuration > 0 ? Math.min(100, (startOffset / audioDuration) * 100) : 0;
@@ -912,7 +957,13 @@ export default function VisualsApp() {
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 3. Estilo, créditos y personalización
               </h2>
-              {(customAccent || customBg || intensity !== 1 || strokeScale !== 1 || showCoverInWave) && (
+              {(customAccent ||
+                customBg ||
+                intensity !== 1 ||
+                strokeScale !== 1 ||
+                showCoverInWave ||
+                !showTimecode ||
+                !showWatermark) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -922,6 +973,7 @@ export default function VisualsApp() {
                     setStrokeScale(1.0);
                     setShowCoverInWave(false);
                     setShowTimecode(true);
+                    setShowWatermark(true);
                   }}
                   className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)]"
                 >
@@ -1086,6 +1138,16 @@ export default function VisualsApp() {
                   type="checkbox"
                   checked={showTimecode}
                   onChange={(e) => setShowTimecode(e.target.checked)}
+                  className="accent-[#F59E0B]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+                <span>Mostrar marca de agua</span>
+                <input
+                  type="checkbox"
+                  checked={showWatermark}
+                  onChange={(e) => setShowWatermark(e.target.checked)}
                   className="accent-[#F59E0B]"
                 />
               </label>
