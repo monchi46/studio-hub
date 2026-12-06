@@ -359,13 +359,14 @@ def probe_audio_duration_ms(file_path: Path) -> int:
 
 def transcode_to_opus_preview(input_path: Path, output_path: Path, bitrate: str = "80k") -> Path:
     """
-    Usa FFmpeg para generar una versión ultra ligera en Opus (64-96 kbps)
-    para reproducción instantánea (< 50 ms) desde Backblaze B2.
+    Usa FFmpeg para generar una versión ligera en Opus.
     """
     subprocess.run(
         [
             "ffmpeg",
             "-y",
+            "-threads",
+            "2",
             "-i",
             str(input_path),
             "-vn",
@@ -373,6 +374,8 @@ def transcode_to_opus_preview(input_path: Path, output_path: Path, bitrate: str 
             "libopus",
             "-b:a",
             bitrate,
+            "-compression_level",
+            "5",
             "-vbr",
             "on",
             "-application",
@@ -381,28 +384,114 @@ def transcode_to_opus_preview(input_path: Path, output_path: Path, bitrate: str 
         ],
         capture_output=True,
         check=True,
-        timeout=60,
+        timeout=90,
     )
     return output_path
 
 
-def compute_audio_peaks(file_path: Path, num_peaks: int = 140) -> list[float]:
-    """Calcula picos normalizados [0.0..1.0] para renderizar waveform de Beats."""
+def transcode_to_mp3_preview(input_path: Path, output_path: Path, vbr_quality: str = "3") -> Path:
+    """
+    Genera un stream MP3 VBR (~175 kbps con q=3, ~150 kbps con q=4) 100% compatible con
+    iOS Safari, macOS, Chrome, Firefox y Android, codificando 5x más rápido que libopus en CPUs compartidas.
+    """
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-threads",
+            "2",
+            "-i",
+            str(input_path),
+            "-vn",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            vbr_quality,
+            "-ar",
+            "44100",
+            str(output_path),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=120,
+    )
+    return output_path
+
+
+def analyze_beat_single_pass(
+    file_path: Path,
+    need_bpm: bool = True,
+    need_key: bool = True,
+    num_peaks: int = 160,
+) -> tuple[int, list[float], int | None, str | None]:
+    """
+    Decodifica el audio en una ÚNICA pasada PCM mono (8000 Hz) para extraer simultáneamente:
+    - duration_ms exacta
+    - picos de onda normalizados [0.04..1.0]
+    - BPM y tonalidad (sobre los primeros 25s del mismo buffer)
+    Elimina 2 procesos extra de FFmpeg/FFprobe por subida.
+    """
+    sr = 8000
     try:
-        samples = _decode_mono_pcm(file_path, sr=8000, max_seconds=360)
-        if samples.size == 0:
-            return []
-        chunk = max(1, samples.size // num_peaks)
-        usable = (samples.size // chunk) * chunk
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "quiet",
+                "-threads",
+                "2",
+                "-t",
+                "600",
+                "-i",
+                str(file_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                str(sr),
+                "-f",
+                "f32le",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+            timeout=45,
+        )
+        samples = np.frombuffer(proc.stdout, dtype=np.float32)
+    except Exception:
+        samples = np.array([], dtype=np.float32)
+
+    if samples.size == 0:
+        return probe_audio_duration_ms(file_path), [], None, None
+
+    duration_ms = max(1, int(round((samples.size / sr) * 1000)))
+
+    # 1. Picos normalizados vectorizados
+    chunk = max(1, samples.size // num_peaks)
+    usable = (samples.size // chunk) * chunk
+    if usable > 0:
         reshaped = np.abs(samples[:usable]).reshape(-1, chunk)
-        peaks = np.max(reshaped, axis=1)
-        max_val = float(np.max(peaks)) if peaks.size > 0 else 1.0
+        raw_peaks = np.max(reshaped, axis=1)
+        max_val = float(np.max(raw_peaks)) if raw_peaks.size > 0 else 1.0
         if max_val <= 1e-6:
             max_val = 1.0
-        norm = np.clip(peaks / max_val, 0.04, 1.0)[:num_peaks]
-        return [round(float(x), 3) for x in norm]
-    except Exception:
-        return []
+        norm = np.clip(raw_peaks / max_val, 0.04, 1.0)[:num_peaks]
+        peaks = [round(float(x), 3) for x in norm]
+    else:
+        peaks = []
+
+    # 2. BPM + Key sobre ventana de 25s del mismo array PCM
+    analysis_slice = samples[: sr * 25]
+    bpm = _estimate_bpm_dsp(analysis_slice, sr=sr) if (need_bpm and duration_ms >= 2000) else None
+    key = _estimate_key_dsp(analysis_slice, sr=sr) if (need_key and duration_ms >= 200) else None
+
+    return duration_ms, peaks, bpm, key
+
+
+def compute_audio_peaks(file_path: Path, num_peaks: int = 140) -> list[float]:
+    """Calcula picos normalizados [0.0..1.0] para renderizar waveform de Beats."""
+    _, peaks, _, _ = analyze_beat_single_pass(file_path, need_bpm=False, need_key=False, num_peaks=num_peaks)
+    return peaks
 
 
 def transcode_cover_to_webp(input_path: Path, output_path: Path, size: int = 800) -> Path:

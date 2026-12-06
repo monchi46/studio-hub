@@ -34,6 +34,10 @@ export function setToken(token: string | null): void {
   }
 }
 
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(init.headers);
@@ -44,23 +48,60 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  if (!resp.ok) {
-    const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
-    throw new Error(errBody.detail || `Error HTTP ${resp.status}`);
+  const method = (init.method || "GET").toUpperCase();
+  const maxAttempts = method === "GET" ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+      if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxAttempts) {
+        await sleep(1400);
+        continue;
+      }
+      if (!resp.ok) {
+        if (
+          resp.status === 401 &&
+          token &&
+          !path.startsWith("/api/auth/login") &&
+          !path.startsWith("/api/admin/login") &&
+          !path.startsWith("/api/beats/share/")
+        ) {
+          setToken(null);
+          window.dispatchEvent(new CustomEvent("studiohub:unauthorized"));
+        }
+        const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
+        throw new Error(errBody.detail || `Error HTTP ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    } catch (err) {
+      if (attempt < maxAttempts && err instanceof TypeError) {
+        await sleep(1400);
+        continue;
+      }
+      throw err;
+    }
   }
-  return resp.json() as Promise<T>;
+  throw new Error("No se pudo conectar con el servidor");
 }
 
 /**
  * Flujo A: Petición silenciosa GET /api/health para despertar el backend.
  */
 export async function pingBackendHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  const resp = await fetch(`${API_BASE}/api/health`, { signal });
-  if (!resp.ok) {
-    throw new Error(`Health check failed: ${resp.status}`);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 14000);
+  if (signal) {
+    signal.addEventListener("abort", () => ctrl.abort(), { once: true });
   }
-  return resp.json() as Promise<HealthResponse>;
+  try {
+    const resp = await fetch(`${API_BASE}/api/health`, { signal: ctrl.signal });
+    if (!resp.ok) {
+      throw new Error(`Health check failed: ${resp.status}`);
+    }
+    return (await resp.json()) as HealthResponse;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function loginUser(username: string, password: string): Promise<{ access_token: string; user: User }> {

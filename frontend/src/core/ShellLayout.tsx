@@ -3,7 +3,6 @@ import { Link, useLocation } from "react-router-dom";
 import { Disc3, LogIn, LogOut, MonitorDown, RefreshCw } from "lucide-react";
 import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
-import { GlobalAudioDock } from "./GlobalAudioDock";
 import { Button } from "./ui";
 
 interface ShellLayoutProps {
@@ -36,20 +35,20 @@ export function ShellLayout({
   const statusMeta = {
     waking: {
       led: "led-dot led-waking animate-pulse",
-      label: "Despertando...",
+      label: "Activando...",
     },
     online: {
       led: "led-dot led-online",
-      label: "HF Online",
+      label: "Online",
     },
     offline: {
       led: "led-dot led-offline",
-      label: "Motor en reposo",
+      label: "En reposo",
     },
   }[backendStatus];
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] pb-28 text-[var(--text-primary)]">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Barra superior compartida */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[#0C0E12]">
         <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
@@ -74,7 +73,8 @@ export function ShellLayout({
                 const isActive =
                   item.to === "/"
                     ? location.pathname === "/"
-                    : location.pathname === item.to;
+                    : location.pathname === item.to ||
+                      (item.to === "/beats" && location.pathname.startsWith("/beats/"));
                 return (
                   <Link
                     key={item.to}
@@ -105,12 +105,11 @@ export function ShellLayout({
               <span className="hidden md:inline">App Escritorio</span>
             </a>
 
-            {/* Indicador OLED discreto del motor Hugging Face Spaces (Flujo A) */}
             <button
               id="hf-health-pill"
               type="button"
               onClick={onRetryHealth}
-              title="Estado del motor backend (clic para reintentar ping)"
+              title="Estado del servidor cloud (clic para comprobar)"
               className="oled-well inline-flex h-8 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <span className={statusMeta.led} />
@@ -151,7 +150,7 @@ export function ShellLayout({
           </div>
         </div>
 
-        {/* Barra de pestañas Mobile (< md) sin aplastar botones */}
+        {/* Barra de pestañas Mobile (< md) */}
         <nav
           aria-label="Módulos móvil"
           className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[#090B0E] px-4 py-1.5 whitespace-nowrap md:hidden"
@@ -160,7 +159,8 @@ export function ShellLayout({
             const isActive =
               item.to === "/"
                 ? location.pathname === "/"
-                : location.pathname === item.to;
+                : location.pathname === item.to ||
+                  (item.to === "/beats" && location.pathname.startsWith("/beats/"));
             return (
               <Link
                 key={item.to}
@@ -180,9 +180,6 @@ export function ShellLayout({
 
       {/* Contenido de la vista activa */}
       {children}
-
-      {/* Reproductor Global de Audio persistente (estilo dock) */}
-      <GlobalAudioDock />
     </div>
   );
 }

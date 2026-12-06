@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Download, Lock, MessageSquare, Pause, Play } from "lucide-react";
+import { Download, Loader2, Lock, MessageSquare, Pause, Play } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import {
   fetchSharedProject,
@@ -9,13 +9,14 @@ import {
 } from "../../lib/api";
 import type { BeatTrack, SharedProjectResponse } from "../../lib/types";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
+import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { finishFor, projectInitials } from "./coverFinishes";
 import { useBeatsTheme } from "./theme";
 
 export default function BeatsSharedPage() {
   const { slug } = useParams<{ slug: string }>();
   const [theme] = useBeatsTheme();
-  const { currentSample, isPlaying, playSample, togglePlayPause } = useGlobalPlayer();
+  const { currentSample, isPlaying, isBuffering, playSample, togglePlayPause } = useGlobalPlayer();
 
   const [shareToken, setShareToken] = useState<string | null>(() =>
     slug ? sessionStorage.getItem(`beats_share_${slug}`) : null
@@ -67,12 +68,22 @@ export default function BeatsSharedPage() {
 
   function handlePlayTrack(track: BeatTrack) {
     if (!data?.tracks) return;
+    const ver = track.active_version;
+    if (!ver?.stream_url || ver.status === "processing") return;
     const sample = beatTrackToSampleItem(track, data.title);
     if (currentSample?.id === sample.id) {
       togglePlayPause();
     } else {
-      const queue = data.tracks.map((t) => beatTrackToSampleItem(t, data.title));
-      void playSample(sample, queue);
+      const queue = data.tracks
+        .filter((t) => t.active_version?.stream_url && t.active_version?.status !== "processing")
+        .map((t) => beatTrackToSampleItem(t, data.title));
+      void playSample(sample, queue, {
+        projectId: data.id,
+        projectTitle: data.title,
+        coverUrl: data.cover_url,
+        coverFinish: data.cover_finish,
+        versionNumber: ver.version_number,
+      });
     }
   }
 
@@ -143,7 +154,7 @@ export default function BeatsSharedPage() {
   const tracks = data.tracks ?? [];
 
   return (
-    <div className="beats-theme min-h-screen pb-36" data-beats-theme={theme}>
+    <div className="beats-theme min-h-screen pb-28" data-beats-theme={theme}>
       <main>
         <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pb-10 pt-12 sm:flex-row sm:items-end sm:px-6">
           <div
@@ -182,6 +193,7 @@ export default function BeatsSharedPage() {
                 const sampleId = `beat-${track.id}-${ver?.id || "none"}`;
                 const isCurrent = currentSample?.id === sampleId;
                 const rowPlaying = isCurrent && isPlaying;
+                const rowBuffering = isCurrent && isBuffering;
                 const dlUrl =
                   data.allow_downloads && ver?.drive_file_id && slug
                     ? getSharedVersionDownloadUrl(slug, ver.id, shareToken)
@@ -204,7 +216,13 @@ export default function BeatsSharedPage() {
                             : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
                         }`}
                       >
-                        {rowPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 translate-x-[1px]" />}
+                        {rowBuffering ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : rowPlaying ? (
+                          <Pause className="h-4 w-4" />
+                        ) : (
+                          <Play className="h-4 w-4 translate-x-[1px]" />
+                        )}
                       </span>
                       <div className="min-w-0">
                         <p className="truncate text-[15px] font-semibold text-[var(--beats-ink)]">
@@ -244,12 +262,28 @@ export default function BeatsSharedPage() {
         </section>
       </main>
 
+      <BeatsMiniPlayer
+        hasBottomNav={false}
+        onExpand={() => {
+          const playingTrack = tracks.find(
+            (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample?.id
+          );
+          if (playingTrack) setExpandedTrack(playingTrack);
+        }}
+      />
+
       {slug && (
         <BeatExpandablePlayer
           open={Boolean(expandedTrack)}
           onClose={() => setExpandedTrack(null)}
           track={expandedTrack}
           projectTitle={data.title}
+          projectMeta={{
+            projectId: data.id,
+            projectTitle: data.title,
+            coverUrl: data.cover_url,
+            coverFinish: data.cover_finish,
+          }}
           allTracks={tracks}
           shareMode={{
             slug,

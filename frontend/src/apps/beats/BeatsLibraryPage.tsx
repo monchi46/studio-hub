@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Disc3, Plus, Search, Trash2, X } from "lucide-react";
+import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import { createBeatProject, deleteBeatProject, fetchBeatProjects } from "../../lib/api";
 import type { BeatProject } from "../../lib/types";
 import { BeatsBottomNav } from "./BeatsBottomNav";
+import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { COVER_FINISHES, finishFor, projectInitials } from "./coverFinishes";
 import { useBeatsTheme } from "./theme";
 
@@ -11,6 +13,7 @@ export default function BeatsLibraryPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [theme] = useBeatsTheme();
+  const { beatMeta } = useGlobalPlayer();
 
   const [projects, setProjects] = useState<BeatProject[]>([]);
   const [query, setQuery] = useState("");
@@ -91,7 +94,7 @@ export default function BeatsLibraryPage() {
 
   return (
     <div
-      className="beats-theme min-h-screen pb-44"
+      className="beats-theme min-h-screen pb-32"
       data-beats-theme={theme}
     >
       {/* Barra superior minimalista */}
@@ -341,6 +344,14 @@ export default function BeatsLibraryPage() {
         </div>
       )}
 
+      <BeatsMiniPlayer
+        hasBottomNav
+        onExpand={() => {
+          if (beatMeta?.projectId) {
+            navigate(`/beats/${beatMeta.projectId}`);
+          }
+        }}
+      />
       <BeatsBottomNav onCreateProject={() => setShowCreate(true)} />
     </div>
   );

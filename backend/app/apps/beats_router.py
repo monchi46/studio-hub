@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
-import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -13,14 +13,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.audio_processor import (
-    analyze_audio_dsp_features,
+    analyze_beat_single_pass,
     cleanup_job_workdir,
-    compute_audio_peaks,
     create_job_workdir,
     parse_filename_musical_hints,
-    probe_audio_duration_ms,
     transcode_cover_to_webp,
-    transcode_to_opus_preview,
+    transcode_to_mp3_preview,
 )
 from app.core.auth import get_current_user, get_current_user_for_stream, hash_password, verify_password
 from app.core.config import get_settings
@@ -32,6 +30,8 @@ router = APIRouter(prefix="/api/beats", tags=["beats"])
 
 BEATS_AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".aiff", ".m4a", ".ogg"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+UPLOAD_CHUNK_SIZE = 64 * 1024
+_BEAT_PROCESS_SEM = asyncio.Semaphore(2)
 
 
 def _presign_or_none(key: str | None) -> str | None:
@@ -178,6 +178,7 @@ async def _load_project_detail(conn: Any, project_row: Any) -> dict[str, Any]:
         v_rows = await conn.fetch(
             """
             SELECT id::text, track_id::text, version_number, notes,
+                   COALESCE(status, 'ready') AS status, error_message,
                    b2_stream_key, drive_file_id, original_filename,
                    duration_ms, size_bytes, peaks_json, created_at
             FROM beats.track_versions
@@ -189,7 +190,7 @@ async def _load_project_detail(conn: Any, project_row: Any) -> dict[str, Any]:
         for vr in v_rows:
             v = dict(vr)
             stream_key = v.pop("b2_stream_key", None)
-            v["stream_url"] = _presign_or_none(stream_key)
+            v["stream_url"] = _presign_or_none(stream_key) if v["status"] == "ready" else None
             v["peaks"] = _parse_peaks(v.pop("peaks_json", []))
             versions_by_track.setdefault(v["track_id"], []).append(v)
 
@@ -208,7 +209,9 @@ async def _load_project_detail(conn: Any, project_row: Any) -> dict[str, Any]:
     for tr in track_rows:
         t = dict(tr)
         v_list = versions_by_track.get(t["id"], [])
-        active_v = next((v for v in v_list if v["id"] == t["active_version_id"]), v_list[0] if v_list else None)
+        active_v = next((v for v in v_list if v["id"] == t["active_version_id"]), None)
+        if not active_v:
+            active_v = next((v for v in v_list if v["status"] == "ready"), v_list[0] if v_list else None)
         t["versions"] = v_list
         t["active_version"] = active_v
         t["comment_count"] = comments_count.get(t["id"], 0)
@@ -347,9 +350,13 @@ async def delete_project(project_id: str, user: dict = Depends(get_current_user)
                 freed_bytes,
             )
 
-    for r in v_rows:
-        if r["b2_stream_key"]:
-            b2_storage.delete_object(r["b2_stream_key"])
+    delete_tasks = [
+        b2_storage.delete_object_async(r["b2_stream_key"])
+        for r in v_rows
+        if r["b2_stream_key"]
+    ]
+    if delete_tasks:
+        await asyncio.gather(*delete_tasks, return_exceptions=True)
 
     return {"deleted": True, "id": deleted_id}
 
@@ -393,26 +400,32 @@ async def upload_project_cover(
         raise HTTPException(status_code=503, detail="Backblaze B2 no configurado para portadas")
 
     pool = get_db_pool()
+    async with pool.acquire() as conn:
+        proj = await conn.fetchval(
+            "SELECT id FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid",
+            project_id,
+            user["sub"],
+        )
+        if not proj:
+            raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+
     workdir = create_job_workdir()
     try:
         raw_path = workdir / f"raw{ext}"
         webp_path = workdir / "cover.webp"
         with raw_path.open("wb") as dst:
-            shutil.copyfileobj(file.file, dst)
-        transcode_cover_to_webp(raw_path, webp_path, size=800)
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                dst.write(chunk)
+
+        await asyncio.to_thread(transcode_cover_to_webp, raw_path, webp_path, 800)
 
         b2_key = f"beats-covers/{user['sub']}/{secrets.token_hex(8)}.webp"
-        cover_url = b2_storage.upload_preview(webp_path, b2_key, content_type="image/webp")
+        cover_url = await b2_storage.upload_preview_async(webp_path, b2_key, content_type="image/webp")
 
         async with pool.acquire() as conn:
-            proj = await conn.fetchval(
-                "SELECT id FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid",
-                project_id,
-                user["sub"],
-            )
-            if not proj:
-                raise HTTPException(status_code=404, detail="Proyecto no encontrado")
-
             cover_id = await conn.fetchval(
                 """
                 INSERT INTO beats.user_covers (user_id, b2_key)
@@ -438,16 +451,9 @@ async def upload_project_cover(
 
 
 # ---------------------------------------------------------------------------
-# Pistas y Versiones (B2 Opus Stream + Drive Original + Picos JSON)
+# Pistas y Versiones (202 Accepted Async Pipeline: MP3 Stream B2 + Drive + Picos)
 # ---------------------------------------------------------------------------
-async def _ingest_track_version(
-    conn: Any,
-    user_id: str,
-    track_id: str,
-    version_number: int,
-    file: UploadFile,
-    notes: str,
-) -> dict[str, Any]:
+async def _save_audio_upload_to_workdir(file: UploadFile, workdir: Path) -> tuple[Path, str, int]:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Archivo de audio sin nombre")
     safe_name = Path(file.filename).name
@@ -457,109 +463,150 @@ async def _ingest_track_version(
             status_code=400,
             detail="Formato no soportado. Usa .wav, .mp3, .flac, .aiff, .m4a u .ogg",
         )
+    local_audio = workdir / safe_name
+    size_bytes = 0
+    with local_audio.open("wb") as dst:
+        while True:
+            chunk = await file.read(UPLOAD_CHUNK_SIZE)
+            if not chunk:
+                break
+            dst.write(chunk)
+            size_bytes += len(chunk)
+    if size_bytes == 0:
+        raise HTTPException(status_code=400, detail="El archivo de audio está vacío")
+    return local_audio, safe_name, size_bytes
 
-    u_row = await conn.fetchrow(
-        "SELECT storage_used_bytes, storage_quota_bytes FROM core.users WHERE id = $1::uuid",
-        user_id,
-    )
-    if not u_row:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
-    workdir = create_job_workdir()
+async def _process_beat_version_bg(
+    *,
+    version_id: str,
+    track_id: str,
+    project_id: str,
+    user_id: str,
+    workdir: Path,
+    local_audio: Path,
+    safe_name: str,
+    size_bytes: int,
+) -> None:
+    """
+    Procesa el audio en segundo plano sin bloquear el event loop ni retener conexiones a Neon:
+    1) Análisis PCM en una sola pasada (duración + picos + BPM + Key)
+    2) Transcodificación rápida a MP3 universal (compatible con iOS Safari, Chrome, Firefox, Android)
+    3) Subida en paralelo a Backblaze B2 (stream ligero) y Google Drive (original sin pérdida)
+    4) Actualización atómica en Neon marcando status = 'ready'
+    """
     try:
-        local_audio = workdir / safe_name
-        with local_audio.open("wb") as dst:
-            shutil.copyfileobj(file.file, dst)
-
-        size_bytes = local_audio.stat().st_size
-        if int(u_row["storage_used_bytes"]) + size_bytes > int(u_row["storage_quota_bytes"]):
-            raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
-
-        duration_ms = probe_audio_duration_ms(local_audio)
-        bpm, musical_key = parse_filename_musical_hints(safe_name)
-        dsp_bpm, dsp_key, _, _ = analyze_audio_dsp_features(
-            local_audio,
-            need_bpm=(bpm is None and duration_ms >= 2000),
-            need_key=(musical_key is None and duration_ms >= 200),
-        )
-        if bpm is None:
-            bpm = dsp_bpm
-        if musical_key is None:
-            musical_key = dsp_key
-
-        peaks = compute_audio_peaks(local_audio, num_peaks=140)
-
-        drive_file_id = None
-        if drive_storage.enabled:
-            drive_file_id = drive_storage.upload_file(
+        async with _BEAT_PROCESS_SEM:
+            hint_bpm, hint_key = parse_filename_musical_hints(safe_name)
+            duration_ms, peaks, dsp_bpm, dsp_key = await asyncio.to_thread(
+                analyze_beat_single_pass,
                 local_audio,
-                safe_name,
-                subfolder="Beats_Masters",
+                hint_bpm is None,
+                hint_key is None,
+                160,
+            )
+            bpm = hint_bpm if hint_bpm is not None else dsp_bpm
+            musical_key = hint_key if hint_key is not None else dsp_key
+
+            async def _upload_drive() -> str | None:
+                if not drive_storage.enabled:
+                    return None
+                return await drive_storage.upload_file_async(
+                    local_audio,
+                    safe_name,
+                    subfolder="Beats_Masters",
+                )
+
+            async def _encode_and_upload_b2() -> str | None:
+                if not b2_storage.enabled:
+                    return None
+                ext_l = local_audio.suffix.lower()
+                if ext_l == ".mp3" and size_bytes <= 12 * 1024 * 1024:
+                    # Si ya es un MP3 ligero, subimos directamente sin recodificar
+                    stream_path = local_audio
+                else:
+                    stream_path = workdir / f"{secrets.token_hex(8)}.mp3"
+                    await asyncio.to_thread(transcode_to_mp3_preview, local_audio, stream_path, "3")
+                b2_key = f"beats-stream/{user_id}/{secrets.token_hex(8)}.mp3"
+                await b2_storage.upload_preview_async(stream_path, b2_key, content_type="audio/mpeg")
+                return b2_key
+
+            drive_file_id, b2_stream_key = await asyncio.gather(
+                _upload_drive(),
+                _encode_and_upload_b2(),
             )
 
-        b2_stream_key = None
-        stream_url = None
-        if b2_storage.enabled:
-            opus_path = workdir / f"{secrets.token_hex(8)}.opus"
-            transcode_to_opus_preview(local_audio, opus_path, bitrate="96k")
-            b2_stream_key = f"beats-stream/{user_id}/{secrets.token_hex(8)}.opus"
-            stream_url = b2_storage.upload_preview(
-                opus_path,
-                b2_stream_key,
-                content_type="audio/ogg; codecs=opus",
-            )
+            pool = get_db_pool()
+            async with pool.acquire() as conn:
+                updated_ver = await conn.fetchval(
+                    """
+                    UPDATE beats.track_versions
+                    SET status = 'ready',
+                        error_message = NULL,
+                        b2_stream_key = $2,
+                        drive_file_id = $3,
+                        duration_ms = $4,
+                        size_bytes = $5,
+                        peaks_json = $6::jsonb
+                    WHERE id = $1::uuid
+                    RETURNING id::text
+                    """,
+                    version_id,
+                    b2_stream_key,
+                    drive_file_id,
+                    duration_ms,
+                    size_bytes,
+                    json.dumps(peaks),
+                )
+                if not updated_ver:
+                    # La pista o el proyecto fueron eliminados mientras procesaba
+                    if b2_stream_key:
+                        await b2_storage.delete_object_async(b2_stream_key)
+                    return
 
-        v_row = await conn.fetchrow(
-            """
-            INSERT INTO beats.track_versions (
-                track_id, version_number, notes, b2_stream_key, drive_file_id,
-                original_filename, duration_ms, size_bytes, peaks_json
-            )
-            VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
-            RETURNING id::text, track_id::text, version_number, notes,
-                      b2_stream_key, drive_file_id, original_filename,
-                      duration_ms, size_bytes, created_at
-            """,
-            track_id,
-            version_number,
-            notes.strip() or None,
-            b2_stream_key,
-            drive_file_id,
-            safe_name,
-            duration_ms,
-            size_bytes,
-            json.dumps(peaks),
-        )
-
-        await conn.execute(
-            """
-            UPDATE beats.tracks
-            SET active_version_id = $2::uuid,
-                bpm = COALESCE(bpm, $3),
-                musical_key = COALESCE(musical_key, $4)
-            WHERE id = $1::uuid
-            """,
-            track_id,
-            v_row["id"],
-            bpm,
-            musical_key,
-        )
-        await conn.execute(
-            "UPDATE core.users SET storage_used_bytes = storage_used_bytes + $2 WHERE id = $1::uuid",
-            user_id,
-            size_bytes,
-        )
-
-        v_dict = dict(v_row)
-        v_dict.pop("b2_stream_key", None)
-        v_dict["stream_url"] = stream_url
-        v_dict["peaks"] = peaks
-        return v_dict
+                await conn.execute(
+                    """
+                    UPDATE beats.tracks
+                    SET active_version_id = $2::uuid,
+                        bpm = COALESCE(bpm, $3),
+                        musical_key = COALESCE(musical_key, $4)
+                    WHERE id = $1::uuid
+                    """,
+                    track_id,
+                    version_id,
+                    bpm,
+                    musical_key,
+                )
+                await conn.execute(
+                    "UPDATE core.users SET storage_used_bytes = storage_used_bytes + $2 WHERE id = $1::uuid",
+                    user_id,
+                    size_bytes,
+                )
+                await conn.execute(
+                    "UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid",
+                    project_id,
+                )
+    except Exception as exc:
+        err_text = str(exc)[:280] or "Error al procesar el archivo de audio"
+        try:
+            pool = get_db_pool()
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE beats.track_versions
+                    SET status = 'error', error_message = $2
+                    WHERE id = $1::uuid
+                    """,
+                    version_id,
+                    err_text,
+                )
+        except Exception:
+            pass
     finally:
         cleanup_job_workdir(workdir)
 
 
-@router.post("/projects/{project_id}/tracks", status_code=status.HTTP_201_CREATED)
+@router.post("/projects/{project_id}/tracks", status_code=status.HTTP_202_ACCEPTED)
 async def upload_new_track(
     project_id: str,
     file: UploadFile = File(...),
@@ -568,51 +615,106 @@ async def upload_new_track(
     user: dict = Depends(get_current_user),
 ):
     pool = get_db_pool()
+    user_id = user["sub"]
     async with pool.acquire() as conn:
         proj = await conn.fetchval(
             "SELECT id FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid",
             project_id,
-            user["sub"],
+            user_id,
         )
         if not proj:
             raise HTTPException(status_code=404, detail="Proyecto no encontrado")
-
-        next_pos = await conn.fetchval(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM beats.tracks WHERE project_id = $1::uuid",
-            project_id,
+        u_row = await conn.fetchrow(
+            "SELECT storage_used_bytes, storage_quota_bytes FROM core.users WHERE id = $1::uuid",
+            user_id,
         )
-        resolved_title = title.strip() or Path(file.filename or "Beat").stem
-        track_id = await conn.fetchval(
-            """
-            INSERT INTO beats.tracks (project_id, title, position)
-            VALUES ($1::uuid, $2, $3)
-            RETURNING id::text
-            """,
-            project_id,
-            resolved_title[:160],
-            int(next_pos or 0),
-        )
+        if not u_row:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
-        version = await _ingest_track_version(conn, user["sub"], track_id, 1, file, notes)
-        await conn.execute("UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid", project_id)
+    workdir = create_job_workdir()
+    try:
+        local_audio, safe_name, size_bytes = await _save_audio_upload_to_workdir(file, workdir)
+        if int(u_row["storage_used_bytes"]) + size_bytes > int(u_row["storage_quota_bytes"]):
+            cleanup_job_workdir(workdir)
+            raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
 
-        t_row = await conn.fetchrow(
-            """
-            SELECT id::text, project_id::text, title, bpm, musical_key, position,
-                   active_version_id::text, created_at
-            FROM beats.tracks
-            WHERE id = $1::uuid
-            """,
-            track_id,
+        hint_bpm, hint_key = parse_filename_musical_hints(safe_name)
+        resolved_title = (title.strip() or Path(safe_name).stem)[:160]
+
+        async with pool.acquire() as conn:
+            next_pos = await conn.fetchval(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM beats.tracks WHERE project_id = $1::uuid",
+                project_id,
+            )
+            t_row = await conn.fetchrow(
+                """
+                INSERT INTO beats.tracks (project_id, title, bpm, musical_key, position)
+                VALUES ($1::uuid, $2, $3, $4, $5)
+                RETURNING id::text, project_id::text, title, bpm, musical_key, position,
+                          active_version_id::text, created_at
+                """,
+                project_id,
+                resolved_title,
+                hint_bpm,
+                hint_key,
+                int(next_pos or 0),
+            )
+            v_row = await conn.fetchrow(
+                """
+                INSERT INTO beats.track_versions (
+                    track_id, version_number, notes, status, original_filename, size_bytes
+                )
+                VALUES ($1::uuid, 1, $2, 'processing', $3, $4)
+                RETURNING id::text, track_id::text, version_number, notes, status, error_message,
+                          drive_file_id, original_filename, duration_ms, size_bytes, created_at
+                """,
+                t_row["id"],
+                notes.strip() or None,
+                safe_name,
+                size_bytes,
+            )
+            await conn.execute(
+                "UPDATE beats.tracks SET active_version_id = $2::uuid WHERE id = $1::uuid",
+                t_row["id"],
+                v_row["id"],
+            )
+            await conn.execute(
+                "UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid",
+                project_id,
+            )
+    except HTTPException:
+        cleanup_job_workdir(workdir)
+        raise
+    except Exception:
+        cleanup_job_workdir(workdir)
+        raise
+
+    asyncio.create_task(
+        _process_beat_version_bg(
+            version_id=v_row["id"],
+            track_id=t_row["id"],
+            project_id=project_id,
+            user_id=user_id,
+            workdir=workdir,
+            local_audio=local_audio,
+            safe_name=safe_name,
+            size_bytes=size_bytes,
         )
+    )
+
+    version = dict(v_row)
+    version["stream_url"] = None
+    version["peaks"] = []
+
     track = dict(t_row)
+    track["active_version_id"] = v_row["id"]
     track["versions"] = [version]
     track["active_version"] = version
     track["comment_count"] = 0
     return {"track": track}
 
 
-@router.post("/tracks/{track_id}/versions", status_code=status.HTTP_201_CREATED)
+@router.post("/tracks/{track_id}/versions", status_code=status.HTTP_202_ACCEPTED)
 async def upload_track_version(
     track_id: str,
     file: UploadFile = File(...),
@@ -620,6 +722,7 @@ async def upload_track_version(
     user: dict = Depends(get_current_user),
 ):
     pool = get_db_pool()
+    user_id = user["sub"]
     async with pool.acquire() as conn:
         t_row = await conn.fetchrow(
             """
@@ -629,17 +732,71 @@ async def upload_track_version(
             WHERE t.id = $1::uuid AND p.owner_id = $2::uuid
             """,
             track_id,
-            user["sub"],
+            user_id,
         )
         if not t_row:
             raise HTTPException(status_code=404, detail="Pista no encontrada")
-
-        next_ver = await conn.fetchval(
-            "SELECT COALESCE(MAX(version_number), 0) + 1 FROM beats.track_versions WHERE track_id = $1::uuid",
-            track_id,
+        u_row = await conn.fetchrow(
+            "SELECT storage_used_bytes, storage_quota_bytes FROM core.users WHERE id = $1::uuid",
+            user_id,
         )
-        version = await _ingest_track_version(conn, user["sub"], track_id, int(next_ver or 1), file, notes)
-        await conn.execute("UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid", t_row["project_id"])
+        if not u_row:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    workdir = create_job_workdir()
+    try:
+        local_audio, safe_name, size_bytes = await _save_audio_upload_to_workdir(file, workdir)
+        if int(u_row["storage_used_bytes"]) + size_bytes > int(u_row["storage_quota_bytes"]):
+            cleanup_job_workdir(workdir)
+            raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
+
+        async with pool.acquire() as conn:
+            next_ver = await conn.fetchval(
+                "SELECT COALESCE(MAX(version_number), 0) + 1 FROM beats.track_versions WHERE track_id = $1::uuid",
+                track_id,
+            )
+            v_row = await conn.fetchrow(
+                """
+                INSERT INTO beats.track_versions (
+                    track_id, version_number, notes, status, original_filename, size_bytes
+                )
+                VALUES ($1::uuid, $2, $3, 'processing', $4, $5)
+                RETURNING id::text, track_id::text, version_number, notes, status, error_message,
+                          drive_file_id, original_filename, duration_ms, size_bytes, created_at
+                """,
+                track_id,
+                int(next_ver or 1),
+                notes.strip() or None,
+                safe_name,
+                size_bytes,
+            )
+            await conn.execute(
+                "UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid",
+                t_row["project_id"],
+            )
+    except HTTPException:
+        cleanup_job_workdir(workdir)
+        raise
+    except Exception:
+        cleanup_job_workdir(workdir)
+        raise
+
+    asyncio.create_task(
+        _process_beat_version_bg(
+            version_id=v_row["id"],
+            track_id=track_id,
+            project_id=t_row["project_id"],
+            user_id=user_id,
+            workdir=workdir,
+            local_audio=local_audio,
+            safe_name=safe_name,
+            size_bytes=size_bytes,
+        )
+    )
+
+    version = dict(v_row)
+    version["stream_url"] = None
+    version["peaks"] = []
     return {"version": version}
 
 
@@ -714,7 +871,7 @@ async def delete_track(track_id: str, user: dict = Depends(get_current_user)):
         if not deleted:
             raise HTTPException(status_code=404, detail="Pista no encontrada")
 
-        freed = sum(int(r["size_bytes"] or 0) for r in v_rows)
+        freed = sum(int(r["size_bytes"] or 0) for r in v_rows if r["b2_stream_key"])
         if freed > 0:
             await conn.execute(
                 "UPDATE core.users SET storage_used_bytes = GREATEST(0, storage_used_bytes - $2) WHERE id = $1::uuid",
@@ -722,9 +879,13 @@ async def delete_track(track_id: str, user: dict = Depends(get_current_user)):
                 freed,
             )
 
-    for r in v_rows:
-        if r["b2_stream_key"]:
-            b2_storage.delete_object(r["b2_stream_key"])
+    del_tasks = [
+        b2_storage.delete_object_async(r["b2_stream_key"])
+        for r in v_rows
+        if r["b2_stream_key"]
+    ]
+    if del_tasks:
+        await asyncio.gather(*del_tasks, return_exceptions=True)
     return {"deleted": True, "id": deleted}
 
 

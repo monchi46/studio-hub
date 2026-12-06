@@ -16,9 +16,11 @@ async def init_db_pool() -> None:
         return
     _pool = await asyncpg.create_pool(
         dsn=settings.database_url,
-        min_size=1,
+        min_size=0,
         max_size=10,
-        command_timeout=30,
+        max_inactive_connection_lifetime=45.0,
+        command_timeout=30.0,
+        statement_cache_size=0,
     )
 
 
@@ -67,6 +69,8 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 PRIMARY KEY (user_id, radar_item_id)
             );
+            CREATE INDEX IF NOT EXISTS idx_splice_samples_user_created ON splice.samples (user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_splice_radar_source_pub ON splice.radar_items (source, published_at DESC);
             DELETE FROM splice.radar_items WHERE source IN ('Rekkerd', 'Bedroom Producers Blog', 'r/SamplePacks');
             """
         )
@@ -130,6 +134,8 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
                 track_id UUID NOT NULL REFERENCES beats.tracks(id) ON DELETE CASCADE,
                 version_number INTEGER NOT NULL DEFAULT 1,
                 notes TEXT,
+                status TEXT NOT NULL DEFAULT 'ready',
+                error_message TEXT,
                 b2_stream_key TEXT,
                 drive_file_id TEXT,
                 original_filename TEXT,
@@ -138,6 +144,9 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
                 peaks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+
+            ALTER TABLE beats.track_versions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ready';
+            ALTER TABLE beats.track_versions ADD COLUMN IF NOT EXISTS error_message TEXT;
 
             CREATE TABLE IF NOT EXISTS beats.comments (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -149,5 +158,11 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
                 body TEXT NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+
+            CREATE INDEX IF NOT EXISTS idx_beats_covers_user ON beats.user_covers (user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_beats_projects_owner_updated ON beats.projects (owner_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_beats_tracks_project_pos ON beats.tracks (project_id, position ASC);
+            CREATE INDEX IF NOT EXISTS idx_beats_versions_track_num ON beats.track_versions (track_id, version_number DESC);
+            CREATE INDEX IF NOT EXISTS idx_beats_comments_track_ts ON beats.comments (track_id, created_at ASC);
             """
         )

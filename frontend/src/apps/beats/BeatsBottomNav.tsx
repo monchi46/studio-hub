@@ -14,7 +14,7 @@ export function BeatsBottomNav({ onCreateProject }: BeatsBottomNavProps) {
 
   return (
     <nav
-      className="fixed bottom-[76px] inset-x-0 z-20 border-t border-[var(--beats-hairline)]/40 backdrop-blur-[20px] sm:bottom-[80px]"
+      className="fixed bottom-0 inset-x-0 z-20 border-t border-[var(--beats-hairline)]/40 pb-[env(safe-area-inset-bottom)] backdrop-blur-[20px]"
       style={{ backgroundColor: "var(--beats-frost)" }}
     >
       <div className="mx-auto flex h-[56px] max-w-2xl items-center justify-around px-4">

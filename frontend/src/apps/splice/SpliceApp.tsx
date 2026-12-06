@@ -208,7 +208,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
       setQueue(list);
       setLoading(false);
       setError(null);
-      if (list.length > 0 && !focusedId) setFocusedId(list[0].id);
+      if (list.length > 0) setFocusedId((prev) => prev ?? list[0].id);
       return;
     }
 
@@ -228,8 +228,8 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
       });
       setSamples(res.items);
       setQueue(res.items);
-      if (res.items.length > 0 && !focusedId) {
-        setFocusedId(res.items[0].id);
+      if (res.items.length > 0) {
+        setFocusedId((prev) => prev ?? res.items[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo conectar con Neon PostgreSQL");
@@ -247,16 +247,16 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
     selectedTag,
     synthName,
     sortBy,
-    focusedId,
     setQueue,
   ]);
 
   useEffect(() => {
+    const delay = query.trim() || bpmMin || bpmMax ? 260 : 40;
     const timer = setTimeout(() => {
       void loadSamples();
-    }, 160);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [loadSamples]);
+  }, [loadSamples, query, bpmMin, bpmMax]);
 
   const handleToggleFavorite = useCallback(
     async (sample: SampleItem) => {

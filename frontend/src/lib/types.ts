@@ -112,6 +112,8 @@ export interface BeatVersion {
   track_id: string;
   version_number: number;
   notes: string | null;
+  status?: "processing" | "ready" | "error" | string;
+  error_message?: string | null;
   drive_file_id: string | null;
   original_filename: string | null;
   duration_ms: number;

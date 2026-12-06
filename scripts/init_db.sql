@@ -151,6 +151,8 @@ CREATE TABLE IF NOT EXISTS beats.track_versions (
     track_id UUID NOT NULL REFERENCES beats.tracks(id) ON DELETE CASCADE,
     version_number INTEGER NOT NULL DEFAULT 1,
     notes TEXT,
+    status TEXT NOT NULL DEFAULT 'ready',
+    error_message TEXT,
     b2_stream_key TEXT,
     drive_file_id TEXT,
     original_filename TEXT,
@@ -170,3 +172,11 @@ CREATE TABLE IF NOT EXISTS beats.comments (
     body TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_splice_samples_user_created ON splice.samples (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_splice_radar_source_pub ON splice.radar_items (source, published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_beats_covers_user ON beats.user_covers (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_beats_projects_owner_updated ON beats.projects (owner_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_beats_tracks_project_pos ON beats.tracks (project_id, position ASC);
+CREATE INDEX IF NOT EXISTS idx_beats_versions_track_num ON beats.track_versions (track_id, version_number DESC);
+CREATE INDEX IF NOT EXISTS idx_beats_comments_track_ts ON beats.comments (track_id, created_at ASC);

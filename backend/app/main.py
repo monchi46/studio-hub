@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.apps import admin_router, auth_router, beats_router, splice_router
 from app.core.auth import ensure_default_admin
@@ -30,6 +32,8 @@ async def lifespan(_app: FastAPI):
         await ensure_beats_schema(pool)
     except RuntimeError:
         pass
+    if b2_storage.enabled:
+        asyncio.create_task(asyncio.to_thread(b2_storage.ensure_bucket_cors))
     yield
     await close_db_pool()
 
@@ -38,10 +42,11 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list or ["*"],

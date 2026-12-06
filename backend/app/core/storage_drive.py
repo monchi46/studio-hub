@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import threading
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -16,14 +18,16 @@ SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 
 class GoogleDriveOAuthClient:
     """
-    Cliente Google Drive API v3 usando OAuth 2.0 con refresh_token.
+    Cliente Google Drive API v3 usando OAuth 2.0 con refresh_token cacheado en memoria.
     Organización: /StudioHub/{Splice_WAVs, Presets, Beats_Masters}
-    Soporta streaming por bloques (chunks) y cabeceras HTTP Range.
+    Soporta streaming por bloques (chunks) y cabeceras HTTP Range sin bloquear el event loop.
     """
 
     def __init__(self) -> None:
         self.settings = get_settings()
         self._folder_cache: dict[str, str] = {}
+        self._creds: Credentials | None = None
+        self._lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -32,16 +36,19 @@ class GoogleDriveOAuthClient:
     def _get_credentials(self) -> Credentials:
         if not self.enabled:
             raise RuntimeError("Google Drive OAuth 2.0 no está configurado.")
-        creds = Credentials(
-            token=None,
-            refresh_token=self.settings.google_refresh_token,
-            token_uri="https://oauth2.googleapis.com/token",
-            client_id=self.settings.google_client_id,
-            client_secret=self.settings.google_client_secret,
-            scopes=SCOPES,
-        )
-        creds.refresh(Request())
-        return creds
+        with self._lock:
+            if self._creds is None:
+                self._creds = Credentials(
+                    token=None,
+                    refresh_token=self.settings.google_refresh_token,
+                    token_uri="https://oauth2.googleapis.com/token",
+                    client_id=self.settings.google_client_id,
+                    client_secret=self.settings.google_client_secret,
+                    scopes=SCOPES,
+                )
+            if not self._creds.valid or self._creds.expired or not self._creds.token:
+                self._creds.refresh(Request())
+            return self._creds
 
     def _get_service(self):
         return build("drive", "v3", credentials=self._get_credentials(), cache_discovery=False)
@@ -72,18 +79,41 @@ class GoogleDriveOAuthClient:
         self._folder_cache[cache_key] = folder_id
         return folder_id
 
-    def ensure_app_folder(self, subfolder: str) -> str:
-        service = self._get_service()
+    def _ensure_app_folder_with_service(self, service, subfolder: str) -> str:
         root_id = self._find_or_create_folder(service, self.settings.google_drive_root_folder)
         return self._find_or_create_folder(service, subfolder, parent_id=root_id)
 
-    def upload_file(self, local_path: Path, filename: str, subfolder: str, mime_type: str = "application/octet-stream") -> str:
+    def ensure_app_folder(self, subfolder: str) -> str:
         service = self._get_service()
-        folder_id = self.ensure_app_folder(subfolder)
+        return self._ensure_app_folder_with_service(service, subfolder)
+
+    def upload_file(
+        self,
+        local_path: Path,
+        filename: str,
+        subfolder: str,
+        mime_type: str = "application/octet-stream",
+    ) -> str:
+        service = self._get_service()
+        folder_id = self._ensure_app_folder_with_service(service, subfolder)
         metadata = {"name": filename, "parents": [folder_id]}
-        media = MediaFileUpload(str(local_path), mimetype=mime_type, resumable=True, chunksize=5 * 1024 * 1024)
+        media = MediaFileUpload(
+            str(local_path),
+            mimetype=mime_type,
+            resumable=True,
+            chunksize=8 * 1024 * 1024,
+        )
         created = service.files().create(body=metadata, media_body=media, fields="id").execute()
         return created["id"]
+
+    async def upload_file_async(
+        self,
+        local_path: Path,
+        filename: str,
+        subfolder: str,
+        mime_type: str = "application/octet-stream",
+    ) -> str:
+        return await asyncio.to_thread(self.upload_file, local_path, filename, subfolder, mime_type)
 
     async def stream_file_range(
         self, file_id: str, range_header: str | None = None
@@ -92,7 +122,7 @@ class GoogleDriveOAuthClient:
         Hace streaming por bloques directamente desde Google Drive API v3
         propagando la cabecera HTTP Range (206 Partial Content) sin cargar el archivo en RAM.
         """
-        creds = self._get_credentials()
+        creds = await asyncio.to_thread(self._get_credentials)
         url = f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media"
         headers = {"Authorization": f"Bearer {creds.token}"}
         if range_header:

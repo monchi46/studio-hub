@@ -1,12 +1,14 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Disc3 } from "lucide-react";
 import { PlayerProvider } from "./core/audio/PlayerContext";
-import { AuthModal, LoginView } from "./core/LoginView";
+import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, Skeleton } from "./core/ui";
 import { fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
 import type { BackendStatus, HealthResponse, User } from "./lib/types";
 import { HubSelector } from "./pages/HubSelector";
+import { WelcomePage } from "./pages/WelcomePage";
 
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
@@ -25,6 +27,20 @@ function RouteSkeleton() {
       <Skeleton className="h-8 w-56" />
       <Skeleton className="h-24 w-full" />
       <Skeleton className="h-72 w-full" />
+    </div>
+  );
+}
+
+function BootLoadingScreen() {
+  return (
+    <div
+      className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+      role="status"
+    >
+      <span className="oled-well flex h-11 w-11 items-center justify-center rounded-xl text-[var(--accent)]">
+        <Disc3 className="h-5 w-5 animate-spin" />
+      </span>
+      <span className="font-mono text-xs">Verificando sesión...</span>
     </div>
   );
 }
@@ -67,19 +83,38 @@ export function App() {
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getToken()));
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  const checkHealth = useCallback(async () => {
-    setBackendStatus("waking");
+  const checkHealth = useCallback(async (): Promise<boolean> => {
+    setBackendStatus((prev) => (prev === "online" ? "online" : "waking"));
     try {
       const data = await pingBackendHealth();
       setHealthData(data);
       setBackendStatus("online");
+      return true;
     } catch {
       setBackendStatus("offline");
+      return false;
     }
   }, []);
 
+  // Auto-wake resiliente ante arranque en frío de Render Free (~20-40s)
   useEffect(() => {
-    void checkHealth();
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const runWakeLoop = async (attempt: number) => {
+      if (cancelled) return;
+      const ok = await checkHealth();
+      if (!ok && !cancelled && attempt < 12) {
+        setBackendStatus("waking");
+        timer = setTimeout(() => void runWakeLoop(attempt + 1), 4000);
+      }
+    };
+
+    void runWakeLoop(1);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [checkHealth]);
 
   useEffect(() => {
@@ -91,6 +126,15 @@ export function App() {
       .then((u) => setUser(u))
       .catch(() => setToken(null))
       .finally(() => setAuthChecking(false));
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      sessionStorage.removeItem(DEMO_USER_STORAGE_KEY);
+      setUser(null);
+    };
+    window.addEventListener("studiohub:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("studiohub:unauthorized", onUnauthorized);
   }, []);
 
   const handleAuthSuccess = useCallback((u: User) => {
@@ -108,154 +152,128 @@ export function App() {
 
   const isDemoSession = user?.id === "demo-producer";
 
+  const withShell = (node: ReactNode) => (
+    <ShellLayout
+      backendStatus={backendStatus}
+      onRetryHealth={() => void checkHealth()}
+      user={user}
+      onOpenAuth={() => setAuthModalOpen(true)}
+      onLogout={handleLogout}
+    >
+      <RouteErrorBoundary>{node}</RouteErrorBoundary>
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        backendStatus={backendStatus}
+        onSuccess={handleAuthSuccess}
+      />
+    </ShellLayout>
+  );
+
+  const renderProtected = (node: ReactNode) => {
+    if (authChecking) return <BootLoadingScreen />;
+    if (!user) {
+      return (
+        <WelcomePage
+          backendStatus={backendStatus}
+          onRetryHealth={() => void checkHealth()}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      );
+    }
+    return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>);
+  };
+
   return (
     <BrowserRouter>
       <PlayerProvider>
-        <ShellLayout
-          backendStatus={backendStatus}
-          onRetryHealth={() => void checkHealth()}
-          user={user}
-          onOpenAuth={() => setAuthModalOpen(true)}
-          onLogout={handleLogout}
-        >
-          <RouteErrorBoundary>
-            <Routes>
-              <Route
-                path="/"
-                element={<HubSelector backendStatus={backendStatus} healthData={healthData} />}
-              />
-              <Route
-                path="/login"
-                element={<LoginView backendStatus={backendStatus} onSuccess={handleAuthSuccess} />}
-              />
-              <Route
-                path="/splice"
-                element={
-                  authChecking ? (
-                    <RouteSkeleton />
-                  ) : user ? (
-                    <Suspense fallback={<RouteSkeleton />}>
-                      <SpliceApp initialDemoMode={isDemoSession} />
-                    </Suspense>
-                  ) : (
-                    <LoginView
-                      backendStatus={backendStatus}
-                      onSuccess={handleAuthSuccess}
-                      contextLabel="Inicia sesión para abrir tu bóveda privada de Splice Vault"
-                    />
-                  )
-                }
-              />
-              <Route
-                path="/splice/radar"
-                element={
-                  authChecking ? (
-                    <RouteSkeleton />
-                  ) : user ? (
-                    <Suspense fallback={<RouteSkeleton />}>
-                      <RadarView initialDemoMode={isDemoSession} />
-                    </Suspense>
-                  ) : (
-                    <LoginView
-                      backendStatus={backendStatus}
-                      onSuccess={handleAuthSuccess}
-                      contextLabel="Inicia sesión para consultar tu Radar de packs y presets"
-                    />
-                  )
-                }
-              />
-              <Route
-                path="/visuals"
-                element={
-                  <Suspense fallback={<RouteSkeleton />}>
-                    <VisualsApp />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/beats"
-                element={
-                  authChecking ? (
-                    <RouteSkeleton />
-                  ) : user ? (
-                    <Suspense fallback={<RouteSkeleton />}>
-                      <BeatsLibraryPage />
-                    </Suspense>
-                  ) : (
-                    <LoginView
-                      backendStatus={backendStatus}
-                      onSuccess={handleAuthSuccess}
-                      contextLabel="Inicia sesión para abrir tus proyectos de Beats & Masters"
-                    />
-                  )
-                }
-              />
-              <Route
-                path="/beats/:projectId"
-                element={
-                  authChecking ? (
-                    <RouteSkeleton />
-                  ) : user ? (
-                    <Suspense fallback={<RouteSkeleton />}>
-                      <BeatsProjectPage />
-                    </Suspense>
-                  ) : (
-                    <LoginView
-                      backendStatus={backendStatus}
-                      onSuccess={handleAuthSuccess}
-                      contextLabel="Inicia sesión para gestionar este proyecto de Beats"
-                    />
-                  )
-                }
-              />
-              <Route
-                path="/s/:slug"
-                element={
+        <Routes>
+          {/* Enlace compartido público /s/:slug accesible sin cuenta del Hub */}
+          <Route
+            path="/s/:slug"
+            element={
+              user ? (
+                withShell(
                   <Suspense fallback={<RouteSkeleton />}>
                     <BeatsSharedPage />
                   </Suspense>
-                }
-              />
-              <Route
-                path="/profile"
-                element={
-                  authChecking ? (
-                    <RouteSkeleton />
-                  ) : user ? (
-                    <Suspense fallback={<RouteSkeleton />}>
-                      <ProfilePage user={user} onUserUpdated={handleAuthSuccess} />
-                    </Suspense>
-                  ) : (
-                    <LoginView
-                      backendStatus={backendStatus}
-                      onSuccess={handleAuthSuccess}
-                      contextLabel="Inicia sesión para ver tu perfil y cuota"
-                    />
-                  )
-                }
-              />
-              <Route
-                path="/admin"
-                element={
-                  authChecking ? (
-                    <RouteSkeleton />
-                  ) : (
-                    <Suspense fallback={<RouteSkeleton />}>
-                      <AdminApp user={user} onAuthSuccess={handleAuthSuccess} />
-                    </Suspense>
-                  )
-                }
-              />
-            </Routes>
-          </RouteErrorBoundary>
-
-          <AuthModal
-            open={authModalOpen}
-            onClose={() => setAuthModalOpen(false)}
-            backendStatus={backendStatus}
-            onSuccess={handleAuthSuccess}
+                )
+              ) : (
+                <RouteErrorBoundary>
+                  <Suspense fallback={<BootLoadingScreen />}>
+                    <BeatsSharedPage />
+                  </Suspense>
+                </RouteErrorBoundary>
+              )
+            }
           />
-        </ShellLayout>
+
+          {/* Consola de administración con su propio gate de credenciales */}
+          <Route
+            path="/admin"
+            element={
+              authChecking ? (
+                <BootLoadingScreen />
+              ) : user ? (
+                withShell(
+                  <Suspense fallback={<RouteSkeleton />}>
+                    <AdminApp user={user} onAuthSuccess={handleAuthSuccess} />
+                  </Suspense>
+                )
+              ) : (
+                <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+                  <RouteErrorBoundary>
+                    <Suspense fallback={<BootLoadingScreen />}>
+                      <AdminApp user={null} onAuthSuccess={handleAuthSuccess} />
+                    </Suspense>
+                  </RouteErrorBoundary>
+                </div>
+              )
+            }
+          />
+
+          {/* Inicio: Página de bienvenida para visitantes nuevos; HubSelector al iniciar sesión */}
+          <Route
+            path="/"
+            element={renderProtected(
+              <HubSelector backendStatus={backendStatus} healthData={healthData} />
+            )}
+          />
+          <Route
+            path="/login"
+            element={
+              authChecking ? (
+                <BootLoadingScreen />
+              ) : user ? (
+                <Navigate to="/" replace />
+              ) : (
+                <WelcomePage
+                  backendStatus={backendStatus}
+                  onRetryHealth={() => void checkHealth()}
+                  onAuthSuccess={handleAuthSuccess}
+                />
+              )
+            }
+          />
+          <Route
+            path="/splice"
+            element={renderProtected(<SpliceApp initialDemoMode={isDemoSession} />)}
+          />
+          <Route
+            path="/splice/radar"
+            element={renderProtected(<RadarView initialDemoMode={isDemoSession} />)}
+          />
+          <Route path="/visuals" element={renderProtected(<VisualsApp />)} />
+          <Route path="/beats" element={renderProtected(<BeatsLibraryPage />)} />
+          <Route path="/beats/:projectId" element={renderProtected(<BeatsProjectPage />)} />
+          <Route
+            path="/profile"
+            element={renderProtected(
+              user ? <ProfilePage user={user} onUserUpdated={handleAuthSuccess} /> : null
+            )}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </PlayerProvider>
     </BrowserRouter>
   );

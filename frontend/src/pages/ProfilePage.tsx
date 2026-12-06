@@ -79,7 +79,7 @@ export function ProfilePage({
   }
 
   return (
-    <div className="beats-theme min-h-screen pb-44" data-beats-theme={theme}>
+    <div className="beats-theme min-h-screen pb-28" data-beats-theme={theme}>
       <header
         className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
         style={{ backgroundColor: "var(--beats-frost)" }}
