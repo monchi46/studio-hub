@@ -25,23 +25,23 @@ interface WelcomePageProps {
 const SUITE_MODULES = [
   {
     icon: Music2,
-    title: "Splice Vault",
-    desc: "Librería privada de samples, presets y MIDI con análisis DSP de BPM, tonalidad y similitud.",
+    title: "Librería de Sonidos",
+    desc: "Tu colección privada de samples, loops y presets con detección automática de BPM y tonalidad.",
   },
   {
     icon: Disc,
-    title: "Beats & Masters",
-    desc: "Proyectos con versionado v1/v2, waveform con notas por segundo y enlaces compartidos /s/.",
+    title: "Mis Beats",
+    desc: "Proyectos con versiones, onda interactiva, notas en el minuto exacto y enlaces para compartir.",
   },
   {
     icon: Radar,
-    title: "Radar de Packs",
-    desc: "Buscador unificado en tiempo real sobre r/Drumkits, r/SerumPresets, AudioTools y Kits4Beats.",
+    title: "Buscador de Packs",
+    desc: "Encuentra nuevos drumkits y presets actualizados cada día en un solo lugar.",
   },
   {
     icon: Film,
-    title: "Visuals 9:16",
-    desc: "Generador de Reels 1080×1920 a 60 FPS en el navegador con exportación directa a MP4.",
+    title: "Visuales para Reels",
+    desc: "Crea vídeos verticales para Instagram con tu portada y la onda del beat listos para subir.",
   },
 ];
 

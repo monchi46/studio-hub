@@ -26,11 +26,11 @@ interface ShellLayoutProps {
 }
 
 const NAV_LINKS = [
-  { id: "hub", to: "/", label: "Hub" },
-  { id: "splice", to: "/splice", label: "Splice Vault" },
-  { id: "radar", to: "/splice/radar", label: "Radar" },
+  { id: "hub", to: "/", label: "Inicio" },
+  { id: "splice", to: "/splice", label: "Sonidos" },
+  { id: "radar", to: "/splice/radar", label: "Packs" },
   { id: "beats", to: "/beats", label: "Beats" },
-  { id: "visuals", to: "/visuals", label: "Visuals 9:16" },
+  { id: "visuals", to: "/visuals", label: "Visuales" },
 ];
 
 export function ShellLayout({

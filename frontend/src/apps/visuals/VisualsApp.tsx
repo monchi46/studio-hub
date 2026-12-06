@@ -942,7 +942,7 @@ export default function VisualsApp() {
             ? 3_400_000
             : 2_600_000;
 
-      const { blob, engine } = await exportAlwaysMp4(
+      const { blob } = await exportAlwaysMp4(
         {
           canvas: canvasRef.current,
           audioFile,
@@ -980,14 +980,12 @@ export default function VisualsApp() {
 
       setExportNote({
         tone: "success",
-        text: `Reel exportado en .mp4 (H.264 + AAC, 1080×1920 @ ${exportFps} FPS, ${(blob.size / (1024 * 1024)).toFixed(1)} MB) mediante ${
-          engine === "webcodecs" ? "WebCodecs acelerado por hardware" : "FFmpeg.wasm"
-        }.`,
+        text: `Vídeo exportado en .mp4 (${exportFps} FPS, ${(blob.size / (1024 * 1024)).toFixed(1)} MB) listo para subir a Instagram.`,
       });
     } catch (err) {
       setExportNote({
         tone: "error",
-        text: `Error al exportar MP4: ${err instanceof Error ? err.message : "fallo desconocido"}`,
+        text: `No se pudo crear el vídeo: ${err instanceof Error ? err.message : "error inesperado"}`,
       });
     } finally {
       setIsExporting(false);
@@ -1019,10 +1017,10 @@ export default function VisualsApp() {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Visuals 9:16 para Instagram
+            Visuales para Reels e Instagram
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Renderizado 1080×1920 ({exportFps} FPS) en el navegador • Exportación directa en .mp4
+            Vídeos verticales 9:16 ({exportFps} FPS) listos para descargar en .mp4
           </p>
         </div>
         <EngineBadge mode="local" />

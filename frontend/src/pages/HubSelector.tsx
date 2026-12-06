@@ -25,10 +25,10 @@ interface LauncherItem {
 const LAUNCHER_APPS: LauncherItem[] = [
   {
     id: "splice",
-    title: "Splice Vault",
-    subtitle: "Librería & Motor DSP",
+    title: "Librería de Sonidos",
+    subtitle: "Samples, loops y presets",
     description:
-      "Ingesta segura de packs ZIP/RAR con análisis DSP de BPM y Key, previews MP3 instantáneas en B2 y originales WAV en streaming desde Drive.",
+      "Sube tus packs en ZIP o RAR. Detectamos el BPM y la tonalidad automáticamente para que encuentres cualquier sonido en segundos.",
     to: "/splice",
     icon: Music2,
     engine: "cloud",
@@ -36,10 +36,10 @@ const LAUNCHER_APPS: LauncherItem[] = [
   },
   {
     id: "beats",
-    title: "Beats & Masters",
-    subtitle: "Proyectos, Versiones & Share",
+    title: "Mis Beats",
+    subtitle: "Maquetas, versiones y enlaces",
     description:
-      "Sube maquetas con versionado v1/v2, picos de onda, comentarios con marca de tiempo, portadas WebP y enlaces compartidos /s/.",
+      "Guarda tus beats, sube nuevas versiones, deja notas en el minuto exacto y compártelos con un enlace privado.",
     to: "/beats",
     icon: Disc,
     engine: "cloud",
@@ -47,10 +47,10 @@ const LAUNCHER_APPS: LauncherItem[] = [
   },
   {
     id: "visuals",
-    title: "Visuals 9:16 IG",
-    subtitle: "Exportador MP4 en Cliente",
+    title: "Visuales para Reels",
+    subtitle: "Vídeos verticales 9:16",
     description:
-      "Generador de Reels 1080×1920 a 60 FPS en el navegador con espectro Web Audio API, Safe Zones de Instagram y exportación H.264 + AAC.",
+      "Crea vídeos para Instagram Reels o Stories con tu portada, la onda real de tu beat y tu estilo en segundos.",
     to: "/visuals",
     icon: Film,
     engine: "local",
@@ -58,10 +58,10 @@ const LAUNCHER_APPS: LauncherItem[] = [
   },
   {
     id: "radar",
-    title: "Radar de Packs",
-    subtitle: "Descubrimiento Sin Ruido",
+    title: "Buscador de Packs",
+    subtitle: "Nuevos kits y presets",
     description:
-      "Catálogo limpio actualizado cada 6 horas vía GitHub Actions desde r/Drumkits, r/SerumPresets, Kits4Beats y AudioTools.",
+      "Descubre nuevos drumkits, sonidos y presets actualizados cada día de las mejores comunidades de producción.",
     to: "/splice/radar",
     icon: Radar,
     engine: "cron",
@@ -81,15 +81,14 @@ export function HubSelector({
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
-      {/* Encabezado limpio sin clichés visuales */}
+      {/* Encabezado limpio */}
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-            Lanzador de Aplicaciones
+            Tu Estudio
           </h1>
           <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
-            Selecciona un módulo de trabajo. Las herramientas locales abren en 0 ms; el motor cloud
-            se activa en segundo plano mientras navegas.
+            Elige dónde quieres trabajar hoy. Todos tus sonidos, beats y visuales reunidos en un solo lugar.
           </p>
         </div>
 
@@ -103,29 +102,29 @@ export function HubSelector({
                   : "led-offline"
             }`}
           />
-          <span className="text-[var(--text-secondary)]">SERVIDOR:</span>
+          <span className="text-[var(--text-secondary)]">ESTUDIO:</span>
           <span className="font-semibold uppercase text-[var(--text-primary)]">
             {backendStatus === "online"
-              ? "ONLINE"
+              ? "LISTO"
               : backendStatus === "waking"
-                ? "ACTIVANDO..."
-                : "REPOSO"}
+                ? "CONECTANDO..."
+                : "SIN CONEXIÓN"}
           </span>
         </OledDisplay>
       </header>
 
-      {/* Grid de aplicaciones modulares */}
-      <section aria-label="Aplicaciones disponibles" className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Grid de aplicaciones */}
+      <section aria-label="Herramientas disponibles" className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {visibleApps.map((app) => {
           const Icon = app.icon;
           const isHiddenForUsers = isAdmin && hiddenSet.has(app.id);
           const statusText = !app.requiresBackend
-            ? "Ejecución inmediata en navegador"
+            ? "Funciona directo en tu navegador"
             : backendStatus === "online"
-              ? "Conectado a Neon + B2 + Drive"
+              ? "Conectado a tu nube"
               : backendStatus === "waking"
-                ? "Activando contenedor..."
-                : "Modo demo local disponible";
+                ? "Conectando..."
+                : "Modo sin conexión";
 
           return (
             <Link
@@ -166,14 +165,14 @@ export function HubSelector({
               <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
                 <span className="text-[var(--text-muted)]">{statusText}</span>
                 <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-                  Abrir módulo
+                  Abrir
                 </span>
               </div>
             </Link>
           );
         })}
 
-        {/* App de Escritorio Local Splice (Tauri) */}
+        {/* App de Escritorio */}
         {showDesktop && (
           <a
             id="hub-card-desktop"
@@ -199,21 +198,20 @@ export function HubSelector({
 
               <div className="mt-5">
                 <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                  Tauri + Motor Local
+                  Programa para Windows
                 </p>
                 <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
                   <span>App de Escritorio</span>
                   <Download className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-[var(--accent)]" />
                 </h2>
                 <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  Versión standalone para Windows con Drag &amp; Drop directo al DAW, Watch Folder /
-                  Cuarentena, renderizado VST local y búsqueda CLAP offline.
+                  Programa para tu ordenador con arrastrar y soltar directo a tu DAW, escucha instantánea de tus carpetas y búsqueda rápida sin internet.
                 </p>
               </div>
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
-              <span className="text-[var(--text-muted)]">Instalador nativo</span>
+              <span className="text-[var(--text-muted)]">Instalador para Windows</span>
               <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
                 Descargar app
               </span>
@@ -222,25 +220,25 @@ export function HubSelector({
         )}
       </section>
 
-      {/* Telemetría de almacenamiento compartido */}
-      <section aria-label="Estado de servicios compartidos" className="mt-8">
+      {/* Estado de tu nube */}
+      <section aria-label="Estado de tu nube" className="mt-8">
         <OledDisplay className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
             <HardDrive className="h-4 w-4 text-[var(--accent)]" />
-            <span>Infraestructura Zero-Cost Compartida</span>
+            <span>Conexión del Estudio</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 font-mono text-[11px]">
             <TelemetryNode
-              name="NEON PGVECTOR"
+              name="BASE DE DATOS"
               state={healthData?.services.neon_db ?? (backendStatus === "waking" ? "waking" : "standby")}
             />
             <TelemetryNode
-              name="BACKBLAZE B2"
+              name="AUDIO EN LA NUBE"
               state={healthData?.services.backblaze_b2 ?? (backendStatus === "waking" ? "waking" : "standby")}
             />
             <TelemetryNode
-              name="DRIVE OAUTH"
+              name="COPIA EN DRIVE"
               state={healthData?.services.google_drive_oauth ?? (backendStatus === "waking" ? "waking" : "standby")}
             />
           </div>
@@ -252,11 +250,12 @@ export function HubSelector({
 
 function TelemetryNode({ name, state }: { name: string; state: string }) {
   const ok = state === "connected" || state === "configured";
+  const label = ok ? "activo" : state === "waking" ? "conectando" : "en espera";
   return (
     <div className="flex items-center gap-2">
       <span className={`led-dot ${ok ? "led-online" : "led-offline"}`} />
       <span className="text-[var(--text-muted)]">{name}:</span>
-      <span className="text-[var(--text-primary)]">{state}</span>
+      <span className="text-[var(--text-primary)]">{label}</span>
     </div>
   );
 }

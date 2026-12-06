@@ -1,7 +1,7 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Disc3 } from "lucide-react";
-import { PlayerProvider } from "./core/audio/PlayerContext";
+import { PlayerProvider, useGlobalPlayer } from "./core/audio/PlayerContext";
 import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, Skeleton } from "./core/ui";
@@ -67,6 +67,32 @@ class RouteErrorBoundary extends Component<
     }
     return this.props.children;
   }
+}
+
+function getAppSection(pathname: string): string {
+  if (pathname.startsWith("/beats")) return "beats";
+  if (pathname.startsWith("/splice/radar")) return "radar";
+  if (pathname.startsWith("/splice")) return "splice";
+  if (pathname.startsWith("/visuals")) return "visuals";
+  if (pathname.startsWith("/admin")) return "admin";
+  if (pathname.startsWith("/s/")) return "share";
+  return "hub";
+}
+
+function RouteAudioGuard() {
+  const { pathname } = useLocation();
+  const { stopPlayback } = useGlobalPlayer();
+  const prevSectionRef = useRef(getAppSection(pathname));
+
+  useEffect(() => {
+    const nextSection = getAppSection(pathname);
+    if (nextSection !== prevSectionRef.current) {
+      prevSectionRef.current = nextSection;
+      stopPlayback();
+    }
+  }, [pathname, stopPlayback]);
+
+  return null;
 }
 
 export function App() {
@@ -208,6 +234,7 @@ export function App() {
   return (
     <BrowserRouter>
       <PlayerProvider>
+        <RouteAudioGuard />
         <Routes>
           {/* Enlace compartido público /s/:slug accesible sin cuenta del Hub */}
           <Route
