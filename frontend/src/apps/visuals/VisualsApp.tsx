@@ -10,7 +10,13 @@ import {
 } from "../../core/ui";
 import { exportAlwaysMp4 } from "./mp4Exporter";
 
-type TemplateId = "reactive" | "minimal" | "vhs" | "untitled-light" | "untitled-dark";
+type TemplateId =
+  | "reactive"
+  | "aura-side"
+  | "minimal"
+  | "vhs"
+  | "untitled-light"
+  | "untitled-dark";
 type ClipDuration = 15 | 30 | 60;
 type ExportFps = 30 | 60;
 
@@ -20,6 +26,7 @@ const RIBBON_POINTS = 64;
 const RIBBON_X = new Float32Array(RIBBON_POINTS);
 const RIBBON_Y = new Float32Array(RIBBON_POINTS);
 const WAVE_PEAK_COUNT = 140;
+const AURA_SIDE_BARS = 18;
 
 const ACCENT_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
@@ -254,6 +261,8 @@ export default function VisualsApp() {
   const liveBinsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(128));
   const liveTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
   const idleTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
+  const smoothBassRef = useRef<number>(0);
+  const smoothSideBarsRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(AURA_SIDE_BARS));
   const draggingWaveRef = useRef(false);
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -396,6 +405,60 @@ export default function VisualsApp() {
     } else if (template === "minimal") {
       bctx.fillStyle = customBg || "#09090b";
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    } else if (template === "aura-side") {
+      bctx.fillStyle = customBg || "#0A0A0B";
+      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Grano cinematográfico sutil cacheado en un patrón 128x128
+      const grainCanvas = document.createElement("canvas");
+      grainCanvas.width = 128;
+      grainCanvas.height = 128;
+      const gctx = grainCanvas.getContext("2d");
+      if (gctx) {
+        const imgData = gctx.createImageData(128, 128);
+        const px = imgData.data;
+        let seed = 1337;
+        for (let i = 0; i < px.length; i += 4) {
+          seed = (seed * 16807) % 2147483647;
+          const v = (seed & 0xff) > 128 ? 255 : 0;
+          px[i] = v;
+          px[i + 1] = v;
+          px[i + 2] = v;
+          px[i + 3] = 7;
+        }
+        gctx.putImageData(imgData, 0, 0);
+        const pattern = bctx.createPattern(grainCanvas, "repeat");
+        if (pattern) {
+          bctx.fillStyle = pattern;
+          bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        }
+      }
+
+      // Viñetado suave en los bordes
+      const vig = bctx.createRadialGradient(
+        CANVAS_W / 2,
+        CANVAS_H / 2,
+        CANVAS_W * 0.28,
+        CANVAS_W / 2,
+        CANVAS_H / 2,
+        CANVAS_H * 0.68
+      );
+      vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+      vig.addColorStop(1, "rgba(0, 0, 0, 0.58)");
+      bctx.fillStyle = vig;
+      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      if (showWatermark) {
+        const rawTag = (handle || "[monchihub]").trim();
+        const tagLabel =
+          rawTag.startsWith("[") && rawTag.endsWith("]")
+            ? rawTag
+            : `[${rawTag.replace(/^@/, "")}]`;
+        bctx.textAlign = "right";
+        bctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+        bctx.font = "500 28px 'JetBrains Mono', monospace";
+        bctx.fillText(tagLabel, CANVAS_W - 68, 114);
+      }
     }
 
     if (template === "vhs" || template === "minimal") {
@@ -500,6 +563,137 @@ export default function VisualsApp() {
       }
 
       const glowRgb = customAccent ? hexToRgbString(customAccent) : coverGlowRgb;
+
+      if (template === "aura-side") {
+        ctx.drawImage(getStaticBackground(), 0, 0);
+
+        let bassSum = 0;
+        for (let i = 0; i < 10; i++) bassSum += bins[i] || 0;
+        const targetBass = Math.min(1.5, (bassSum / (10 * 255)) * intensity);
+        smoothBassRef.current += (targetBass - smoothBassRef.current) * 0.24;
+        const smoothBass = smoothBassRef.current;
+
+        const coverSize = 468;
+        const cx = (CANVAS_W - coverSize) / 2;
+        const cy = (CANVAS_H - coverSize) / 2 - 48;
+        const centerY = cy + coverSize / 2;
+
+        // B. Aura de fondo difusa y reactiva al grave
+        const auraRadius = 350 + smoothBass * 150;
+        const auraGrad = ctx.createRadialGradient(
+          CANVAS_W / 2,
+          centerY,
+          coverSize * 0.28,
+          CANVAS_W / 2,
+          centerY,
+          auraRadius
+        );
+        auraGrad.addColorStop(0, `rgba(${glowRgb}, ${Math.min(0.72, 0.34 + smoothBass * 0.36)})`);
+        auraGrad.addColorStop(0.5, `rgba(${glowRgb}, ${Math.min(0.28, 0.12 + smoothBass * 0.16)})`);
+        auraGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = auraGrad;
+        ctx.fillRect(0, centerY - auraRadius, CANVAS_W, auraRadius * 2);
+
+        // C. Ondas laterales simétricas (frecuencias medias y agudas suavizadas)
+        const barW = Math.max(2, Math.round(4 * strokeScale));
+        const barGap = 11;
+        const sideMargin = 18;
+        const isAudioActive =
+          Boolean(customBins) || Boolean(analyser && audioElRef.current && !audioElRef.current.paused);
+
+        for (let i = 0; i < AURA_SIDE_BARS; i++) {
+          const t = i / (AURA_SIDE_BARS - 1);
+          const binIdx = Math.min(bins.length - 1, 8 + i * 3);
+          const rawVal = isAudioActive
+            ? (bins[binIdx] || 0) / 255
+            : 0.22 + 0.18 * Math.sin(timeSec * 3.2 - i * 0.55);
+
+          const prev = smoothSideBarsRef.current[i] || 0;
+          const smoothed = prev + (rawVal - prev) * 0.28;
+          smoothSideBarsRef.current[i] = smoothed;
+
+          // Envolvente progresiva que decrece hacia los extremos
+          const envelope = (1 - t * 0.76) * (0.65 + 0.35 * Math.sin((1 - t) * Math.PI * 0.85));
+          const barH = Math.max(10, smoothed * 310 * intensity * envelope);
+          const alpha = Math.max(0.14, (1 - t * 0.8) * 0.9);
+
+          ctx.fillStyle = `rgba(${glowRgb}, ${alpha.toFixed(3)})`;
+          const rightX = cx + coverSize + sideMargin + i * (barW + barGap);
+          const leftX = cx - sideMargin - barW - i * (barW + barGap);
+          const barY = centerY - barH / 2;
+
+          ctx.beginPath();
+          ctx.roundRect(rightX, barY, barW, barH, barW / 2);
+          ctx.roundRect(leftX, barY, barW, barH, barW / 2);
+          ctx.fill();
+        }
+
+        // A. Portada cuadrada centrada con sombra sutil + halo
+        ctx.save();
+        ctx.shadowColor = `rgba(${glowRgb}, ${Math.min(0.65, 0.28 + smoothBass * 0.32)})`;
+        ctx.shadowBlur = 70 + smoothBass * 55;
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, coverSize, coverSize, 18);
+        ctx.fillStyle = "#0A0A0B";
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, coverSize, coverSize, 18);
+        ctx.clip();
+        if (coverImg) {
+          ctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
+        } else {
+          ctx.fillStyle = "#14171f";
+          ctx.fillRect(cx, cy, coverSize, coverSize);
+          ctx.strokeStyle = "rgba(255,255,255,0.1)";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(cx, cy, coverSize, coverSize);
+        }
+        ctx.restore();
+
+        // 4. Barra de progreso minimalista + minutero + título
+        const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+        const currentTotalSec = startOffset + Math.max(0, timeSec);
+        const progress =
+          totalDurationSec > 0 ? Math.min(1, Math.max(0, currentTotalSec / totalDurationSec)) : 0;
+
+        const barY = cy + coverSize + 36;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.beginPath();
+        ctx.roundRect(cx, barY, coverSize, 4, 2);
+        ctx.fill();
+
+        if (progress > 0) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+          ctx.beginPath();
+          ctx.roundRect(cx, barY, Math.max(4, coverSize * progress), 4, 2);
+          ctx.fill();
+        }
+
+        if (showTimecode) {
+          ctx.textAlign = "left";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.font = "500 24px 'JetBrains Mono', monospace";
+          ctx.fillText(
+            `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+            cx,
+            barY + 38
+          );
+        }
+
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.font = "500 34px Inter, -apple-system, sans-serif";
+        if ("letterSpacing" in ctx) {
+          (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "6px";
+        }
+        ctx.fillText(title.toUpperCase().slice(0, 26), CANVAS_W / 2, barY + 108);
+        ctx.restore();
+        return;
+      }
 
       if (template === "reactive") {
         let bassSum = 0;
@@ -1002,11 +1196,12 @@ export default function VisualsApp() {
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Plantilla visual
               </span>
-              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-5">
+              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-3 lg:grid-cols-6">
                 {(
                   [
                     { id: "untitled-light", label: "Onda Claro" },
                     { id: "untitled-dark", label: "Onda Oscuro" },
+                    { id: "aura-side", label: "Aura & Ondas" },
                     { id: "reactive", label: "Portada Reactiva" },
                     { id: "minimal", label: "Minimalista" },
                     { id: "vhs", label: "VHS Tape" },
