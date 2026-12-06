@@ -12,7 +12,7 @@ from app.core.auth import (
     verify_password,
 )
 from app.core.config import get_settings
-from app.core.db import check_db_health, get_db_pool
+from app.core.db import check_db_health, get_db_pool, get_hidden_apps, set_hidden_apps
 from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
 
@@ -34,6 +34,10 @@ class CreateUserPayload(BaseModel):
     role: Literal["producer", "admin"] = "producer"
 
 
+class AppsVisibilityPayload(BaseModel):
+    hidden_apps: list[str] = Field(default_factory=list)
+
+
 @router.post("/login")
 async def admin_login(payload: AdminLoginRequest):
     pool = get_db_pool()
@@ -49,6 +53,7 @@ async def admin_login(payload: AdminLoginRequest):
             """,
             identifier,
         )
+        hidden_apps = await get_hidden_apps(conn)
 
     if not row or not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(
@@ -65,6 +70,7 @@ async def admin_login(payload: AdminLoginRequest):
             "email": row["email"] or "",
             "username": row["username"],
             "role": row["role"],
+            "hidden_apps": hidden_apps,
         },
     }
 
@@ -87,6 +93,7 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
                 (SELECT COUNT(*) FROM beats.tracks) AS beats_count
             """
         )
+        hidden_apps = await get_hidden_apps(conn)
 
     return {
         "services": {
@@ -95,7 +102,19 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
             "google_drive_oauth": "configured" if drive_storage.enabled else "not_configured",
         },
         "stats": dict(counts) if counts else {},
+        "hidden_apps": hidden_apps,
     }
+
+
+@router.put("/apps-visibility")
+async def update_apps_visibility(
+    payload: AppsVisibilityPayload,
+    _admin: dict = Depends(get_current_admin),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        saved = await set_hidden_apps(conn, payload.hidden_apps)
+    return {"ok": True, "hidden_apps": saved}
 
 
 @router.get("/requests")

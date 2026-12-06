@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-insecure-secret-change-in-production"
     jwt_algorithm: str = "HS256"
     jwt_expire_hours: int = 168
-    admin_username: str = "admin"
-    admin_password: str = "admin"
+    admin_username: str = "monchi"
+    admin_password: str = "simon4611"
 
     # CORS
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

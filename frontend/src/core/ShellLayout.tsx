@@ -9,28 +9,34 @@ interface ShellLayoutProps {
   backendStatus: BackendStatus;
   onRetryHealth: () => void;
   user: User | null;
+  hiddenApps?: string[];
   onOpenAuth: () => void;
   onLogout: () => void;
   children: ReactNode;
 }
 
 const NAV_LINKS = [
-  { to: "/", label: "Hub" },
-  { to: "/splice", label: "Splice Vault" },
-  { to: "/splice/radar", label: "Radar" },
-  { to: "/beats", label: "Beats" },
-  { to: "/visuals", label: "Visuals 9:16" },
+  { id: "hub", to: "/", label: "Hub" },
+  { id: "splice", to: "/splice", label: "Splice Vault" },
+  { id: "radar", to: "/splice/radar", label: "Radar" },
+  { id: "beats", to: "/beats", label: "Beats" },
+  { id: "visuals", to: "/visuals", label: "Visuals 9:16" },
 ];
 
 export function ShellLayout({
   backendStatus,
   onRetryHealth,
   user,
+  hiddenApps = [],
   onOpenAuth,
   onLogout,
   children,
 }: ShellLayoutProps) {
   const location = useLocation();
+  const isAdmin = user?.role === "admin";
+  const hiddenSet = new Set(hiddenApps);
+  const visibleLinks = NAV_LINKS.filter((item) => isAdmin || !hiddenSet.has(item.id));
+  const showDesktopDownload = isAdmin || !hiddenSet.has("desktop");
 
   const statusMeta = {
     waking: {
@@ -69,7 +75,7 @@ export function ShellLayout({
               aria-label="Módulos del estudio"
               className="hidden items-center gap-1 md:flex"
             >
-              {NAV_LINKS.map((item) => {
+              {visibleLinks.map((item) => {
                 const isActive =
                   item.to === "/"
                     ? location.pathname === "/"
@@ -89,21 +95,35 @@ export function ShellLayout({
                   </Link>
                 );
               })}
+              {isAdmin && (
+                <Link
+                  to="/admin"
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
+                    location.pathname === "/admin"
+                      ? "studio-control text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--accent)]"
+                  }`}
+                >
+                  Admin
+                </Link>
+              )}
             </nav>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a
-              id="nav-desktop-download-link"
-              href={DESKTOP_APP_DOWNLOAD_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Descargar Local Splice Desktop (Windows / Tauri)"
-              className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
-            >
-              <MonitorDown className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span className="hidden md:inline">App Escritorio</span>
-            </a>
+            {showDesktopDownload && (
+              <a
+                id="nav-desktop-download-link"
+                href={DESKTOP_APP_DOWNLOAD_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Descargar Local Splice Desktop (Windows / Tauri)"
+                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+              >
+                <MonitorDown className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span className="hidden md:inline">App Escritorio</span>
+              </a>
+            )}
 
             <button
               id="hf-health-pill"
@@ -155,7 +175,7 @@ export function ShellLayout({
           aria-label="Módulos móvil"
           className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[#090B0E] px-4 py-1.5 whitespace-nowrap md:hidden"
         >
-          {NAV_LINKS.map((item) => {
+          {visibleLinks.map((item) => {
             const isActive =
               item.to === "/"
                 ? location.pathname === "/"
@@ -175,6 +195,18 @@ export function ShellLayout({
               </Link>
             );
           })}
+          {isAdmin && (
+            <Link
+              to="/admin"
+              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                location.pathname === "/admin"
+                  ? "studio-control text-[var(--accent)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--accent)]"
+              }`}
+            >
+              Admin
+            </Link>
+          )}
         </nav>
       </header>
 

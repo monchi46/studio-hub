@@ -14,6 +14,7 @@ from app.core.db import (
     check_db_health,
     close_db_pool,
     ensure_beats_schema,
+    ensure_core_schema,
     ensure_splice_schema,
     get_db_pool,
     init_db_pool,
@@ -27,6 +28,7 @@ async def lifespan(_app: FastAPI):
     await init_db_pool()
     try:
         pool = get_db_pool()
+        await ensure_core_schema(pool)
         await ensure_default_admin(pool)
         await ensure_splice_schema(pool)
         await ensure_beats_schema(pool)

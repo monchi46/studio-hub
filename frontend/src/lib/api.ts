@@ -140,6 +140,15 @@ export async function fetchAdminOverview(): Promise<AdminOverview> {
   return apiFetch("/api/admin/overview");
 }
 
+export async function updateAdminAppsVisibility(
+  hiddenApps: string[]
+): Promise<{ ok: boolean; hidden_apps: string[] }> {
+  return apiFetch("/api/admin/apps-visibility", {
+    method: "PUT",
+    body: JSON.stringify({ hidden_apps: hiddenApps }),
+  });
+}
+
 export async function fetchAccessRequests(): Promise<{ items: AccessRequestItem[] }> {
   return apiFetch("/api/admin/requests");
 }

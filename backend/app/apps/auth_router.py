@@ -9,7 +9,7 @@ from app.core.auth import (
     hash_password,
     verify_password,
 )
-from app.core.db import get_db_pool
+from app.core.db import get_db_pool, get_hidden_apps
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -104,6 +104,7 @@ async def login(payload: LoginRequest):
             """,
             raw_identifier,
         )
+        hidden_apps = await get_hidden_apps(conn)
 
     if not row or not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario o contraseña incorrectos")
@@ -114,6 +115,7 @@ async def login(payload: LoginRequest):
         "email": row["email"] or "",
         "username": row["username"],
         "role": row["role"],
+        "hidden_apps": hidden_apps,
     }
     return AuthResponse(access_token=token, user=user_data)
 
@@ -145,15 +147,18 @@ async def me(user: dict = Depends(get_current_user)):
             """,
             user["sub"],
         )
+        hidden_apps = await get_hidden_apps(conn)
     if not row:
         return {
             "id": user["sub"],
             "email": user["email"],
             "username": user["username"],
             "role": user.get("role", "producer"),
+            "hidden_apps": hidden_apps,
         }
     data = dict(row)
     data["email"] = data.get("email") or ""
+    data["hidden_apps"] = hidden_apps
     return data
 
 

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Check,
   Database,
+  Eye,
+  EyeOff,
   HardDrive,
   KeyRound,
   Mail,
@@ -32,15 +34,25 @@ import {
   fetchAdminUsers,
   rejectAccessRequest,
   setToken,
+  updateAdminAppsVisibility,
 } from "../../lib/api";
 import type { AccessRequestItem, AdminOverview, AdminUserItem, User } from "../../lib/types";
+
+const HUB_APP_CONTROLS = [
+  { id: "splice", label: "Splice Vault", desc: "Librería de samples, DSP y Kit Builder" },
+  { id: "radar", label: "Radar de Packs", desc: "Buscador en Reddit, AudioTools y Kits4Beats" },
+  { id: "beats", label: "Beats & Masters", desc: "Proyectos, maquetas, versiones y /s/" },
+  { id: "visuals", label: "Visuals 9:16 IG", desc: "Exportador de Reels MP4 en el navegador" },
+  { id: "desktop", label: "App de Escritorio", desc: "Enlace de descarga de la app Tauri" },
+];
 
 interface AdminAppProps {
   user: User | null;
   onAuthSuccess: (user: User) => void;
+  onHiddenAppsChange?: (hiddenApps: string[]) => void;
 }
 
-export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
+export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: AdminAppProps) {
   const isAdmin = user?.role === "admin";
 
   // Gate de acceso administrador
@@ -51,6 +63,8 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
 
   // Datos del panel
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [hiddenApps, setHiddenApps] = useState<string[]>(user?.hidden_apps ?? []);
+  const [savingAppId, setSavingAppId] = useState<string | null>(null);
   const [requests, setRequests] = useState<AccessRequestItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [loadingData, setLoadingData] = useState(false);
@@ -76,6 +90,10 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
         fetchAdminUsers(),
       ]);
       setOverview(ov);
+      if (ov.hidden_apps) {
+        setHiddenApps(ov.hidden_apps);
+        onHiddenAppsChange?.(ov.hidden_apps);
+      }
       setRequests(reqs.items);
       setUsers(usrs.items);
     } catch (err) {
@@ -86,7 +104,31 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
     } finally {
       setLoadingData(false);
     }
-  }, []);
+  }, [onHiddenAppsChange]);
+
+  async function handleToggleAppVisibility(appId: string) {
+    const isCurrentlyHidden = hiddenApps.includes(appId);
+    const nextHidden = isCurrentlyHidden
+      ? hiddenApps.filter((id) => id !== appId)
+      : [...hiddenApps, appId];
+
+    setSavingAppId(appId);
+    setBanner(null);
+    setHiddenApps(nextHidden);
+    try {
+      const res = await updateAdminAppsVisibility(nextHidden);
+      setHiddenApps(res.hidden_apps);
+      onHiddenAppsChange?.(res.hidden_apps);
+    } catch (err) {
+      setHiddenApps(hiddenApps);
+      setBanner({
+        tone: "error",
+        text: err instanceof Error ? err.message : "No se pudo actualizar la visibilidad",
+      });
+    } finally {
+      setSavingAppId(null);
+    }
+  }
 
   useEffect(() => {
     if (isAdmin) {
@@ -359,6 +401,66 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
               <span className="font-sans text-[var(--text-secondary)]">Radar Items</span>
               <span>{overview?.stats.radar_items_count ?? 0}</span>
             </div>
+          </div>
+        </SurfaceCard>
+      </section>
+
+      {/* Visibilidad de Apps para usuarios no admin */}
+      <section aria-label="Visibilidad de aplicaciones">
+        <SurfaceCard padding="lg">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Visibilidad de Apps (No Admin)
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Oculta módulos a los productores normales. Tú como administrador siempre verás todas las apps.
+              </p>
+            </div>
+            <TagBadge>{hiddenApps.length} ocultas</TagBadge>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {HUB_APP_CONTROLS.map((app) => {
+              const isHidden = hiddenApps.includes(app.id);
+              const busy = savingAppId === app.id;
+              return (
+                <button
+                  key={app.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleToggleAppVisibility(app.id)}
+                  className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
+                    isHidden
+                      ? "border-amber-500/40 bg-amber-500/10"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      {app.label}
+                    </span>
+                    {isHidden ? (
+                      <EyeOff className="h-4 w-4 shrink-0 text-amber-400" />
+                    ) : (
+                      <Eye className="h-4 w-4 shrink-0 text-emerald-400" />
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                    {app.desc}
+                  </p>
+                  <span
+                    className={`mt-3 inline-flex w-fit rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ${
+                      isHidden
+                        ? "bg-amber-500/20 text-amber-300"
+                        : "bg-emerald-500/15 text-emerald-300"
+                    }`}
+                  >
+                    {busy ? "Guardando..." : isHidden ? "Oculta a no admin" : "Visible"}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </SurfaceCard>
       </section>

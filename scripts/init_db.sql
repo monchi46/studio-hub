@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS core.access_requests (
 
 CREATE INDEX IF NOT EXISTS idx_core_access_requests_status ON core.access_requests (status, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS core.hub_settings (
+    key TEXT PRIMARY KEY,
+    value_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 2. Schema SPLICE (Samples, presets, embeddings y radar de descubrimiento)
 CREATE SCHEMA IF NOT EXISTS splice;
 

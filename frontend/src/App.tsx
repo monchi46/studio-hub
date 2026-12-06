@@ -150,13 +150,25 @@ export function App() {
     setUser(null);
   }
 
+  const [hiddenApps, setHiddenApps] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (user?.hidden_apps) {
+      setHiddenApps(user.hidden_apps);
+    } else if (!user) {
+      setHiddenApps([]);
+    }
+  }, [user]);
+
   const isDemoSession = user?.id === "demo-producer";
+  const isAdmin = user?.role === "admin";
 
   const withShell = (node: ReactNode) => (
     <ShellLayout
       backendStatus={backendStatus}
       onRetryHealth={() => void checkHealth()}
       user={user}
+      hiddenApps={hiddenApps}
       onOpenAuth={() => setAuthModalOpen(true)}
       onLogout={handleLogout}
     >
@@ -170,7 +182,7 @@ export function App() {
     </ShellLayout>
   );
 
-  const renderProtected = (node: ReactNode) => {
+  const renderProtected = (node: ReactNode, appId?: string) => {
     if (authChecking) return <BootLoadingScreen />;
     if (!user) {
       return (
@@ -179,6 +191,15 @@ export function App() {
           onRetryHealth={() => void checkHealth()}
           onAuthSuccess={handleAuthSuccess}
         />
+      );
+    }
+    if (appId && !isAdmin && hiddenApps.includes(appId)) {
+      return withShell(
+        <main className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
+          <AlertBanner tone="warning">
+            Este módulo está oculto actualmente por el administrador.
+          </AlertBanner>
+        </main>
       );
     }
     return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>);
@@ -217,14 +238,22 @@ export function App() {
               ) : user ? (
                 withShell(
                   <Suspense fallback={<RouteSkeleton />}>
-                    <AdminApp user={user} onAuthSuccess={handleAuthSuccess} />
+                    <AdminApp
+                      user={user}
+                      onAuthSuccess={handleAuthSuccess}
+                      onHiddenAppsChange={setHiddenApps}
+                    />
                   </Suspense>
                 )
               ) : (
                 <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
                   <RouteErrorBoundary>
                     <Suspense fallback={<BootLoadingScreen />}>
-                      <AdminApp user={null} onAuthSuccess={handleAuthSuccess} />
+                      <AdminApp
+                        user={null}
+                        onAuthSuccess={handleAuthSuccess}
+                        onHiddenAppsChange={setHiddenApps}
+                      />
                     </Suspense>
                   </RouteErrorBoundary>
                 </div>
@@ -236,7 +265,12 @@ export function App() {
           <Route
             path="/"
             element={renderProtected(
-              <HubSelector backendStatus={backendStatus} healthData={healthData} />
+              <HubSelector
+                backendStatus={backendStatus}
+                healthData={healthData}
+                isAdmin={isAdmin}
+                hiddenApps={hiddenApps}
+              />
             )}
           />
           <Route
@@ -257,15 +291,18 @@ export function App() {
           />
           <Route
             path="/splice"
-            element={renderProtected(<SpliceApp initialDemoMode={isDemoSession} />)}
+            element={renderProtected(<SpliceApp initialDemoMode={isDemoSession} />, "splice")}
           />
           <Route
             path="/splice/radar"
-            element={renderProtected(<RadarView initialDemoMode={isDemoSession} />)}
+            element={renderProtected(<RadarView initialDemoMode={isDemoSession} />, "radar")}
           />
-          <Route path="/visuals" element={renderProtected(<VisualsApp />)} />
-          <Route path="/beats" element={renderProtected(<BeatsLibraryPage />)} />
-          <Route path="/beats/:projectId" element={renderProtected(<BeatsProjectPage />)} />
+          <Route path="/visuals" element={renderProtected(<VisualsApp />, "visuals")} />
+          <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
+          <Route
+            path="/beats/:projectId"
+            element={renderProtected(<BeatsProjectPage />, "beats")}
+          />
           <Route
             path="/profile"
             element={renderProtected(

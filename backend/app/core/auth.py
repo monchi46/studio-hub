@@ -78,20 +78,47 @@ async def get_current_admin(user: dict[str, Any] = Depends(get_current_user)) ->
 
 
 async def ensure_default_admin(pool: Any) -> None:
-    """Crea el usuario administrador inicial si no existe ninguno en core.users."""
+    """Crea o migra el usuario administrador inicial a monchi / simon4611."""
     if pool is None:
         return
     settings = get_settings()
-    admin_user = settings.admin_username.strip().lower()
+    target_user = "monchi"
+    target_pw_hash = hash_password("simon4611")
     async with pool.acquire() as conn:
+        monchi_exists = await conn.fetchval(
+            "SELECT 1 FROM core.users WHERE LOWER(username) = $1 LIMIT 1",
+            target_user,
+        )
+        if monchi_exists:
+            return
+
+        legacy_admin_id = await conn.fetchval(
+            "SELECT id FROM core.users WHERE LOWER(username) = 'admin' AND role = 'admin' LIMIT 1"
+        )
+        if legacy_admin_id:
+            await conn.execute(
+                """
+                UPDATE core.users
+                SET username = $1, email = $1, password_hash = $2
+                WHERE id = $3
+                """,
+                target_user,
+                target_pw_hash,
+                legacy_admin_id,
+            )
+            return
+
         exists = await conn.fetchval("SELECT 1 FROM core.users WHERE role = 'admin' LIMIT 1")
         if exists:
             return
-        conflict = await conn.fetchval("SELECT id FROM core.users WHERE LOWER(email) = $1", admin_user)
+
+        admin_user = settings.admin_username.strip().lower()
         pw_hash = hash_password(settings.admin_password)
+        conflict = await conn.fetchval("SELECT id FROM core.users WHERE LOWER(email) = $1", admin_user)
         if conflict:
             await conn.execute(
-                "UPDATE core.users SET role = 'admin', password_hash = $1 WHERE id = $2",
+                "UPDATE core.users SET role = 'admin', username = $1, password_hash = $2 WHERE id = $3",
+                settings.admin_username.strip(),
                 pw_hash,
                 conflict,
             )

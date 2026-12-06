@@ -51,6 +51,53 @@ async def check_db_health() -> bool:
         return False
 
 
+VALID_HUB_APPS = ("splice", "radar", "beats", "visuals", "desktop")
+
+
+async def ensure_core_schema(pool: asyncpg.Pool) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS core.hub_settings (
+                key TEXT PRIMARY KEY,
+                value_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            """
+        )
+
+
+async def get_hidden_apps(conn: asyncpg.Connection) -> list[str]:
+    import json
+
+    raw = await conn.fetchval(
+        "SELECT value_json FROM core.hub_settings WHERE key = 'hidden_apps'"
+    )
+    if raw is None:
+        return []
+    parsed = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(parsed, list):
+        return []
+    return [app for app in parsed if isinstance(app, str) and app in VALID_HUB_APPS]
+
+
+async def set_hidden_apps(conn: asyncpg.Connection, hidden_apps: list[str]) -> list[str]:
+    import json
+
+    sanitized = [app for app in dict.fromkeys(hidden_apps) if app in VALID_HUB_APPS]
+    await conn.execute(
+        """
+        INSERT INTO core.hub_settings (key, value_json, updated_at)
+        VALUES ('hidden_apps', $1::jsonb, NOW())
+        ON CONFLICT (key) DO UPDATE SET
+            value_json = EXCLUDED.value_json,
+            updated_at = NOW()
+        """,
+        json.dumps(sanitized),
+    )
+    return sanitized
+
+
 async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
     async with pool.acquire() as conn:
         await conn.execute(

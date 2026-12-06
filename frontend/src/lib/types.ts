@@ -14,6 +14,7 @@ export interface User {
   email: string;
   username: string;
   role?: string;
+  hidden_apps?: string[];
   storage_used_bytes?: number;
   storage_quota_bytes?: number;
   instagram_handle?: string | null;
@@ -97,6 +98,7 @@ export interface AdminOverview {
     radar_items_count: number;
     beats_count: number;
   };
+  hidden_apps?: string[];
 }
 
 export interface AdminUserItem {

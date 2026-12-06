@@ -7,6 +7,8 @@ import type { BackendStatus, HealthResponse } from "../lib/types";
 interface HubSelectorProps {
   backendStatus: BackendStatus;
   healthData: HealthResponse | null;
+  isAdmin?: boolean;
+  hiddenApps?: string[];
 }
 
 interface LauncherItem {
@@ -26,7 +28,7 @@ const LAUNCHER_APPS: LauncherItem[] = [
     title: "Splice Vault",
     subtitle: "Librería & Motor DSP",
     description:
-      "Ingesta segura de packs ZIP/RAR con análisis DSP de BPM y Key, previews Opus instantáneas en B2 y originales WAV en streaming desde Drive.",
+      "Ingesta segura de packs ZIP/RAR con análisis DSP de BPM y Key, previews MP3 instantáneas en B2 y originales WAV en streaming desde Drive.",
     to: "/splice",
     icon: Music2,
     engine: "cloud",
@@ -67,7 +69,16 @@ const LAUNCHER_APPS: LauncherItem[] = [
   },
 ];
 
-export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
+export function HubSelector({
+  backendStatus,
+  healthData,
+  isAdmin = false,
+  hiddenApps = [],
+}: HubSelectorProps) {
+  const hiddenSet = new Set(hiddenApps);
+  const visibleApps = LAUNCHER_APPS.filter((app) => isAdmin || !hiddenSet.has(app.id));
+  const showDesktop = isAdmin || !hiddenSet.has("desktop");
+
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
       {/* Encabezado limpio sin clichés visuales */}
@@ -78,7 +89,7 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
           </h1>
           <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
             Selecciona un módulo de trabajo. Las herramientas locales abren en 0 ms; el motor cloud
-            en Hugging Face Spaces se activa en segundo plano mientras navegas.
+            se activa en segundo plano mientras navegas.
           </p>
         </div>
 
@@ -92,12 +103,12 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
                   : "led-offline"
             }`}
           />
-          <span className="text-[var(--text-secondary)]">MOTOR HF:</span>
+          <span className="text-[var(--text-secondary)]">SERVIDOR:</span>
           <span className="font-semibold uppercase text-[var(--text-primary)]">
             {backendStatus === "online"
               ? "ONLINE"
               : backendStatus === "waking"
-                ? "DESPERTANDO..."
+                ? "ACTIVANDO..."
                 : "REPOSO"}
           </span>
         </OledDisplay>
@@ -105,14 +116,15 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
 
       {/* Grid de aplicaciones modulares */}
       <section aria-label="Aplicaciones disponibles" className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {LAUNCHER_APPS.map((app) => {
+        {visibleApps.map((app) => {
           const Icon = app.icon;
+          const isHiddenForUsers = isAdmin && hiddenSet.has(app.id);
           const statusText = !app.requiresBackend
             ? "Ejecución inmediata en navegador"
             : backendStatus === "online"
               ? "Conectado a Neon + B2 + Drive"
               : backendStatus === "waking"
-                ? "Despertando contenedor Docker..."
+                ? "Activando contenedor..."
                 : "Modo demo local disponible";
 
           return (
@@ -127,7 +139,14 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
                   <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
                     <Icon className="h-5 w-5" />
                   </div>
-                  <EngineBadge mode={app.engine} />
+                  <div className="flex items-center gap-1.5">
+                    {isHiddenForUsers && (
+                      <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                        Oculta a usuarios
+                      </span>
+                    )}
+                    <EngineBadge mode={app.engine} />
+                  </div>
                 </div>
 
                 <div className="mt-5">
@@ -155,43 +174,52 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
         })}
 
         {/* App de Escritorio Local Splice (Tauri) */}
-        <a
-          id="hub-card-desktop"
-          href={DESKTOP_APP_DOWNLOAD_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
-        >
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
-                <MonitorDown className="h-5 w-5" />
+        {showDesktop && (
+          <a
+            id="hub-card-desktop"
+            href={DESKTOP_APP_DOWNLOAD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+                  <MonitorDown className="h-5 w-5" />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {isAdmin && hiddenSet.has("desktop") && (
+                    <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                      Oculta a usuarios
+                    </span>
+                  )}
+                  <EngineBadge mode="local" />
+                </div>
               </div>
-              <EngineBadge mode="local" />
+
+              <div className="mt-5">
+                <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                  Tauri + Motor Local
+                </p>
+                <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                  <span>App de Escritorio</span>
+                  <Download className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-[var(--accent)]" />
+                </h2>
+                <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Versión standalone para Windows con Drag &amp; Drop directo al DAW, Watch Folder /
+                  Cuarentena, renderizado VST local y búsqueda CLAP offline.
+                </p>
+              </div>
             </div>
 
-            <div className="mt-5">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                Tauri + Motor Local
-              </p>
-              <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
-                <span>App de Escritorio</span>
-                <Download className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-[var(--accent)]" />
-              </h2>
-              <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                Versión standalone para Windows con Drag &amp; Drop directo al DAW, Watch Folder /
-                Cuarentena, renderizado VST local y búsqueda CLAP offline.
-              </p>
+            <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
+              <span className="text-[var(--text-muted)]">Instalador nativo</span>
+              <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                Descargar app
+              </span>
             </div>
-          </div>
-
-          <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
-            <span className="text-[var(--text-muted)]">Instalador nativo</span>
-            <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-              Descargar app
-            </span>
-          </div>
-        </a>
+          </a>
+        )}
       </section>
 
       {/* Telemetría de almacenamiento compartido */}
