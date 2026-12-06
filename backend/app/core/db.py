@@ -67,5 +67,6 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 PRIMARY KEY (user_id, radar_item_id)
             );
+            DELETE FROM splice.radar_items WHERE source IN ('Rekkerd', 'Bedroom Producers Blog');
             """
         )

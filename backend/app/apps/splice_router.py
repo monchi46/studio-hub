@@ -599,9 +599,6 @@ async def list_radar_sources(user: dict = Depends(get_current_user)):
         )
     counts = {r["source"]: r["count"] for r in rows}
     sources = [{"source": name, "count": counts.get(name, 0)} for name in ALL_RADAR_SOURCE_NAMES]
-    for src, cnt in counts.items():
-        if src not in ALL_RADAR_SOURCE_NAMES:
-            sources.append({"source": src, "count": cnt})
     return {"sources": sources}
 
 
