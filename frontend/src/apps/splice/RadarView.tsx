@@ -5,6 +5,7 @@ import {
   ExternalLink,
   EyeOff,
   Flame,
+  Globe,
   Radar,
   RefreshCw,
   Sparkles,
@@ -25,6 +26,7 @@ import {
   fetchRadarSources,
   fetchRecommendedRadarItems,
   restoreRadarItem,
+  searchRadarSourcesLive,
   syncRadarLive,
   toggleSaveRadarItem,
 } from "../../lib/api";
@@ -155,6 +157,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [liveSearchInfo, setLiveSearchInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadSources = useCallback(async () => {
@@ -177,6 +180,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   }, [loadSources]);
 
   const loadRadar = useCallback(async () => {
+    const cleanQ = query.trim();
     if (demoMode) {
       let filtered = DEMO_RADAR_ITEMS.map((item) => ({
         ...item,
@@ -187,8 +191,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       if (savedOnly) filtered = filtered.filter((i) => i.is_saved);
       if (source !== "all") filtered = filtered.filter((i) => i.source === source);
       if (category !== "all") filtered = filtered.filter((i) => i.category === category);
-      if (query.trim()) {
-        const qL = query.trim().toLowerCase();
+      if (cleanQ) {
+        const qL = cleanQ.toLowerCase();
         filtered = filtered.filter(
           (i) =>
             i.title.toLowerCase().includes(qL) ||
@@ -200,6 +204,9 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       setRecommended(
         DEMO_RADAR_ITEMS.filter((i) => !demoDismissedIds.has(i.id)).slice(0, 3)
       );
+      setLiveSearchInfo(
+        cleanQ.length >= 2 ? `Modo demo: ${filtered.length} resultados locales para "${cleanQ}"` : null
+      );
       setLoading(false);
       setError(null);
       return;
@@ -208,31 +215,48 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     setLoading(true);
     setError(null);
     try {
-      const [res, rec] = await Promise.all([
-        fetchRadarItems({
+      if (cleanQ.length >= 2) {
+        const res = await searchRadarSourcesLive({
+          q: cleanQ,
           source,
           category,
-          q: query,
           includeDismissed,
           savedOnly,
-        }),
-        fetchRecommendedRadarItems(3),
-      ]);
-      setItems(res.items);
-      setRecommended(rec.items);
+        });
+        setItems(res.items);
+        setLiveSearchInfo(
+          `Búsqueda en vivo en todas las fuentes: ${res.count} resultados para "${cleanQ}" (${res.live_fetched} obtenidos en directo)`
+        );
+        void loadSources();
+      } else {
+        setLiveSearchInfo(null);
+        const [res, rec] = await Promise.all([
+          fetchRadarItems({
+            source,
+            category,
+            q: cleanQ,
+            includeDismissed,
+            savedOnly,
+          }),
+          fetchRecommendedRadarItems(3),
+        ]);
+        setItems(res.items);
+        setRecommended(rec.items);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo consultar el Radar en Neon");
     } finally {
       setLoading(false);
     }
-  }, [demoMode, source, category, query, includeDismissed, savedOnly, demoDismissedIds, demoSavedIds]);
+  }, [demoMode, source, category, query, includeDismissed, savedOnly, demoDismissedIds, demoSavedIds, loadSources]);
 
   useEffect(() => {
+    const delay = query.trim().length >= 2 ? 450 : 150;
     const timer = setTimeout(() => {
       void loadRadar();
-    }, 150);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [loadRadar]);
+  }, [loadRadar, query]);
 
   async function handleLiveSync() {
     if (demoMode) {
@@ -397,8 +421,14 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               id="radar-search-input"
               value={query}
               onChange={setQuery}
-              placeholder="Buscar drumkits, serum, vital, vst, freeware, lofi..."
+              placeholder="Buscar en vivo en Reddit, AudioTools, Kits4Beats, BPB, Rekkerd (ej: serum, vital, 808)..."
             />
+            {liveSearchInfo && (
+              <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--accent)]">
+                <Globe className="h-3 w-3 shrink-0" />
+                <span>{liveSearchInfo}</span>
+              </p>
+            )}
           </div>
 
           <OledDisplay className="flex items-center gap-1 overflow-x-auto p-1">

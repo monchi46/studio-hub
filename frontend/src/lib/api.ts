@@ -234,6 +234,22 @@ export async function syncRadarLive(): Promise<{ fetched: number; inserted: numb
   return apiFetch("/api/splice/radar/sync", { method: "POST" });
 }
 
+export async function searchRadarSourcesLive(params: {
+  q: string;
+  source?: string;
+  category?: string;
+  includeDismissed?: boolean;
+  savedOnly?: boolean;
+}): Promise<{ items: RadarItem[]; count: number; live_fetched: number }> {
+  const sp = new URLSearchParams();
+  sp.set("q", params.q);
+  if (params.source && params.source !== "all") sp.set("source", params.source);
+  if (params.category && params.category !== "all") sp.set("category", params.category);
+  if (params.includeDismissed) sp.set("include_dismissed", "true");
+  if (params.savedOnly) sp.set("saved_only", "true");
+  return apiFetch(`/api/splice/radar/search?${sp.toString()}`);
+}
+
 export async function fetchRecommendedRadarItems(
   limit = 6
 ): Promise<{ items: RadarItem[]; count: number }> {

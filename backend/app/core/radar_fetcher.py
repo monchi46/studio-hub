@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import quote_plus
 
 import httpx
 
@@ -226,4 +227,120 @@ async def fetch_all_radar_items() -> list[dict[str, Any]]:
                 if item["url"] not in seen_urls:
                     seen_urls.add(item["url"])
                     all_items.append(item)
+    return all_items
+
+
+async def _search_reddit(
+    client: httpx.AsyncClient, subreddit: str, category: str, query: str, limit: int = 25
+) -> list[dict[str, Any]]:
+    encoded_q = quote_plus(query)
+    url = f"https://www.reddit.com/r/{subreddit}/search.json?q={encoded_q}&restrict_sr=1&sort=new&limit={limit}"
+    items: list[dict[str, Any]] = []
+    try:
+        resp = await client.get(url, timeout=10.0)
+        resp.raise_for_status()
+        data = resp.json()
+        for child in data.get("data", {}).get("children", []):
+            post = child.get("data", {})
+            permalink = post.get("permalink", "")
+            post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
+            if not post_url:
+                continue
+            title = (post.get("title") or "Untitled")[:300]
+            created_utc = post.get("created_utc")
+            published_at = (
+                datetime.fromtimestamp(created_utc, tz=timezone.utc)
+                if created_utc
+                else datetime.now(timezone.utc)
+            )
+            items.append(
+                {
+                    "title": title,
+                    "source": f"r/{subreddit}",
+                    "category": classify_category(title, category),
+                    "url": post_url,
+                    "author": post.get("author"),
+                    "thumbnail_url": _extract_reddit_thumbnail(post),
+                    "summary": clean_html_summary(post.get("selftext")),
+                    "published_at": published_at,
+                }
+            )
+    except Exception:
+        pass
+    return items
+
+
+async def _search_wordpress(
+    client: httpx.AsyncClient, source_name: str, feed_url: str, category: str, query: str, limit: int = 20
+) -> list[dict[str, Any]]:
+    base = feed_url.split("/feed")[0].rstrip("/")
+    encoded_q = quote_plus(query)
+    rss_search_url = f"{base}/?s={encoded_q}&feed=rss2"
+    items = await _fetch_rss(client, source_name, rss_search_url, category)
+    if items:
+        return items[:limit]
+
+    # Fallback a WP REST API v2
+    wp_url = f"{base}/wp-json/wp/v2/posts?search={encoded_q}&per_page={limit}&_embed=1"
+    wp_items: list[dict[str, Any]] = []
+    try:
+        resp = await client.get(wp_url, timeout=10.0)
+        resp.raise_for_status()
+        posts = resp.json()
+        if not isinstance(posts, list):
+            return []
+        for post in posts:
+            link = post.get("link")
+            if not link:
+                continue
+            raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
+            title_clean = html.unescape(_TAG_RE.sub("", raw_title))[:300]
+            raw_excerpt = (post.get("excerpt") or {}).get("rendered") or ""
+            thumb = None
+            embedded = post.get("_embedded") or {}
+            media = embedded.get("wp:featuredmedia") or []
+            if media and isinstance(media[0], dict):
+                src = media[0].get("source_url")
+                if isinstance(src, str) and src.startswith("http"):
+                    thumb = src
+            wp_items.append(
+                {
+                    "title": title_clean,
+                    "source": source_name,
+                    "category": classify_category(title_clean, category),
+                    "url": link.strip(),
+                    "author": source_name,
+                    "thumbnail_url": thumb,
+                    "summary": clean_html_summary(raw_excerpt),
+                    "published_at": _parse_rss_date(post.get("date_gmt") or post.get("date")),
+                }
+            )
+    except Exception:
+        pass
+    return wp_items
+
+
+async def search_all_radar_sources(query: str, limit_per_source: int = 25) -> list[dict[str, Any]]:
+    clean_q = query.strip()
+    if not clean_q:
+        return []
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
+        tasks = [
+            _search_reddit(client, src["subreddit"], src["category"], clean_q, limit=limit_per_source)
+            for src in REDDIT_SOURCES
+        ] + [
+            _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source)
+            for src in RSS_SOURCES
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    all_items: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for res in results:
+        if isinstance(res, list):
+            for item in res:
+                if item["url"] not in seen_urls:
+                    seen_urls.add(item["url"])
+                    all_items.append(item)
+    all_items.sort(key=lambda x: x["published_at"], reverse=True)
     return all_items
