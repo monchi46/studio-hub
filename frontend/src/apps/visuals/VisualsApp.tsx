@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Eye, EyeOff, Image as ImageIcon, Music, Play, Square } from "lucide-react";
+import { Download, Image as ImageIcon, Music, Play, RotateCcw, Square } from "lucide-react";
 import {
   AlertBanner,
   Button,
@@ -19,6 +19,24 @@ const CANVAS_H = 1920;
 const RIBBON_POINTS = 64;
 const RIBBON_X = new Float32Array(RIBBON_POINTS);
 const RIBBON_Y = new Float32Array(RIBBON_POINTS);
+const WAVE_PEAK_COUNT = 140;
+
+const ACCENT_PRESETS = [
+  { id: "auto", label: "Auto", hex: "" },
+  { id: "amber", label: "Ámbar", hex: "#F59E0B" },
+  { id: "sky", label: "Azul", hex: "#38BDF8" },
+  { id: "rose", label: "Rosa", hex: "#F43F5E" },
+  { id: "emerald", label: "Verde", hex: "#10B981" },
+  { id: "silver", label: "Plata", hex: "#E4E4E7" },
+];
+
+const BG_PRESETS = [
+  { id: "auto", label: "Auto", hex: "" },
+  { id: "light", label: "Galería", hex: "#F5F5F7" },
+  { id: "obsidian", label: "Obsidian", hex: "#121215" },
+  { id: "void", label: "Negro", hex: "#09090B" },
+  { id: "navy", label: "Noche", hex: "#0B1120" },
+];
 
 function formatTimecodeShort(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -27,26 +45,121 @@ function formatTimecodeShort(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-/**
- * Dibuja la onda vertical continua estilo [untitled] / [membership] sin asignaciones por frame
- * ni shadowBlur costoso (usa doble trazo para halo luminoso en modo oscuro).
- */
+function hexToRgbString(hex: string): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return "245, 158, 11";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `${r}, ${g}, ${b}`;
+}
+
+/** Extrae el color vibrante dominante de una portada usando un lienzo 24×24. */
+function extractDominantRgb(img: HTMLImageElement): string {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 24;
+    c.height = 24;
+    const ctx = c.getContext("2d");
+    if (!ctx) return "245, 158, 11";
+    ctx.drawImage(img, 0, 0, 24, 24);
+    const data = ctx.getImageData(0, 0, 24, 24).data;
+
+    let bestScore = -1;
+    let bestR = 245;
+    let bestG = 158;
+    let bestB = 11;
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let count = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const lum = (r + g + b) / 3;
+      const sat = max === 0 ? 0 : (max - min) / max;
+
+      sumR += r;
+      sumG += g;
+      sumB += b;
+      count++;
+
+      // Priorizar colores vivos que no sean blanco/negro puro
+      if (lum > 28 && lum < 232) {
+        const score = sat * 2.2 + (1 - Math.abs(lum - 128) / 128) * 0.4;
+        if (score > bestScore) {
+          bestScore = score;
+          bestR = r;
+          bestG = g;
+          bestB = b;
+        }
+      }
+    }
+
+    if (bestScore > 0.25) {
+      return `${bestR}, ${bestG}, ${bestB}`;
+    }
+    if (count > 0) {
+      return `${Math.round(sumR / count)}, ${Math.round(sumG / count)}, ${Math.round(sumB / count)}`;
+    }
+  } catch {
+    // Fallback seguro
+  }
+  return "245, 158, 11";
+}
+
+/** Calcula picos normalizados [0.08..1.0] de toda la canción para el selector visual de recorte. */
+async function computeFullWaveformPeaks(file: File, numPeaks = WAVE_PEAK_COUNT): Promise<number[]> {
+  const ctx = new AudioContext();
+  try {
+    const buf = await file.arrayBuffer();
+    const audioBuf = await ctx.decodeAudioData(buf);
+    const ch0 = audioBuf.getChannelData(0);
+    const step = Math.max(1, Math.floor(ch0.length / numPeaks));
+    const peaks: number[] = [];
+    let maxVal = 0.001;
+
+    for (let i = 0; i < numPeaks; i++) {
+      const start = i * step;
+      const end = Math.min(ch0.length, start + step);
+      let peak = 0;
+      const stride = Math.max(1, Math.floor((end - start) / 48));
+      for (let j = start; j < end; j += stride) {
+        const abs = Math.abs(ch0[j]);
+        if (abs > peak) peak = abs;
+      }
+      if (peak > maxVal) maxVal = peak;
+      peaks.push(peak);
+    }
+
+    return peaks.map((p) => Math.max(0.08, Math.min(1, p / maxVal)));
+  } finally {
+    await ctx.close().catch(() => undefined);
+  }
+}
+
 function drawVerticalRibbonWave(
   ctx: CanvasRenderingContext2D,
   samples: Float32Array,
   timeSec: number,
   strokeColor: string,
-  haloColor?: string
+  haloColor: string | undefined,
+  intensity: number,
+  strokeScale: number,
+  topY = 670,
+  height = 700
 ) {
   const centerX = CANVAS_W / 2;
-  const topY = 670;
-  const height = 700;
   const step = Math.max(1, Math.floor(samples.length / RIBBON_POINTS));
 
   for (let i = 0; i < RIBBON_POINTS; i++) {
     const progress = i / (RIBBON_POINTS - 1);
     const y = topY + progress * height;
-    const envelope = 0.28 + Math.pow(progress, 1.15) * 0.92;
+    const envelope = (0.28 + Math.pow(progress, 1.15) * 0.92) * intensity;
     const edgeFade =
       Math.sin(Math.min(1, progress * 8) * (Math.PI / 2)) *
       Math.sin(Math.min(1, (1 - progress) * 10) * (Math.PI / 2));
@@ -74,13 +187,13 @@ function drawVerticalRibbonWave(
   ctx.lineJoin = "round";
 
   if (haloColor) {
-    ctx.lineWidth = 34;
+    ctx.lineWidth = Math.round(34 * strokeScale);
     ctx.strokeStyle = haloColor;
     tracePath();
     ctx.stroke();
   }
 
-  ctx.lineWidth = 18;
+  ctx.lineWidth = Math.round(18 * strokeScale);
   ctx.strokeStyle = strokeColor;
   tracePath();
   ctx.stroke();
@@ -91,15 +204,25 @@ export default function VisualsApp() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioDuration, setAudioDuration] = useState(0);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
+  const [decodingPeaks, setDecodingPeaks] = useState(false);
   const [startOffset, setStartOffset] = useState(0);
-  const [clipDuration, setClipDuration] = useState<ClipDuration>(15);
+  const [clipDuration, setClipDuration] = useState<ClipDuration>(30);
   const [exportFps, setExportFps] = useState<ExportFps>(30);
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
-  const [handle, setHandle] = useState("@studiohub");
+  const [handle, setHandle] = useState("@monchihub");
   const [template, setTemplate] = useState<TemplateId>("untitled-light");
-  const [showSafeZones, setShowSafeZones] = useState(true);
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
+  const [coverGlowRgb, setCoverGlowRgb] = useState<string>("245, 158, 11");
+
+  // Opciones de personalización
+  const [customAccent, setCustomAccent] = useState<string>("");
+  const [customBg, setCustomBg] = useState<string>("");
+  const [intensity, setIntensity] = useState<number>(1.0);
+  const [strokeScale, setStrokeScale] = useState<number>(1.0);
+  const [showTimecode, setShowTimecode] = useState<boolean>(true);
+  const [showCoverInWave, setShowCoverInWave] = useState<boolean>(false);
 
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -115,6 +238,7 @@ export default function VisualsApp() {
   const liveBinsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(128));
   const liveTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
   const idleTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
+  const draggingWaveRef = useRef(false);
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -131,6 +255,12 @@ export default function VisualsApp() {
     setAudioUrl(url);
     setTitle(file.name.replace(/\.[^.]+$/, ""));
     setStartOffset(0);
+    setWaveformPeaks([]);
+    setDecodingPeaks(true);
+    void computeFullWaveformPeaks(file)
+      .then((peaks) => setWaveformPeaks(peaks))
+      .catch(() => setWaveformPeaks([]))
+      .finally(() => setDecodingPeaks(false));
   }
 
   function handleCoverSelect(file: File | undefined) {
@@ -139,6 +269,7 @@ export default function VisualsApp() {
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(imgUrl);
+      setCoverGlowRgb(extractDominantRgb(img));
       setCoverImg(img);
     };
     img.onerror = () => URL.revokeObjectURL(imgUrl);
@@ -174,7 +305,7 @@ export default function VisualsApp() {
 
   /** Pre-renderiza la capa estática de cada plantilla para evitar draw calls repetidos por frame. */
   const getStaticBackground = useCallback((): HTMLCanvasElement => {
-    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}`;
+    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}`;
     if (bgCacheCanvasRef.current && bgCacheKeyRef.current === cacheKey) {
       return bgCacheCanvasRef.current;
     }
@@ -186,40 +317,61 @@ export default function VisualsApp() {
 
     if (template === "untitled-light" || template === "untitled-dark") {
       const isLight = template === "untitled-light";
-      bctx.fillStyle = isLight ? "#141416" : "#050507";
+      const cardColor = customBg || (isLight ? "#F5F5F7" : "#121215");
+      const outerColor = isLight ? "#141416" : "#050507";
+      const isDarkCard = customBg
+        ? parseInt(customBg.slice(1, 3), 16) * 0.299 +
+            parseInt(customBg.slice(3, 5), 16) * 0.587 +
+            parseInt(customBg.slice(5, 7), 16) * 0.114 <
+          135
+        : !isLight;
+
+      bctx.fillStyle = outerColor;
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
       const pad = 28;
       bctx.save();
       bctx.beginPath();
       bctx.roundRect(pad, pad, CANVAS_W - pad * 2, CANVAS_H - pad * 2, 54);
-      bctx.fillStyle = isLight ? "#F5F5F7" : "#121215";
+      bctx.fillStyle = cardColor;
       bctx.fill();
       bctx.restore();
 
-      const rawTag = (handle || "[studio]").trim();
+      const rawTag = (handle || "[monchihub]").trim();
       const tagLabel =
         rawTag.startsWith("[") && rawTag.endsWith("]")
           ? rawTag
           : `[${rawTag.replace(/^@/, "")}]`;
       bctx.textAlign = "right";
-      bctx.fillStyle = isLight ? "#1D1D1F" : "#F5F5F7";
+      bctx.fillStyle = isDarkCard ? "#F5F5F7" : "#1D1D1F";
       bctx.font = "700 46px Inter, -apple-system, sans-serif";
       bctx.fillText(tagLabel, CANVAS_W - 88, 138);
 
+      if (showCoverInWave && coverImg) {
+        const cs = 220;
+        const cx = (CANVAS_W - cs) / 2;
+        const cy = 220;
+        bctx.save();
+        bctx.beginPath();
+        bctx.roundRect(cx, cy, cs, cs, 28);
+        bctx.clip();
+        bctx.drawImage(coverImg, cx, cy, cs, cs);
+        bctx.restore();
+      }
+
       bctx.textAlign = "center";
-      bctx.fillStyle = isLight ? "#AEAEB2" : "#8E8E93";
+      bctx.fillStyle = isDarkCard ? "#8E8E93" : "#AEAEB2";
       bctx.font = "500 32px 'JetBrains Mono', monospace";
-      bctx.fillText(title.slice(0, 32), CANVAS_W / 2, 510);
+      bctx.fillText(title.slice(0, 32), CANVAS_W / 2, showCoverInWave && coverImg ? 520 : 510);
     } else if (template === "vhs") {
-      bctx.fillStyle = "#0a0a0c";
+      bctx.fillStyle = customBg || "#0a0a0c";
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
       bctx.fillStyle = "rgba(255,255,255,0.03)";
       for (let y = 0; y < CANVAS_H; y += 6) {
         bctx.fillRect(0, y, CANVAS_W, 2);
       }
     } else if (template === "minimal") {
-      bctx.fillStyle = "#09090b";
+      bctx.fillStyle = customBg || "#09090b";
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     }
 
@@ -255,7 +407,7 @@ export default function VisualsApp() {
     bgCacheCanvasRef.current = bg;
     bgCacheKeyRef.current = cacheKey;
     return bg;
-  }, [coverImg, handle, template, title]);
+  }, [coverImg, customAccent, customBg, handle, showCoverInWave, template, title]);
 
   // Renderizado optimizado en Canvas 1080x1920
   const drawFrame = useCallback(
@@ -285,23 +437,31 @@ export default function VisualsApp() {
           timeSamples = idle;
         }
 
-        const currentTotalSec = startOffset + Math.max(0, timeSec);
-        const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
-        ctx.textAlign = "center";
-        ctx.fillStyle = isLight ? "#AEAEB2" : "#6E6E73";
-        ctx.font = "500 30px 'JetBrains Mono', monospace";
-        ctx.fillText(
-          `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
-          CANVAS_W / 2,
-          574
-        );
+        if (showTimecode) {
+          const currentTotalSec = startOffset + Math.max(0, timeSec);
+          const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+          ctx.textAlign = "center";
+          ctx.fillStyle = isLight && !customBg ? "#AEAEB2" : "#6E6E73";
+          ctx.font = "500 30px 'JetBrains Mono', monospace";
+          ctx.fillText(
+            `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+            CANVAS_W / 2,
+            showCoverInWave && coverImg ? 584 : 574
+          );
+        }
 
+        const waveStroke = customAccent || (isLight ? "#DCDCE0" : "#E4E4E7");
+        const haloRgb = customAccent ? hexToRgbString(customAccent) : "255, 255, 255";
         drawVerticalRibbonWave(
           ctx,
           timeSamples,
           timeSec,
-          isLight ? "#DCDCE0" : "#E4E4E7",
-          isLight ? undefined : "rgba(255,255,255,0.12)"
+          waveStroke,
+          isLight && !customAccent ? undefined : `rgba(${haloRgb}, 0.14)`,
+          intensity,
+          strokeScale,
+          showCoverInWave && coverImg ? 690 : 670,
+          showCoverInWave && coverImg ? 670 : 700
         );
         return;
       }
@@ -314,10 +474,12 @@ export default function VisualsApp() {
         bins = liveBinsRef.current;
       }
 
+      const glowRgb = customAccent ? hexToRgbString(customAccent) : coverGlowRgb;
+
       if (template === "reactive") {
         let bassSum = 0;
         for (let i = 0; i < 12; i++) bassSum += bins[i] || 0;
-        const bassNorm = bassSum / (12 * 255);
+        const bassNorm = (bassSum / (12 * 255)) * intensity;
 
         const grad = ctx.createRadialGradient(
           CANVAS_W / 2,
@@ -325,10 +487,11 @@ export default function VisualsApp() {
           80,
           CANVAS_W / 2,
           CANVAS_H * 0.42,
-          900
+          920
         );
-        grad.addColorStop(0, `rgba(245, 158, 11, ${0.18 + bassNorm * 0.25})`);
-        grad.addColorStop(1, "#09090b");
+        grad.addColorStop(0, `rgba(${glowRgb}, ${Math.min(0.68, 0.24 + bassNorm * 0.34)})`);
+        grad.addColorStop(0.55, `rgba(${glowRgb}, ${Math.min(0.24, 0.06 + bassNorm * 0.12)})`);
+        grad.addColorStop(1, customBg || "#09090b");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
@@ -364,7 +527,7 @@ export default function VisualsApp() {
       }
 
       const barCount = 48;
-      const barWidth = 12;
+      const barWidth = Math.max(6, Math.round(12 * strokeScale));
       const gap = 8;
       const totalW = barCount * (barWidth + gap) - gap;
       const startX = (CANVAS_W - totalW) / 2;
@@ -372,18 +535,32 @@ export default function VisualsApp() {
 
       for (let i = 0; i < barCount; i++) {
         const val = (bins[i % bins.length] || 22) / 255;
-        const barH = Math.max(12, val * 220);
+        const barH = Math.max(12, val * 220 * intensity);
         ctx.fillStyle =
-          template === "vhs"
+          customAccent ||
+          (template === "vhs"
             ? i % 2 === 0
               ? "#38bdf8"
               : "#f43f5e"
             : template === "minimal"
               ? "#e4e4e7"
-              : "#f59e0b";
+              : `rgb(${coverGlowRgb})`);
         ctx.beginPath();
         ctx.roundRect(startX + i * (barWidth + gap), baseY - barH / 2, barWidth, barH, 6);
         ctx.fill();
+      }
+
+      if (showTimecode && template !== "vhs") {
+        const currentTotalSec = startOffset + Math.max(0, timeSec);
+        const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#71717a";
+        ctx.font = "500 26px 'JetBrains Mono', monospace";
+        ctx.fillText(
+          `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+          CANVAS_W / 2,
+          1530
+        );
       }
 
       if (template === "vhs") {
@@ -393,7 +570,23 @@ export default function VisualsApp() {
         ctx.fillText(`REC • ${timeSec.toFixed(1)}s`, 84, 150);
       }
     },
-    [audioDuration, clipDuration, coverImg, getStaticBackground, handle, startOffset, template, title]
+    [
+      audioDuration,
+      clipDuration,
+      coverGlowRgb,
+      coverImg,
+      customAccent,
+      customBg,
+      getStaticBackground,
+      handle,
+      intensity,
+      showCoverInWave,
+      showTimecode,
+      startOffset,
+      strokeScale,
+      template,
+      title,
+    ]
   );
 
   useEffect(() => {
@@ -511,6 +704,20 @@ export default function VisualsApp() {
     }
   }
 
+  function updateOffsetFromPointer(clientX: number, el: HTMLDivElement) {
+    if (!audioDuration) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const maxStart = Math.max(0, audioDuration - 1);
+    const next = Math.round(ratio * maxStart * 2) / 2;
+    setStartOffset(Math.max(0, Math.min(maxStart, next)));
+  }
+
+  const startPct = audioDuration > 0 ? Math.min(100, (startOffset / audioDuration) * 100) : 0;
+  const endSec = Math.min(audioDuration || clipDuration, startOffset + clipDuration);
+  const windowWidthPct =
+    audioDuration > 0 ? Math.min(100 - startPct, (clipDuration / audioDuration) * 100) : 0;
+
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -587,7 +794,7 @@ export default function VisualsApp() {
             </div>
           </div>
 
-          {/* 2. Recorte y duración */}
+          {/* 2. Recorte temporal viendo la onda real */}
           <div className="border-t border-[var(--border-subtle)] pt-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -629,33 +836,100 @@ export default function VisualsApp() {
               </div>
             </div>
 
-            <OledDisplay className="mt-3 p-3.5">
+            <OledDisplay className="mt-3 space-y-2.5 p-3.5">
               <div className="flex items-center justify-between font-mono text-[11px]">
-                <span className="text-[var(--text-muted)]">PUNTO DE ENTRADA</span>
+                <span className="text-[var(--text-muted)]">
+                  {decodingPeaks ? "ANALIZANDO ONDA..." : "ARRASTRA SOBRE LA ONDA"}
+                </span>
                 <span className="tabular-nums text-[var(--text-primary)]">
-                  {startOffset.toFixed(1)}s / {audioDuration.toFixed(1)}s
+                  {formatTimecodeShort(startOffset)} – {formatTimecodeShort(endSec)} /{" "}
+                  {formatTimecodeShort(audioDuration)}
                 </span>
               </div>
-              <input
-                id="visuals-offset-slider"
-                type="range"
-                min={0}
-                max={Math.max(0, audioDuration - 1)}
-                step={0.5}
-                value={startOffset}
-                disabled={!audioUrl}
-                aria-label="Punto de inicio del recorte"
-                onChange={(e) => setStartOffset(Number(e.target.value))}
-                className="mt-2.5 w-full cursor-pointer accent-[#F59E0B] disabled:opacity-40"
-              />
+
+              <div
+                role="slider"
+                aria-label="Selector visual de recorte sobre la onda"
+                aria-valuemin={0}
+                aria-valuemax={Math.max(0, Math.round(audioDuration))}
+                aria-valuenow={Math.round(startOffset)}
+                tabIndex={0}
+                onPointerDown={(e) => {
+                  if (!audioUrl) return;
+                  draggingWaveRef.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  updateOffsetFromPointer(e.clientX, e.currentTarget);
+                }}
+                onPointerMove={(e) => {
+                  if (!draggingWaveRef.current || !audioUrl) return;
+                  updateOffsetFromPointer(e.clientX, e.currentTarget);
+                }}
+                onPointerUp={() => {
+                  draggingWaveRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  draggingWaveRef.current = false;
+                }}
+                className={`relative flex h-16 items-center gap-[2px] overflow-hidden rounded-lg bg-black/35 px-1.5 select-none ${
+                  audioUrl ? "cursor-ew-resize" : "opacity-45"
+                }`}
+              >
+                {/* Ventana seleccionada [startOffset .. startOffset + clipDuration] */}
+                {audioDuration > 0 && (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 border-x-2 border-[var(--accent)] bg-[var(--accent)]/15 transition-[left,width] duration-75"
+                    style={{
+                      left: `${startPct}%`,
+                      width: `${Math.max(2, windowWidthPct)}%`,
+                    }}
+                  />
+                )}
+
+                {(waveformPeaks.length > 0
+                  ? waveformPeaks
+                  : Array.from({ length: 84 }, (_, i) => 0.2 + ((i * 17) % 65) / 100)
+                ).map((amp, idx, arr) => {
+                  const barPct = ((idx + 0.5) / arr.length) * 100;
+                  const inside =
+                    audioDuration > 0 && barPct >= startPct && barPct <= startPct + windowWidthPct;
+                  return (
+                    <span
+                      key={idx}
+                      style={{ height: `${Math.max(12, Math.round(amp * 88))}%` }}
+                      className={`relative z-10 flex-1 rounded-full transition-colors ${
+                        inside ? "bg-[var(--accent)]" : "bg-white/20"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
             </OledDisplay>
           </div>
 
-          {/* 3. Metadatos en pantalla y plantilla */}
+          {/* 3. Metadatos, plantilla y personalización */}
           <div className="border-t border-[var(--border-subtle)] pt-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              3. Estilo y créditos
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                3. Estilo, créditos y personalización
+              </h2>
+              {(customAccent || customBg || intensity !== 1 || strokeScale !== 1 || showCoverInWave) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomAccent("");
+                    setCustomBg("");
+                    setIntensity(1.0);
+                    setStrokeScale(1.0);
+                    setShowCoverInWave(false);
+                    setShowTimecode(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Restablecer
+                </button>
+              )}
+            </div>
 
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <Input
@@ -701,54 +975,163 @@ export default function VisualsApp() {
                 ))}
               </OledDisplay>
             </div>
+
+            {/* Controles de personalización */}
+            <div className="mt-4 grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3.5 sm:grid-cols-2">
+              <div>
+                <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Color de onda / acento
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ACCENT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setCustomAccent(preset.hex)}
+                      title={preset.label}
+                      className={`h-6 rounded-md border px-2 text-[10px] font-medium transition-colors ${
+                        customAccent === preset.hex
+                          ? "border-[var(--accent)] text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                      style={
+                        preset.hex
+                          ? { backgroundColor: preset.hex, color: "#09090B" }
+                          : undefined
+                      }
+                    >
+                      {preset.hex ? "" : "Auto"}
+                    </button>
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Color de onda personalizado"
+                    value={customAccent || "#F59E0B"}
+                    onChange={(e) => setCustomAccent(e.target.value)}
+                    className="h-6 w-7 cursor-pointer rounded border border-[var(--border-subtle)] bg-transparent p-0"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Color de fondo
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {BG_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setCustomBg(preset.hex)}
+                      title={preset.label}
+                      className={`h-6 rounded-md border px-2 text-[10px] font-medium transition-colors ${
+                        customBg === preset.hex
+                          ? "border-[var(--accent)] text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                      style={preset.hex ? { backgroundColor: preset.hex } : undefined}
+                    >
+                      {preset.hex ? "" : "Auto"}
+                    </button>
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="Color de fondo personalizado"
+                    value={customBg || "#121215"}
+                    onChange={(e) => setCustomBg(e.target.value)}
+                    className="h-6 w-7 cursor-pointer rounded border border-[var(--border-subtle)] bg-transparent p-0"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--text-secondary)]">Reactividad</span>
+                  <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                    {intensity.toFixed(1)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={1.8}
+                  step={0.1}
+                  value={intensity}
+                  onChange={(e) => setIntensity(Number(e.target.value))}
+                  className="mt-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--text-secondary)]">Grosor de trazo</span>
+                  <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                    {strokeScale.toFixed(1)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.6}
+                  step={0.1}
+                  value={strokeScale}
+                  onChange={(e) => setStrokeScale(Number(e.target.value))}
+                  className="mt-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+                <span>Mostrar cronómetro</span>
+                <input
+                  type="checkbox"
+                  checked={showTimecode}
+                  onChange={(e) => setShowTimecode(e.target.checked)}
+                  className="accent-[#F59E0B]"
+                />
+              </label>
+
+              {(template === "untitled-light" || template === "untitled-dark") && (
+                <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+                  <span>Incluir portada en onda</span>
+                  <input
+                    type="checkbox"
+                    checked={showCoverInWave}
+                    onChange={(e) => setShowCoverInWave(e.target.checked)}
+                    className="accent-[#F59E0B]"
+                  />
+                </label>
+              )}
+            </div>
           </div>
 
           {/* 4. Barra de transporte y exportación MP4 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-5">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-5">
             <Button
-              id="visuals-safezones-btn"
-              variant="oled"
-              size="md"
-              onClick={() => setShowSafeZones((v) => !v)}
+              id="visuals-preview-btn"
+              variant="secondary"
+              disabled={!audioUrl || isExporting}
+              onClick={() => void togglePreview()}
               leftIcon={
-                showSafeZones ? (
-                  <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
+                isPreviewing ? (
+                  <Square className="h-3.5 w-3.5" />
                 ) : (
-                  <EyeOff className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <Play className="h-3.5 w-3.5" />
                 )
               }
             >
-              Safe Zones {showSafeZones ? "ON" : "OFF"}
+              {isPreviewing ? "Detener" : "Previsualizar"}
             </Button>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                id="visuals-preview-btn"
-                variant="secondary"
-                disabled={!audioUrl || isExporting}
-                onClick={() => void togglePreview()}
-                leftIcon={
-                  isPreviewing ? (
-                    <Square className="h-3.5 w-3.5" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )
-                }
-              >
-                {isPreviewing ? "Detener" : "Previsualizar"}
-              </Button>
-
-              <Button
-                id="visuals-export-btn"
-                variant="primary"
-                disabled={!audioUrl || isExporting}
-                loading={isExporting}
-                onClick={() => void exportReelVideo()}
-                leftIcon={<Download className="h-3.5 w-3.5" />}
-              >
-                {isExporting ? `MP4 ${exportProgress}%` : "Exportar MP4 9:16"}
-              </Button>
-            </div>
+            <Button
+              id="visuals-export-btn"
+              variant="primary"
+              disabled={!audioUrl || isExporting}
+              loading={isExporting}
+              onClick={() => void exportReelVideo()}
+              leftIcon={<Download className="h-3.5 w-3.5" />}
+            >
+              {isExporting ? `MP4 ${exportProgress}%` : "Exportar MP4 9:16"}
+            </Button>
           </div>
 
           {isExporting && (
@@ -773,7 +1156,7 @@ export default function VisualsApp() {
         <SurfaceCard padding="md" className="flex flex-col items-center">
           <div className="mb-3 flex w-full items-center justify-between font-mono text-[11px] text-[var(--text-muted)]">
             <span>MONITOR 9:16</span>
-            <span>1080×1920 • 60 FPS</span>
+            <span>1080×1920 • {exportFps} FPS</span>
           </div>
 
           <OledDisplay className="relative aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-xl p-1.5">
@@ -783,22 +1166,6 @@ export default function VisualsApp() {
               height={CANVAS_H}
               className="h-full w-full rounded-lg object-contain"
             />
-
-            {showSafeZones && (
-              <div className="pointer-events-none absolute inset-1.5 flex flex-col justify-between p-2.5 font-mono text-[10px] text-amber-200/85">
-                <div className="rounded border border-dashed border-amber-400/45 bg-black/45 px-2 py-1 text-center">
-                  SAFE ZONE SUPERIOR IG
-                </div>
-                <div className="flex justify-end">
-                  <div className="w-9 rounded border border-dashed border-amber-400/45 bg-black/45 py-7 text-center">
-                    UI
-                  </div>
-                </div>
-                <div className="rounded border border-dashed border-amber-400/45 bg-black/45 px-2 py-2.5 text-center">
-                  CAPTION • AUDIO • CTA
-                </div>
-              </div>
-            )}
           </OledDisplay>
         </SurfaceCard>
       </div>
