@@ -47,3 +47,19 @@ async def check_db_health() -> bool:
         return True
     except Exception:
         return False
+
+
+async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            ALTER TABLE splice.samples ADD COLUMN IF NOT EXISTS lufs DOUBLE PRECISION;
+            ALTER TABLE splice.samples ADD COLUMN IF NOT EXISTS synth_name TEXT;
+            CREATE TABLE IF NOT EXISTS splice.radar_dismissed (
+                user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+                radar_item_id UUID NOT NULL REFERENCES splice.radar_items(id) ON DELETE CASCADE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (user_id, radar_item_id)
+            );
+            """
+        )

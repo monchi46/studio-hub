@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Disc3, LogIn, LogOut, RefreshCw } from "lucide-react";
+import { Disc3, LogIn, LogOut, MonitorDown, RefreshCw } from "lucide-react";
+import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 import { GlobalAudioDock } from "./GlobalAudioDock";
 import { Button } from "./ui";
@@ -91,12 +92,24 @@ export function ShellLayout({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <a
+              id="nav-desktop-download-link"
+              href={DESKTOP_APP_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Descargar Local Splice Desktop (Windows / Tauri)"
+              className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+            >
+              <MonitorDown className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="hidden md:inline">App Escritorio</span>
+            </a>
+
             {/* Indicador OLED discreto del motor Hugging Face Spaces (Flujo A) */}
             <button
               id="hf-health-pill"
               type="button"
               onClick={onRetryHealth}
-              title="Estado del motor Hugging Face Spaces (clic para reintentar ping)"
+              title="Estado del motor backend (clic para reintentar ping)"
               className="oled-well inline-flex h-8 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <span className={statusMeta.led} />

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.apps import admin_router, auth_router, splice_router
 from app.core.auth import ensure_default_admin
 from app.core.config import get_settings
-from app.core.db import check_db_health, close_db_pool, get_db_pool, init_db_pool
+from app.core.db import check_db_health, close_db_pool, ensure_splice_schema, get_db_pool, init_db_pool
 from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
 
@@ -19,6 +19,7 @@ async def lifespan(_app: FastAPI):
     try:
         pool = get_db_pool()
         await ensure_default_admin(pool)
+        await ensure_splice_schema(pool)
     except RuntimeError:
         pass
     yield

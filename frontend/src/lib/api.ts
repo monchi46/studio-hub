@@ -4,12 +4,15 @@ import type {
   AdminUserItem,
   HealthResponse,
   RadarItem,
+  SampleFacets,
   SampleItem,
   User,
 } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:7860").replace(/\/$/, "");
 const TOKEN_KEY = "studio_hub_jwt";
+export const DESKTOP_APP_DOWNLOAD_URL =
+  import.meta.env.VITE_DESKTOP_APP_URL || "https://github.com/monchi46/studio-hub/releases";
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -128,12 +131,20 @@ export async function deleteAdminUser(userId: string): Promise<{ ok: boolean }> 
   });
 }
 
+export async function fetchSampleFacets(): Promise<SampleFacets> {
+  return apiFetch("/api/splice/facets");
+}
+
 export async function fetchSamples(params: {
   q?: string;
   category?: string;
   favoritesOnly?: boolean;
   bpmMin?: number;
   bpmMax?: number;
+  musicalKey?: string;
+  tag?: string;
+  synthName?: string;
+  sort?: string;
 }): Promise<{ items: SampleItem[]; count: number }> {
   const sp = new URLSearchParams();
   if (params.q) sp.set("q", params.q);
@@ -141,7 +152,34 @@ export async function fetchSamples(params: {
   if (params.favoritesOnly) sp.set("favorites_only", "true");
   if (params.bpmMin) sp.set("bpm_min", String(params.bpmMin));
   if (params.bpmMax) sp.set("bpm_max", String(params.bpmMax));
+  if (params.musicalKey) sp.set("musical_key", params.musicalKey);
+  if (params.tag) sp.set("tag", params.tag);
+  if (params.synthName) sp.set("synth_name", params.synthName);
+  if (params.sort && params.sort !== "recent") sp.set("sort", params.sort);
   return apiFetch(`/api/splice/samples?${sp.toString()}`);
+}
+
+export async function fetchSimilarSamples(
+  sampleId: string,
+  limit = 12
+): Promise<{ items: SampleItem[]; count: number }> {
+  return apiFetch(`/api/splice/samples/${sampleId}/similar?limit=${limit}`);
+}
+
+export async function downloadCustomKitZip(name: string, sampleIds: string[]): Promise<Blob> {
+  const token = getToken();
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const resp = await fetch(`${API_BASE}/api/splice/kit-download`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name, sample_ids: sampleIds }),
+  });
+  if (!resp.ok) {
+    const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(errBody.detail || `Error HTTP ${resp.status}`);
+  }
+  return resp.blob();
 }
 
 export async function toggleSampleFavorite(
@@ -171,8 +209,30 @@ export function getSampleDownloadUrl(sampleId: string): string {
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
-export async function fetchRadarItems(source = "all"): Promise<{ items: RadarItem[]; count: number }> {
+export async function fetchRadarItems(params: {
+  source?: string;
+  category?: string;
+  q?: string;
+  includeDismissed?: boolean;
+} = {}): Promise<{ items: RadarItem[]; count: number }> {
   const sp = new URLSearchParams();
-  if (source !== "all") sp.set("source", source);
+  if (params.source && params.source !== "all") sp.set("source", params.source);
+  if (params.category && params.category !== "all") sp.set("category", params.category);
+  if (params.q) sp.set("q", params.q);
+  if (params.includeDismissed) sp.set("include_dismissed", "true");
   return apiFetch(`/api/splice/radar?${sp.toString()}`);
+}
+
+export async function fetchRecommendedRadarItems(
+  limit = 6
+): Promise<{ items: RadarItem[]; count: number }> {
+  return apiFetch(`/api/splice/radar/recommended?limit=${limit}`);
+}
+
+export async function dismissRadarItem(itemId: string): Promise<{ ok: boolean; id: string }> {
+  return apiFetch(`/api/splice/radar/${itemId}/dismiss`, { method: "POST" });
+}
+
+export async function restoreRadarItem(itemId: string): Promise<{ ok: boolean; id: string }> {
+  return apiFetch(`/api/splice/radar/${itemId}/restore`, { method: "POST" });
 }

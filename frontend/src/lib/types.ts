@@ -25,13 +25,26 @@ export interface SampleItem {
   duration_ms: number;
   bpm: number | null;
   musical_key: string | null;
+  lufs?: number | null;
+  synth_name?: string | null;
   size_bytes: number;
   sha256_hash: string;
   drive_file_id: string | null;
   b2_preview_url: string | null;
   tags: string[];
+  has_embedding?: boolean;
+  similarity?: number;
   is_favorite?: boolean;
   created_at: string;
+}
+
+export interface SampleFacets {
+  keys: string[];
+  tags: { tag: string; count: number }[];
+  synths: { synth: string; count: number }[];
+  bpm_min: number | null;
+  bpm_max: number | null;
+  total_count: number;
 }
 
 export interface RadarItem {
@@ -44,6 +57,7 @@ export interface RadarItem {
   thumbnail_url: string | null;
   summary: string | null;
   published_at: string;
+  is_dismissed?: boolean;
 }
 
 export interface AccessRequestItem {

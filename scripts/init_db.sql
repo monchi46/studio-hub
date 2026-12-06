@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS splice.samples (
     drive_file_id TEXT,
     b2_preview_url TEXT,
     b2_preview_key TEXT,
+    lufs DOUBLE PRECISION,
+    synth_name TEXT,
     tags TEXT[] NOT NULL DEFAULT '{}',
     embedding vector(128),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -84,6 +86,13 @@ CREATE TABLE IF NOT EXISTS splice.radar_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_splice_radar_published ON splice.radar_items (published_at DESC);
+
+CREATE TABLE IF NOT EXISTS splice.radar_dismissed (
+    user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+    radar_item_id UUID NOT NULL REFERENCES splice.radar_items(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, radar_item_id)
+);
 
 -- 3. Schema BEATS (Reservado para futura app de demos/masters)
 CREATE SCHEMA IF NOT EXISTS beats;

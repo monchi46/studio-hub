@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import re
 import shutil
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.core.audio_processor import (
     cleanup_job_workdir,
@@ -21,6 +25,73 @@ from app.core.storage_drive import drive_storage
 router = APIRouter(prefix="/api/splice", tags=["splice"])
 
 
+def _format_sample_rows(rows: list[Any]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    use_presigned = b2_storage.enabled and b2_storage.use_presigned_urls
+    for r in rows:
+        item = dict(r)
+        preview_key = item.pop("b2_preview_key", None)
+        if use_presigned and preview_key:
+            item["b2_preview_url"] = b2_storage.get_presigned_url(preview_key)
+        items.append(item)
+    return items
+
+
+@router.get("/facets")
+async def get_sample_facets(user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        key_rows = await conn.fetch(
+            """
+            SELECT DISTINCT musical_key
+            FROM splice.samples
+            WHERE (user_id = $1::uuid OR user_id IS NULL)
+              AND musical_key IS NOT NULL AND musical_key <> ''
+            ORDER BY musical_key ASC
+            """,
+            user_id,
+        )
+        bpm_row = await conn.fetchrow(
+            """
+            SELECT MIN(bpm) AS bpm_min, MAX(bpm) AS bpm_max, COUNT(*) AS total_count
+            FROM splice.samples
+            WHERE (user_id = $1::uuid OR user_id IS NULL)
+            """,
+            user_id,
+        )
+        tag_rows = await conn.fetch(
+            """
+            SELECT t AS tag, COUNT(*)::int AS count
+            FROM splice.samples s, UNNEST(s.tags) AS t
+            WHERE (s.user_id = $1::uuid OR s.user_id IS NULL)
+            GROUP BY t
+            ORDER BY count DESC, t ASC
+            LIMIT 30
+            """,
+            user_id,
+        )
+        synth_rows = await conn.fetch(
+            """
+            SELECT synth_name, COUNT(*)::int AS count
+            FROM splice.samples
+            WHERE (user_id = $1::uuid OR user_id IS NULL)
+              AND synth_name IS NOT NULL AND synth_name <> ''
+            GROUP BY synth_name
+            ORDER BY count DESC, synth_name ASC
+            """,
+            user_id,
+        )
+    return {
+        "keys": [r["musical_key"] for r in key_rows],
+        "tags": [{"tag": r["tag"], "count": r["count"]} for r in tag_rows],
+        "synths": [{"synth": r["synth_name"], "count": r["count"]} for r in synth_rows],
+        "bpm_min": bpm_row["bpm_min"] if bpm_row else None,
+        "bpm_max": bpm_row["bpm_max"] if bpm_row else None,
+        "total_count": int(bpm_row["total_count"]) if bpm_row else 0,
+    }
+
+
 @router.get("/samples")
 async def list_samples(
     q: str = Query(default="", max_length=120),
@@ -28,6 +99,10 @@ async def list_samples(
     favorites_only: bool = Query(default=False),
     bpm_min: int | None = Query(default=None, ge=40, le=240),
     bpm_max: int | None = Query(default=None, ge=40, le=240),
+    musical_key: str = Query(default="", max_length=16),
+    tag: str = Query(default="", max_length=40),
+    synth_name: str = Query(default="", max_length=60),
+    sort: str = Query(default="recent"),
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     user: dict = Depends(get_current_user),
@@ -37,8 +112,12 @@ async def list_samples(
     params: list[Any] = [user["sub"]]
 
     if q.strip():
-        params.append(f"%{q.strip()}%")
-        conditions.append(f"(s.filename ILIKE ${len(params)} OR COALESCE(s.pack_name, '') ILIKE ${len(params)})")
+        for token in q.strip().split()[:5]:
+            params.append(f"%{token}%")
+            p_idx = len(params)
+            conditions.append(
+                f"(s.filename ILIKE ${p_idx} OR COALESCE(s.pack_name, '') ILIKE ${p_idx} OR array_to_string(s.tags, ' ') ILIKE ${p_idx})"
+            )
     if category != "all":
         params.append(category)
         conditions.append(f"s.category = ${len(params)}")
@@ -50,34 +129,45 @@ async def list_samples(
     if bpm_max is not None:
         params.append(bpm_max)
         conditions.append(f"s.bpm <= ${len(params)}")
+    if musical_key.strip():
+        params.append(musical_key.strip())
+        conditions.append(f"LOWER(COALESCE(s.musical_key, '')) = LOWER(${len(params)})")
+    if tag.strip():
+        params.append(tag.strip().lower())
+        conditions.append(f"${len(params)} = ANY(s.tags)")
+    if synth_name.strip():
+        params.append(synth_name.strip())
+        conditions.append(f"LOWER(COALESCE(s.synth_name, '')) = LOWER(${len(params)})")
+
+    order_map = {
+        "recent": "s.created_at DESC",
+        "bpm_asc": "s.bpm ASC NULLS LAST, s.created_at DESC",
+        "bpm_desc": "s.bpm DESC NULLS LAST, s.created_at DESC",
+        "name": "s.filename ASC",
+        "duration": "s.duration_ms DESC",
+    }
+    order_sql = order_map.get(sort, "s.created_at DESC")
 
     where_sql = " AND ".join(conditions)
     params.extend([limit, offset])
 
     query_sql = f"""
         SELECT s.id::text, s.filename, s.pack_name, s.format, s.category, s.duration_ms,
-               s.bpm, s.musical_key, s.size_bytes, s.sha256_hash, s.drive_file_id,
-               s.b2_preview_url, s.b2_preview_key, s.tags, s.created_at,
+               s.bpm, s.musical_key, s.lufs, s.synth_name, s.size_bytes, s.sha256_hash,
+               s.drive_file_id, s.b2_preview_url, s.b2_preview_key, s.tags,
+               (s.embedding IS NOT NULL) AS has_embedding, s.created_at,
                (f.user_id IS NOT NULL) AS is_favorite
         FROM splice.samples s
         LEFT JOIN splice.favorites f
                ON f.sample_id = s.id AND f.user_id = $1::uuid
         WHERE {where_sql}
-        ORDER BY s.created_at DESC
+        ORDER BY {order_sql}
         LIMIT ${len(params) - 1} OFFSET ${len(params)}
     """
     async with pool.acquire() as conn:
         rows = await conn.fetch(query_sql, *params)
 
-    items: list[dict[str, Any]] = []
-    use_presigned = b2_storage.enabled and b2_storage.use_presigned_urls
-    for r in rows:
-        item = dict(r)
-        preview_key = item.pop("b2_preview_key", None)
-        if use_presigned and preview_key:
-            item["b2_preview_url"] = b2_storage.get_presigned_url(preview_key)
-        items.append(item)
-
+    items = _format_sample_rows(rows)
     return {"items": items, "count": len(items)}
 
 
@@ -150,17 +240,28 @@ async def upload_pack_or_sample(
                         content_type="audio/ogg; codecs=opus",
                     )
 
+                embedding_literal = (
+                    "[" + ",".join(f"{x:.6f}" for x in asset.embedding) + "]"
+                    if asset.embedding
+                    else None
+                )
                 row = await conn.fetchrow(
                     """
                     INSERT INTO splice.samples (
                         user_id, filename, pack_name, format, category,
-                        duration_ms, bpm, musical_key, size_bytes, sha256_hash,
-                        drive_file_id, b2_preview_url, b2_preview_key
+                        duration_ms, bpm, musical_key, lufs, synth_name,
+                        size_bytes, sha256_hash, drive_file_id, b2_preview_url,
+                        b2_preview_key, tags, embedding
                     )
-                    VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                    VALUES (
+                        $1::uuid, $2, $3, $4, $5,
+                        $6, $7, $8, $9, $10,
+                        $11, $12, $13, $14,
+                        $15, $16, $17::vector
+                    )
                     RETURNING id::text, filename, pack_name, format, category,
-                              duration_ms, bpm, musical_key, size_bytes,
-                              drive_file_id, b2_preview_url, created_at
+                              duration_ms, bpm, musical_key, lufs, synth_name,
+                              size_bytes, drive_file_id, b2_preview_url, tags, created_at
                     """,
                     user_id,
                     asset.filename,
@@ -170,11 +271,15 @@ async def upload_pack_or_sample(
                     asset.duration_ms,
                     asset.bpm,
                     asset.musical_key,
+                    asset.lufs,
+                    asset.synth_name,
                     asset.size_bytes,
                     asset.sha256_hash,
                     drive_file_id,
                     b2_preview_url,
                     b2_preview_key,
+                    asset.tags or [],
+                    embedding_literal,
                 )
                 uploaded_results.append(dict(row))
 
@@ -284,37 +389,242 @@ async def toggle_sample_favorite(sample_id: str, user: dict = Depends(get_curren
 
 
 
+@router.get("/samples/{sample_id}/similar")
+async def find_similar_samples(
+    sample_id: str,
+    limit: int = Query(default=15, ge=1, le=50),
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        target_emb = await conn.fetchval(
+            """
+            SELECT embedding::text
+            FROM splice.samples
+            WHERE id = $1::uuid AND (user_id = $2::uuid OR user_id IS NULL)
+            """,
+            sample_id,
+            user_id,
+        )
+        if not target_emb:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Este sample aún no tiene embedding DSP para comparar.",
+            )
+
+        rows = await conn.fetch(
+            """
+            SELECT s.id::text, s.filename, s.pack_name, s.format, s.category, s.duration_ms,
+                   s.bpm, s.musical_key, s.lufs, s.synth_name, s.size_bytes, s.sha256_hash,
+                   s.drive_file_id, s.b2_preview_url, s.b2_preview_key, s.tags,
+                   (s.embedding IS NOT NULL) AS has_embedding, s.created_at,
+                   (f.user_id IS NOT NULL) AS is_favorite,
+                   GREATEST(0.0, 1.0 - (s.embedding <=> $2::vector)) AS similarity
+            FROM splice.samples s
+            LEFT JOIN splice.favorites f
+                   ON f.sample_id = s.id AND f.user_id = $1::uuid
+            WHERE (s.user_id = $1::uuid OR s.user_id IS NULL)
+              AND s.id <> $3::uuid
+              AND s.embedding IS NOT NULL
+            ORDER BY s.embedding <=> $2::vector ASC
+            LIMIT $4
+            """,
+            user_id,
+            target_emb,
+            sample_id,
+            limit,
+        )
+
+    items = _format_sample_rows(rows)
+    return {"items": items, "count": len(items)}
+
+
+class KitDownloadRequest(BaseModel):
+    name: str = Field(default="StudioHub_Kit", min_length=1, max_length=120)
+    sample_ids: list[str] = Field(..., min_length=1, max_length=100)
+
+
+def _sanitize_kit_name(raw_name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_\-\s]+", "", raw_name).strip().replace(" ", "_")
+    return cleaned or "StudioHub_Kit"
+
+
+def _cleanup_temp_dir(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)
+
+
+@router.post("/kit-download")
+async def export_custom_kit_zip(
+    payload: KitDownloadRequest,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(get_current_user),
+):
+    if not drive_storage.enabled:
+        raise HTTPException(status_code=503, detail="Google Drive OAuth no configurado para exportar kits")
+
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id::text, filename, drive_file_id
+            FROM splice.samples
+            WHERE id = ANY($1::uuid[])
+              AND (user_id = $2::uuid OR user_id IS NULL)
+              AND drive_file_id IS NOT NULL
+            """,
+            payload.sample_ids,
+            user_id,
+        )
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="No se encontraron archivos originales en Drive para el kit")
+
+    row_by_id = {r["id"]: r for r in rows}
+    kit_name = _sanitize_kit_name(payload.name)
+    workdir = Path(tempfile.mkdtemp(prefix=f"{kit_name}_"))
+    zip_path = workdir / f"{kit_name}.zip"
+
+    used_names: dict[str, int] = {}
+    added = 0
+
+    try:
+        with zipfile.ZipFile(zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for sid in payload.sample_ids:
+                row = row_by_id.get(sid)
+                if not row:
+                    continue
+                base_name = Path(row["filename"]).name
+                lower_key = base_name.lower()
+                if lower_key in used_names:
+                    used_names[lower_key] += 1
+                    arc_filename = f"{Path(base_name).stem}_{used_names[lower_key]}{Path(base_name).suffix}"
+                else:
+                    used_names[lower_key] = 1
+                    arc_filename = base_name
+
+                local_file = workdir / arc_filename
+                await drive_storage.download_to_path(row["drive_file_id"], local_file)
+                zf.write(local_file, arcname=f"{kit_name}/{arc_filename}")
+                local_file.unlink(missing_ok=True)
+                added += 1
+    except Exception as exc:
+        _cleanup_temp_dir(workdir)
+        raise HTTPException(status_code=500, detail=f"Error al construir el kit ZIP: {exc}") from exc
+
+    if added == 0:
+        _cleanup_temp_dir(workdir)
+        raise HTTPException(status_code=404, detail="No se pudieron descargar archivos para el kit")
+
+    background_tasks.add_task(_cleanup_temp_dir, workdir)
+    return FileResponse(path=zip_path, filename=f"{kit_name}.zip", media_type="application/zip")
+
+
 @router.get("/radar")
 async def list_radar_items(
     source: str = Query(default="all"),
-    limit: int = Query(default=60, ge=1, le=200),
-    _user: dict = Depends(get_current_user),
+    category: str = Query(default="all"),
+    q: str = Query(default="", max_length=120),
+    include_dismissed: bool = Query(default=False),
+    limit: int = Query(default=80, ge=1, le=200),
+    user: dict = Depends(get_current_user),
 ):
     """
     Flujo D: Lee los packs descubiertos por GitHub Actions (radar_cron.yml) en Neon.
     """
     pool = get_db_pool()
+    user_id = user["sub"]
+    conditions = ["1=1"]
+    params: list[Any] = [user_id]
+
+    if not include_dismissed:
+        conditions.append("d.radar_item_id IS NULL")
+    if source != "all":
+        params.append(source)
+        conditions.append(f"r.source = ${len(params)}")
+    if category != "all":
+        params.append(category)
+        conditions.append(f"r.category = ${len(params)}")
+    if q.strip():
+        params.append(f"%{q.strip()}%")
+        conditions.append(f"(r.title ILIKE ${len(params)} OR COALESCE(r.summary, '') ILIKE ${len(params)} OR r.source ILIKE ${len(params)})")
+
+    where_sql = " AND ".join(conditions)
+    params.append(limit)
+
     async with pool.acquire() as conn:
-        if source == "all":
-            rows = await conn.fetch(
-                """
-                SELECT id::text, title, source, category, url, author, thumbnail_url, summary, published_at
-                FROM splice.radar_items
-                ORDER BY published_at DESC
-                LIMIT $1
-                """,
-                limit,
-            )
-        else:
-            rows = await conn.fetch(
-                """
-                SELECT id::text, title, source, category, url, author, thumbnail_url, summary, published_at
-                FROM splice.radar_items
-                WHERE source = $1
-                ORDER BY published_at DESC
-                LIMIT $2
-                """,
-                source,
-                limit,
-            )
+        rows = await conn.fetch(
+            f"""
+            SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
+                   r.thumbnail_url, r.summary, r.published_at,
+                   (d.radar_item_id IS NOT NULL) AS is_dismissed
+            FROM splice.radar_items r
+            LEFT JOIN splice.radar_dismissed d
+                   ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+            WHERE {where_sql}
+            ORDER BY r.published_at DESC
+            LIMIT ${len(params)}
+            """,
+            *params,
+        )
     return {"items": [dict(r) for r in rows], "count": len(rows)}
+
+
+@router.get("/radar/recommended")
+async def list_recommended_radar_items(
+    limit: int = Query(default=6, ge=1, le=24),
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
+                   r.thumbnail_url, r.summary, r.published_at, FALSE AS is_dismissed
+            FROM splice.radar_items r
+            LEFT JOIN splice.radar_dismissed d
+                   ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+            WHERE d.radar_item_id IS NULL
+              AND r.category IN ('drumkit', 'preset', 'pack')
+            ORDER BY r.published_at DESC
+            LIMIT $2
+            """,
+            user_id,
+            limit,
+        )
+    return {"items": [dict(r) for r in rows], "count": len(rows)}
+
+
+@router.post("/radar/{item_id}/dismiss")
+async def dismiss_radar_item(item_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        exists = await conn.fetchval("SELECT 1 FROM splice.radar_items WHERE id = $1::uuid", item_id)
+        if not exists:
+            raise HTTPException(status_code=404, detail="Publicación de radar no encontrada")
+        await conn.execute(
+            """
+            INSERT INTO splice.radar_dismissed (user_id, radar_item_id)
+            VALUES ($1::uuid, $2::uuid)
+            ON CONFLICT (user_id, radar_item_id) DO NOTHING
+            """,
+            user_id,
+            item_id,
+        )
+    return {"ok": True, "id": item_id, "is_dismissed": True}
+
+
+@router.post("/radar/{item_id}/restore")
+async def restore_radar_item(item_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "DELETE FROM splice.radar_dismissed WHERE user_id = $1::uuid AND radar_item_id = $2::uuid",
+            user_id,
+            item_id,
+        )
+    return {"ok": True, "id": item_id, "is_dismissed": False}

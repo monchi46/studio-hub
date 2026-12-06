@@ -42,6 +42,10 @@ class ExtractedAsset:
     duration_ms: int
     bpm: int | None
     musical_key: str | None
+    lufs: float | None = None
+    synth_name: str | None = None
+    tags: list[str] | None = None
+    embedding: list[float] | None = None
 
 
 def compute_sha256(file_path: Path) -> str:
@@ -206,6 +210,114 @@ def _estimate_key_dsp(samples: np.ndarray, sr: int = DSP_SAMPLE_RATE) -> str | N
     return best_key if best_corr >= 0.35 else None
 
 
+def _estimate_lufs_approx(samples: np.ndarray) -> float | None:
+    if samples.size == 0:
+        return None
+    rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64))))
+    if rms <= 1e-8:
+        return -70.0
+    val = 20.0 * float(np.log10(rms)) - 0.691
+    return round(max(-70.0, min(0.0, val)), 1)
+
+
+def _compute_audio_embedding_128(samples: np.ndarray, sr: int = DSP_SAMPLE_RATE) -> list[float] | None:
+    """
+    Genera un embedding espectral ligero de 128 dimensiones (64 bandas log-espaciadas:
+    media + desviación estándar) normalizado L2 para búsqueda por similitud en pgvector.
+    """
+    if samples.size < 256:
+        return None
+    n_fft = 1024
+    hop = 256
+    mag = _stft_magnitude(samples, n_fft=n_fft, hop=hop)
+    if mag.shape[0] == 0:
+        return None
+
+    log_mag = np.log1p(mag)
+    n_bins = log_mag.shape[1]
+    edges = np.unique(np.geomspace(1, n_bins, num=65).astype(int))
+    bands_mean = np.zeros(64, dtype=np.float64)
+    bands_std = np.zeros(64, dtype=np.float64)
+    for idx in range(64):
+        start = edges[idx] if idx < edges.size else n_bins - 1
+        end = edges[idx + 1] if (idx + 1) < edges.size else n_bins
+        if end <= start:
+            end = min(n_bins, start + 1)
+        band = log_mag[:, start:end]
+        if band.size > 0:
+            bands_mean[idx] = float(np.mean(band))
+            bands_std[idx] = float(np.std(band))
+
+    vec = np.concatenate([bands_mean, bands_std])
+    norm = float(np.linalg.norm(vec))
+    if norm <= 1e-9:
+        return None
+    vec = vec / norm
+    return [round(float(x), 6) for x in vec]
+
+
+TAG_KEYWORDS = (
+    "kick", "snare", "clap", "hat", "hihat", "openhat", "808", "sub", "bass",
+    "perc", "rim", "tom", "crash", "ride", "fx", "riser", "impact", "vocal",
+    "vox", "pad", "lead", "arp", "chord", "pluck", "keys", "piano", "guitar",
+    "synth", "brass", "flute", "bell", "drum", "loop", "oneshot", "trap",
+    "house", "techno", "ukg", "garage", "lofi", "drill", "reese", "acid",
+)
+
+
+def extract_auto_tags(filename: str, category: str) -> list[str]:
+    lower = re.sub(r"[^a-z0-9]+", " ", filename.lower())
+    tokens = set(lower.split())
+    tags: list[str] = []
+    for kw in TAG_KEYWORDS:
+        if kw in tokens or (len(kw) >= 4 and kw in lower):
+            tags.append(kw)
+        if len(tags) >= 6:
+            break
+    if category and category not in tags and len(tags) < 6:
+        tags.append(category)
+    return tags
+
+
+def detect_synth_name(ext: str, filename: str) -> str | None:
+    ext_l = ext.lower().lstrip(".")
+    name_l = filename.lower()
+    if ext_l == "vital":
+        return "Vital"
+    if ext_l == "nmsv":
+        return "Massive"
+    if ext_l == "mid":
+        return "MIDI"
+    if ext_l == "fxp":
+        if "serum" in name_l:
+            return "Serum"
+        if "sylenth" in name_l:
+            return "Sylenth1"
+        return "VST / FXP"
+    return None
+
+
+def analyze_audio_dsp_features(
+    file_path: Path,
+    need_bpm: bool = True,
+    need_key: bool = True,
+) -> tuple[int | None, str | None, float | None, list[float] | None]:
+    """
+    Analiza BPM, tonalidad, LUFS aproximado y embedding espectral 128D por DSP ligero.
+    """
+    try:
+        samples = _decode_mono_pcm(file_path)
+        if samples.size == 0:
+            return None, None, None, None
+        bpm = _estimate_bpm_dsp(samples) if need_bpm else None
+        key = _estimate_key_dsp(samples) if need_key else None
+        lufs = _estimate_lufs_approx(samples)
+        embedding = _compute_audio_embedding_128(samples)
+        return bpm, key, lufs, embedding
+    except Exception:
+        return None, None, None, None
+
+
 def analyze_audio_dsp_bpm_and_key(
     file_path: Path,
     need_bpm: bool = True,
@@ -217,15 +329,8 @@ def analyze_audio_dsp_bpm_and_key(
     """
     if not need_bpm and not need_key:
         return None, None
-    try:
-        samples = _decode_mono_pcm(file_path)
-        if samples.size == 0:
-            return None, None
-        bpm = _estimate_bpm_dsp(samples) if need_bpm else None
-        key = _estimate_key_dsp(samples) if need_key else None
-        return bpm, key
-    except Exception:
-        return None, None
+    bpm, key, _, _ = analyze_audio_dsp_features(file_path, need_bpm=need_bpm, need_key=need_key)
+    return bpm, key
 
 
 def probe_audio_duration_ms(file_path: Path) -> int:
@@ -348,8 +453,10 @@ def extract_whitelisted_assets(archive_or_file: Path, workdir: Path) -> list[Ext
         duration_ms = probe_audio_duration_ms(file_path) if is_audio else 0
         bpm, musical_key = parse_filename_musical_hints(file_path.name)
 
-        if is_audio and (bpm is None or musical_key is None):
-            dsp_bpm, dsp_key = analyze_audio_dsp_bpm_and_key(
+        lufs: float | None = None
+        embedding: list[float] | None = None
+        if is_audio:
+            dsp_bpm, dsp_key, lufs, embedding = analyze_audio_dsp_features(
                 file_path,
                 need_bpm=(bpm is None and duration_ms >= 2000),
                 need_key=(musical_key is None and duration_ms >= 200),
@@ -364,6 +471,9 @@ def extract_whitelisted_assets(archive_or_file: Path, workdir: Path) -> list[Ext
         else:
             category = "loop" if duration_ms > 4000 else "one-shot"
 
+        synth_name = detect_synth_name(f_ext, file_path.name) if not is_audio else None
+        tags = extract_auto_tags(file_path.name, category)
+
         assets.append(
             ExtractedAsset(
                 path=file_path,
@@ -376,6 +486,10 @@ def extract_whitelisted_assets(archive_or_file: Path, workdir: Path) -> list[Ext
                 duration_ms=duration_ms,
                 bpm=bpm,
                 musical_key=musical_key,
+                lufs=lufs,
+                synth_name=synth_name,
+                tags=tags,
+                embedding=embedding,
             )
         )
     return assets

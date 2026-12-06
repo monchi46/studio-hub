@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Disc, Film, HardDrive, Music2, Radar } from "lucide-react";
+import { ArrowUpRight, Disc, Download, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
 import { EngineBadge, OledDisplay, SurfaceCard } from "../core/ui";
+import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
 import type { BackendStatus, HealthResponse } from "../lib/types";
 
 interface HubSelectorProps {
@@ -141,6 +142,45 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
             </Link>
           );
         })}
+
+        {/* App de Escritorio Local Splice (Tauri) */}
+        <a
+          id="hub-card-desktop"
+          href={DESKTOP_APP_DOWNLOAD_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+                <MonitorDown className="h-5 w-5" />
+              </div>
+              <EngineBadge mode="local" />
+            </div>
+
+            <div className="mt-5">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                Tauri + Motor Local
+              </p>
+              <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                <span>App de Escritorio</span>
+                <Download className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-[var(--accent)]" />
+              </h2>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                Versión standalone para Windows con Drag &amp; Drop directo al DAW, Watch Folder /
+                Cuarentena, renderizado VST local y búsqueda CLAP offline.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
+            <span className="text-[var(--text-muted)]">Instalador nativo</span>
+            <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+              Descargar app
+            </span>
+          </div>
+        </a>
 
         {/* Módulo preparado para escalabilidad (Beats & Masters) */}
         <SurfaceCard padding="md" className="flex flex-col justify-between opacity-85">

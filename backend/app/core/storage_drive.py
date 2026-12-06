@@ -126,5 +126,11 @@ class GoogleDriveOAuthClient:
 
         return resp.status_code, out_headers, _chunk_generator()
 
+    async def download_to_path(self, file_id: str, dest: Path) -> None:
+        _, _, stream = await self.stream_file_range(file_id)
+        with dest.open("wb") as f:
+            async for chunk in stream:
+                f.write(chunk)
+
 
 drive_storage = GoogleDriveOAuthClient()
