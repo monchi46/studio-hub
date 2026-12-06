@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { ArrowUpRight, Disc, Download, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
+import { useDevView } from "../core/DevViewContext";
 import { EngineBadge, OledDisplay } from "../core/ui";
 import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
 import type { BackendStatus, HealthResponse } from "../lib/types";
@@ -14,8 +15,11 @@ interface HubSelectorProps {
 interface LauncherItem {
   id: string;
   title: string;
+  devTitle: string;
   subtitle: string;
+  devSubtitle: string;
   description: string;
+  devDescription: string;
   to: string;
   icon: typeof Music2;
   engine: "local" | "cloud" | "cron";
@@ -26,9 +30,13 @@ const LAUNCHER_APPS: LauncherItem[] = [
   {
     id: "splice",
     title: "Librería de Sonidos",
+    devTitle: "Splice Vault",
     subtitle: "Samples, loops y presets",
+    devSubtitle: "Librería & Motor DSP",
     description:
       "Sube tus packs en ZIP o RAR. Detectamos el BPM y la tonalidad automáticamente para que encuentres cualquier sonido en segundos.",
+    devDescription:
+      "Ingesta segura de packs ZIP/RAR con análisis DSP de BPM y Key, previews MP3 instantáneas en B2 y originales WAV en streaming desde Drive.",
     to: "/splice",
     icon: Music2,
     engine: "cloud",
@@ -37,9 +45,13 @@ const LAUNCHER_APPS: LauncherItem[] = [
   {
     id: "beats",
     title: "Mis Beats",
+    devTitle: "Beats & Masters",
     subtitle: "Maquetas, versiones y enlaces",
+    devSubtitle: "Proyectos, Versiones & Share",
     description:
       "Guarda tus beats, sube nuevas versiones, deja notas en el minuto exacto y compártelos con un enlace privado.",
+    devDescription:
+      "Sube maquetas con versionado v1/v2, picos de onda, comentarios con marca de tiempo, portadas WebP y enlaces compartidos /s/.",
     to: "/beats",
     icon: Disc,
     engine: "cloud",
@@ -48,9 +60,13 @@ const LAUNCHER_APPS: LauncherItem[] = [
   {
     id: "visuals",
     title: "Visuales para Reels",
+    devTitle: "Visuals 9:16 IG",
     subtitle: "Vídeos verticales 9:16",
+    devSubtitle: "Exportador MP4 en Cliente",
     description:
       "Crea vídeos para Instagram Reels o Stories con tu portada, la onda real de tu beat y tu estilo en segundos.",
+    devDescription:
+      "Generador de Reels 1080×1920 a 60 FPS en el navegador con Web Audio API, WebCodecs / FFmpeg.wasm y exportación H.264 + AAC.",
     to: "/visuals",
     icon: Film,
     engine: "local",
@@ -59,9 +75,13 @@ const LAUNCHER_APPS: LauncherItem[] = [
   {
     id: "radar",
     title: "Buscador de Packs",
+    devTitle: "Radar de Packs",
     subtitle: "Nuevos kits y presets",
+    devSubtitle: "Descubrimiento Sin Ruido",
     description:
       "Descubre nuevos drumkits, sonidos y presets actualizados cada día de las mejores comunidades de producción.",
+    devDescription:
+      "Catálogo limpio actualizado cada 6 horas vía GitHub Actions desde r/Drumkits, r/SerumPresets, Kits4Beats y AudioTools.",
     to: "/splice/radar",
     icon: Radar,
     engine: "cron",
@@ -75,6 +95,7 @@ export function HubSelector({
   isAdmin = false,
   hiddenApps = [],
 }: HubSelectorProps) {
+  const { isDevView } = useDevView();
   const hiddenSet = new Set(hiddenApps);
   const visibleApps = LAUNCHER_APPS.filter((app) => isAdmin || !hiddenSet.has(app.id));
   const showDesktop = isAdmin || !hiddenSet.has("desktop");
@@ -85,10 +106,12 @@ export function HubSelector({
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-            Tu Estudio
+            {isDevView ? "Lanzador de Aplicaciones (Dev)" : "Tu Estudio"}
           </h1>
           <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
-            Elige dónde quieres trabajar hoy. Todos tus sonidos, beats y visuales reunidos en un solo lugar.
+            {isDevView
+              ? "Vista de desarrollador: herramientas locales en 0 ms y motor cloud en segundo plano."
+              : "Elige dónde quieres trabajar hoy. Todos tus sonidos, beats y visuales reunidos en un solo lugar."}
           </p>
         </div>
 
@@ -102,13 +125,21 @@ export function HubSelector({
                   : "led-offline"
             }`}
           />
-          <span className="text-[var(--text-secondary)]">ESTUDIO:</span>
+          <span className="text-[var(--text-secondary)]">
+            {isDevView ? "SERVIDOR:" : "ESTUDIO:"}
+          </span>
           <span className="font-semibold uppercase text-[var(--text-primary)]">
             {backendStatus === "online"
-              ? "LISTO"
+              ? isDevView
+                ? "ONLINE"
+                : "LISTO"
               : backendStatus === "waking"
-                ? "CONECTANDO..."
-                : "SIN CONEXIÓN"}
+                ? isDevView
+                  ? "ACTIVANDO..."
+                  : "CONECTANDO..."
+                : isDevView
+                  ? "REPOSO"
+                  : "SIN CONEXIÓN"}
           </span>
         </OledDisplay>
       </header>
@@ -119,12 +150,20 @@ export function HubSelector({
           const Icon = app.icon;
           const isHiddenForUsers = isAdmin && hiddenSet.has(app.id);
           const statusText = !app.requiresBackend
-            ? "Funciona directo en tu navegador"
+            ? isDevView
+              ? "Ejecución inmediata en navegador"
+              : "Funciona directo en tu navegador"
             : backendStatus === "online"
-              ? "Conectado a tu nube"
+              ? isDevView
+                ? "Conectado a Neon + B2 + Drive"
+                : "Conectado a tu nube"
               : backendStatus === "waking"
-                ? "Conectando..."
-                : "Modo sin conexión";
+                ? isDevView
+                  ? "Activando contenedor..."
+                  : "Conectando..."
+                : isDevView
+                  ? "Modo demo local disponible"
+                  : "Modo sin conexión";
 
           return (
             <Link
@@ -144,20 +183,20 @@ export function HubSelector({
                         Oculta a usuarios
                       </span>
                     )}
-                    <EngineBadge mode={app.engine} />
+                    {isDevView && <EngineBadge mode={app.engine} />}
                   </div>
                 </div>
 
                 <div className="mt-5">
                   <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                    {app.subtitle}
+                    {isDevView ? app.devSubtitle : app.subtitle}
                   </p>
                   <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
-                    <span>{app.title}</span>
+                    <span>{isDevView ? app.devTitle : app.title}</span>
                     <ArrowUpRight className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--accent)]" />
                   </h2>
                   <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {app.description}
+                    {isDevView ? app.devDescription : app.description}
                   </p>
                 </div>
               </div>
@@ -165,7 +204,7 @@ export function HubSelector({
               <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
                 <span className="text-[var(--text-muted)]">{statusText}</span>
                 <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-                  Abrir
+                  {isDevView ? "Abrir módulo" : "Abrir"}
                 </span>
               </div>
             </Link>
@@ -192,26 +231,30 @@ export function HubSelector({
                       Oculta a usuarios
                     </span>
                   )}
-                  <EngineBadge mode="local" />
+                  {isDevView && <EngineBadge mode="local" />}
                 </div>
               </div>
 
               <div className="mt-5">
                 <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                  Programa para Windows
+                  {isDevView ? "Tauri + Motor Local" : "Programa para Windows"}
                 </p>
                 <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
                   <span>App de Escritorio</span>
                   <Download className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-[var(--accent)]" />
                 </h2>
                 <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  Programa para tu ordenador con arrastrar y soltar directo a tu DAW, escucha instantánea de tus carpetas y búsqueda rápida sin internet.
+                  {isDevView
+                    ? "Versión standalone para Windows con Drag & Drop al DAW, Watch Folder / Cuarentena, renderizado VST local y búsqueda CLAP offline."
+                    : "Programa para tu ordenador con arrastrar y soltar directo a tu DAW, escucha instantánea de tus carpetas y búsqueda rápida sin internet."}
                 </p>
               </div>
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
-              <span className="text-[var(--text-muted)]">Instalador para Windows</span>
+              <span className="text-[var(--text-muted)]">
+                {isDevView ? "Instalador nativo" : "Instalador para Windows"}
+              </span>
               <span className="font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
                 Descargar app
               </span>
@@ -225,21 +268,24 @@ export function HubSelector({
         <OledDisplay className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
             <HardDrive className="h-4 w-4 text-[var(--accent)]" />
-            <span>Conexión del Estudio</span>
+            <span>{isDevView ? "Infraestructura Zero-Cost Compartida" : "Conexión del Estudio"}</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 font-mono text-[11px]">
             <TelemetryNode
-              name="BASE DE DATOS"
+              name={isDevView ? "NEON PGVECTOR" : "BASE DE DATOS"}
               state={healthData?.services.neon_db ?? (backendStatus === "waking" ? "waking" : "standby")}
+              isDevView={isDevView}
             />
             <TelemetryNode
-              name="AUDIO EN LA NUBE"
+              name={isDevView ? "BACKBLAZE B2" : "AUDIO EN LA NUBE"}
               state={healthData?.services.backblaze_b2 ?? (backendStatus === "waking" ? "waking" : "standby")}
+              isDevView={isDevView}
             />
             <TelemetryNode
-              name="COPIA EN DRIVE"
+              name={isDevView ? "DRIVE OAUTH" : "COPIA EN DRIVE"}
               state={healthData?.services.google_drive_oauth ?? (backendStatus === "waking" ? "waking" : "standby")}
+              isDevView={isDevView}
             />
           </div>
         </OledDisplay>
@@ -248,9 +294,17 @@ export function HubSelector({
   );
 }
 
-function TelemetryNode({ name, state }: { name: string; state: string }) {
+function TelemetryNode({
+  name,
+  state,
+  isDevView,
+}: {
+  name: string;
+  state: string;
+  isDevView: boolean;
+}) {
   const ok = state === "connected" || state === "configured";
-  const label = ok ? "activo" : state === "waking" ? "conectando" : "en espera";
+  const label = isDevView ? state : ok ? "activo" : state === "waking" ? "conectando" : "en espera";
   return (
     <div className="flex items-center gap-2">
       <span className={`led-dot ${ok ? "led-online" : "led-offline"}`} />

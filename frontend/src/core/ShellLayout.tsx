@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   Bug,
+  Code2,
   Disc3,
   Lightbulb,
   LogIn,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { DESKTOP_APP_DOWNLOAD_URL, submitFeedback } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
+import { useDevView } from "./DevViewContext";
 import { AlertBanner, Button, Modal } from "./ui";
 
 interface ShellLayoutProps {
@@ -26,11 +28,11 @@ interface ShellLayoutProps {
 }
 
 const NAV_LINKS = [
-  { id: "hub", to: "/", label: "Inicio" },
-  { id: "splice", to: "/splice", label: "Sonidos" },
-  { id: "radar", to: "/splice/radar", label: "Packs" },
-  { id: "beats", to: "/beats", label: "Beats" },
-  { id: "visuals", to: "/visuals", label: "Visuales" },
+  { id: "hub", to: "/", label: "Inicio", devLabel: "Hub" },
+  { id: "splice", to: "/splice", label: "Sonidos", devLabel: "Splice Vault" },
+  { id: "radar", to: "/splice/radar", label: "Packs", devLabel: "Radar" },
+  { id: "beats", to: "/beats", label: "Beats", devLabel: "Beats" },
+  { id: "visuals", to: "/visuals", label: "Visuales", devLabel: "Visuals 9:16" },
 ];
 
 export function ShellLayout({
@@ -43,6 +45,7 @@ export function ShellLayout({
   children,
 }: ShellLayoutProps) {
   const location = useLocation();
+  const { isDevView, canToggleDevView, toggleDevView } = useDevView();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackKind, setFeedbackKind] = useState<"suggestion" | "bug">("suggestion");
   const [feedbackMsg, setFeedbackMsg] = useState("");
@@ -133,7 +136,7 @@ export function ShellLayout({
                         : "text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {item.label}
+                    {isDevView ? item.devLabel : item.label}
                   </Link>
                 );
               })}
@@ -153,6 +156,23 @@ export function ShellLayout({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {canToggleDevView && (
+              <button
+                id="nav-dev-view-toggle"
+                type="button"
+                onClick={toggleDevView}
+                title={isDevView ? "Cambiar a Vista Usuario normal" : "Cambiar a Vista Desarrollador"}
+                className={`oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 font-mono text-[11px] font-medium transition-colors ${
+                  isDevView
+                    ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                    : "text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{isDevView ? "Vista Dev" : "Vista Usuario"}</span>
+              </button>
+            )}
+
             {user && (
               <button
                 id="nav-feedback-btn"
@@ -250,7 +270,7 @@ export function ShellLayout({
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {item.label}
+                {isDevView ? item.devLabel : item.label}
               </Link>
             );
           })}

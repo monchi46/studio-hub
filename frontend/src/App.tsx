@@ -2,6 +2,7 @@ import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, ty
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Disc3 } from "lucide-react";
 import { PlayerProvider, useGlobalPlayer } from "./core/audio/PlayerContext";
+import { DevViewProvider } from "./core/DevViewContext";
 import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, Skeleton } from "./core/ui";
@@ -233,9 +234,10 @@ export function App() {
 
   return (
     <BrowserRouter>
-      <PlayerProvider>
-        <RouteAudioGuard />
-        <Routes>
+      <DevViewProvider isAdmin={isAdmin}>
+        <PlayerProvider>
+          <RouteAudioGuard />
+          <Routes>
           {/* Enlace compartido público /s/:slug accesible sin cuenta del Hub */}
           <Route
             path="/s/:slug"
@@ -338,7 +340,8 @@ export function App() {
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </PlayerProvider>
+        </PlayerProvider>
+      </DevViewProvider>
     </BrowserRouter>
   );
 }
