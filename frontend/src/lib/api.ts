@@ -52,21 +52,21 @@ export async function pingBackendHealth(signal?: AbortSignal): Promise<HealthRes
   return resp.json() as Promise<HealthResponse>;
 }
 
-export async function loginUser(email: string, password: string): Promise<{ access_token: string; user: User }> {
+export async function loginUser(username: string, password: string): Promise<{ access_token: string; user: User }> {
   return apiFetch("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ username, password }),
   });
 }
 
 export async function requestAccess(
-  email: string,
   username: string,
+  password: string,
   message = ""
 ): Promise<{ ok: boolean; message: string }> {
   return apiFetch("/api/auth/request-access", {
     method: "POST",
-    body: JSON.stringify({ email, username, message }),
+    body: JSON.stringify({ username, password, message }),
   });
 }
 
@@ -93,12 +93,11 @@ export async function fetchAccessRequests(): Promise<{ items: AccessRequestItem[
 }
 
 export async function approveAccessRequest(
-  requestId: string,
-  password: string
+  requestId: string
 ): Promise<{ ok: boolean; user: AdminUserItem }> {
   return apiFetch(`/api/admin/requests/${requestId}/approve`, {
     method: "POST",
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({}),
   });
 }
 
@@ -113,7 +112,6 @@ export async function fetchAdminUsers(): Promise<{ items: AdminUserItem[] }> {
 }
 
 export async function createAdminUser(payload: {
-  email: string;
   username: string;
   password: string;
   role: "producer" | "admin";

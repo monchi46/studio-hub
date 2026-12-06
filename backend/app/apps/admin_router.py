@@ -25,11 +25,10 @@ class AdminLoginRequest(BaseModel):
 
 
 class ApproveRequestPayload(BaseModel):
-    password: str = Field(..., min_length=4, max_length=128)
+    password: str | None = Field(default=None, max_length=128)
 
 
 class CreateUserPayload(BaseModel):
-    email: str = Field(..., min_length=3, max_length=254)
     username: str = Field(..., min_length=2, max_length=60)
     password: str = Field(..., min_length=4, max_length=128)
     role: Literal["producer", "admin"] = "producer"
@@ -45,7 +44,7 @@ async def admin_login(payload: AdminLoginRequest):
             """
             SELECT id::text, email, username, role, password_hash
             FROM core.users
-            WHERE (LOWER(username) = $1 OR LOWER(email) = $1) AND role = 'admin'
+            WHERE (LOWER(username) = $1 OR LOWER(COALESCE(email, '')) = $1) AND role = 'admin'
             LIMIT 1
             """,
             identifier,
@@ -61,7 +60,12 @@ async def admin_login(payload: AdminLoginRequest):
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": {k: row[k] for k in ("id", "email", "username", "role")},
+        "user": {
+            "id": row["id"],
+            "email": row["email"] or "",
+            "username": row["username"],
+            "role": row["role"],
+        },
     }
 
 
@@ -100,7 +104,7 @@ async def list_access_requests(_admin: dict = Depends(get_current_admin)):
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT id::text, email, username, message, status, created_at, reviewed_at
+            SELECT id::text, COALESCE(email, '') AS email, username, message, status, created_at, reviewed_at
             FROM core.access_requests
             ORDER BY (status = 'pending') DESC, created_at DESC
             """
@@ -111,15 +115,14 @@ async def list_access_requests(_admin: dict = Depends(get_current_admin)):
 @router.post("/requests/{request_id}/approve")
 async def approve_access_request(
     request_id: str,
-    payload: ApproveRequestPayload,
+    payload: ApproveRequestPayload | None = None,
     _admin: dict = Depends(get_current_admin),
 ):
     pool = get_db_pool()
-    pw_hash = hash_password(payload.password)
 
     async with pool.acquire() as conn:
         req = await conn.fetchrow(
-            "SELECT id::text, email, username, status FROM core.access_requests WHERE id = $1::uuid",
+            "SELECT id::text, email, username, password_hash, status FROM core.access_requests WHERE id = $1::uuid",
             request_id,
         )
         if not req:
@@ -128,19 +131,27 @@ async def approve_access_request(
             raise HTTPException(status_code=400, detail="La solicitud ya fue procesada")
 
         existing = await conn.fetchrow(
-            "SELECT id FROM core.users WHERE LOWER(email) = $1",
-            req["email"].lower(),
+            "SELECT id FROM core.users WHERE LOWER(username) = $1",
+            req["username"].lower(),
         )
         if existing:
-            raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese correo")
+            raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese usuario")
+
+        override_pw = (payload.password if payload else None) or ""
+        if override_pw.strip():
+            pw_hash = hash_password(override_pw.strip())
+        elif req["password_hash"]:
+            pw_hash = req["password_hash"]
+        else:
+            raise HTTPException(status_code=400, detail="Indica una contraseña para esta solicitud")
 
         user_row = await conn.fetchrow(
             """
             INSERT INTO core.users (email, username, password_hash, role)
             VALUES ($1, $2, $3, 'producer')
-            RETURNING id::text, email, username, role, created_at
+            RETURNING id::text, COALESCE(email, '') AS email, username, role, created_at
             """,
-            req["email"].lower(),
+            req["email"],
             req["username"],
             pw_hash,
         )
@@ -178,7 +189,7 @@ async def list_users(_admin: dict = Depends(get_current_admin)):
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT id::text, email, username, role, created_at
+            SELECT id::text, COALESCE(email, '') AS email, username, role, created_at
             FROM core.users
             ORDER BY created_at DESC
             """
@@ -192,25 +203,24 @@ async def create_user(
     _admin: dict = Depends(get_current_admin),
 ):
     pool = get_db_pool()
-    email = payload.email.strip().lower()
+    username = payload.username.strip()
     pw_hash = hash_password(payload.password)
 
     async with pool.acquire() as conn:
         existing = await conn.fetchrow(
-            "SELECT id FROM core.users WHERE LOWER(email) = $1",
-            email,
+            "SELECT id FROM core.users WHERE LOWER(username) = $1",
+            username.lower(),
         )
         if existing:
-            raise HTTPException(status_code=409, detail="Ese correo ya está registrado")
+            raise HTTPException(status_code=409, detail="Ese usuario ya está registrado")
 
         row = await conn.fetchrow(
             """
-            INSERT INTO core.users (email, username, password_hash, role)
-            VALUES ($1, $2, $3, $4)
-            RETURNING id::text, email, username, role, created_at
+            INSERT INTO core.users (username, password_hash, role)
+            VALUES ($1, $2, $3)
+            RETURNING id::text, COALESCE(email, '') AS email, username, role, created_at
             """,
-            email,
-            payload.username.strip(),
+            username,
             pw_hash,
             payload.role,
         )

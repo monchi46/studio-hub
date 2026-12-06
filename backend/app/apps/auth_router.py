@@ -15,13 +15,14 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class AccessRequestPayload(BaseModel):
-    email: str = Field(..., min_length=3, max_length=254)
     username: str = Field(..., min_length=2, max_length=60)
+    password: str = Field(..., min_length=4, max_length=128)
     message: str = Field(default="", max_length=400)
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=1, max_length=254)
+    username: str | None = Field(default=None, max_length=254)
+    email: str | None = Field(default=None, max_length=254)
     password: str = Field(..., min_length=1, max_length=128)
 
 
@@ -35,52 +36,53 @@ class AuthResponse(BaseModel):
 async def register():
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="El registro público está desactivado. Solicita acceso al administrador.",
+        detail="El registro público está desactivado. Pide acceso al administrador.",
     )
 
 
 @router.post("/request-access", status_code=status.HTTP_201_CREATED)
 async def request_access(payload: AccessRequestPayload):
     pool = get_db_pool()
-    email = payload.email.strip().lower()
     username = payload.username.strip()
+    username_lower = username.lower()
+    pw_hash = hash_password(payload.password)
     message = payload.message.strip()
 
     async with pool.acquire() as conn:
         existing_user = await conn.fetchrow(
-            "SELECT id FROM core.users WHERE LOWER(email) = $1",
-            email,
+            "SELECT id FROM core.users WHERE LOWER(username) = $1 OR LOWER(COALESCE(email, '')) = $1",
+            username_lower,
         )
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Ya existe una cuenta registrada con ese correo.",
+                detail="Ese usuario ya está registrado.",
             )
 
         existing_req = await conn.fetchrow(
-            "SELECT id FROM core.access_requests WHERE LOWER(email) = $1 AND status = 'pending'",
-            email,
+            "SELECT id FROM core.access_requests WHERE LOWER(username) = $1 AND status = 'pending'",
+            username_lower,
         )
         if existing_req:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Ya tienes una solicitud pendiente de aprobación.",
+                detail="Ya hay una solicitud pendiente para ese usuario.",
             )
 
         row = await conn.fetchrow(
             """
-            INSERT INTO core.access_requests (email, username, message)
+            INSERT INTO core.access_requests (username, password_hash, message)
             VALUES ($1, $2, $3)
-            RETURNING id::text, email, username, status, created_at
+            RETURNING id::text, username, status, created_at
             """,
-            email,
             username,
+            pw_hash,
             message,
         )
 
     return {
         "ok": True,
-        "message": "Solicitud enviada al administrador. Recibirás tus credenciales cuando sea aprobada.",
+        "message": "Solicitud enviada al administrador. Podrás entrar con tu usuario y contraseña cuando la apruebe.",
         "request": dict(row),
     }
 
@@ -88,24 +90,31 @@ async def request_access(payload: AccessRequestPayload):
 @router.post("/login", response_model=AuthResponse)
 async def login(payload: LoginRequest):
     pool = get_db_pool()
-    identifier = payload.email.strip().lower()
+    raw_identifier = (payload.username or payload.email or "").strip().lower()
+    if not raw_identifier:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Introduce tu usuario")
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
             SELECT id::text, email, username, role, password_hash
             FROM core.users
-            WHERE LOWER(email) = $1 OR LOWER(username) = $1
+            WHERE LOWER(username) = $1 OR LOWER(COALESCE(email, '')) = $1
             LIMIT 1
             """,
-            identifier,
+            raw_identifier,
         )
 
     if not row or not verify_password(payload.password, row["password_hash"]):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenciales incorrectas")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario o contraseña incorrectos")
 
     token = create_access_token(row["id"], row["email"], row["username"], row["role"])
-    user_data = {k: row[k] for k in ("id", "email", "username", "role")}
+    user_data = {
+        "id": row["id"],
+        "email": row["email"] or "",
+        "username": row["username"],
+        "role": row["role"],
+    }
     return AuthResponse(access_token=token, user=user_data)
 
 

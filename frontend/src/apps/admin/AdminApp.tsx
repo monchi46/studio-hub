@@ -58,12 +58,10 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
     null
   );
 
-  // Contraseñas por solicitud al aprobar
-  const [approvePasswords, setApprovePasswords] = useState<Record<string, string>>({});
+  // Estado de botones por solicitud
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
 
   // Formulario de creación manual de cuenta
-  const [newEmail, setNewEmail] = useState("");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState<"producer" | "admin">("producer");
@@ -112,26 +110,13 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
   }
 
   async function handleApprove(req: AccessRequestItem) {
-    const pw = (approvePasswords[req.id] || "").trim();
-    if (pw.length < 4) {
-      setBanner({
-        tone: "error",
-        text: `Asigna una contraseña de al menos 4 caracteres para ${req.username}.`,
-      });
-      return;
-    }
     setBusyRequestId(req.id);
     setBanner(null);
     try {
-      await approveAccessRequest(req.id, pw);
+      await approveAccessRequest(req.id);
       setBanner({
         tone: "success",
-        text: `Cuenta creada para ${req.username} (${req.email}).`,
-      });
-      setApprovePasswords((prev) => {
-        const copy = { ...prev };
-        delete copy[req.id];
-        return copy;
+        text: `Cuenta aprobada y activada para ${req.username}.`,
       });
       await loadDashboard();
     } catch (err) {
@@ -149,7 +134,7 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
     setBanner(null);
     try {
       await rejectAccessRequest(req.id);
-      setBanner({ tone: "info", text: `Solicitud de ${req.email} rechazada.` });
+      setBanner({ tone: "info", text: `Solicitud de ${req.username} rechazada.` });
       await loadDashboard();
     } catch (err) {
       setBanner({
@@ -167,13 +152,11 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
     setBanner(null);
     try {
       await createAdminUser({
-        email: newEmail,
         username: newUsername,
         password: newPassword,
         role: newRole,
       });
-      setBanner({ tone: "success", text: `Usuario ${newUsername} (${newEmail}) creado.` });
-      setNewEmail("");
+      setBanner({ tone: "success", text: `Usuario ${newUsername} creado.` });
       setNewUsername("");
       setNewPassword("");
       setNewRole("producer");
@@ -390,7 +373,7 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
                   Solicitudes de Acceso
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Asigna una contraseña para aprobar y crear la cuenta al instante.
+                  Aprueba o rechaza solicitudes (el usuario ya eligió su contraseña).
                 </p>
               </div>
               <TagBadge>{requests.length} total</TagBadge>
@@ -400,7 +383,7 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
               <EmptyState
                 icon={<Mail className="h-5 w-5" />}
                 title="Sin solicitudes todavía"
-                description="Cuando alguien pulse 'Solicitar acceso' en el login del Hub aparecerá aquí."
+                description="Cuando alguien pulse 'Pedir acceso' en el login del Hub aparecerá aquí."
               />
             ) : (
               <div className="space-y-3">
@@ -423,7 +406,6 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
                                 : "Rechazada"}
                           </TagBadge>
                         </div>
-                        <p className="font-mono text-xs text-[var(--text-secondary)]">{req.email}</p>
                         {req.message && (
                           <p className="mt-1 text-xs text-[var(--text-muted)]">“{req.message}”</p>
                         )}
@@ -435,15 +417,6 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
 
                     {req.status === "pending" && (
                       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
-                        <input
-                          type="text"
-                          placeholder="Contraseña para el usuario (mín. 4)"
-                          value={approvePasswords[req.id] || ""}
-                          onChange={(e) =>
-                            setApprovePasswords((prev) => ({ ...prev, [req.id]: e.target.value }))
-                          }
-                          className="oled-well h-8 flex-1 rounded-md px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                        />
                         <Button
                           variant="primary"
                           size="sm"
@@ -483,21 +456,12 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
 
             <form onSubmit={(e) => void handleCreateUser(e)} className="space-y-3">
               <Input
-                id="create-user-email"
-                type="email"
-                required
-                label="Correo electrónico"
-                placeholder="dj@studiohub.audio"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-              />
-              <Input
                 id="create-user-name"
                 type="text"
                 required
                 minLength={2}
-                label="Alias / Usuario"
-                placeholder="DJ Invitado"
+                label="Usuario"
+                placeholder="DJInvitado"
                 value={newUsername}
                 onChange={(e) => setNewUsername(e.target.value)}
               />
@@ -558,8 +522,8 @@ export default function AdminApp({ user, onAuthSuccess }: AdminAppProps) {
                       </span>
                       <TagBadge>{u.role}</TagBadge>
                     </div>
-                    <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">
-                      {u.email}
+                    <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                      Alta: {new Date(u.created_at).toLocaleDateString("es-ES")}
                     </p>
                   </div>
                   {u.id !== user?.id && (

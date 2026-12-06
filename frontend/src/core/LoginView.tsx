@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Disc3, KeyRound, Mail, MessageSquare, Sparkles, User as UserIcon } from "lucide-react";
+import { Disc3, KeyRound, MessageSquare, Sparkles, User as UserIcon } from "lucide-react";
 import { loginUser, requestAccess, setToken } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 import { AlertBanner, Button, Input, Modal, OledDisplay, SurfaceCard } from "./ui";
@@ -16,7 +16,6 @@ export function StudioAuthForm({
   idPrefix = "login",
 }: AuthFormProps) {
   const [mode, setMode] = useState<"login" | "request">("login");
-  const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
@@ -31,14 +30,14 @@ export function StudioAuthForm({
     setLoading(true);
     try {
       if (mode === "login") {
-        const res = await loginUser(email, password);
+        const res = await loginUser(username, password);
         setToken(res.access_token);
         onSuccess(res.user);
       } else {
-        const res = await requestAccess(email, username, message);
+        const res = await requestAccess(username, password, message);
         setSuccessMsg(res.message);
-        setEmail("");
         setUsername("");
+        setPassword("");
         setMessage("");
       }
     } catch (err) {
@@ -51,7 +50,7 @@ export function StudioAuthForm({
   function enterOfflineDemoSession() {
     onSuccess({
       id: "demo-producer",
-      email: "producer@studiohub.local",
+      email: "",
       username: "Producer Demo",
       role: "producer",
     });
@@ -89,59 +88,45 @@ export function StudioAuthForm({
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          Solicitar acceso
+          Pedir acceso
         </button>
       </OledDisplay>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <Input
-          id={`${idPrefix}-email`}
-          type={mode === "login" ? "text" : "email"}
+          id={`${idPrefix}-username`}
+          type="text"
           required
-          label={mode === "login" ? "Correo electrónico o usuario" : "Correo electrónico"}
-          placeholder="producer@studiohub.audio"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          leftIcon={<Mail className="h-3.5 w-3.5" />}
+          minLength={2}
+          label="Usuario"
+          placeholder="Monchi808"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          leftIcon={<UserIcon className="h-3.5 w-3.5" />}
+        />
+
+        <Input
+          id={`${idPrefix}-password`}
+          type="password"
+          required
+          minLength={4}
+          label={mode === "login" ? "Contraseña" : "Contraseña deseada"}
+          placeholder="Mínimo 4 caracteres"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          leftIcon={<KeyRound className="h-3.5 w-3.5" />}
         />
 
         {mode === "request" && (
-          <>
-            <Input
-              id={`${idPrefix}-username`}
-              type="text"
-              required
-              minLength={2}
-              label="Alias de productor / DJ"
-              placeholder="Monchi 808"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              leftIcon={<UserIcon className="h-3.5 w-3.5" />}
-            />
-            <Input
-              id={`${idPrefix}-message`}
-              type="text"
-              maxLength={400}
-              label="Nota para el administrador (opcional)"
-              placeholder="Ej. Productor de beats / invitación"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
-            />
-          </>
-        )}
-
-        {mode === "login" && (
           <Input
-            id={`${idPrefix}-password`}
-            type="password"
-            required
-            minLength={4}
-            label="Contraseña"
-            placeholder="Tu contraseña"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+            id={`${idPrefix}-message`}
+            type="text"
+            maxLength={400}
+            label="Nota para el administrador (opcional)"
+            placeholder="Ej. Productor de beats / invitación"
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
           />
         )}
 
@@ -156,7 +141,7 @@ export function StudioAuthForm({
           loading={loading}
           className="w-full"
         >
-          {mode === "login" ? "Entrar al estudio" : "Enviar solicitud al admin"}
+          {mode === "login" ? "Entrar al estudio" : "Pedir acceso al admin"}
         </Button>
       </form>
 

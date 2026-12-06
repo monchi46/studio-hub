@@ -32,12 +32,12 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, email: str, username: str, role: str = "producer") -> str:
+def create_access_token(user_id: str, email: str | None, username: str, role: str = "producer") -> str:
     settings = get_settings()
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
-        "email": email,
+        "email": email or "",
         "username": username,
         "role": role,
         "iat": now,
