@@ -10,11 +10,77 @@ import {
 } from "../../core/ui";
 import { exportAlwaysMp4 } from "./mp4Exporter";
 
-type TemplateId = "reactive" | "minimal" | "vhs";
+type TemplateId = "reactive" | "minimal" | "vhs" | "untitled-light" | "untitled-dark";
 type ClipDuration = 15 | 30 | 60;
 
 const CANVAS_W = 1080;
 const CANVAS_H = 1920;
+
+function formatTimecodeShort(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/**
+ * Dibuja la onda vertical continua estilo [untitled] / [membership]:
+ * Toma muestras reales en el dominio del tiempo (PCM [-1..1]) y las suaviza
+ * con curvas cuadráticas sobre un eje vertical central con envolvente orgánica.
+ */
+function drawVerticalRibbonWave(
+  ctx: CanvasRenderingContext2D,
+  samples: Float32Array,
+  timeSec: number,
+  strokeColor: string,
+  glowColor?: string
+) {
+  const centerX = CANVAS_W / 2;
+  const topY = 670;
+  const height = 700;
+  const pointCount = 64;
+  const step = Math.max(1, Math.floor(samples.length / pointCount));
+
+  const points: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < pointCount; i++) {
+    const progress = i / (pointCount - 1);
+    const y = topY + progress * height;
+    // Envolvente gradual: sutil arriba, más expresiva hacia la base (como la referencia)
+    const envelope = 0.28 + Math.pow(progress, 1.15) * 0.92;
+    // Pico de entrada suave en los extremos
+    const edgeFade = Math.sin(Math.min(1, progress * 8) * (Math.PI / 2)) *
+      Math.sin(Math.min(1, (1 - progress) * 10) * (Math.PI / 2));
+
+    const sampleIdx = Math.min(samples.length - 1, i * step);
+    const rawSample = samples[sampleIdx] || 0;
+    // Suave modulación portadora para que incluso en pasajes graves mantenga ritmo sinuoso
+    const carrier = Math.sin(progress * Math.PI * 16 - timeSec * 7.5) * 0.12;
+    const displacement = (rawSample * 240 + carrier * 95) * envelope * edgeFade;
+    points.push({ x: centerX + displacement, y });
+  }
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = strokeColor;
+  if (glowColor) {
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 24;
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length - 1; i++) {
+    const xc = (points[i].x + points[i + 1].x) / 2;
+    const yc = (points[i].y + points[i + 1].y) / 2;
+    ctx.quadraticCurveTo(points[i].x, points[i].y, xc, yc);
+  }
+  const last = points[points.length - 1];
+  ctx.lineTo(last.x, last.y);
+  ctx.stroke();
+  ctx.restore();
+}
 
 export default function VisualsApp() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
@@ -25,7 +91,7 @@ export default function VisualsApp() {
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
   const [handle, setHandle] = useState("@studiohub");
-  const [template, setTemplate] = useState<TemplateId>("reactive");
+  const [template, setTemplate] = useState<TemplateId>("untitled-light");
   const [showSafeZones, setShowSafeZones] = useState(true);
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
 
@@ -51,7 +117,7 @@ export default function VisualsApp() {
     const url = URL.createObjectURL(file);
     setAudioFile(file);
     setAudioUrl(url);
-    setTitle(file.name.replace(/\.[^.]+$/, "").toUpperCase());
+    setTitle(file.name.replace(/\.[^.]+$/, ""));
     setStartOffset(0);
   }
 
@@ -91,22 +157,90 @@ export default function VisualsApp() {
 
   // Renderizado a 60 FPS en Canvas 1080x1920
   const drawFrame = useCallback(
-    (timeSec: number, customBins?: Uint8Array) => {
+    (timeSec: number, customBins?: Uint8Array, customTimeDomain?: Float32Array) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
+      const analyser = analyserRef.current;
       let bins: Uint8Array;
       if (customBins) {
         bins = customBins;
       } else {
-        const analyser = analyserRef.current;
         const liveBins = new Uint8Array(analyser ? analyser.frequencyBinCount : 128);
-        if (analyser) {
-          analyser.getByteFrequencyData(liveBins);
-        }
+        if (analyser) analyser.getByteFrequencyData(liveBins);
         bins = liveBins;
+      }
+
+      let timeSamples: Float32Array;
+      if (customTimeDomain) {
+        timeSamples = customTimeDomain;
+      } else if (analyser && audioElRef.current && !audioElRef.current.paused) {
+        const liveTd = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(liveTd);
+        timeSamples = liveTd;
+      } else {
+        // Onda de reposo elegante para previsualización inicial antes de pulsar Play
+        const idle = new Float32Array(256);
+        for (let i = 0; i < idle.length; i++) {
+          const p = i / idle.length;
+          idle[i] = Math.sin(p * Math.PI * 16 + timeSec * 4) * 0.24;
+        }
+        timeSamples = idle;
+      }
+
+      if (template === "untitled-light" || template === "untitled-dark") {
+        const isLight = template === "untitled-light";
+        // Marco exterior sutil como en la referencia
+        ctx.fillStyle = isLight ? "#141416" : "#050507";
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        // Tarjeta galería redondeada 9:16
+        const pad = 28;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(pad, pad, CANVAS_W - pad * 2, CANVAS_H - pad * 2, 54);
+        ctx.fillStyle = isLight ? "#F5F5F7" : "#121215";
+        ctx.fill();
+        ctx.restore();
+
+        // Etiqueta superior derecha estilo [membership] / [studio]
+        const rawTag = (handle || "[studio]").trim();
+        const tagLabel =
+          rawTag.startsWith("[") && rawTag.endsWith("]")
+            ? rawTag
+            : `[${rawTag.replace(/^@/, "")}]`;
+        ctx.textAlign = "right";
+        ctx.fillStyle = isLight ? "#1D1D1F" : "#F5F5F7";
+        ctx.font = "700 46px Inter, -apple-system, sans-serif";
+        ctx.fillText(tagLabel, CANVAS_W - 88, 138);
+
+        // Título y timecode centrado en monospace sutil
+        const currentTotalSec = startOffset + Math.max(0, timeSec);
+        const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+        ctx.textAlign = "center";
+        ctx.fillStyle = isLight ? "#AEAEB2" : "#8E8E93";
+        ctx.font = "500 32px 'JetBrains Mono', monospace";
+        ctx.fillText(title.slice(0, 32), CANVAS_W / 2, 510);
+
+        ctx.fillStyle = isLight ? "#AEAEB2" : "#6E6E73";
+        ctx.font = "500 30px 'JetBrains Mono', monospace";
+        ctx.fillText(
+          `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+          CANVAS_W / 2,
+          574
+        );
+
+        // Onda vertical continua real del tema
+        drawVerticalRibbonWave(
+          ctx,
+          timeSamples,
+          timeSec,
+          isLight ? "#DCDCE0" : "#E4E4E7",
+          isLight ? undefined : "rgba(255,255,255,0.18)"
+        );
+        return;
       }
 
       let bassSum = 0;
@@ -197,7 +331,7 @@ export default function VisualsApp() {
         ctx.fillText(`REC • ${timeSec.toFixed(1)}s`, 84, 150);
       }
     },
-    [coverImg, handle, template, title]
+    [audioDuration, clipDuration, coverImg, handle, startOffset, template, title]
   );
 
   useEffect(() => {
@@ -257,7 +391,8 @@ export default function VisualsApp() {
           audioFile,
           startOffset,
           clipDuration,
-          renderFrame: (elapsed, customBins) => drawFrame(elapsed, customBins),
+          renderFrame: (elapsed, customBins, customTimeDomain) =>
+            drawFrame(elapsed, customBins, customTimeDomain),
           onProgress: (pct, stage) => {
             setExportProgress(pct);
             setExportStage(stage);
@@ -446,9 +581,11 @@ export default function VisualsApp() {
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Plantilla visual
               </span>
-              <OledDisplay className="grid grid-cols-3 gap-1 p-1">
+              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-5">
                 {(
                   [
+                    { id: "untitled-light", label: "Onda Claro" },
+                    { id: "untitled-dark", label: "Onda Oscuro" },
                     { id: "reactive", label: "Portada Reactiva" },
                     { id: "minimal", label: "Minimalista" },
                     { id: "vhs", label: "VHS Tape" },
@@ -458,7 +595,7 @@ export default function VisualsApp() {
                     key={tpl.id}
                     type="button"
                     onClick={() => setTemplate(tpl.id)}
-                    className={`h-8 rounded-md text-xs font-medium transition-colors ${
+                    className={`h-8 rounded-md px-2 text-xs font-medium transition-colors ${
                       template === tpl.id
                         ? "studio-control text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

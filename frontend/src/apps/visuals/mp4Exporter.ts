@@ -10,7 +10,11 @@ export interface ExportMp4Options {
   audioFile: File;
   startOffset: number;
   clipDuration: number;
-  renderFrame: (elapsedSec: number, customBins?: Uint8Array) => void;
+  renderFrame: (
+    elapsedSec: number,
+    customBins?: Uint8Array,
+    customTimeDomain?: Float32Array
+  ) => void;
   onProgress: (percent: number, stage: string) => void;
 }
 
@@ -217,11 +221,19 @@ async function exportWithWebCodecs(
   }
 
   // Renderizar y codificar vídeo H.264 cuadro a cuadro
+  const tdWindow = new Float32Array(256);
   for (let f = 0; f < totalFrames; f++) {
     if (encoderError) throw encoderError;
     const elapsed = f / FPS;
     const bins = computeFftBinsAtTime(monoSlice, sampleRate, elapsed);
-    renderFrame(elapsed, bins);
+
+    const centerIdx = Math.floor(elapsed * sampleRate);
+    const startIdx = Math.max(0, Math.min(monoSlice.length - 256, centerIdx - 128));
+    for (let i = 0; i < 256; i++) {
+      tdWindow[i] = monoSlice[startIdx + i] || 0;
+    }
+
+    renderFrame(elapsed, bins, tdWindow);
 
     const timestampUs = Math.round((f / FPS) * 1_000_000);
     const durationUs = Math.round((1 / FPS) * 1_000_000);
