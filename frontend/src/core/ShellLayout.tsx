@@ -19,6 +19,7 @@ const NAV_LINKS = [
   { to: "/", label: "Hub" },
   { to: "/splice", label: "Splice Vault" },
   { to: "/splice/radar", label: "Radar" },
+  { to: "/beats", label: "Beats" },
   { to: "/visuals", label: "Visuals 9:16" },
 ];
 
@@ -119,9 +120,13 @@ export function ShellLayout({
 
             {user ? (
               <div className="flex items-center gap-2">
-                <span className="oled-well hidden h-8 items-center rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-primary)] lg:inline-flex">
+                <Link
+                  to="/profile"
+                  title="Ver perfil y cuota"
+                  className="oled-well hidden h-8 items-center rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] lg:inline-flex"
+                >
                   {user.username}
-                </span>
+                </Link>
                 <Button
                   id="nav-logout-btn"
                   variant="secondary"

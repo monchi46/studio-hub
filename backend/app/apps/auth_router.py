@@ -118,11 +118,90 @@ async def login(payload: LoginRequest):
     return AuthResponse(access_token=token, user=user_data)
 
 
+class ProfileUpdatePayload(BaseModel):
+    instagram_handle: str | None = Field(default=None, max_length=100)
+    tiktok_handle: str | None = Field(default=None, max_length=100)
+    soundcloud_url: str | None = Field(default=None, max_length=512)
+    spotify_url: str | None = Field(default=None, max_length=512)
+    youtube_url: str | None = Field(default=None, max_length=512)
+
+
+class ChangePasswordPayload(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=4, max_length=128)
+
+
 @router.get("/me")
 async def me(user: dict = Depends(get_current_user)):
-    return {
-        "id": user["sub"],
-        "email": user["email"],
-        "username": user["username"],
-        "role": user.get("role", "producer"),
-    }
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT id::text, email, username, role,
+                   storage_used_bytes, storage_quota_bytes,
+                   instagram_handle, tiktok_handle, soundcloud_url, spotify_url, youtube_url
+            FROM core.users
+            WHERE id = $1::uuid
+            """,
+            user["sub"],
+        )
+    if not row:
+        return {
+            "id": user["sub"],
+            "email": user["email"],
+            "username": user["username"],
+            "role": user.get("role", "producer"),
+        }
+    data = dict(row)
+    data["email"] = data.get("email") or ""
+    return data
+
+
+@router.patch("/profile")
+async def update_profile(payload: ProfileUpdatePayload, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE core.users
+            SET instagram_handle = $2,
+                tiktok_handle = $3,
+                soundcloud_url = $4,
+                spotify_url = $5,
+                youtube_url = $6
+            WHERE id = $1::uuid
+            RETURNING id::text, email, username, role,
+                      storage_used_bytes, storage_quota_bytes,
+                      instagram_handle, tiktok_handle, soundcloud_url, spotify_url, youtube_url
+            """,
+            user["sub"],
+            (payload.instagram_handle or "").strip() or None,
+            (payload.tiktok_handle or "").strip() or None,
+            (payload.soundcloud_url or "").strip() or None,
+            (payload.spotify_url or "").strip() or None,
+            (payload.youtube_url or "").strip() or None,
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    data = dict(row)
+    data["email"] = data.get("email") or ""
+    return data
+
+
+@router.post("/change-password")
+async def change_password(payload: ChangePasswordPayload, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        pw_hash = await conn.fetchval(
+            "SELECT password_hash FROM core.users WHERE id = $1::uuid",
+            user["sub"],
+        )
+        if not pw_hash or not verify_password(payload.current_password, pw_hash):
+            raise HTTPException(status_code=400, detail="La contraseña actual no es correcta")
+        new_hash = hash_password(payload.new_password)
+        await conn.execute(
+            "UPDATE core.users SET password_hash = $2 WHERE id = $1::uuid",
+            user["sub"],
+            new_hash,
+        )
+    return {"ok": True, "message": "Contraseña actualizada correctamente"}

@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { ArrowUpRight, Disc, Download, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
-import { EngineBadge, OledDisplay, SurfaceCard } from "../core/ui";
+import { EngineBadge, OledDisplay } from "../core/ui";
 import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
 import type { BackendStatus, HealthResponse } from "../lib/types";
 
@@ -29,6 +29,17 @@ const LAUNCHER_APPS: LauncherItem[] = [
       "Ingesta segura de packs ZIP/RAR con análisis DSP de BPM y Key, previews Opus instantáneas en B2 y originales WAV en streaming desde Drive.",
     to: "/splice",
     icon: Music2,
+    engine: "cloud",
+    requiresBackend: true,
+  },
+  {
+    id: "beats",
+    title: "Beats & Masters",
+    subtitle: "Proyectos, Versiones & Share",
+    description:
+      "Sube maquetas con versionado v1/v2, picos de onda, comentarios con marca de tiempo, portadas WebP y enlaces compartidos /s/.",
+    to: "/beats",
+    icon: Disc,
     engine: "cloud",
     requiresBackend: true,
   },
@@ -181,38 +192,6 @@ export function HubSelector({ backendStatus, healthData }: HubSelectorProps) {
             </span>
           </div>
         </a>
-
-        {/* Módulo preparado para escalabilidad (Beats & Masters) */}
-        <SurfaceCard padding="md" className="flex flex-col justify-between opacity-85">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--text-muted)]">
-                <Disc className="h-5 w-5" />
-              </div>
-              <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-                Schema listo
-              </span>
-            </div>
-
-            <div className="mt-5">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                Plantilla de Escalabilidad
-              </p>
-              <h2 className="mt-1 text-base font-semibold tracking-tight text-[var(--text-secondary)]">
-                Beats & Masters
-              </h2>
-              <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
-                Infraestructura preparada en Neon (<code className="text-[var(--text-secondary)]">beats.tracks</code>),
-                Backblaze B2 (<code className="text-[var(--text-secondary)]">/beats-stream/</code>) y Google Drive.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 font-mono text-[11px] text-[var(--text-muted)]">
-            <span>docs/ADDING_NEW_APP.md</span>
-            <span>3 pasos</span>
-          </div>
-        </SurfaceCard>
       </section>
 
       {/* Telemetría de almacenamiento compartido */}

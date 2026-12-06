@@ -1,0 +1,1034 @@
+from __future__ import annotations
+
+import json
+import secrets
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import jwt
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.core.audio_processor import (
+    analyze_audio_dsp_features,
+    cleanup_job_workdir,
+    compute_audio_peaks,
+    create_job_workdir,
+    parse_filename_musical_hints,
+    probe_audio_duration_ms,
+    transcode_cover_to_webp,
+    transcode_to_opus_preview,
+)
+from app.core.auth import get_current_user, get_current_user_for_stream, hash_password, verify_password
+from app.core.config import get_settings
+from app.core.db import get_db_pool
+from app.core.storage_b2 import b2_storage
+from app.core.storage_drive import drive_storage
+
+router = APIRouter(prefix="/api/beats", tags=["beats"])
+
+BEATS_AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".aiff", ".m4a", ".ogg"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _presign_or_none(key: str | None) -> str | None:
+    if not key or not b2_storage.enabled:
+        return None
+    if b2_storage.use_presigned_urls:
+        return b2_storage.get_presigned_url(key, expires_in=7200)
+    base = b2_storage.settings.b2_public_base_url.rstrip("/")
+    return f"{base}/{key.lstrip('/')}"
+
+
+def _create_share_token(slug: str) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "share_slug": slug,
+        "iat": now,
+        "exp": now + timedelta(hours=24),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def _verify_share_token(token: str | None, slug: str) -> bool:
+    if not token:
+        return False
+    settings = get_settings()
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+        return payload.get("share_slug") == slug
+    except Exception:
+        return False
+
+
+def _parse_peaks(raw: Any) -> list[float]:
+    if isinstance(raw, list):
+        return [float(x) for x in raw]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [float(x) for x in parsed]
+        except Exception:
+            pass
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Proyectos
+# ---------------------------------------------------------------------------
+class ProjectCreatePayload(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1000)
+    cover_finish: str | None = Field(default=None, max_length=40)
+
+
+class ProjectUpdatePayload(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    cover_finish: str | None = Field(default=None, max_length=40)
+    cover_id: str | None = None
+    is_public: bool | None = None
+    allow_downloads: bool | None = None
+    allow_guest_comments: bool | None = None
+    share_password: str | None = Field(default=None, max_length=128)
+    clear_share_password: bool = False
+
+
+@router.get("/projects")
+async def list_projects(user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT p.id::text, p.title, p.description, p.cover_b2_key, p.cover_finish,
+                   p.cover_id::text, p.share_slug, p.is_public,
+                   (p.share_password_hash IS NOT NULL) AS has_password,
+                   p.allow_downloads, p.allow_guest_comments, p.created_at, p.updated_at,
+                   COUNT(t.id)::int AS track_count
+            FROM beats.projects p
+            LEFT JOIN beats.tracks t ON t.project_id = p.id
+            WHERE p.owner_id = $1::uuid
+            GROUP BY p.id
+            ORDER BY p.updated_at DESC
+            """,
+            user["sub"],
+        )
+    items = []
+    for r in rows:
+        item = dict(r)
+        cover_key = item.pop("cover_b2_key", None)
+        item["cover_url"] = _presign_or_none(cover_key)
+        items.append(item)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/projects", status_code=status.HTTP_201_CREATED)
+async def create_project(payload: ProjectCreatePayload, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    slug = secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:10].lower()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO beats.projects (owner_id, title, description, cover_finish, share_slug)
+            VALUES ($1::uuid, $2, $3, $4, $5)
+            RETURNING id::text, title, description, cover_b2_key, cover_finish,
+                      cover_id::text, share_slug, is_public,
+                      (share_password_hash IS NOT NULL) AS has_password,
+                      allow_downloads, allow_guest_comments, created_at, updated_at
+            """,
+            user["sub"],
+            payload.title.strip(),
+            payload.description.strip() or None,
+            payload.cover_finish,
+            slug,
+        )
+    item = dict(row)
+    item.pop("cover_b2_key", None)
+    item["cover_url"] = None
+    item["track_count"] = 0
+    return {"project": item}
+
+
+async def _load_project_detail(conn: Any, project_row: Any) -> dict[str, Any]:
+    proj = dict(project_row)
+    cover_key = proj.pop("cover_b2_key", None)
+    proj["cover_url"] = _presign_or_none(cover_key)
+
+    track_rows = await conn.fetch(
+        """
+        SELECT id::text, project_id::text, title, bpm, musical_key, position,
+               active_version_id::text, created_at
+        FROM beats.tracks
+        WHERE project_id = $1::uuid
+        ORDER BY position ASC, created_at ASC
+        """,
+        proj["id"],
+    )
+
+    track_ids = [r["id"] for r in track_rows]
+    versions_by_track: dict[str, list[dict[str, Any]]] = {tid: [] for tid in track_ids}
+    comments_count: dict[str, int] = {}
+
+    if track_ids:
+        v_rows = await conn.fetch(
+            """
+            SELECT id::text, track_id::text, version_number, notes,
+                   b2_stream_key, drive_file_id, original_filename,
+                   duration_ms, size_bytes, peaks_json, created_at
+            FROM beats.track_versions
+            WHERE track_id = ANY($1::uuid[])
+            ORDER BY version_number DESC
+            """,
+            track_ids,
+        )
+        for vr in v_rows:
+            v = dict(vr)
+            stream_key = v.pop("b2_stream_key", None)
+            v["stream_url"] = _presign_or_none(stream_key)
+            v["peaks"] = _parse_peaks(v.pop("peaks_json", []))
+            versions_by_track.setdefault(v["track_id"], []).append(v)
+
+        c_rows = await conn.fetch(
+            """
+            SELECT track_id::text, COUNT(*)::int AS cnt
+            FROM beats.comments
+            WHERE track_id = ANY($1::uuid[])
+            GROUP BY track_id
+            """,
+            track_ids,
+        )
+        comments_count = {cr["track_id"]: cr["cnt"] for cr in c_rows}
+
+    tracks: list[dict[str, Any]] = []
+    for tr in track_rows:
+        t = dict(tr)
+        v_list = versions_by_track.get(t["id"], [])
+        active_v = next((v for v in v_list if v["id"] == t["active_version_id"]), v_list[0] if v_list else None)
+        t["versions"] = v_list
+        t["active_version"] = active_v
+        t["comment_count"] = comments_count.get(t["id"], 0)
+        tracks.append(t)
+
+    proj["tracks"] = tracks
+    proj["track_count"] = len(tracks)
+    return proj
+
+
+@router.get("/projects/{project_id}")
+async def get_project_detail(project_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT id::text, owner_id::text, title, description, cover_b2_key, cover_finish,
+                   cover_id::text, share_slug, is_public,
+                   (share_password_hash IS NOT NULL) AS has_password,
+                   allow_downloads, allow_guest_comments, created_at, updated_at
+            FROM beats.projects
+            WHERE id = $1::uuid AND owner_id = $2::uuid
+            """,
+            project_id,
+            user["sub"],
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+        detail = await _load_project_detail(conn, row)
+    return detail
+
+
+@router.patch("/projects/{project_id}")
+async def update_project(
+    project_id: str,
+    payload: ProjectUpdatePayload,
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        existing = await conn.fetchrow(
+            "SELECT id::text, cover_b2_key FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid",
+            project_id,
+            user["sub"],
+        )
+        if not existing:
+            raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+
+        sets = ["updated_at = NOW()"]
+        params: list[Any] = [project_id, user["sub"]]
+
+        if payload.title is not None:
+            params.append(payload.title.strip())
+            sets.append(f"title = ${len(params)}")
+        if payload.description is not None:
+            params.append(payload.description.strip() or None)
+            sets.append(f"description = ${len(params)}")
+        if payload.cover_finish is not None:
+            params.append(payload.cover_finish or None)
+            sets.append(f"cover_finish = ${len(params)}")
+        if payload.cover_id is not None:
+            if payload.cover_id == "":
+                sets.append("cover_id = NULL, cover_b2_key = NULL")
+            else:
+                c_key = await conn.fetchval(
+                    "SELECT b2_key FROM beats.user_covers WHERE id = $1::uuid AND user_id = $2::uuid",
+                    payload.cover_id,
+                    user["sub"],
+                )
+                if not c_key:
+                    raise HTTPException(status_code=404, detail="Portada no encontrada")
+                params.append(payload.cover_id)
+                p1 = len(params)
+                params.append(c_key)
+                p2 = len(params)
+                sets.append(f"cover_id = ${p1}::uuid, cover_b2_key = ${p2}")
+        if payload.is_public is not None:
+            params.append(payload.is_public)
+            sets.append(f"is_public = ${len(params)}")
+        if payload.allow_downloads is not None:
+            params.append(payload.allow_downloads)
+            sets.append(f"allow_downloads = ${len(params)}")
+        if payload.allow_guest_comments is not None:
+            params.append(payload.allow_guest_comments)
+            sets.append(f"allow_guest_comments = ${len(params)}")
+        if payload.clear_share_password:
+            sets.append("share_password_hash = NULL")
+        elif payload.share_password is not None and payload.share_password.strip():
+            params.append(hash_password(payload.share_password.strip()))
+            sets.append(f"share_password_hash = ${len(params)}")
+
+        row = await conn.fetchrow(
+            f"""
+            UPDATE beats.projects
+            SET {", ".join(sets)}
+            WHERE id = $1::uuid AND owner_id = $2::uuid
+            RETURNING id::text, owner_id::text, title, description, cover_b2_key, cover_finish,
+                      cover_id::text, share_slug, is_public,
+                      (share_password_hash IS NOT NULL) AS has_password,
+                      allow_downloads, allow_guest_comments, created_at, updated_at
+            """,
+            *params,
+        )
+        detail = await _load_project_detail(conn, row)
+    return detail
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project(project_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        v_rows = await conn.fetch(
+            """
+            SELECT tv.b2_stream_key, tv.size_bytes
+            FROM beats.track_versions tv
+            JOIN beats.tracks t ON t.id = tv.track_id
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE p.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            project_id,
+            user["sub"],
+        )
+        deleted_id = await conn.fetchval(
+            "DELETE FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid RETURNING id::text",
+            project_id,
+            user["sub"],
+        )
+        if not deleted_id:
+            raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+
+        freed_bytes = sum(int(r["size_bytes"] or 0) for r in v_rows)
+        if freed_bytes > 0:
+            await conn.execute(
+                "UPDATE core.users SET storage_used_bytes = GREATEST(0, storage_used_bytes - $2) WHERE id = $1::uuid",
+                user["sub"],
+                freed_bytes,
+            )
+
+    for r in v_rows:
+        if r["b2_stream_key"]:
+            b2_storage.delete_object(r["b2_stream_key"])
+
+    return {"deleted": True, "id": deleted_id}
+
+
+# ---------------------------------------------------------------------------
+# Portadas (800x800 WebP en B2)
+# ---------------------------------------------------------------------------
+@router.get("/covers")
+async def list_user_covers(user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id::text, b2_key, created_at
+            FROM beats.user_covers
+            WHERE user_id = $1::uuid
+            ORDER BY created_at DESC
+            """,
+            user["sub"],
+        )
+    return {
+        "items": [
+            {"id": r["id"], "cover_url": _presign_or_none(r["b2_key"]), "created_at": r["created_at"]}
+            for r in rows
+        ]
+    }
+
+
+@router.post("/projects/{project_id}/cover")
+async def upload_project_cover(
+    project_id: str,
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Archivo de imagen sin nombre")
+    ext = Path(file.filename).suffix.lower()
+    if ext not in IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Formato de portada inválido (.png, .jpg, .webp)")
+    if not b2_storage.enabled:
+        raise HTTPException(status_code=503, detail="Backblaze B2 no configurado para portadas")
+
+    pool = get_db_pool()
+    workdir = create_job_workdir()
+    try:
+        raw_path = workdir / f"raw{ext}"
+        webp_path = workdir / "cover.webp"
+        with raw_path.open("wb") as dst:
+            shutil.copyfileobj(file.file, dst)
+        transcode_cover_to_webp(raw_path, webp_path, size=800)
+
+        b2_key = f"beats-covers/{user['sub']}/{secrets.token_hex(8)}.webp"
+        cover_url = b2_storage.upload_preview(webp_path, b2_key, content_type="image/webp")
+
+        async with pool.acquire() as conn:
+            proj = await conn.fetchval(
+                "SELECT id FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid",
+                project_id,
+                user["sub"],
+            )
+            if not proj:
+                raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+
+            cover_id = await conn.fetchval(
+                """
+                INSERT INTO beats.user_covers (user_id, b2_key)
+                VALUES ($1::uuid, $2)
+                RETURNING id::text
+                """,
+                user["sub"],
+                b2_key,
+            )
+            await conn.execute(
+                """
+                UPDATE beats.projects
+                SET cover_id = $2::uuid, cover_b2_key = $3, cover_finish = NULL, updated_at = NOW()
+                WHERE id = $1::uuid
+                """,
+                project_id,
+                cover_id,
+                b2_key,
+            )
+        return {"cover_id": cover_id, "cover_url": cover_url}
+    finally:
+        cleanup_job_workdir(workdir)
+
+
+# ---------------------------------------------------------------------------
+# Pistas y Versiones (B2 Opus Stream + Drive Original + Picos JSON)
+# ---------------------------------------------------------------------------
+async def _ingest_track_version(
+    conn: Any,
+    user_id: str,
+    track_id: str,
+    version_number: int,
+    file: UploadFile,
+    notes: str,
+) -> dict[str, Any]:
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Archivo de audio sin nombre")
+    safe_name = Path(file.filename).name
+    ext = Path(safe_name).suffix.lower()
+    if ext not in BEATS_AUDIO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Formato no soportado. Usa .wav, .mp3, .flac, .aiff, .m4a u .ogg",
+        )
+
+    u_row = await conn.fetchrow(
+        "SELECT storage_used_bytes, storage_quota_bytes FROM core.users WHERE id = $1::uuid",
+        user_id,
+    )
+    if not u_row:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    workdir = create_job_workdir()
+    try:
+        local_audio = workdir / safe_name
+        with local_audio.open("wb") as dst:
+            shutil.copyfileobj(file.file, dst)
+
+        size_bytes = local_audio.stat().st_size
+        if int(u_row["storage_used_bytes"]) + size_bytes > int(u_row["storage_quota_bytes"]):
+            raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
+
+        duration_ms = probe_audio_duration_ms(local_audio)
+        bpm, musical_key = parse_filename_musical_hints(safe_name)
+        dsp_bpm, dsp_key, _, _ = analyze_audio_dsp_features(
+            local_audio,
+            need_bpm=(bpm is None and duration_ms >= 2000),
+            need_key=(musical_key is None and duration_ms >= 200),
+        )
+        if bpm is None:
+            bpm = dsp_bpm
+        if musical_key is None:
+            musical_key = dsp_key
+
+        peaks = compute_audio_peaks(local_audio, num_peaks=140)
+
+        drive_file_id = None
+        if drive_storage.enabled:
+            drive_file_id = drive_storage.upload_file(
+                local_audio,
+                safe_name,
+                subfolder="Beats_Masters",
+            )
+
+        b2_stream_key = None
+        stream_url = None
+        if b2_storage.enabled:
+            opus_path = workdir / f"{secrets.token_hex(8)}.opus"
+            transcode_to_opus_preview(local_audio, opus_path, bitrate="96k")
+            b2_stream_key = f"beats-stream/{user_id}/{secrets.token_hex(8)}.opus"
+            stream_url = b2_storage.upload_preview(
+                opus_path,
+                b2_stream_key,
+                content_type="audio/ogg; codecs=opus",
+            )
+
+        v_row = await conn.fetchrow(
+            """
+            INSERT INTO beats.track_versions (
+                track_id, version_number, notes, b2_stream_key, drive_file_id,
+                original_filename, duration_ms, size_bytes, peaks_json
+            )
+            VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+            RETURNING id::text, track_id::text, version_number, notes,
+                      b2_stream_key, drive_file_id, original_filename,
+                      duration_ms, size_bytes, created_at
+            """,
+            track_id,
+            version_number,
+            notes.strip() or None,
+            b2_stream_key,
+            drive_file_id,
+            safe_name,
+            duration_ms,
+            size_bytes,
+            json.dumps(peaks),
+        )
+
+        await conn.execute(
+            """
+            UPDATE beats.tracks
+            SET active_version_id = $2::uuid,
+                bpm = COALESCE(bpm, $3),
+                musical_key = COALESCE(musical_key, $4)
+            WHERE id = $1::uuid
+            """,
+            track_id,
+            v_row["id"],
+            bpm,
+            musical_key,
+        )
+        await conn.execute(
+            "UPDATE core.users SET storage_used_bytes = storage_used_bytes + $2 WHERE id = $1::uuid",
+            user_id,
+            size_bytes,
+        )
+
+        v_dict = dict(v_row)
+        v_dict.pop("b2_stream_key", None)
+        v_dict["stream_url"] = stream_url
+        v_dict["peaks"] = peaks
+        return v_dict
+    finally:
+        cleanup_job_workdir(workdir)
+
+
+@router.post("/projects/{project_id}/tracks", status_code=status.HTTP_201_CREATED)
+async def upload_new_track(
+    project_id: str,
+    file: UploadFile = File(...),
+    title: str = Form(default=""),
+    notes: str = Form(default=""),
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        proj = await conn.fetchval(
+            "SELECT id FROM beats.projects WHERE id = $1::uuid AND owner_id = $2::uuid",
+            project_id,
+            user["sub"],
+        )
+        if not proj:
+            raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+
+        next_pos = await conn.fetchval(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM beats.tracks WHERE project_id = $1::uuid",
+            project_id,
+        )
+        resolved_title = title.strip() or Path(file.filename or "Beat").stem
+        track_id = await conn.fetchval(
+            """
+            INSERT INTO beats.tracks (project_id, title, position)
+            VALUES ($1::uuid, $2, $3)
+            RETURNING id::text
+            """,
+            project_id,
+            resolved_title[:160],
+            int(next_pos or 0),
+        )
+
+        version = await _ingest_track_version(conn, user["sub"], track_id, 1, file, notes)
+        await conn.execute("UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid", project_id)
+
+        t_row = await conn.fetchrow(
+            """
+            SELECT id::text, project_id::text, title, bpm, musical_key, position,
+                   active_version_id::text, created_at
+            FROM beats.tracks
+            WHERE id = $1::uuid
+            """,
+            track_id,
+        )
+    track = dict(t_row)
+    track["versions"] = [version]
+    track["active_version"] = version
+    track["comment_count"] = 0
+    return {"track": track}
+
+
+@router.post("/tracks/{track_id}/versions", status_code=status.HTTP_201_CREATED)
+async def upload_track_version(
+    track_id: str,
+    file: UploadFile = File(...),
+    notes: str = Form(default=""),
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        t_row = await conn.fetchrow(
+            """
+            SELECT t.id::text, t.project_id::text
+            FROM beats.tracks t
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE t.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            track_id,
+            user["sub"],
+        )
+        if not t_row:
+            raise HTTPException(status_code=404, detail="Pista no encontrada")
+
+        next_ver = await conn.fetchval(
+            "SELECT COALESCE(MAX(version_number), 0) + 1 FROM beats.track_versions WHERE track_id = $1::uuid",
+            track_id,
+        )
+        version = await _ingest_track_version(conn, user["sub"], track_id, int(next_ver or 1), file, notes)
+        await conn.execute("UPDATE beats.projects SET updated_at = NOW() WHERE id = $1::uuid", t_row["project_id"])
+    return {"version": version}
+
+
+class TrackUpdatePayload(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    active_version_id: str | None = None
+    position: int | None = None
+
+
+@router.patch("/tracks/{track_id}")
+async def update_track(
+    track_id: str,
+    payload: TrackUpdatePayload,
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        owner_ok = await conn.fetchval(
+            """
+            SELECT 1 FROM beats.tracks t
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE t.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            track_id,
+            user["sub"],
+        )
+        if not owner_ok:
+            raise HTTPException(status_code=404, detail="Pista no encontrada")
+
+        sets = []
+        params: list[Any] = [track_id]
+        if payload.title is not None:
+            params.append(payload.title.strip())
+            sets.append(f"title = ${len(params)}")
+        if payload.active_version_id is not None:
+            params.append(payload.active_version_id)
+            sets.append(f"active_version_id = ${len(params)}::uuid")
+        if payload.position is not None:
+            params.append(payload.position)
+            sets.append(f"position = ${len(params)}")
+
+        if sets:
+            await conn.execute(f"UPDATE beats.tracks SET {', '.join(sets)} WHERE id = $1::uuid", *params)
+    return {"ok": True}
+
+
+@router.delete("/tracks/{track_id}")
+async def delete_track(track_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        v_rows = await conn.fetch(
+            """
+            SELECT tv.b2_stream_key, tv.size_bytes
+            FROM beats.track_versions tv
+            JOIN beats.tracks t ON t.id = tv.track_id
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE t.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            track_id,
+            user["sub"],
+        )
+        deleted = await conn.fetchval(
+            """
+            DELETE FROM beats.tracks t
+            USING beats.projects p
+            WHERE t.project_id = p.id AND t.id = $1::uuid AND p.owner_id = $2::uuid
+            RETURNING t.id::text
+            """,
+            track_id,
+            user["sub"],
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Pista no encontrada")
+
+        freed = sum(int(r["size_bytes"] or 0) for r in v_rows)
+        if freed > 0:
+            await conn.execute(
+                "UPDATE core.users SET storage_used_bytes = GREATEST(0, storage_used_bytes - $2) WHERE id = $1::uuid",
+                user["sub"],
+                freed,
+            )
+
+    for r in v_rows:
+        if r["b2_stream_key"]:
+            b2_storage.delete_object(r["b2_stream_key"])
+    return {"deleted": True, "id": deleted}
+
+
+@router.get("/versions/{version_id}/download")
+async def download_version_original(
+    version_id: str,
+    range_header: str | None = Header(default=None, alias="Range"),
+    user: dict = Depends(get_current_user_for_stream),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT tv.original_filename, tv.drive_file_id
+            FROM beats.track_versions tv
+            JOIN beats.tracks t ON t.id = tv.track_id
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE tv.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            version_id,
+            user["sub"],
+        )
+    if not row or not row["drive_file_id"]:
+        raise HTTPException(status_code=404, detail="Original no disponible en Google Drive")
+    if not drive_storage.enabled:
+        raise HTTPException(status_code=503, detail="Google Drive OAuth no configurado")
+
+    status_code, headers, chunk_stream = await drive_storage.stream_file_range(
+        row["drive_file_id"],
+        range_header=range_header,
+    )
+    fname = row["original_filename"] or "beat.wav"
+    headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+    return StreamingResponse(chunk_stream, status_code=status_code, headers=headers)
+
+
+# ---------------------------------------------------------------------------
+# Comentarios con marca de tiempo
+# ---------------------------------------------------------------------------
+class CommentCreatePayload(BaseModel):
+    body: str = Field(..., min_length=1, max_length=1000)
+    timestamp_sec: float | None = Field(default=None, ge=0.0)
+    version_id: str | None = None
+    author_name: str | None = Field(default=None, max_length=80)
+
+
+@router.get("/tracks/{track_id}/comments")
+async def list_track_comments(track_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        owner_ok = await conn.fetchval(
+            """
+            SELECT 1 FROM beats.tracks t
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE t.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            track_id,
+            user["sub"],
+        )
+        if not owner_ok:
+            raise HTTPException(status_code=404, detail="Pista no encontrada")
+        rows = await conn.fetch(
+            """
+            SELECT id::text, track_id::text, version_id::text, author_user_id::text,
+                   author_name, timestamp_sec, body, created_at
+            FROM beats.comments
+            WHERE track_id = $1::uuid
+            ORDER BY COALESCE(timestamp_sec, 0) ASC, created_at ASC
+            """,
+            track_id,
+        )
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.post("/tracks/{track_id}/comments", status_code=status.HTTP_201_CREATED)
+async def add_track_comment(
+    track_id: str,
+    payload: CommentCreatePayload,
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        owner_ok = await conn.fetchval(
+            """
+            SELECT 1 FROM beats.tracks t
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE t.id = $1::uuid AND p.owner_id = $2::uuid
+            """,
+            track_id,
+            user["sub"],
+        )
+        if not owner_ok:
+            raise HTTPException(status_code=404, detail="Pista no encontrada")
+        row = await conn.fetchrow(
+            """
+            INSERT INTO beats.comments (track_id, version_id, author_user_id, author_name, timestamp_sec, body)
+            VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6)
+            RETURNING id::text, track_id::text, version_id::text, author_user_id::text,
+                      author_name, timestamp_sec, body, created_at
+            """,
+            track_id,
+            payload.version_id,
+            user["sub"],
+            user["username"],
+            payload.timestamp_sec,
+            payload.body.strip(),
+        )
+    return {"comment": dict(row)}
+
+
+@router.delete("/comments/{comment_id}")
+async def delete_comment(comment_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        deleted = await conn.fetchval(
+            """
+            DELETE FROM beats.comments c
+            USING beats.tracks t, beats.projects p
+            WHERE c.track_id = t.id AND t.project_id = p.id
+              AND c.id = $1::uuid AND p.owner_id = $2::uuid
+            RETURNING c.id::text
+            """,
+            comment_id,
+            user["sub"],
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Comentario no encontrado")
+    return {"deleted": True, "id": deleted}
+
+
+# ---------------------------------------------------------------------------
+# Enlaces compartidos /s/{slug} (públicos o protegidos por contraseña)
+# ---------------------------------------------------------------------------
+class ShareUnlockPayload(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+@router.get("/share/{slug}")
+async def get_shared_project(
+    slug: str,
+    x_share_token: str | None = Header(default=None, alias="X-Share-Token"),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT p.id::text, p.owner_id::text, p.title, p.description, p.cover_b2_key, p.cover_finish,
+                   p.cover_id::text, p.share_slug, p.is_public, p.share_password_hash,
+                   p.allow_downloads, p.allow_guest_comments, p.created_at, p.updated_at,
+                   u.username AS owner_username, u.instagram_handle, u.soundcloud_url, u.spotify_url
+            FROM beats.projects p
+            JOIN core.users u ON u.id = p.owner_id
+            WHERE p.share_slug = $1
+            """,
+            slug,
+        )
+        if not row or not row["is_public"]:
+            raise HTTPException(status_code=404, detail="Enlace compartido no encontrado o privado")
+
+        has_pw = bool(row["share_password_hash"])
+        if has_pw and not _verify_share_token(x_share_token, slug):
+            return {
+                "requires_password": True,
+                "title": row["title"],
+                "owner_username": row["owner_username"],
+                "cover_finish": row["cover_finish"],
+                "cover_url": _presign_or_none(row["cover_b2_key"]),
+            }
+
+        detail = await _load_project_detail(conn, row)
+        detail.pop("share_password_hash", None)
+        detail["requires_password"] = False
+        detail["has_password"] = has_pw
+    return detail
+
+
+@router.post("/share/{slug}/unlock")
+async def unlock_shared_project(slug: str, payload: ShareUnlockPayload):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT is_public, share_password_hash FROM beats.projects WHERE share_slug = $1",
+            slug,
+        )
+    if not row or not row["is_public"]:
+        raise HTTPException(status_code=404, detail="Enlace compartido no encontrado")
+    if not row["share_password_hash"] or not verify_password(payload.password, row["share_password_hash"]):
+        raise HTTPException(status_code=401, detail="Contraseña incorrecta")
+    return {"share_token": _create_share_token(slug)}
+
+
+@router.get("/share/{slug}/tracks/{track_id}/comments")
+async def list_shared_track_comments(
+    slug: str,
+    track_id: str,
+    x_share_token: str | None = Header(default=None, alias="X-Share-Token"),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        proj = await conn.fetchrow(
+            """
+            SELECT p.is_public, p.share_password_hash
+            FROM beats.projects p
+            JOIN beats.tracks t ON t.project_id = p.id
+            WHERE p.share_slug = $1 AND t.id = $2::uuid
+            """,
+            slug,
+            track_id,
+        )
+        if not proj or not proj["is_public"]:
+            raise HTTPException(status_code=404, detail="Pista compartida no encontrada")
+        if proj["share_password_hash"] and not _verify_share_token(x_share_token, slug):
+            raise HTTPException(status_code=401, detail="Enlace protegido por contraseña")
+
+        rows = await conn.fetch(
+            """
+            SELECT id::text, track_id::text, version_id::text, author_user_id::text,
+                   author_name, timestamp_sec, body, created_at
+            FROM beats.comments
+            WHERE track_id = $1::uuid
+            ORDER BY COALESCE(timestamp_sec, 0) ASC, created_at ASC
+            """,
+            track_id,
+        )
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.post("/share/{slug}/tracks/{track_id}/comments", status_code=status.HTTP_201_CREATED)
+async def add_shared_track_comment(
+    slug: str,
+    track_id: str,
+    payload: CommentCreatePayload,
+    x_share_token: str | None = Header(default=None, alias="X-Share-Token"),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        proj = await conn.fetchrow(
+            """
+            SELECT p.is_public, p.share_password_hash, p.allow_guest_comments
+            FROM beats.projects p
+            JOIN beats.tracks t ON t.project_id = p.id
+            WHERE p.share_slug = $1 AND t.id = $2::uuid
+            """,
+            slug,
+            track_id,
+        )
+        if not proj or not proj["is_public"]:
+            raise HTTPException(status_code=404, detail="Pista compartida no encontrada")
+        if proj["share_password_hash"] and not _verify_share_token(x_share_token, slug):
+            raise HTTPException(status_code=401, detail="Enlace protegido por contraseña")
+        if not proj["allow_guest_comments"]:
+            raise HTTPException(status_code=403, detail="Los comentarios de invitados están desactivados")
+
+        author = (payload.author_name or "Invitado").strip()[:80] or "Invitado"
+        row = await conn.fetchrow(
+            """
+            INSERT INTO beats.comments (track_id, version_id, author_name, timestamp_sec, body)
+            VALUES ($1::uuid, $2::uuid, $3, $4, $5)
+            RETURNING id::text, track_id::text, version_id::text, author_user_id::text,
+                      author_name, timestamp_sec, body, created_at
+            """,
+            track_id,
+            payload.version_id,
+            author,
+            payload.timestamp_sec,
+            payload.body.strip(),
+        )
+    return {"comment": dict(row)}
+
+
+@router.get("/share/{slug}/versions/{version_id}/download")
+async def download_shared_version_original(
+    slug: str,
+    version_id: str,
+    share_token: str | None = Query(default=None),
+    range_header: str | None = Header(default=None, alias="Range"),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT p.is_public, p.share_password_hash, p.allow_downloads,
+                   tv.original_filename, tv.drive_file_id
+            FROM beats.track_versions tv
+            JOIN beats.tracks t ON t.id = tv.track_id
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE p.share_slug = $1 AND tv.id = $2::uuid
+            """,
+            slug,
+            version_id,
+        )
+    if not row or not row["is_public"]:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado")
+    if row["share_password_hash"] and not _verify_share_token(share_token, slug):
+        raise HTTPException(status_code=401, detail="Enlace protegido por contraseña")
+    if not row["allow_downloads"]:
+        raise HTTPException(status_code=403, detail="Las descargas están desactivadas en este proyecto")
+    if not row["drive_file_id"] or not drive_storage.enabled:
+        raise HTTPException(status_code=404, detail="Original no disponible en Drive")
+
+    status_code, headers, chunk_stream = await drive_storage.stream_file_range(
+        row["drive_file_id"],
+        range_header=range_header,
+    )
+    fname = row["original_filename"] or "beat.wav"
+    headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+    return StreamingResponse(chunk_stream, status_code=status_code, headers=headers)

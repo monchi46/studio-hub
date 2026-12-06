@@ -15,6 +15,13 @@ CREATE TABLE IF NOT EXISTS core.users (
     username TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'producer',
+    storage_used_bytes BIGINT NOT NULL DEFAULT 0,
+    storage_quota_bytes BIGINT NOT NULL DEFAULT 2147483648,
+    instagram_handle TEXT,
+    tiktok_handle TEXT,
+    soundcloud_url TEXT,
+    spotify_url TEXT,
+    youtube_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -101,17 +108,65 @@ CREATE TABLE IF NOT EXISTS splice.radar_saved (
     PRIMARY KEY (user_id, radar_item_id)
 );
 
--- 3. Schema BEATS (Reservado para futura app de demos/masters)
+-- 3. Schema BEATS (Proyectos, pistas, versiones, portadas, comentarios y enlaces compartidos)
 CREATE SCHEMA IF NOT EXISTS beats;
+
+CREATE TABLE IF NOT EXISTS beats.user_covers (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+    b2_key TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS beats.projects (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT,
+    cover_b2_key TEXT,
+    cover_finish TEXT,
+    cover_id UUID REFERENCES beats.user_covers(id) ON DELETE SET NULL,
+    share_slug TEXT UNIQUE NOT NULL,
+    is_public BOOLEAN NOT NULL DEFAULT TRUE,
+    share_password_hash TEXT,
+    allow_downloads BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_guest_comments BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 CREATE TABLE IF NOT EXISTS beats.tracks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID REFERENCES core.users(id) ON DELETE SET NULL,
+    project_id UUID NOT NULL REFERENCES beats.projects(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     bpm INTEGER,
     musical_key TEXT,
-    b2_stream_url TEXT,
-    b2_cover_url TEXT,
-    drive_master_id TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    active_version_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS beats.track_versions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    track_id UUID NOT NULL REFERENCES beats.tracks(id) ON DELETE CASCADE,
+    version_number INTEGER NOT NULL DEFAULT 1,
+    notes TEXT,
+    b2_stream_key TEXT,
+    drive_file_id TEXT,
+    original_filename TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    size_bytes BIGINT NOT NULL DEFAULT 0,
+    peaks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS beats.comments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    track_id UUID NOT NULL REFERENCES beats.tracks(id) ON DELETE CASCADE,
+    version_id UUID REFERENCES beats.track_versions(id) ON DELETE SET NULL,
+    author_user_id UUID REFERENCES core.users(id) ON DELETE SET NULL,
+    author_name TEXT NOT NULL,
+    timestamp_sec DOUBLE PRECISION,
+    body TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

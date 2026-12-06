@@ -12,6 +12,10 @@ const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
 const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
+const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
+const BeatsProjectPage = lazy(() => import("./apps/beats/BeatsProjectPage"));
+const BeatsSharedPage = lazy(() => import("./apps/beats/BeatsSharedPage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 
 const DEMO_USER_STORAGE_KEY = "studio_hub_demo_user";
 
@@ -166,6 +170,68 @@ export function App() {
                   <Suspense fallback={<RouteSkeleton />}>
                     <VisualsApp />
                   </Suspense>
+                }
+              />
+              <Route
+                path="/beats"
+                element={
+                  authChecking ? (
+                    <RouteSkeleton />
+                  ) : user ? (
+                    <Suspense fallback={<RouteSkeleton />}>
+                      <BeatsLibraryPage />
+                    </Suspense>
+                  ) : (
+                    <LoginView
+                      backendStatus={backendStatus}
+                      onSuccess={handleAuthSuccess}
+                      contextLabel="Inicia sesión para abrir tus proyectos de Beats & Masters"
+                    />
+                  )
+                }
+              />
+              <Route
+                path="/beats/:projectId"
+                element={
+                  authChecking ? (
+                    <RouteSkeleton />
+                  ) : user ? (
+                    <Suspense fallback={<RouteSkeleton />}>
+                      <BeatsProjectPage />
+                    </Suspense>
+                  ) : (
+                    <LoginView
+                      backendStatus={backendStatus}
+                      onSuccess={handleAuthSuccess}
+                      contextLabel="Inicia sesión para gestionar este proyecto de Beats"
+                    />
+                  )
+                }
+              />
+              <Route
+                path="/s/:slug"
+                element={
+                  <Suspense fallback={<RouteSkeleton />}>
+                    <BeatsSharedPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  authChecking ? (
+                    <RouteSkeleton />
+                  ) : user ? (
+                    <Suspense fallback={<RouteSkeleton />}>
+                      <ProfilePage user={user} onUserUpdated={handleAuthSuccess} />
+                    </Suspense>
+                  ) : (
+                    <LoginView
+                      backendStatus={backendStatus}
+                      onSuccess={handleAuthSuccess}
+                      contextLabel="Inicia sesión para ver tu perfil y cuota"
+                    />
+                  )
                 }
               />
               <Route

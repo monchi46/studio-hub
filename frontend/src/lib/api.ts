@@ -2,12 +2,19 @@ import type {
   AccessRequestItem,
   AdminOverview,
   AdminUserItem,
+  BeatComment,
+  BeatProject,
+  BeatProjectDetail,
+  BeatTrack,
+  BeatVersion,
   HealthResponse,
   RadarItem,
   RadarSourceStat,
   SampleFacets,
   SampleItem,
+  SharedProjectResponse,
   User,
+  UserCover,
 } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:7860").replace(/\/$/, "");
@@ -291,4 +298,216 @@ export async function dismissRadarItem(itemId: string): Promise<{ ok: boolean; i
 
 export async function restoreRadarItem(itemId: string): Promise<{ ok: boolean; id: string }> {
   return apiFetch(`/api/splice/radar/${itemId}/restore`, { method: "POST" });
+}
+
+// ---------------------------------------------------------------------------
+// Perfil de Usuario (misma cuenta core.users del Hub)
+// ---------------------------------------------------------------------------
+export async function updateUserProfile(payload: {
+  instagram_handle?: string | null;
+  tiktok_handle?: string | null;
+  soundcloud_url?: string | null;
+  spotify_url?: string | null;
+  youtube_url?: string | null;
+}): Promise<User> {
+  return apiFetch("/api/auth/profile", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function changeUserPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: boolean; message: string }> {
+  return apiFetch("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Beats & Masters Studio
+// ---------------------------------------------------------------------------
+export async function fetchBeatProjects(): Promise<{ items: BeatProject[]; count: number }> {
+  return apiFetch("/api/beats/projects");
+}
+
+export async function createBeatProject(payload: {
+  title: string;
+  description?: string;
+  cover_finish?: string | null;
+}): Promise<{ project: BeatProject }> {
+  return apiFetch("/api/beats/projects", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchBeatProjectDetail(projectId: string): Promise<BeatProjectDetail> {
+  return apiFetch(`/api/beats/projects/${projectId}`);
+}
+
+export async function updateBeatProject(
+  projectId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    cover_finish?: string | null;
+    cover_id?: string | null;
+    is_public?: boolean;
+    allow_downloads?: boolean;
+    allow_guest_comments?: boolean;
+    share_password?: string;
+    clear_share_password?: boolean;
+  }
+): Promise<BeatProjectDetail> {
+  return apiFetch(`/api/beats/projects/${projectId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBeatProject(projectId: string): Promise<{ deleted: boolean }> {
+  return apiFetch(`/api/beats/projects/${projectId}`, { method: "DELETE" });
+}
+
+export async function fetchUserCovers(): Promise<{ items: UserCover[] }> {
+  return apiFetch("/api/beats/covers");
+}
+
+export async function uploadBeatProjectCover(
+  projectId: string,
+  file: File
+): Promise<{ cover_id: string; cover_url: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch(`/api/beats/projects/${projectId}/cover`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function uploadBeatTrack(
+  projectId: string,
+  file: File,
+  title?: string,
+  notes?: string
+): Promise<{ track: BeatTrack }> {
+  const form = new FormData();
+  form.append("file", file);
+  if (title) form.append("title", title);
+  if (notes) form.append("notes", notes);
+  return apiFetch(`/api/beats/projects/${projectId}/tracks`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function uploadBeatTrackVersion(
+  trackId: string,
+  file: File,
+  notes?: string
+): Promise<{ version: BeatVersion }> {
+  const form = new FormData();
+  form.append("file", file);
+  if (notes) form.append("notes", notes);
+  return apiFetch(`/api/beats/tracks/${trackId}/versions`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function updateBeatTrack(
+  trackId: string,
+  payload: { title?: string; active_version_id?: string; position?: number }
+): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/beats/tracks/${trackId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBeatTrack(trackId: string): Promise<{ deleted: boolean }> {
+  return apiFetch(`/api/beats/tracks/${trackId}`, { method: "DELETE" });
+}
+
+export function getBeatVersionDownloadUrl(versionId: string): string {
+  const token = getToken();
+  const base = `${API_BASE}/api/beats/versions/${versionId}/download`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+}
+
+export async function fetchBeatComments(trackId: string): Promise<{ items: BeatComment[] }> {
+  return apiFetch(`/api/beats/tracks/${trackId}/comments`);
+}
+
+export async function addBeatComment(
+  trackId: string,
+  payload: { body: string; timestamp_sec?: number | null; version_id?: string | null }
+): Promise<{ comment: BeatComment }> {
+  return apiFetch(`/api/beats/tracks/${trackId}/comments`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBeatComment(commentId: string): Promise<{ deleted: boolean }> {
+  return apiFetch(`/api/beats/comments/${commentId}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------------------
+// Enlaces Compartidos (/s/:slug)
+// ---------------------------------------------------------------------------
+export async function fetchSharedProject(
+  slug: string,
+  shareToken?: string | null
+): Promise<SharedProjectResponse> {
+  const headers: Record<string, string> = {};
+  if (shareToken) headers["X-Share-Token"] = shareToken;
+  return apiFetch(`/api/beats/share/${slug}`, { headers });
+}
+
+export async function unlockSharedProject(
+  slug: string,
+  password: string
+): Promise<{ share_token: string }> {
+  return apiFetch(`/api/beats/share/${slug}/unlock`, {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
+export async function fetchSharedComments(
+  slug: string,
+  trackId: string,
+  shareToken?: string | null
+): Promise<{ items: BeatComment[] }> {
+  const headers: Record<string, string> = {};
+  if (shareToken) headers["X-Share-Token"] = shareToken;
+  return apiFetch(`/api/beats/share/${slug}/tracks/${trackId}/comments`, { headers });
+}
+
+export async function addSharedComment(
+  slug: string,
+  trackId: string,
+  payload: { body: string; timestamp_sec?: number | null; author_name?: string; version_id?: string | null },
+  shareToken?: string | null
+): Promise<{ comment: BeatComment }> {
+  const headers: Record<string, string> = {};
+  if (shareToken) headers["X-Share-Token"] = shareToken;
+  return apiFetch(`/api/beats/share/${slug}/tracks/${trackId}/comments`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSharedVersionDownloadUrl(
+  slug: string,
+  versionId: string,
+  shareToken?: string | null
+): string {
+  const base = `${API_BASE}/api/beats/share/${slug}/versions/${versionId}/download`;
+  return shareToken ? `${base}?share_token=${encodeURIComponent(shareToken)}` : base;
 }

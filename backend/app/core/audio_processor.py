@@ -386,6 +386,48 @@ def transcode_to_opus_preview(input_path: Path, output_path: Path, bitrate: str 
     return output_path
 
 
+def compute_audio_peaks(file_path: Path, num_peaks: int = 140) -> list[float]:
+    """Calcula picos normalizados [0.0..1.0] para renderizar waveform de Beats."""
+    try:
+        samples = _decode_mono_pcm(file_path, sr=8000, max_seconds=360)
+        if samples.size == 0:
+            return []
+        chunk = max(1, samples.size // num_peaks)
+        usable = (samples.size // chunk) * chunk
+        reshaped = np.abs(samples[:usable]).reshape(-1, chunk)
+        peaks = np.max(reshaped, axis=1)
+        max_val = float(np.max(peaks)) if peaks.size > 0 else 1.0
+        if max_val <= 1e-6:
+            max_val = 1.0
+        norm = np.clip(peaks / max_val, 0.04, 1.0)[:num_peaks]
+        return [round(float(x), 3) for x in norm]
+    except Exception:
+        return []
+
+
+def transcode_cover_to_webp(input_path: Path, output_path: Path, size: int = 800) -> Path:
+    """Recorta y redimensiona una portada a 800x800 WebP usando FFmpeg."""
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(input_path),
+            "-vf",
+            f"scale={size}:{size}:force_original_aspect_ratio=increase,crop={size}:{size}",
+            "-c:v",
+            "libwebp",
+            "-quality",
+            "82",
+            str(output_path),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return output_path
+
+
 def create_job_workdir() -> Path:
     settings = get_settings()
     base = Path(settings.temp_dir)

@@ -14,6 +14,13 @@ export interface User {
   email: string;
   username: string;
   role?: string;
+  storage_used_bytes?: number;
+  storage_quota_bytes?: number;
+  instagram_handle?: string | null;
+  tiktok_handle?: string | null;
+  soundcloud_url?: string | null;
+  spotify_url?: string | null;
+  youtube_url?: string | null;
 }
 
 export interface SampleItem {
@@ -98,4 +105,88 @@ export interface AdminUserItem {
   username: string;
   role: string;
   created_at: string;
+}
+
+export interface BeatVersion {
+  id: string;
+  track_id: string;
+  version_number: number;
+  notes: string | null;
+  drive_file_id: string | null;
+  original_filename: string | null;
+  duration_ms: number;
+  size_bytes: number;
+  stream_url: string | null;
+  peaks: number[];
+  created_at: string;
+}
+
+export interface BeatTrack {
+  id: string;
+  project_id: string;
+  title: string;
+  bpm: number | null;
+  musical_key: string | null;
+  position: number;
+  active_version_id: string | null;
+  versions: BeatVersion[];
+  active_version: BeatVersion | null;
+  comment_count: number;
+  created_at: string;
+}
+
+export interface BeatProject {
+  id: string;
+  title: string;
+  description: string | null;
+  cover_url: string | null;
+  cover_finish: string | null;
+  cover_id: string | null;
+  share_slug: string;
+  is_public: boolean;
+  has_password: boolean;
+  allow_downloads: boolean;
+  allow_guest_comments: boolean;
+  track_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BeatProjectDetail extends BeatProject {
+  tracks: BeatTrack[];
+}
+
+export interface BeatComment {
+  id: string;
+  track_id: string;
+  version_id: string | null;
+  author_user_id: string | null;
+  author_name: string;
+  timestamp_sec: number | null;
+  body: string;
+  created_at: string;
+}
+
+export interface UserCover {
+  id: string;
+  cover_url: string | null;
+  created_at: string;
+}
+
+export interface SharedProjectResponse {
+  requires_password: boolean;
+  title: string;
+  owner_username?: string;
+  cover_finish?: string | null;
+  cover_url?: string | null;
+  id?: string;
+  description?: string | null;
+  share_slug?: string;
+  has_password?: boolean;
+  allow_downloads?: boolean;
+  allow_guest_comments?: boolean;
+  instagram_handle?: string | null;
+  soundcloud_url?: string | null;
+  spotify_url?: string | null;
+  tracks?: BeatTrack[];
 }

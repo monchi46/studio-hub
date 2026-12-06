@@ -22,6 +22,7 @@ interface PlayerContextValue {
   setQueue: (items: SampleItem[]) => void;
   playSample: (sample: SampleItem, newQueue?: SampleItem[]) => Promise<void>;
   togglePlayPause: () => void;
+  seekTo: (seconds: number) => void;
   playNext: () => void;
   playPrev: () => void;
   setVolume: (vol: number) => void;
@@ -134,6 +135,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     wsRef.current.playPause();
   }, [currentSample]);
 
+  const seekTo = useCallback((seconds: number) => {
+    if (!wsRef.current) return;
+    const dur = wsRef.current.getDuration();
+    if (dur > 0) {
+      wsRef.current.seekTo(Math.max(0, Math.min(1, seconds / dur)));
+    }
+  }, []);
+
   const playNext = useCallback(() => {
     if (queue.length === 0) return;
     const idx = queue.findIndex((s) => s.id === currentSample?.id);
@@ -183,6 +192,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setQueue,
       playSample,
       togglePlayPause,
+      seekTo,
       playNext,
       playPrev,
       setVolume,
@@ -201,6 +211,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       isMuted,
       playSample,
       togglePlayPause,
+      seekTo,
       playNext,
       playPrev,
       setVolume,
