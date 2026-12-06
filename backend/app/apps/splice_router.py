@@ -523,33 +523,36 @@ async def export_custom_kit_zip(
     return FileResponse(path=zip_path, filename=f"{kit_name}.zip", media_type="application/zip")
 
 
-_last_radar_auto_sync: float = 0.0
+_last_radar_auto_sync: float | None = None
 
 
 async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
     inserted = 0
     for item in items:
-        res = await conn.fetchval(
-            """
-            INSERT INTO splice.radar_items
-                (title, source, category, url, author, thumbnail_url, summary, published_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (url) DO UPDATE SET
-                thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
-                summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
-            RETURNING (xmax = 0)
-            """,
-            item["title"],
-            item["source"],
-            item["category"],
-            item["url"],
-            item["author"],
-            item["thumbnail_url"],
-            item["summary"],
-            item["published_at"],
-        )
-        if res:
-            inserted += 1
+        try:
+            res = await conn.fetchval(
+                """
+                INSERT INTO splice.radar_items
+                    (title, source, category, url, author, thumbnail_url, summary, published_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                ON CONFLICT (url) DO UPDATE SET
+                    thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
+                    summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
+                RETURNING (xmax = 0)
+                """,
+                item["title"],
+                item["source"],
+                item["category"],
+                item["url"],
+                item["author"],
+                item["thumbnail_url"],
+                item["summary"],
+                item["published_at"],
+            )
+            if res:
+                inserted += 1
+        except Exception:
+            continue
     return inserted
 
 
@@ -572,7 +575,7 @@ async def list_radar_items(
     user_id = user["sub"]
 
     now = time.monotonic()
-    should_auto_sync = (now - _last_radar_auto_sync) > 600
+    should_auto_sync = _last_radar_auto_sync is None or (now - _last_radar_auto_sync) > 600
     async with pool.acquire() as conn:
         if not should_auto_sync:
             total_in_db = await conn.fetchval("SELECT COUNT(*) FROM splice.radar_items")
@@ -658,35 +661,15 @@ async def sync_radar_live(_user: dict = Depends(get_current_user)):
     Sincronización en vivo bajo demanda desde el botón del Radar.
     Consulta todas las fuentes Reddit + RSS en paralelo y guarda novedades en Neon.
     """
+    global _last_radar_auto_sync
     all_items = await fetch_all_radar_items()
     if not all_items:
         return {"fetched": 0, "inserted": 0}
 
     pool = get_db_pool()
-    inserted = 0
     async with pool.acquire() as conn:
-        for item in all_items:
-            res = await conn.fetchval(
-                """
-                INSERT INTO splice.radar_items
-                    (title, source, category, url, author, thumbnail_url, summary, published_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                ON CONFLICT (url) DO UPDATE SET
-                    thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
-                    summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
-                RETURNING (xmax = 0)
-                """,
-                item["title"],
-                item["source"],
-                item["category"],
-                item["url"],
-                item["author"],
-                item["thumbnail_url"],
-                item["summary"],
-                item["published_at"],
-            )
-            if res:
-                inserted += 1
+        inserted = await _upsert_radar_items(conn, all_items)
+    _last_radar_auto_sync = time.monotonic()
 
     return {"fetched": len(all_items), "inserted": inserted}
 
@@ -712,25 +695,8 @@ async def search_radar_sources_live(
     user_id = user["sub"]
 
     async with pool.acquire() as conn:
-        for item in live_items:
-            await conn.execute(
-                """
-                INSERT INTO splice.radar_items
-                    (title, source, category, url, author, thumbnail_url, summary, published_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                ON CONFLICT (url) DO UPDATE SET
-                    thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
-                    summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
-                """,
-                item["title"],
-                item["source"],
-                item["category"],
-                item["url"],
-                item["author"],
-                item["thumbnail_url"],
-                item["summary"],
-                item["published_at"],
-            )
+        if live_items:
+            await _upsert_radar_items(conn, live_items)
 
         conditions = ["1=1"]
         params: list[Any] = [user_id]

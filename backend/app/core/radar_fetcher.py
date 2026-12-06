@@ -249,28 +249,30 @@ async def _search_reddit(
     client: httpx.AsyncClient, subreddit: str, category: str, query: str, limit: int = 25
 ) -> list[dict[str, Any]]:
     encoded_q = quote_plus(query)
-    pullpush_url = (
-        f"https://api.pullpush.io/reddit/search/submission/"
-        f"?subreddit={subreddit}&q={encoded_q}&sort=desc&sort_type=created_utc&size={limit}"
-    )
-    try:
-        resp = await client.get(pullpush_url, timeout=12.0)
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        if isinstance(data, list) and data:
-            return _parse_reddit_posts(data, subreddit, category)
-    except Exception:
-        pass
+    urls = [
+        f"https://arctic-shift.photon-reddit.com/api/posts/search?subreddit={subreddit}&title={encoded_q}&limit={limit}&sort=desc",
+        f"https://api.pullpush.io/reddit/search/submission/?subreddit={subreddit}&q={encoded_q}&sort=desc&sort_type=created_utc&size={limit}",
+    ]
+    async with _REDDIT_SEM:
+        for url in urls:
+            try:
+                resp = await client.get(url, timeout=12.0)
+                resp.raise_for_status()
+                data = resp.json().get("data", [])
+                if isinstance(data, list) and data:
+                    return _parse_reddit_posts(data, subreddit, category)
+            except Exception:
+                continue
 
-    reddit_url = f"https://www.reddit.com/r/{subreddit}/search.json?q={encoded_q}&restrict_sr=1&sort=new&limit={limit}"
-    try:
-        resp = await client.get(reddit_url, timeout=10.0)
-        resp.raise_for_status()
-        children = resp.json().get("data", {}).get("children", [])
-        posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
-        return _parse_reddit_posts(posts, subreddit, category)
-    except Exception:
-        return []
+        reddit_url = f"https://www.reddit.com/r/{subreddit}/search.json?q={encoded_q}&restrict_sr=1&sort=new&limit={limit}"
+        try:
+            resp = await client.get(reddit_url, timeout=10.0)
+            resp.raise_for_status()
+            children = resp.json().get("data", {}).get("children", [])
+            posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
+            return _parse_reddit_posts(posts, subreddit, category)
+        except Exception:
+            return []
 
 
 async def _search_wordpress(
