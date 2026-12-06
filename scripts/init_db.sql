@@ -94,6 +94,13 @@ CREATE TABLE IF NOT EXISTS splice.radar_dismissed (
     PRIMARY KEY (user_id, radar_item_id)
 );
 
+CREATE TABLE IF NOT EXISTS splice.radar_saved (
+    user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+    radar_item_id UUID NOT NULL REFERENCES splice.radar_items(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, radar_item_id)
+);
+
 -- 3. Schema BEATS (Reservado para futura app de demos/masters)
 CREATE SCHEMA IF NOT EXISTS beats;
 

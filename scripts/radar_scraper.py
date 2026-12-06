@@ -1,101 +1,25 @@
 """
 Studio Hub - Radar Scraper (Flujo D)
 Ejecutado cada 6 horas por GitHub Actions (.github/workflows/radar_cron.yml).
-Consulta fuentes configurables (Reddit JSON + RSS/WP-JSON) e inserta novedades
-directamente en Neon (schema splice.radar_items) evitando duplicados por URL.
+Reutiliza backend/app/core/radar_fetcher.py para consultar fuentes Reddit + RSS
+e inserta novedades directamente en Neon (schema splice.radar_items).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
-from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
 
-import feedparser
-import httpx
 import psycopg
 
-REDDIT_SOURCES = [
-    {"subreddit": "Drumkits", "category": "drumkit"},
-    {"subreddit": "SerumPresets", "category": "preset"},
-]
+ROOT_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = ROOT_DIR / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
-RSS_SOURCES = [
-    {"name": "Kits4Beats", "url": "https://kits4beats.com/feed/", "category": "pack"},
-    {"name": "AudioTools", "url": "https://audiotools.in/feed/", "category": "plugin"},
-]
-
-USER_AGENT = "StudioHubRadarBot/1.0 (+https://github.com/studio-hub)"
-
-
-def fetch_reddit(client: httpx.Client, subreddit: str, category: str) -> list[dict[str, Any]]:
-    url = f"https://www.reddit.com/r/{subreddit}/new.json?limit=25"
-    items: list[dict[str, Any]] = []
-    try:
-        resp = client.get(url, timeout=15.0)
-        resp.raise_for_status()
-        data = resp.json()
-        for child in data.get("data", {}).get("children", []):
-            post = child.get("data", {})
-            permalink = post.get("permalink", "")
-            post_url = post.get("url") or f"https://www.reddit.com{permalink}"
-            if not post_url:
-                continue
-            created_utc = post.get("created_utc")
-            published_at = (
-                datetime.fromtimestamp(created_utc, tz=timezone.utc)
-                if created_utc
-                else datetime.now(timezone.utc)
-            )
-            thumb = post.get("thumbnail")
-            if not isinstance(thumb, str) or not thumb.startswith("http"):
-                thumb = None
-            items.append(
-                {
-                    "title": (post.get("title") or "Untitled")[:300],
-                    "source": f"r/{subreddit}",
-                    "category": category,
-                    "url": post_url,
-                    "author": post.get("author"),
-                    "thumbnail_url": thumb,
-                    "summary": (post.get("selftext") or "")[:400] or None,
-                    "published_at": published_at,
-                }
-            )
-    except Exception as exc:
-        print(f"[WARN] Reddit r/{subreddit} failed: {exc}", file=sys.stderr)
-    return items
-
-
-def fetch_rss(client: httpx.Client, source_name: str, feed_url: str, category: str) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    try:
-        resp = client.get(feed_url, timeout=15.0)
-        resp.raise_for_status()
-        parsed = feedparser.parse(resp.text)
-        for entry in parsed.entries[:25]:
-            link = entry.get("link")
-            if not link:
-                continue
-            published_at = datetime.now(timezone.utc)
-            if entry.get("published_parsed"):
-                published_at = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
-            items.append(
-                {
-                    "title": (entry.get("title") or "Untitled")[:300],
-                    "source": source_name,
-                    "category": category,
-                    "url": link,
-                    "author": entry.get("author"),
-                    "thumbnail_url": None,
-                    "summary": (entry.get("summary") or "")[:400] or None,
-                    "published_at": published_at,
-                }
-            )
-    except Exception as exc:
-        print(f"[WARN] RSS {source_name} failed: {exc}", file=sys.stderr)
-    return items
+from app.core.radar_fetcher import fetch_all_radar_items  # noqa: E402
 
 
 def main() -> int:
@@ -104,13 +28,7 @@ def main() -> int:
         print("[ERROR] DATABASE_URL is not set", file=sys.stderr)
         return 1
 
-    all_items: list[dict[str, Any]] = []
-    with httpx.Client(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-        for src in REDDIT_SOURCES:
-            all_items.extend(fetch_reddit(client, src["subreddit"], src["category"]))
-        for src in RSS_SOURCES:
-            all_items.extend(fetch_rss(client, src["name"], src["url"], src["category"]))
-
+    all_items = asyncio.run(fetch_all_radar_items())
     if not all_items:
         print("[INFO] No items fetched from sources.")
         return 0
@@ -125,14 +43,16 @@ def main() -> int:
                         (title, source, category, url, author, thumbnail_url, summary, published_at)
                     VALUES
                         (%(title)s, %(source)s, %(category)s, %(url)s, %(author)s, %(thumbnail_url)s, %(summary)s, %(published_at)s)
-                    ON CONFLICT (url) DO NOTHING
+                    ON CONFLICT (url) DO UPDATE SET
+                        thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
+                        summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
                     """,
                     item,
                 )
                 inserted += cur.rowcount
         conn.commit()
 
-    print(f"[OK] Fetched {len(all_items)} items, inserted {inserted} new radar items.")
+    print(f"[OK] Fetched {len(all_items)} items, upserted {inserted} radar items.")
     return 0
 
 

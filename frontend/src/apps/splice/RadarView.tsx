@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ArchiveRestore,
+  Bookmark,
   ExternalLink,
   EyeOff,
   Flame,
@@ -9,6 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  AlertBanner,
   Button,
   EmptyState,
   OledDisplay,
@@ -20,18 +22,33 @@ import {
 import {
   dismissRadarItem,
   fetchRadarItems,
+  fetchRadarSources,
   fetchRecommendedRadarItems,
   restoreRadarItem,
+  syncRadarLive,
+  toggleSaveRadarItem,
 } from "../../lib/api";
-import type { RadarItem } from "../../lib/types";
+import type { RadarItem, RadarSourceStat } from "../../lib/types";
 
-const SOURCES = ["all", "r/Drumkits", "r/SerumPresets", "Kits4Beats", "AudioTools"];
+const DEFAULT_SOURCES = [
+  "r/Drumkits",
+  "r/freedrumkits",
+  "r/SerumPresets",
+  "r/VitalSynth",
+  "r/FreeVST",
+  "r/SamplePacks",
+  "Kits4Beats",
+  "AudioTools",
+  "Bedroom Producers Blog",
+  "Rekkerd",
+];
+
 const CATEGORIES = [
   { id: "all", label: "Todas" },
   { id: "drumkit", label: "Drumkits" },
   { id: "preset", label: "Presets" },
   { id: "pack", label: "Sample Packs" },
-  { id: "plugin", label: "Plugins / Tools" },
+  { id: "plugin", label: "Plugins / VST" },
 ];
 
 const DEMO_RADAR_ITEMS: RadarItem[] = [
@@ -47,6 +64,7 @@ const DEMO_RADAR_ITEMS: RadarItem[] = [
       "Grabado a través de Revox B77 a 15 IPS. Incluye 42 kicks saturados, 38 snares secos, breaks a 126–134 BPM y percusión modular.",
     published_at: "2026-12-05T06:00:00Z",
     is_dismissed: false,
+    is_saved: false,
   },
   {
     id: "radar-demo-2",
@@ -60,9 +78,24 @@ const DEMO_RADAR_ITEMS: RadarItem[] = [
       "Bajos Reese filtrados, órganos M1 clásicos, leads FM y acordes séptima listos para UK Garage y Bassline.",
     published_at: "2026-12-05T03:30:00Z",
     is_dismissed: false,
+    is_saved: true,
   },
   {
     id: "radar-demo-3",
+    title: "Vital Spectral Tables Pack — 40 Custom Wavetables + 25 Bass Presets",
+    source: "r/VitalSynth",
+    category: "preset",
+    url: "https://www.reddit.com/r/VitalSynth/",
+    author: "u/spectral_ops",
+    thumbnail_url: null,
+    summary:
+      "Tablas de onda generadas desde sintetizadores Buchla y Oberheim listas para arrastrar a Vital.",
+    published_at: "2026-12-04T23:15:00Z",
+    is_dismissed: false,
+    is_saved: false,
+  },
+  {
+    id: "radar-demo-4",
     title: "Nocturne Minimal House Sample Pack — Loops & Stems",
     source: "Kits4Beats",
     category: "pack",
@@ -73,41 +106,85 @@ const DEMO_RADAR_ITEMS: RadarItem[] = [
       "Selección de grooves minimalistas, líneas de bajo sub-graves etiquetadas por tonalidad y tops limpios sin compresión excesiva.",
     published_at: "2026-12-04T21:10:00Z",
     is_dismissed: false,
+    is_saved: false,
   },
   {
-    id: "radar-demo-4",
-    title: "Vital Spectral Tables Pack — 40 Custom Wavetables",
-    source: "AudioTools",
+    id: "radar-demo-5",
+    title: "BPB Saturator & Tape Delay — Freeware VST3/AU Release",
+    source: "Bedroom Producers Blog",
     category: "plugin",
-    url: "https://vital.audio/",
-    author: "AudioTools",
+    url: "https://bedroomproducersblog.com/",
+    author: "BPB Editorial",
     thumbnail_url: null,
     summary:
-      "Tablas de onda generadas a partir de sintetizadores hardware Buchla y Oberheim para Vital Synth.",
+      "Plugin gratuito de saturación analógica y delay de cinta con oversampling 4x y bajo consumo de CPU.",
     published_at: "2026-12-04T16:45:00Z",
     is_dismissed: false,
+    is_saved: false,
+  },
+  {
+    id: "radar-demo-6",
+    title: "Dusty Boom-Bap & Lo-Fi Breaks Vol. 2 (Free Royalty-Free)",
+    source: "r/freedrumkits",
+    category: "drumkit",
+    url: "https://www.reddit.com/r/freedrumkits/",
+    author: "u/sp1200_archive",
+    thumbnail_url: null,
+    summary:
+      "Baterías procesadas con SP-1200 y vinilo, 90–96 BPM, chops listos para sampler.",
+    published_at: "2026-12-04T11:20:00Z",
+    is_dismissed: false,
+    is_saved: false,
   },
 ];
 
 export default function RadarView({ initialDemoMode = false }: { initialDemoMode?: boolean }) {
   const [items, setItems] = useState<RadarItem[]>([]);
   const [recommended, setRecommended] = useState<RadarItem[]>([]);
+  const [sources, setSources] = useState<RadarSourceStat[]>(() =>
+    DEFAULT_SOURCES.map((s) => ({ source: s, count: 0 }))
+  );
   const [source, setSource] = useState("all");
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
+  const [savedOnly, setSavedOnly] = useState(false);
   const [includeDismissed, setIncludeDismissed] = useState(false);
   const [demoDismissedIds, setDemoDismissedIds] = useState<Set<string>>(() => new Set());
+  const [demoSavedIds, setDemoSavedIds] = useState<Set<string>>(() => new Set(["radar-demo-2"]));
   const [demoMode, setDemoMode] = useState(initialDemoMode);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const loadSources = useCallback(async () => {
+    if (demoMode) {
+      const counts = new Map<string, number>();
+      DEMO_RADAR_ITEMS.forEach((i) => counts.set(i.source, (counts.get(i.source) ?? 0) + 1));
+      setSources(DEFAULT_SOURCES.map((s) => ({ source: s, count: counts.get(s) ?? 0 })));
+      return;
+    }
+    try {
+      const res = await fetchRadarSources();
+      if (res.sources.length > 0) setSources(res.sources);
+    } catch {
+      // Mantiene las fuentes por defecto si falla
+    }
+  }, [demoMode]);
+
+  useEffect(() => {
+    void loadSources();
+  }, [loadSources]);
 
   const loadRadar = useCallback(async () => {
     if (demoMode) {
       let filtered = DEMO_RADAR_ITEMS.map((item) => ({
         ...item,
         is_dismissed: demoDismissedIds.has(item.id),
+        is_saved: demoSavedIds.has(item.id),
       }));
       if (!includeDismissed) filtered = filtered.filter((i) => !i.is_dismissed);
+      if (savedOnly) filtered = filtered.filter((i) => i.is_saved);
       if (source !== "all") filtered = filtered.filter((i) => i.source === source);
       if (category !== "all") filtered = filtered.filter((i) => i.category === category);
       if (query.trim()) {
@@ -121,9 +198,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       }
       setItems(filtered);
       setRecommended(
-        DEMO_RADAR_ITEMS.filter(
-          (i) => !demoDismissedIds.has(i.id) && ["drumkit", "preset", "pack"].includes(i.category)
-        ).slice(0, 3)
+        DEMO_RADAR_ITEMS.filter((i) => !demoDismissedIds.has(i.id)).slice(0, 3)
       );
       setLoading(false);
       setError(null);
@@ -139,6 +214,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           category,
           q: query,
           includeDismissed,
+          savedOnly,
         }),
         fetchRecommendedRadarItems(3),
       ]);
@@ -149,7 +225,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     } finally {
       setLoading(false);
     }
-  }, [demoMode, source, category, query, includeDismissed, demoDismissedIds]);
+  }, [demoMode, source, category, query, includeDismissed, savedOnly, demoDismissedIds, demoSavedIds]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -157,6 +233,50 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     }, 150);
     return () => clearTimeout(timer);
   }, [loadRadar]);
+
+  async function handleLiveSync() {
+    if (demoMode) {
+      setSyncNotice("Modo demo activo. Inicia sesión con tu cuenta real para sincronizar las 11 fuentes en vivo.");
+      return;
+    }
+    setSyncing(true);
+    setSyncNotice(null);
+    setError(null);
+    try {
+      const res = await syncRadarLive();
+      setSyncNotice(
+        `Radar sincronizado en vivo: ${res.fetched} publicaciones consultadas, ${res.inserted} nuevas añadidas.`
+      );
+      await Promise.all([loadRadar(), loadSources()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo sincronizar en vivo");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleToggleSave(item: RadarItem) {
+    if (demoMode || item.id.startsWith("radar-demo-")) {
+      setDemoSavedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(item.id)) next.delete(item.id);
+        else next.add(item.id);
+        return next;
+      });
+      return;
+    }
+
+    try {
+      const res = await toggleSaveRadarItem(item.id);
+      setItems((prev) =>
+        prev
+          .map((i) => (i.id === item.id ? { ...i, is_saved: res.is_saved } : i))
+          .filter((i) => (!savedOnly ? true : Boolean(i.is_saved)))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar el ítem");
+    }
+  }
 
   async function handleToggleDismiss(item: RadarItem) {
     if (demoMode || item.id.startsWith("radar-demo-")) {
@@ -175,7 +295,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       } else {
         await dismissRadarItem(item.id);
       }
-      await loadRadar();
+      await Promise.all([loadRadar(), loadSources()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo actualizar el estado del ítem");
     }
@@ -189,12 +309,12 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             Radar de Descubrimiento
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Drumkits, bancos de presets y utilidades recopilados cada 6 horas por GitHub Actions sin
+            11 fuentes activas (Reddit + Blogs de audio) actualizadas cada 6h y bajo demanda, sin
             ruido ni publicidad.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {demoMode && (
             <TagBadge tone="accent">
               <Sparkles className="h-3 w-3" />
@@ -202,28 +322,44 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             </TagBadge>
           )}
           <Button
+            id="radar-saved-filter-btn"
+            variant={savedOnly ? "primary" : "secondary"}
+            size="sm"
+            leftIcon={<Bookmark className={`h-3.5 w-3.5 ${savedOnly ? "fill-current" : ""}`} />}
+            onClick={() => setSavedOnly((v) => !v)}
+          >
+            Guardados
+          </Button>
+          <Button
             id="radar-toggle-dismissed-btn"
             variant={includeDismissed ? "primary" : "secondary"}
             size="sm"
             leftIcon={<EyeOff className="h-3.5 w-3.5" />}
             onClick={() => setIncludeDismissed((v) => !v)}
           >
-            {includeDismissed ? "Ocultar descartados" : "Ver descartados"}
+            {includeDismissed ? "Ocultar descartados" : "Descartados"}
           </Button>
           <Button
             id="radar-refresh-btn"
-            variant="secondary"
+            variant="primary"
             size="sm"
-            leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />}
-            onClick={() => void loadRadar()}
+            loading={syncing}
+            leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />}
+            onClick={() => void handleLiveSync()}
           >
-            Sincronizar
+            {syncing ? "Sincronizando..." : "Sincronizar ahora"}
           </Button>
         </div>
       </header>
 
-      {/* Recomendados */}
-      {!loading && recommended.length > 0 && (
+      {syncNotice && (
+        <div className="mt-4">
+          <AlertBanner tone="success">{syncNotice}</AlertBanner>
+        </div>
+      )}
+
+      {/* Destacados recientes */}
+      {!loading && recommended.length > 0 && !savedOnly && (
         <section aria-label="Recomendados del Radar" className="mt-5">
           <div className="mb-2.5 flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
             <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -253,7 +389,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
         </section>
       )}
 
-      {/* Filtros: búsqueda + fuentes + categorías */}
+      {/* Filtros: búsqueda + categorías + fuentes */}
       <SurfaceCard padding="sm" className="mt-5 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-[220px] flex-1">
@@ -261,7 +397,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               id="radar-search-input"
               value={query}
               onChange={setQuery}
-              placeholder="Buscar drumkits, serum, vital, ukg, lofi..."
+              placeholder="Buscar drumkits, serum, vital, vst, freeware, lofi..."
             />
           </div>
 
@@ -285,18 +421,34 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
           <OledDisplay className="flex items-center gap-1 overflow-x-auto p-1">
-            {SOURCES.map((src) => (
+            <button
+              type="button"
+              onClick={() => setSource("all")}
+              className={`h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                source === "all"
+                  ? "studio-control text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Todas las fuentes
+            </button>
+            {sources.map((src) => (
               <button
-                key={src}
+                key={src.source}
                 type="button"
-                onClick={() => setSource(src)}
+                onClick={() => setSource(src.source)}
                 className={`h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                  source === src
+                  source === src.source
                     ? "studio-control text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {src === "all" ? "Todas las fuentes" : src}
+                {src.source}
+                {src.count > 0 && (
+                  <span className="ml-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                    {src.count}
+                  </span>
+                )}
               </button>
             ))}
           </OledDisplay>
@@ -306,8 +458,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       {error && !demoMode && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
           <span>
-            {error}. Verifica <code className="font-mono">radar_cron.yml</code> o revisa una muestra
-            del catálogo.
+            {error}. Pulsa &ldquo;Sincronizar ahora&rdquo; o carga el feed de muestra.
           </span>
           <Button
             id="radar-demo-btn"
@@ -324,25 +475,36 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       {loading ? (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-40 w-full rounded-xl" />
+            <Skeleton key={i} className="h-44 w-full rounded-xl" />
           ))}
         </div>
       ) : items.length === 0 ? (
         <SurfaceCard className="mt-6">
           <EmptyState
             icon={<Radar className="h-5 w-5" />}
-            title="Sin publicaciones registradas"
-            description="Ajusta los filtros, ejecuta el workflow radar_cron.yml o carga el feed de muestra para revisar las tarjetas."
+            title={savedOnly ? "No tienes publicaciones guardadas" : "Sin publicaciones registradas"}
+            description="Pulsa 'Sincronizar ahora' para traer las últimas novedades de Reddit y blogs de producción."
             action={
               !demoMode ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leftIcon={<Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />}
-                  onClick={() => setDemoMode(true)}
-                >
-                  Cargar Feed Demo
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={syncing}
+                    leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                    onClick={() => void handleLiveSync()}
+                  >
+                    Sincronizar ahora
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                    onClick={() => setDemoMode(true)}
+                  >
+                    Cargar Feed Demo
+                  </Button>
+                </div>
               ) : undefined
             }
           />
@@ -352,75 +514,102 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           {items.map((item) => (
             <div
               key={item.id}
-              className={`studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820] ${
+              className={`studio-panel group flex flex-col justify-between overflow-hidden rounded-xl transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820] ${
                 item.is_dismissed ? "opacity-60" : ""
               }`}
             >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <TagBadge tone="accent">{item.source}</TagBadge>
-                    <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
-                      {item.category}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {new Date(item.published_at).toLocaleDateString("es-ES")}
-                  </span>
-                </div>
-
+              {item.thumbnail_url && (
                 <a
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-3.5 block"
+                  className="block h-32 w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[#090B0E]"
                 >
-                  <h2 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)] group-hover:text-white">
-                    {item.title}
-                  </h2>
+                  <img
+                    src={item.thumbnail_url}
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full object-cover opacity-85 transition-transform duration-300 group-hover:scale-105 group-hover:opacity-100"
+                  />
                 </a>
+              )}
 
-                {item.summary && (
-                  <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {item.summary}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
-                <span className="truncate font-mono text-[var(--text-muted)]">
-                  {item.author || item.category}
-                </span>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleDismiss(item)}
-                    title={item.is_dismissed ? "Restaurar publicación" : "Descartar publicación"}
-                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-muted)] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-                  >
-                    {item.is_dismissed ? (
-                      <>
-                        <ArchiveRestore className="h-3 w-3" />
-                        Restaurar
-                      </>
-                    ) : (
-                      <>
-                        <EyeOff className="h-3 w-3" />
-                        Descartar
-                      </>
-                    )}
-                  </button>
+              <div className="flex flex-1 flex-col justify-between p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <TagBadge tone="accent">{item.source}</TagBadge>
+                      <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                        {item.category}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {new Date(item.published_at).toLocaleDateString("es-ES")}
+                    </span>
+                  </div>
 
                   <a
                     href={item.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)] hover:text-[var(--accent)]"
+                    className="mt-3.5 block"
                   >
-                    Abrir
-                    <ExternalLink className="h-3 w-3" />
+                    <h2 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)] group-hover:text-white">
+                      {item.title}
+                    </h2>
                   </a>
+
+                  {item.summary && (
+                    <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {item.summary}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
+                  <span className="truncate font-mono text-[var(--text-muted)]">
+                    {item.author || item.category}
+                  </span>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleSave(item)}
+                      title={item.is_saved ? "Quitar de guardados" : "Guardar para después"}
+                      aria-label={item.is_saved ? "Quitar de guardados" : "Guardar"}
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                        item.is_saved
+                          ? "bg-amber-500/15 text-[var(--accent)]"
+                          : "text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Bookmark className={`h-3.5 w-3.5 ${item.is_saved ? "fill-current" : ""}`} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDismiss(item)}
+                      title={item.is_dismissed ? "Restaurar publicación" : "Descartar publicación"}
+                      aria-label={item.is_dismissed ? "Restaurar" : "Descartar"}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                    >
+                      {item.is_dismissed ? (
+                        <ArchiveRestore className="h-3.5 w-3.5" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ml-1 inline-flex items-center gap-1 font-medium text-[var(--text-primary)] hover:text-[var(--accent)]"
+                    >
+                      Abrir
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>

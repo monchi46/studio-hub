@@ -61,5 +61,11 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 PRIMARY KEY (user_id, radar_item_id)
             );
+            CREATE TABLE IF NOT EXISTS splice.radar_saved (
+                user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+                radar_item_id UUID NOT NULL REFERENCES splice.radar_items(id) ON DELETE CASCADE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (user_id, radar_item_id)
+            );
             """
         )

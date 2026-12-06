@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import asyncio
+import html
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any
+
+import httpx
+
+REDDIT_SOURCES = [
+    {"subreddit": "Drumkits", "category": "drumkit"},
+    {"subreddit": "freedrumkits", "category": "drumkit"},
+    {"subreddit": "SerumPresets", "category": "preset"},
+    {"subreddit": "VitalSynth", "category": "preset"},
+    {"subreddit": "FreeVST", "category": "plugin"},
+    {"subreddit": "AudioProductionDeals", "category": "plugin"},
+    {"subreddit": "SamplePacks", "category": "pack"},
+]
+
+RSS_SOURCES = [
+    {"name": "Kits4Beats", "url": "https://kits4beats.com/feed/", "category": "pack"},
+    {"name": "AudioTools", "url": "https://audiotools.in/feed/", "category": "plugin"},
+    {"name": "Bedroom Producers Blog", "url": "https://bedroomproducersblog.com/feed/", "category": "plugin"},
+    {"name": "Rekkerd", "url": "https://rekkerd.org/feed/", "category": "plugin"},
+]
+
+ALL_RADAR_SOURCE_NAMES = [f"r/{s['subreddit']}" for s in REDDIT_SOURCES] + [s["name"] for s in RSS_SOURCES]
+
+USER_AGENT = "StudioHubRadarBot/1.1 (+https://github.com/monchi46/studio-hub)"
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+_IMG_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+def clean_html_summary(raw: str | None, max_len: int = 320) -> str | None:
+    if not raw:
+        return None
+    text = html.unescape(_TAG_RE.sub(" ", raw))
+    text = _WS_RE.sub(" ", text).strip()
+    if not text:
+        return None
+    if len(text) > max_len:
+        return text[: max_len - 1].rstrip() + "…"
+    return text
+
+
+def classify_category(title: str, default_category: str) -> str:
+    t = title.lower()
+    if any(k in t for k in ("drumkit", "drum kit", "808", "oneshot", "one-shot", "snare", "kick")):
+        return "drumkit"
+    if any(k in t for k in ("serum", "vital", "preset", "wavetable", "bank", "synth patch", "midi")):
+        return "preset"
+    if any(k in t for k in ("vst", "au", "plugin", "plug-in", "freeware", "synth", "compressor", "eq", "reverb")):
+        return "plugin"
+    if any(k in t for k in ("sample pack", "loop", "loops", "stems", "samplepack")):
+        return "pack"
+    return default_category
+
+
+def _extract_reddit_thumbnail(post: dict[str, Any]) -> str | None:
+    preview = post.get("preview")
+    if isinstance(preview, dict):
+        images = preview.get("images") or []
+        if images and isinstance(images[0], dict):
+            src = images[0].get("source", {}).get("url")
+            if isinstance(src, str) and src.startswith("http"):
+                return html.unescape(src)
+    thumb = post.get("thumbnail")
+    if isinstance(thumb, str) and thumb.startswith("http"):
+        return thumb
+    return None
+
+
+def _parse_rss_date(raw: str | None) -> datetime:
+    if not raw:
+        return datetime.now(timezone.utc)
+    try:
+        dt = parsedate_to_datetime(raw.strip())
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        pass
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return datetime.now(timezone.utc)
+
+
+async def _fetch_reddit(client: httpx.AsyncClient, subreddit: str, category: str) -> list[dict[str, Any]]:
+    url = f"https://www.reddit.com/r/{subreddit}/new.json?limit=20"
+    items: list[dict[str, Any]] = []
+    try:
+        resp = await client.get(url, timeout=12.0)
+        resp.raise_for_status()
+        data = resp.json()
+        for child in data.get("data", {}).get("children", []):
+            post = child.get("data", {})
+            if post.get("stickied"):
+                continue
+            permalink = post.get("permalink", "")
+            post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
+            if not post_url:
+                continue
+            title = (post.get("title") or "Untitled")[:300]
+            created_utc = post.get("created_utc")
+            published_at = (
+                datetime.fromtimestamp(created_utc, tz=timezone.utc)
+                if created_utc
+                else datetime.now(timezone.utc)
+            )
+            items.append(
+                {
+                    "title": title,
+                    "source": f"r/{subreddit}",
+                    "category": classify_category(title, category),
+                    "url": post_url,
+                    "author": post.get("author"),
+                    "thumbnail_url": _extract_reddit_thumbnail(post),
+                    "summary": clean_html_summary(post.get("selftext")),
+                    "published_at": published_at,
+                }
+            )
+    except Exception:
+        pass
+    return items
+
+
+def _find_child_text(el: ET.Element, *names: str) -> str | None:
+    for child in el:
+        tag = child.tag.split("}", 1)[-1]
+        if tag in names and child.text:
+            return child.text.strip()
+    return None
+
+
+def _extract_rss_thumbnail(el: ET.Element, raw_html: str) -> str | None:
+    for child in el:
+        tag = child.tag.split("}", 1)[-1]
+        if tag in ("thumbnail", "content") and child.attrib.get("url"):
+            u = child.attrib["url"]
+            if u.startswith("http"):
+                return u
+        if tag == "enclosure" and (child.attrib.get("type", "").startswith("image/")):
+            u = child.attrib.get("url", "")
+            if u.startswith("http"):
+                return u
+    m = _IMG_RE.search(raw_html or "")
+    if m and m.group(1).startswith("http"):
+        return html.unescape(m.group(1))
+    return None
+
+
+async def _fetch_rss(client: httpx.AsyncClient, source_name: str, feed_url: str, category: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    try:
+        resp = await client.get(feed_url, timeout=12.0)
+        resp.raise_for_status()
+        root = ET.fromstring(resp.text)
+        entries = root.findall(".//item")
+        is_atom = False
+        if not entries:
+            entries = [el for el in root.iter() if el.tag.split("}", 1)[-1] == "entry"]
+            is_atom = True
+
+        for entry in entries[:20]:
+            if is_atom:
+                title = _find_child_text(entry, "title") or "Untitled"
+                link = None
+                for child in entry:
+                    if child.tag.split("}", 1)[-1] == "link" and child.attrib.get("href"):
+                        link = child.attrib["href"]
+                        break
+                raw_summary = _find_child_text(entry, "summary", "content") or ""
+                pub_raw = _find_child_text(entry, "published", "updated")
+                author = _find_child_text(entry, "name") or source_name
+            else:
+                title = _find_child_text(entry, "title") or "Untitled"
+                link = _find_child_text(entry, "link")
+                raw_summary = _find_child_text(entry, "description", "encoded") or ""
+                pub_raw = _find_child_text(entry, "pubDate", "date")
+                author = _find_child_text(entry, "creator", "author") or source_name
+
+            if not link:
+                continue
+
+            title_clean = html.unescape(title)[:300]
+            items.append(
+                {
+                    "title": title_clean,
+                    "source": source_name,
+                    "category": classify_category(title_clean, category),
+                    "url": link.strip(),
+                    "author": author,
+                    "thumbnail_url": _extract_rss_thumbnail(entry, raw_summary),
+                    "summary": clean_html_summary(raw_summary),
+                    "published_at": _parse_rss_date(pub_raw),
+                }
+            )
+    except Exception:
+        pass
+    return items
+
+
+async def fetch_all_radar_items() -> list[dict[str, Any]]:
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
+        tasks = [
+            _fetch_reddit(client, src["subreddit"], src["category"]) for src in REDDIT_SOURCES
+        ] + [
+            _fetch_rss(client, src["name"], src["url"], src["category"]) for src in RSS_SOURCES
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    all_items: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for res in results:
+        if isinstance(res, list):
+            for item in res:
+                if item["url"] not in seen_urls:
+                    seen_urls.add(item["url"])
+                    all_items.append(item)
+    return all_items

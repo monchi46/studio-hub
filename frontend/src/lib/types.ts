@@ -58,6 +58,12 @@ export interface RadarItem {
   summary: string | null;
   published_at: string;
   is_dismissed?: boolean;
+  is_saved?: boolean;
+}
+
+export interface RadarSourceStat {
+  source: string;
+  count: number;
 }
 
 export interface AccessRequestItem {

@@ -19,6 +19,7 @@ from app.core.audio_processor import (
 )
 from app.core.auth import get_current_user, get_current_user_for_stream
 from app.core.db import get_db_pool
+from app.core.radar_fetcher import ALL_RADAR_SOURCE_NAMES, fetch_all_radar_items
 from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
 
@@ -527,11 +528,12 @@ async def list_radar_items(
     category: str = Query(default="all"),
     q: str = Query(default="", max_length=120),
     include_dismissed: bool = Query(default=False),
-    limit: int = Query(default=80, ge=1, le=200),
+    saved_only: bool = Query(default=False),
+    limit: int = Query(default=100, ge=1, le=250),
     user: dict = Depends(get_current_user),
 ):
     """
-    Flujo D: Lee los packs descubiertos por GitHub Actions (radar_cron.yml) en Neon.
+    Flujo D: Lee los packs descubiertos por GitHub Actions (radar_cron.yml) o sincronización manual en Neon.
     """
     pool = get_db_pool()
     user_id = user["sub"]
@@ -540,6 +542,8 @@ async def list_radar_items(
 
     if not include_dismissed:
         conditions.append("d.radar_item_id IS NULL")
+    if saved_only:
+        conditions.append("sv.radar_item_id IS NOT NULL")
     if source != "all":
         params.append(source)
         conditions.append(f"r.source = ${len(params)}")
@@ -548,7 +552,9 @@ async def list_radar_items(
         conditions.append(f"r.category = ${len(params)}")
     if q.strip():
         params.append(f"%{q.strip()}%")
-        conditions.append(f"(r.title ILIKE ${len(params)} OR COALESCE(r.summary, '') ILIKE ${len(params)} OR r.source ILIKE ${len(params)})")
+        conditions.append(
+            f"(r.title ILIKE ${len(params)} OR COALESCE(r.summary, '') ILIKE ${len(params)} OR r.source ILIKE ${len(params)})"
+        )
 
     where_sql = " AND ".join(conditions)
     params.append(limit)
@@ -558,10 +564,13 @@ async def list_radar_items(
             f"""
             SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
                    r.thumbnail_url, r.summary, r.published_at,
-                   (d.radar_item_id IS NOT NULL) AS is_dismissed
+                   (d.radar_item_id IS NOT NULL) AS is_dismissed,
+                   (sv.radar_item_id IS NOT NULL) AS is_saved
             FROM splice.radar_items r
             LEFT JOIN splice.radar_dismissed d
                    ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+            LEFT JOIN splice.radar_saved sv
+                   ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
             WHERE {where_sql}
             ORDER BY r.published_at DESC
             LIMIT ${len(params)}
@@ -569,6 +578,70 @@ async def list_radar_items(
             *params,
         )
     return {"items": [dict(r) for r in rows], "count": len(rows)}
+
+
+@router.get("/radar/sources")
+async def list_radar_sources(user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT r.source, COUNT(*)::int AS count
+            FROM splice.radar_items r
+            LEFT JOIN splice.radar_dismissed d
+                   ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+            WHERE d.radar_item_id IS NULL
+            GROUP BY r.source
+            ORDER BY count DESC, r.source ASC
+            """,
+            user_id,
+        )
+    counts = {r["source"]: r["count"] for r in rows}
+    sources = [{"source": name, "count": counts.get(name, 0)} for name in ALL_RADAR_SOURCE_NAMES]
+    for src, cnt in counts.items():
+        if src not in ALL_RADAR_SOURCE_NAMES:
+            sources.append({"source": src, "count": cnt})
+    return {"sources": sources}
+
+
+@router.post("/radar/sync")
+async def sync_radar_live(_user: dict = Depends(get_current_user)):
+    """
+    Sincronización en vivo bajo demanda desde el botón del Radar.
+    Consulta todas las fuentes Reddit + RSS en paralelo y guarda novedades en Neon.
+    """
+    all_items = await fetch_all_radar_items()
+    if not all_items:
+        return {"fetched": 0, "inserted": 0}
+
+    pool = get_db_pool()
+    inserted = 0
+    async with pool.acquire() as conn:
+        for item in all_items:
+            res = await conn.fetchval(
+                """
+                INSERT INTO splice.radar_items
+                    (title, source, category, url, author, thumbnail_url, summary, published_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                ON CONFLICT (url) DO UPDATE SET
+                    thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
+                    summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
+                RETURNING (xmax = 0)
+                """,
+                item["title"],
+                item["source"],
+                item["category"],
+                item["url"],
+                item["author"],
+                item["thumbnail_url"],
+                item["summary"],
+                item["published_at"],
+            )
+            if res:
+                inserted += 1
+
+    return {"fetched": len(all_items), "inserted": inserted}
 
 
 @router.get("/radar/recommended")
@@ -582,12 +655,15 @@ async def list_recommended_radar_items(
         rows = await conn.fetch(
             """
             SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
-                   r.thumbnail_url, r.summary, r.published_at, FALSE AS is_dismissed
+                   r.thumbnail_url, r.summary, r.published_at, FALSE AS is_dismissed,
+                   (sv.radar_item_id IS NOT NULL) AS is_saved
             FROM splice.radar_items r
             LEFT JOIN splice.radar_dismissed d
                    ON d.radar_item_id = r.id AND d.user_id = $1::uuid
+            LEFT JOIN splice.radar_saved sv
+                   ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
             WHERE d.radar_item_id IS NULL
-              AND r.category IN ('drumkit', 'preset', 'pack')
+              AND r.category IN ('drumkit', 'preset', 'pack', 'plugin')
             ORDER BY r.published_at DESC
             LIMIT $2
             """,
@@ -595,6 +671,38 @@ async def list_recommended_radar_items(
             limit,
         )
     return {"items": [dict(r) for r in rows], "count": len(rows)}
+
+
+@router.post("/radar/{item_id}/save")
+async def toggle_save_radar_item(item_id: str, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        exists = await conn.fetchval("SELECT 1 FROM splice.radar_items WHERE id = $1::uuid", item_id)
+        if not exists:
+            raise HTTPException(status_code=404, detail="Publicación de radar no encontrada")
+        deleted = await conn.fetchval(
+            """
+            DELETE FROM splice.radar_saved
+            WHERE user_id = $1::uuid AND radar_item_id = $2::uuid
+            RETURNING 1
+            """,
+            user_id,
+            item_id,
+        )
+        if deleted:
+            return {"ok": True, "id": item_id, "is_saved": False}
+
+        await conn.execute(
+            """
+            INSERT INTO splice.radar_saved (user_id, radar_item_id)
+            VALUES ($1::uuid, $2::uuid)
+            ON CONFLICT (user_id, radar_item_id) DO NOTHING
+            """,
+            user_id,
+            item_id,
+        )
+        return {"ok": True, "id": item_id, "is_saved": True}
 
 
 @router.post("/radar/{item_id}/dismiss")

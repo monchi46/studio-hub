@@ -4,6 +4,7 @@ import type {
   AdminUserItem,
   HealthResponse,
   RadarItem,
+  RadarSourceStat,
   SampleFacets,
   SampleItem,
   User,
@@ -214,19 +215,35 @@ export async function fetchRadarItems(params: {
   category?: string;
   q?: string;
   includeDismissed?: boolean;
+  savedOnly?: boolean;
 } = {}): Promise<{ items: RadarItem[]; count: number }> {
   const sp = new URLSearchParams();
   if (params.source && params.source !== "all") sp.set("source", params.source);
   if (params.category && params.category !== "all") sp.set("category", params.category);
   if (params.q) sp.set("q", params.q);
   if (params.includeDismissed) sp.set("include_dismissed", "true");
+  if (params.savedOnly) sp.set("saved_only", "true");
   return apiFetch(`/api/splice/radar?${sp.toString()}`);
+}
+
+export async function fetchRadarSources(): Promise<{ sources: RadarSourceStat[] }> {
+  return apiFetch("/api/splice/radar/sources");
+}
+
+export async function syncRadarLive(): Promise<{ fetched: number; inserted: number }> {
+  return apiFetch("/api/splice/radar/sync", { method: "POST" });
 }
 
 export async function fetchRecommendedRadarItems(
   limit = 6
 ): Promise<{ items: RadarItem[]; count: number }> {
   return apiFetch(`/api/splice/radar/recommended?limit=${limit}`);
+}
+
+export async function toggleSaveRadarItem(
+  itemId: string
+): Promise<{ ok: boolean; id: string; is_saved: boolean }> {
+  return apiFetch(`/api/splice/radar/${itemId}/save`, { method: "POST" });
 }
 
 export async function dismissRadarItem(itemId: string): Promise<{ ok: boolean; id: string }> {
