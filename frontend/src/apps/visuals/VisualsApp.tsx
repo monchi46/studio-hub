@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Image as ImageIcon, Music, Play, RotateCcw, Square } from "lucide-react";
+import { useLocation } from "react-router-dom";
+import { Disc3, Download, Image as ImageIcon, Loader2, Music, Play, RotateCcw, Square } from "lucide-react";
 import {
   AlertBanner,
   Button,
@@ -8,7 +9,22 @@ import {
   OledDisplay,
   SurfaceCard,
 } from "../../core/ui";
+import {
+  fetchBeatProjectDetail,
+  fetchBeatProjects,
+  getBeatVersionDownloadUrl,
+} from "../../lib/api";
+import type { BeatProject, BeatTrack } from "../../lib/types";
 import { exportAlwaysMp4 } from "./mp4Exporter";
+
+interface BeatPresetPayload {
+  trackId: string;
+  projectId: string;
+  title: string;
+  audioUrl: string;
+  filename: string;
+  coverUrl?: string | null;
+}
 
 type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal";
 type FontPresetId = "jetbrains" | "inter" | "space" | "plex" | "serif";
@@ -254,6 +270,14 @@ export default function VisualsApp() {
   const activeFont =
     FONT_PRESETS.find((f) => f.id === fontPreset)?.family || "'JetBrains Mono', monospace";
 
+  const location = useLocation();
+  const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [projectTracks, setProjectTracks] = useState<BeatTrack[]>([]);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>("");
+  const [loadingBeatSource, setLoadingBeatSource] = useState(false);
+  const [beatSourceError, setBeatSourceError] = useState<string | null>(null);
+
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -281,16 +305,19 @@ export default function VisualsApp() {
   const drawFrameRef = useRef<(timeSec: number, customBins?: Uint8Array, customTimeDomain?: Float32Array) => void>(() => {});
   const startOffsetRef = useRef(startOffset);
   const clipDurationRef = useRef(clipDuration);
+  const audioUrlRef = useRef<string | null>(audioUrl);
+  const loadedPresetTrackRef = useRef<string | null>(null);
   startOffsetRef.current = startOffset;
   clipDurationRef.current = clipDuration;
+  audioUrlRef.current = audioUrl;
 
-  function handleAudioSelect(file: File | undefined) {
+  const handleAudioSelect = useCallback((file: File | undefined, customTitle?: string) => {
     if (!file) return;
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
     const url = URL.createObjectURL(file);
     setAudioFile(file);
     setAudioUrl(url);
-    setTitle(file.name.replace(/\.[^.]+$/, ""));
+    setTitle(customTitle || file.name.replace(/\.[^.]+$/, ""));
     setStartOffset(0);
     setWaveformPeaks([]);
     setDecodingPeaks(true);
@@ -298,7 +325,7 @@ export default function VisualsApp() {
       .then((peaks) => setWaveformPeaks(peaks))
       .catch(() => setWaveformPeaks([]))
       .finally(() => setDecodingPeaks(false));
-  }
+  }, []);
 
   function handleCoverSelect(file: File | undefined) {
     if (!file) return;
@@ -312,6 +339,113 @@ export default function VisualsApp() {
     img.onerror = () => URL.revokeObjectURL(imgUrl);
     img.src = imgUrl;
   }
+
+  const loadRemoteCover = useCallback(async (coverUrl: string) => {
+    try {
+      const res = await fetch(coverUrl);
+      if (!res.ok) throw new Error("cover fetch failed");
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        setCoverGlowRgb(extractDominantRgb(img));
+        setCoverImg(img);
+      };
+      img.onerror = () => URL.revokeObjectURL(objUrl);
+      img.src = objUrl;
+    } catch {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        setCoverGlowRgb(extractDominantRgb(img));
+        setCoverImg(img);
+      };
+      img.src = coverUrl;
+    }
+  }, []);
+
+  const loadBeatPreset = useCallback(
+    async (preset: BeatPresetPayload) => {
+      setBeatSourceError(null);
+      setLoadingBeatSource(true);
+      setSelectedProjectId(preset.projectId);
+      setSelectedTrackId(preset.trackId);
+      try {
+        const res = await fetch(preset.audioUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const file = new File([blob], preset.filename || `${preset.title}.mp3`, {
+          type: blob.type || "audio/mpeg",
+        });
+        handleAudioSelect(file, preset.title);
+        if (preset.coverUrl) {
+          void loadRemoteCover(preset.coverUrl);
+        }
+      } catch (err) {
+        setBeatSourceError(
+          `No se pudo cargar "${preset.title}" desde Beats: ${err instanceof Error ? err.message : "error de red"}`
+        );
+      } finally {
+        setLoadingBeatSource(false);
+      }
+    },
+    [handleAudioSelect, loadRemoteCover]
+  );
+
+  // Cargar proyectos de Beats para el selector integrado
+  useEffect(() => {
+    let active = true;
+    void fetchBeatProjects()
+      .then((res) => {
+        if (!active) return;
+        setBeatProjects(res.items);
+        if (res.items.length > 0) {
+          setSelectedProjectId((prev) => prev || res.items[0].id);
+        }
+      })
+      .catch(() => {
+        // Silencioso si no hay sesión o no hay proyectos
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Cargar pistas del proyecto seleccionado
+  useEffect(() => {
+    if (!selectedProjectId) {
+      setProjectTracks([]);
+      return;
+    }
+    let active = true;
+    void fetchBeatProjectDetail(selectedProjectId)
+      .then((detail) => {
+        if (!active) return;
+        const readyTracks = detail.tracks.filter(
+          (t) =>
+            t.active_version &&
+            (!t.active_version.status || t.active_version.status === "ready") &&
+            (t.active_version.stream_url || t.active_version.drive_file_id)
+        );
+        setProjectTracks(readyTracks);
+      })
+      .catch(() => {
+        if (active) setProjectTracks([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedProjectId]);
+
+  // Si venimos desde Beats ("Crear visual 9:16"), cargar el beat automáticamente
+  useEffect(() => {
+    const state = location.state as { beatPreset?: BeatPresetPayload } | null;
+    const preset = state?.beatPreset;
+    if (!preset || loadedPresetTrackRef.current === preset.trackId) return;
+    loadedPresetTrackRef.current = preset.trackId;
+    void loadBeatPreset(preset);
+  }, [loadBeatPreset, location.state]);
 
   const ensureAudioGraph = useCallback(() => {
     const audioEl = audioElRef.current;
@@ -954,6 +1088,78 @@ export default function VisualsApp() {
                 />
               </label>
             </div>
+
+            {beatProjects.length > 0 && (
+              <div className="mt-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                    <Disc3 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    O elegir un beat subido en Beats
+                  </span>
+                  {loadingBeatSource && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent)]">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Cargando audio...
+                    </span>
+                  )}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label="Proyecto de Beats"
+                    value={selectedProjectId}
+                    onChange={(e) => {
+                      setSelectedProjectId(e.target.value);
+                      setSelectedTrackId("");
+                    }}
+                    className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  >
+                    {beatProjects.map((proj) => (
+                      <option key={proj.id} value={proj.id}>
+                        {proj.title} ({proj.track_count})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Beat del proyecto"
+                    value={selectedTrackId}
+                    disabled={loadingBeatSource || projectTracks.length === 0}
+                    onChange={(e) => {
+                      const trackId = e.target.value;
+                      setSelectedTrackId(trackId);
+                      const track = projectTracks.find((t) => t.id === trackId);
+                      const proj = beatProjects.find((p) => p.id === selectedProjectId);
+                      const ver = track?.active_version;
+                      if (!track || !ver) return;
+                      const url = ver.stream_url || (ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id) : "");
+                      if (!url) return;
+                      void loadBeatPreset({
+                        trackId: track.id,
+                        projectId: selectedProjectId,
+                        title: track.title,
+                        audioUrl: url,
+                        filename: ver.original_filename || `${track.title}.mp3`,
+                        coverUrl: proj?.cover_url ?? null,
+                      });
+                    }}
+                    className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+                  >
+                    <option value="">
+                      {projectTracks.length === 0 ? "Sin pistas listas" : "Seleccionar beat..."}
+                    </option>
+                    {projectTracks.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                        {t.bpm ? ` • ${t.bpm} BPM` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {beatSourceError && (
+                  <p className="mt-2 text-[11px] text-red-400">{beatSourceError}</p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 2. Recorte temporal viendo la onda real */}

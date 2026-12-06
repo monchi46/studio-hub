@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   FileAudio,
+  Film,
   ImagePlus,
   Layers,
   Loader2,
@@ -546,6 +547,26 @@ export default function BeatsProjectPage() {
                         >
                           <Layers className="h-3.5 w-3.5" />
                         </button>
+
+                        {ver && (!ver.status || ver.status === "ready") && (ver.stream_url || ver.drive_file_id) && (
+                          <Link
+                            to="/visuals"
+                            state={{
+                              beatPreset: {
+                                trackId: track.id,
+                                projectId: project.id,
+                                title: track.title,
+                                audioUrl: ver.stream_url || getBeatVersionDownloadUrl(ver.id),
+                                filename: ver.original_filename || `${track.title}.mp3`,
+                                coverUrl: project.cover_url,
+                              },
+                            }}
+                            title="Crear visual 9:16"
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
+                          >
+                            <Film className="h-3.5 w-3.5" />
+                          </Link>
+                        )}
 
                         {ver?.drive_file_id && (
                           <a

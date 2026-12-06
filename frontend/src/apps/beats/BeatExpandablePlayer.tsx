@@ -433,10 +433,24 @@ export function BeatExpandablePlayer({
               </a>
             )}
 
-            {!shareMode && (
-              <Link to="/visuals" className="beats-pill-outline">
+            {!shareMode && activeVer && (activeVer.stream_url || activeVer.drive_file_id) && (
+              <Link
+                to="/visuals"
+                state={{
+                  beatPreset: {
+                    trackId: track.id,
+                    projectId: projectMeta?.projectId || track.project_id,
+                    title: track.title,
+                    audioUrl: activeVer.stream_url || getBeatVersionDownloadUrl(activeVer.id),
+                    filename: activeVer.original_filename || `${track.title}.mp3`,
+                    coverUrl: projectMeta?.coverUrl ?? null,
+                  },
+                }}
+                onClick={onClose}
+                className="beats-pill-outline"
+              >
                 <Film className="h-3.5 w-3.5" />
-                Visuals 9:16
+                Crear visual 9:16
               </Link>
             )}
           </div>
