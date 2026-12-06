@@ -316,14 +316,14 @@ async def list_users(_admin: dict = Depends(get_current_admin)):
                 GROUP BY user_id
             ),
             beats_agg AS (
-                SELECT p.user_id,
+                SELECT p.owner_id AS user_id,
                        COUNT(DISTINCT p.id)::int AS beats_projects_count,
                        COUNT(DISTINCT t.id)::int AS beats_tracks_count,
                        COALESCE(SUM(v.size_bytes), 0)::bigint AS beats_bytes
                 FROM beats.projects p
                 LEFT JOIN beats.tracks t ON t.project_id = p.id
                 LEFT JOIN beats.track_versions v ON v.track_id = t.id
-                GROUP BY p.user_id
+                GROUP BY p.owner_id
             )
             SELECT u.id::text,
                    COALESCE(u.email, '') AS email,
