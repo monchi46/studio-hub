@@ -10,13 +10,8 @@ import {
 } from "../../core/ui";
 import { exportAlwaysMp4 } from "./mp4Exporter";
 
-type TemplateId =
-  | "reactive"
-  | "aura-side"
-  | "minimal"
-  | "vhs"
-  | "untitled-light"
-  | "untitled-dark";
+type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal";
+type FontPresetId = "jetbrains" | "inter" | "space" | "plex" | "serif";
 type ClipDuration = 15 | 30 | 60;
 type ExportFps = 30 | 60;
 
@@ -27,6 +22,14 @@ const RIBBON_X = new Float32Array(RIBBON_POINTS);
 const RIBBON_Y = new Float32Array(RIBBON_POINTS);
 const WAVE_PEAK_COUNT = 140;
 const AURA_SIDE_BARS = 18;
+
+const FONT_PRESETS: { id: FontPresetId; label: string; family: string }[] = [
+  { id: "jetbrains", label: "Mono (Onda)", family: "'JetBrains Mono', monospace" },
+  { id: "inter", label: "Inter", family: "'Inter', -apple-system, sans-serif" },
+  { id: "space", label: "Space Grotesk", family: "'Space Grotesk', sans-serif" },
+  { id: "plex", label: "IBM Plex", family: "'IBM Plex Mono', monospace" },
+  { id: "serif", label: "Editorial Serif", family: "'Instrument Serif', Georgia, serif" },
+];
 
 const ACCENT_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
@@ -246,6 +249,10 @@ export default function VisualsApp() {
   const [showTimecode, setShowTimecode] = useState<boolean>(true);
   const [showCoverInWave, setShowCoverInWave] = useState<boolean>(false);
   const [showWatermark, setShowWatermark] = useState<boolean>(true);
+  const [fontPreset, setFontPreset] = useState<FontPresetId>("jetbrains");
+
+  const activeFont =
+    FONT_PRESETS.find((f) => f.id === fontPreset)?.family || "'JetBrains Mono', monospace";
 
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -335,7 +342,7 @@ export default function VisualsApp() {
 
   /** Pre-renderiza la capa estática de cada plantilla para evitar draw calls repetidos por frame. */
   const getStaticBackground = useCallback((): HTMLCanvasElement => {
-    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showWatermark}`;
+    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showWatermark}|${activeFont}`;
     if (bgCacheCanvasRef.current && bgCacheKeyRef.current === cacheKey) {
       return bgCacheCanvasRef.current;
     }
@@ -375,7 +382,7 @@ export default function VisualsApp() {
             : `[${rawTag.replace(/^@/, "")}]`;
         bctx.textAlign = "right";
         bctx.fillStyle = isDarkCard ? "#F5F5F7" : "#1D1D1F";
-        bctx.font = "700 46px Inter, -apple-system, sans-serif";
+        bctx.font = `700 46px ${activeFont}`;
         bctx.fillText(tagLabel, CANVAS_W - 88, 138);
       }
 
@@ -393,18 +400,40 @@ export default function VisualsApp() {
 
       bctx.textAlign = "center";
       bctx.fillStyle = isDarkCard ? "#8E8E93" : "#AEAEB2";
-      bctx.font = "500 32px 'JetBrains Mono', monospace";
+      bctx.font = `500 32px ${activeFont}`;
       bctx.fillText(title.slice(0, 32), CANVAS_W / 2, showCoverInWave && coverImg ? 520 : 510);
-    } else if (template === "vhs") {
-      bctx.fillStyle = customBg || "#0a0a0c";
-      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-      bctx.fillStyle = "rgba(255,255,255,0.03)";
-      for (let y = 0; y < CANVAS_H; y += 6) {
-        bctx.fillRect(0, y, CANVAS_W, 2);
-      }
     } else if (template === "minimal") {
       bctx.fillStyle = customBg || "#09090b";
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      const coverSize = 560;
+      const cx = (CANVAS_W - coverSize) / 2;
+      const cy = 420;
+      bctx.save();
+      bctx.beginPath();
+      bctx.roundRect(cx, cy, coverSize, coverSize, 12);
+      bctx.clip();
+      if (coverImg) {
+        bctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
+      } else {
+        bctx.fillStyle = "#14171f";
+        bctx.fillRect(cx, cy, coverSize, coverSize);
+        bctx.strokeStyle = "rgba(255,255,255,0.1)";
+        bctx.lineWidth = 4;
+        bctx.strokeRect(cx, cy, coverSize, coverSize);
+      }
+      bctx.restore();
+
+      bctx.textAlign = "center";
+      bctx.fillStyle = "#f4f4f6";
+      bctx.font = `700 54px ${activeFont}`;
+      bctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
+
+      if (showWatermark) {
+        bctx.fillStyle = "#a0a6b2";
+        bctx.font = `500 32px ${activeFont}`;
+        bctx.fillText(handle, CANVAS_W / 2, 1470);
+      }
     } else if (template === "aura-side") {
       bctx.fillStyle = customBg || "#0A0A0B";
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -456,46 +485,15 @@ export default function VisualsApp() {
             : `[${rawTag.replace(/^@/, "")}]`;
         bctx.textAlign = "right";
         bctx.fillStyle = "rgba(255, 255, 255, 0.7)";
-        bctx.font = "500 28px 'JetBrains Mono', monospace";
+        bctx.font = `500 28px ${activeFont}`;
         bctx.fillText(tagLabel, CANVAS_W - 68, 114);
-      }
-    }
-
-    if (template === "vhs" || template === "minimal") {
-      const coverSize = 560;
-      const cx = (CANVAS_W - coverSize) / 2;
-      const cy = 420;
-      bctx.save();
-      bctx.beginPath();
-      bctx.roundRect(cx, cy, coverSize, coverSize, template === "minimal" ? 12 : 28);
-      bctx.clip();
-      if (coverImg) {
-        bctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
-      } else {
-        bctx.fillStyle = "#14171f";
-        bctx.fillRect(cx, cy, coverSize, coverSize);
-        bctx.strokeStyle = "rgba(255,255,255,0.1)";
-        bctx.lineWidth = 4;
-        bctx.strokeRect(cx, cy, coverSize, coverSize);
-      }
-      bctx.restore();
-
-      bctx.textAlign = "center";
-      bctx.fillStyle = "#f4f4f6";
-      bctx.font = "700 54px Inter, sans-serif";
-      bctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
-
-      if (showWatermark) {
-        bctx.fillStyle = "#a0a6b2";
-        bctx.font = "500 32px 'JetBrains Mono', monospace";
-        bctx.fillText(handle, CANVAS_W / 2, 1470);
       }
     }
 
     bgCacheCanvasRef.current = bg;
     bgCacheKeyRef.current = cacheKey;
     return bg;
-  }, [coverImg, customAccent, customBg, handle, showCoverInWave, showWatermark, template, title]);
+  }, [activeFont, coverImg, customAccent, customBg, handle, showCoverInWave, showWatermark, template, title]);
 
   // Renderizado optimizado en Canvas 1080x1920
   const drawFrame = useCallback(
@@ -530,7 +528,7 @@ export default function VisualsApp() {
           const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
           ctx.textAlign = "center";
           ctx.fillStyle = isLight && !customBg ? "#AEAEB2" : "#6E6E73";
-          ctx.font = "500 30px 'JetBrains Mono', monospace";
+          ctx.font = `500 30px ${activeFont}`;
           ctx.fillText(
             `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
             CANVAS_W / 2,
@@ -675,7 +673,7 @@ export default function VisualsApp() {
         if (showTimecode) {
           ctx.textAlign = "left";
           ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-          ctx.font = "500 24px 'JetBrains Mono', monospace";
+          ctx.font = `500 24px ${activeFont}`;
           ctx.fillText(
             `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
             cx,
@@ -686,7 +684,7 @@ export default function VisualsApp() {
         ctx.save();
         ctx.textAlign = "center";
         ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
-        ctx.font = "500 34px Inter, -apple-system, sans-serif";
+        ctx.font = `500 34px ${activeFont}`;
         if ("letterSpacing" in ctx) {
           (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "6px";
         }
@@ -695,66 +693,7 @@ export default function VisualsApp() {
         return;
       }
 
-      if (template === "reactive") {
-        let bassSum = 0;
-        for (let i = 0; i < 12; i++) bassSum += bins[i] || 0;
-        const bassNorm = (bassSum / (12 * 255)) * intensity;
-
-        const grad = ctx.createRadialGradient(
-          CANVAS_W / 2,
-          CANVAS_H * 0.4,
-          60,
-          CANVAS_W / 2,
-          CANVAS_H * 0.4,
-          1120
-        );
-        grad.addColorStop(0, `rgba(${glowRgb}, ${Math.min(0.82, 0.34 + bassNorm * 0.4)})`);
-        grad.addColorStop(0.5, `rgba(${glowRgb}, ${Math.min(0.36, 0.14 + bassNorm * 0.18)})`);
-        grad.addColorStop(1, customBg || "#09090b");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-        const coverSize = 560 + bassNorm * 44;
-        const cx = (CANVAS_W - coverSize) / 2;
-        const cy = 420 - (coverSize - 560) / 2;
-
-        ctx.save();
-        ctx.shadowColor = `rgba(${glowRgb}, ${Math.min(0.75, 0.35 + bassNorm * 0.35)})`;
-        ctx.shadowBlur = 55 + bassNorm * 40;
-        ctx.beginPath();
-        ctx.roundRect(cx, cy, coverSize, coverSize, 28);
-        ctx.fillStyle = "#09090b";
-        ctx.fill();
-        ctx.restore();
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(cx, cy, coverSize, coverSize, 28);
-        ctx.clip();
-        if (coverImg) {
-          ctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
-        } else {
-          ctx.fillStyle = "#14171f";
-          ctx.fillRect(cx, cy, coverSize, coverSize);
-          ctx.strokeStyle = "rgba(255,255,255,0.1)";
-          ctx.lineWidth = 4;
-          ctx.strokeRect(cx, cy, coverSize, coverSize);
-        }
-        ctx.restore();
-
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#f4f4f6";
-        ctx.font = "700 54px Inter, sans-serif";
-        ctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
-
-        if (showWatermark) {
-          ctx.fillStyle = "#a0a6b2";
-          ctx.font = "500 32px 'JetBrains Mono', monospace";
-          ctx.fillText(handle, CANVAS_W / 2, 1470);
-        }
-      } else {
-        ctx.drawImage(getStaticBackground(), 0, 0);
-      }
+      ctx.drawImage(getStaticBackground(), 0, 0);
 
       const barCount = 48;
       const barWidth = Math.max(6, Math.round(12 * strokeScale));
@@ -766,41 +705,27 @@ export default function VisualsApp() {
       for (let i = 0; i < barCount; i++) {
         const val = (bins[i % bins.length] || 22) / 255;
         const barH = Math.max(12, val * 220 * intensity);
-        ctx.fillStyle =
-          customAccent ||
-          (template === "vhs"
-            ? i % 2 === 0
-              ? "#38bdf8"
-              : "#f43f5e"
-            : template === "minimal"
-              ? "#e4e4e7"
-              : `rgb(${coverGlowRgb})`);
+        ctx.fillStyle = customAccent || "#e4e4e7";
         ctx.beginPath();
         ctx.roundRect(startX + i * (barWidth + gap), baseY - barH / 2, barWidth, barH, 6);
         ctx.fill();
       }
 
-      if (showTimecode && template !== "vhs") {
+      if (showTimecode) {
         const currentTotalSec = startOffset + Math.max(0, timeSec);
         const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
         ctx.textAlign = "center";
         ctx.fillStyle = "#71717a";
-        ctx.font = "500 26px 'JetBrains Mono', monospace";
+        ctx.font = `500 26px ${activeFont}`;
         ctx.fillText(
           `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
           CANVAS_W / 2,
           1530
         );
       }
-
-      if (template === "vhs") {
-        ctx.textAlign = "left";
-        ctx.fillStyle = "#e4e4e7";
-        ctx.font = "600 28px 'JetBrains Mono', monospace";
-        ctx.fillText(`REC • ${timeSec.toFixed(1)}s`, 84, 150);
-      }
     },
     [
+      activeFont,
       audioDuration,
       clipDuration,
       coverGlowRgb,
@@ -808,11 +733,9 @@ export default function VisualsApp() {
       customAccent,
       customBg,
       getStaticBackground,
-      handle,
       intensity,
       showCoverInWave,
       showTimecode,
-      showWatermark,
       startOffset,
       strokeScale,
       template,
@@ -1157,7 +1080,8 @@ export default function VisualsApp() {
                 strokeScale !== 1 ||
                 showCoverInWave ||
                 !showTimecode ||
-                !showWatermark) && (
+                !showWatermark ||
+                fontPreset !== "jetbrains") && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1168,6 +1092,7 @@ export default function VisualsApp() {
                     setShowCoverInWave(false);
                     setShowTimecode(true);
                     setShowWatermark(true);
+                    setFontPreset("jetbrains");
                   }}
                   className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)]"
                 >
@@ -1196,15 +1121,13 @@ export default function VisualsApp() {
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Plantilla visual
               </span>
-              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-3 lg:grid-cols-6">
+              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-4">
                 {(
                   [
                     { id: "untitled-light", label: "Onda Claro" },
                     { id: "untitled-dark", label: "Onda Oscuro" },
                     { id: "aura-side", label: "Aura & Ondas" },
-                    { id: "reactive", label: "Portada Reactiva" },
                     { id: "minimal", label: "Minimalista" },
-                    { id: "vhs", label: "VHS Tape" },
                   ] as const
                 ).map((tpl) => (
                   <button
@@ -1225,6 +1148,29 @@ export default function VisualsApp() {
 
             {/* Controles de personalización */}
             <div className="mt-4 grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3.5 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Tipografía minimalista
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {FONT_PRESETS.map((fp) => (
+                    <button
+                      key={fp.id}
+                      type="button"
+                      onClick={() => setFontPreset(fp.id)}
+                      style={{ fontFamily: fp.family }}
+                      className={`h-7 rounded-md border px-2.5 text-xs transition-colors ${
+                        fontPreset === fp.id
+                          ? "border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {fp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
                   Color de onda / acento
