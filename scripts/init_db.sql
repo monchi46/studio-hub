@@ -46,6 +46,18 @@ CREATE TABLE IF NOT EXISTS core.hub_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS core.feedback (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES core.users(id) ON DELETE SET NULL,
+    username TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'suggestion',
+    page_path TEXT,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_core_feedback_status_created ON core.feedback (status, created_at DESC);
+
 -- 2. Schema SPLICE (Samples, presets, embeddings y radar de descubrimiento)
 CREATE SCHEMA IF NOT EXISTS splice;
 

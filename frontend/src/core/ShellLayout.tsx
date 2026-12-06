@@ -1,9 +1,19 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Disc3, LogIn, LogOut, MonitorDown, RefreshCw } from "lucide-react";
-import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
+import {
+  Bug,
+  Disc3,
+  Lightbulb,
+  LogIn,
+  LogOut,
+  MessageSquarePlus,
+  MonitorDown,
+  RefreshCw,
+  Send,
+} from "lucide-react";
+import { DESKTOP_APP_DOWNLOAD_URL, submitFeedback } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
-import { Button } from "./ui";
+import { AlertBanner, Button, Modal } from "./ui";
 
 interface ShellLayoutProps {
   backendStatus: BackendStatus;
@@ -33,10 +43,42 @@ export function ShellLayout({
   children,
 }: ShellLayoutProps) {
   const location = useLocation();
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackKind, setFeedbackKind] = useState<"suggestion" | "bug">("suggestion");
+  const [feedbackMsg, setFeedbackMsg] = useState("");
+  const [feedbackSending, setFeedbackSending] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
+
   const isAdmin = user?.role === "admin";
   const hiddenSet = new Set(hiddenApps);
   const visibleLinks = NAV_LINKS.filter((item) => isAdmin || !hiddenSet.has(item.id));
   const showDesktopDownload = isAdmin || !hiddenSet.has("desktop");
+
+  async function handleSendFeedback(e: React.FormEvent) {
+    e.preventDefault();
+    if (feedbackMsg.trim().length < 3) return;
+    setFeedbackSending(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      await submitFeedback({
+        kind: feedbackKind,
+        message: feedbackMsg.trim(),
+        page_path: location.pathname,
+      });
+      setFeedbackMsg("");
+      setFeedbackSuccess("¡Gracias! Tu mensaje ha llegado al panel de administración.");
+      setTimeout(() => {
+        setFeedbackOpen(false);
+        setFeedbackSuccess(null);
+      }, 1400);
+    } catch (err) {
+      setFeedbackError(err instanceof Error ? err.message : "No se pudo enviar el feedback");
+    } finally {
+      setFeedbackSending(false);
+    }
+  }
 
   const statusMeta = {
     waking: {
@@ -111,6 +153,23 @@ export function ShellLayout({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {user && (
+              <button
+                id="nav-feedback-btn"
+                type="button"
+                onClick={() => {
+                  setFeedbackError(null);
+                  setFeedbackSuccess(null);
+                  setFeedbackOpen(true);
+                }}
+                title="Enviar sugerencia o reportar un bug"
+                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span className="hidden sm:inline">Feedback</span>
+              </button>
+            )}
+
             {showDesktopDownload && (
               <a
                 id="nav-desktop-download-link"
@@ -212,6 +271,87 @@ export function ShellLayout({
 
       {/* Contenido de la vista activa */}
       {children}
+
+      {/* Modal de Sugerencias / Bugs */}
+      <Modal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        title="Sugerencias y Bugs"
+        subtitle="Envía ideas o reporta cualquier fallo directamente al administrador."
+      >
+        <form onSubmit={(e) => void handleSendFeedback(e)} className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setFeedbackKind("suggestion")}
+              className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                feedbackKind === "suggestion"
+                  ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Lightbulb className="h-3.5 w-3.5" />
+              Sugerencia
+            </button>
+            <button
+              type="button"
+              onClick={() => setFeedbackKind("bug")}
+              className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                feedbackKind === "bug"
+                  ? "border-rose-500/60 bg-rose-500/15 text-rose-300"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Bug className="h-3.5 w-3.5" />
+              Reportar Bug
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="feedback-message"
+              className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              {feedbackKind === "bug"
+                ? "¿Qué ha fallado y cómo reproducirlo?"
+                : "¿Qué te gustaría añadir o mejorar en el Hub?"}
+            </label>
+            <textarea
+              id="feedback-message"
+              required
+              minLength={3}
+              maxLength={1500}
+              rows={4}
+              value={feedbackMsg}
+              onChange={(e) => setFeedbackMsg(e.target.value)}
+              placeholder={
+                feedbackKind === "bug"
+                  ? "Ej. Al subir un WAV desde Safari..."
+                  : "Ej. Estaría genial poder..."
+              }
+              className="oled-well w-full rounded-lg p-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </div>
+
+          {feedbackError && <AlertBanner tone="error">{feedbackError}</AlertBanner>}
+          {feedbackSuccess && <AlertBanner tone="success">{feedbackSuccess}</AlertBanner>}
+
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setFeedbackOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={feedbackSending}
+              leftIcon={<Send className="h-3.5 w-3.5" />}
+            >
+              Enviar
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

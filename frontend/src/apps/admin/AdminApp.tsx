@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bug,
   Check,
   Database,
   Eye,
   EyeOff,
   HardDrive,
   KeyRound,
+  Lightbulb,
   Mail,
+  MessageSquare,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -28,15 +31,24 @@ import {
   adminLogin,
   approveAccessRequest,
   createAdminUser,
+  deleteAdminFeedback,
   deleteAdminUser,
   fetchAccessRequests,
+  fetchAdminFeedback,
   fetchAdminOverview,
   fetchAdminUsers,
   rejectAccessRequest,
   setToken,
   updateAdminAppsVisibility,
+  updateAdminFeedbackStatus,
 } from "../../lib/api";
-import type { AccessRequestItem, AdminOverview, AdminUserItem, User } from "../../lib/types";
+import type {
+  AccessRequestItem,
+  AdminOverview,
+  AdminUserItem,
+  FeedbackItem,
+  User,
+} from "../../lib/types";
 
 const HUB_APP_CONTROLS = [
   { id: "splice", label: "Splice Vault", desc: "Librería de samples, DSP y Kit Builder" },
@@ -67,6 +79,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   const [savingAppId, setSavingAppId] = useState<string | null>(null);
   const [requests, setRequests] = useState<AccessRequestItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [banner, setBanner] = useState<{ tone: "error" | "success" | "info"; text: string } | null>(
     null
@@ -84,10 +97,11 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   const loadDashboard = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [ov, reqs, usrs] = await Promise.all([
+      const [ov, reqs, usrs, fb] = await Promise.all([
         fetchAdminOverview(),
         fetchAccessRequests(),
         fetchAdminUsers(),
+        fetchAdminFeedback(),
       ]);
       setOverview(ov);
       if (ov.hidden_apps) {
@@ -96,6 +110,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
       }
       setRequests(reqs.items);
       setUsers(usrs.items);
+      setFeedbacks(fb.items);
     } catch (err) {
       setBanner({
         tone: "error",
@@ -105,6 +120,33 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
       setLoadingData(false);
     }
   }, [onHiddenAppsChange]);
+
+  async function handleToggleFeedbackStatus(fb: FeedbackItem) {
+    const nextStatus = fb.status === "resolved" ? "open" : "resolved";
+    try {
+      await updateAdminFeedbackStatus(fb.id, nextStatus);
+      setFeedbacks((prev) =>
+        prev.map((item) => (item.id === fb.id ? { ...item, status: nextStatus } : item))
+      );
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text: err instanceof Error ? err.message : "No se pudo actualizar el estado",
+      });
+    }
+  }
+
+  async function handleDeleteFeedback(fb: FeedbackItem) {
+    try {
+      await deleteAdminFeedback(fb.id);
+      setFeedbacks((prev) => prev.filter((item) => item.id !== fb.id));
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text: err instanceof Error ? err.message : "No se pudo eliminar el feedback",
+      });
+    }
+  }
 
   async function handleToggleAppVisibility(appId: string) {
     const isCurrentlyHidden = hiddenApps.includes(appId);
@@ -644,6 +686,109 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
           </SurfaceCard>
         </section>
       </div>
+
+      {/* Bandeja de Sugerencias y Bugs */}
+      <section aria-label="Sugerencias y bugs de usuarios">
+        <SurfaceCard padding="lg">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-[var(--accent)]" />
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Sugerencias y Bugs
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Mensajes enviados por los productores desde el botón Feedback del Hub.
+                </p>
+              </div>
+            </div>
+            <TagBadge>
+              {feedbacks.filter((f) => f.status === "open").length} abiertos / {feedbacks.length} total
+            </TagBadge>
+          </div>
+
+          {feedbacks.length === 0 ? (
+            <EmptyState
+              icon={<MessageSquare className="h-5 w-5" />}
+              title="Sin sugerencias ni bugs todavía"
+              description="Cuando algún usuario envíe feedback desde la barra superior aparecerá aquí."
+            />
+          ) : (
+            <div className="space-y-3">
+              {feedbacks.map((fb) => {
+                const isBug = fb.kind === "bug";
+                const isResolved = fb.status === "resolved";
+                return (
+                  <div
+                    key={fb.id}
+                    className={`rounded-lg border p-3.5 transition-opacity ${
+                      isResolved
+                        ? "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/35 opacity-65"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ${
+                            isBug
+                              ? "bg-rose-500/15 text-rose-300"
+                              : "bg-sky-500/15 text-sky-300"
+                          }`}
+                        >
+                          {isBug ? <Bug className="h-3 w-3" /> : <Lightbulb className="h-3 w-3" />}
+                          {isBug ? "Bug" : "Sugerencia"}
+                        </span>
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          @{fb.username}
+                        </span>
+                        {fb.page_path && (
+                          <span className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                            {fb.page_path}
+                          </span>
+                        )}
+                        <TagBadge>{isResolved ? "Resuelto" : "Abierto"}</TagBadge>
+                      </div>
+
+                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                        {new Date(fb.created_at).toLocaleString("es-ES", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {fb.message}
+                    </p>
+
+                    <div className="mt-3 flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleToggleFeedbackStatus(fb)}
+                        leftIcon={<Check className="h-3.5 w-3.5" />}
+                      >
+                        {isResolved ? "Reabrir" : "Marcar resuelto"}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleDeleteFeedback(fb)}
+                        title="Eliminar feedback"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </SurfaceCard>
+      </section>
     </main>
   );
 }

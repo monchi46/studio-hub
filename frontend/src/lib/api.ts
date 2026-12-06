@@ -7,6 +7,7 @@ import type {
   BeatProjectDetail,
   BeatTrack,
   BeatVersion,
+  FeedbackItem,
   HealthResponse,
   RadarItem,
   RadarSourceStat,
@@ -146,6 +147,37 @@ export async function updateAdminAppsVisibility(
   return apiFetch("/api/admin/apps-visibility", {
     method: "PUT",
     body: JSON.stringify({ hidden_apps: hiddenApps }),
+  });
+}
+
+export async function submitFeedback(payload: {
+  kind: "suggestion" | "bug";
+  message: string;
+  page_path?: string;
+}): Promise<{ ok: boolean; feedback: FeedbackItem }> {
+  return apiFetch("/api/auth/feedback", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminFeedback(): Promise<{ items: FeedbackItem[] }> {
+  return apiFetch("/api/admin/feedback");
+}
+
+export async function updateAdminFeedbackStatus(
+  feedbackId: string,
+  status: "open" | "resolved"
+): Promise<{ ok: boolean; id: string; status: string }> {
+  return apiFetch(`/api/admin/feedback/${feedbackId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function deleteAdminFeedback(feedbackId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/admin/feedback/${feedbackId}`, {
+    method: "DELETE",
   });
 }
 

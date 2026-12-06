@@ -97,8 +97,20 @@ export interface AdminOverview {
     favorites_count: number;
     radar_items_count: number;
     beats_count: number;
+    open_feedback_count?: number;
   };
   hidden_apps?: string[];
+}
+
+export interface FeedbackItem {
+  id: string;
+  user_id: string | null;
+  username: string;
+  kind: "suggestion" | "bug" | string;
+  page_path: string | null;
+  message: string;
+  status: "open" | "resolved" | string;
+  created_at: string;
 }
 
 export interface AdminUserItem {

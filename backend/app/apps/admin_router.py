@@ -90,7 +90,8 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
                 (SELECT COUNT(*) FROM splice.samples) AS samples_count,
                 (SELECT COUNT(*) FROM splice.favorites) AS favorites_count,
                 (SELECT COUNT(*) FROM splice.radar_items) AS radar_items_count,
-                (SELECT COUNT(*) FROM beats.tracks) AS beats_count
+                (SELECT COUNT(*) FROM beats.tracks) AS beats_count,
+                (SELECT COUNT(*) FROM core.feedback WHERE status = 'open') AS open_feedback_count
             """
         )
         hidden_apps = await get_hidden_apps(conn)
@@ -115,6 +116,56 @@ async def update_apps_visibility(
     async with pool.acquire() as conn:
         saved = await set_hidden_apps(conn, payload.hidden_apps)
     return {"ok": True, "hidden_apps": saved}
+
+
+class FeedbackStatusPayload(BaseModel):
+    status: Literal["open", "resolved"]
+
+
+@router.get("/feedback")
+async def list_feedback(_admin: dict = Depends(get_current_admin)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id::text, user_id::text, username, kind, page_path, message, status, created_at
+            FROM core.feedback
+            ORDER BY (status = 'open') DESC, created_at DESC
+            LIMIT 200
+            """
+        )
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.patch("/feedback/{feedback_id}")
+async def update_feedback_status(
+    feedback_id: str,
+    payload: FeedbackStatusPayload,
+    _admin: dict = Depends(get_current_admin),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        res = await conn.execute(
+            "UPDATE core.feedback SET status = $2 WHERE id = $1::uuid",
+            feedback_id,
+            payload.status,
+        )
+    if res.endswith("0"):
+        raise HTTPException(status_code=404, detail="Feedback no encontrado")
+    return {"ok": True, "id": feedback_id, "status": payload.status}
+
+
+@router.delete("/feedback/{feedback_id}")
+async def delete_feedback(
+    feedback_id: str,
+    _admin: dict = Depends(get_current_admin),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        res = await conn.execute("DELETE FROM core.feedback WHERE id = $1::uuid", feedback_id)
+    if res.endswith("0"):
+        raise HTTPException(status_code=404, detail="Feedback no encontrado")
+    return {"ok": True}
 
 
 @router.get("/requests")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
@@ -210,3 +212,28 @@ async def change_password(payload: ChangePasswordPayload, user: dict = Depends(g
             new_hash,
         )
     return {"ok": True, "message": "Contraseña actualizada correctamente"}
+
+
+class FeedbackPayload(BaseModel):
+    kind: Literal["suggestion", "bug"] = "suggestion"
+    message: str = Field(..., min_length=3, max_length=1500)
+    page_path: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/feedback", status_code=status.HTTP_201_CREATED)
+async def submit_feedback(payload: FeedbackPayload, user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO core.feedback (user_id, username, kind, page_path, message)
+            VALUES ($1::uuid, $2, $3, $4, $5)
+            RETURNING id::text, user_id::text, username, kind, page_path, message, status, created_at
+            """,
+            user["sub"],
+            user["username"],
+            payload.kind,
+            (payload.page_path or "").strip() or None,
+            payload.message.strip(),
+        )
+    return {"ok": True, "feedback": dict(row)}
