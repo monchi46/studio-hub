@@ -1,0 +1,20 @@
+# Entornos y secretos
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+.vite/
+
+# OS / IDE / CLI
+.DS_Store
+Thumbs.db
+.neon

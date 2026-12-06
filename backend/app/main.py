@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.apps import auth_router, splice_router
+from app.core.config import get_settings
+from app.core.db import check_db_health, close_db_pool, init_db_pool
+from app.core.storage_b2 import b2_storage
+from app.core.storage_drive import drive_storage
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await init_db_pool()
+    yield
+    await close_db_pool()
+
+
+settings = get_settings()
+
+app = FastAPI(
+    title=settings.app_name,
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list or ["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Range", "Accept-Ranges", "Content-Length", "Content-Disposition"],
+)
+
+
+@app.get("/api/health")
+async def health_check():
+    """
+    Flujo A: Endpoint ligero para el 'Despertar Silencioso' desde HubSelector.
+    """
+    db_ok = await check_db_health()
+    return {
+        "status": "online",
+        "services": {
+            "neon_db": "connected" if db_ok else ("configured_unreachable" if settings.is_db_configured else "not_configured"),
+            "backblaze_b2": "configured" if b2_storage.enabled else "not_configured",
+            "google_drive_oauth": "configured" if drive_storage.enabled else "not_configured",
+        },
+    }
+
+
+app.include_router(auth_router.router)
+app.include_router(splice_router.router)
