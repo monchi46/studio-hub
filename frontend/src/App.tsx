@@ -11,6 +11,7 @@ import { HubSelector } from "./pages/HubSelector";
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
 const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
+const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
 
 const DEMO_USER_STORAGE_KEY = "studio_hub_demo_user";
 
@@ -165,6 +166,18 @@ export function App() {
                   <Suspense fallback={<RouteSkeleton />}>
                     <VisualsApp />
                   </Suspense>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  authChecking ? (
+                    <RouteSkeleton />
+                  ) : (
+                    <Suspense fallback={<RouteSkeleton />}>
+                      <AdminApp user={user} onAuthSuccess={handleAuthSuccess} />
+                    </Suspense>
+                  )
                 }
               />
             </Routes>

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Disc3, KeyRound, Mail, Sparkles, User as UserIcon } from "lucide-react";
-import { loginUser, registerUser, setToken } from "../lib/api";
+import { Disc3, KeyRound, Mail, MessageSquare, Sparkles, User as UserIcon } from "lucide-react";
+import { loginUser, requestAccess, setToken } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 import { AlertBanner, Button, Input, Modal, OledDisplay, SurfaceCard } from "./ui";
 
@@ -15,26 +15,34 @@ export function StudioAuthForm({
   onSuccess,
   idPrefix = "login",
 }: AuthFormProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "request">("login");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
-      const res =
-        mode === "login"
-          ? await loginUser(email, password)
-          : await registerUser(email, username, password);
-      setToken(res.access_token);
-      onSuccess(res.user);
+      if (mode === "login") {
+        const res = await loginUser(email, password);
+        setToken(res.access_token);
+        onSuccess(res.user);
+      } else {
+        const res = await requestAccess(email, username, message);
+        setSuccessMsg(res.message);
+        setEmail("");
+        setUsername("");
+        setMessage("");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo autenticar con Neon");
+      setError(err instanceof Error ? err.message : "No se pudo completar la operación");
     } finally {
       setLoading(false);
     }
@@ -58,6 +66,7 @@ export function StudioAuthForm({
           onClick={() => {
             setMode("login");
             setError(null);
+            setSuccessMsg(null);
           }}
           className={`h-8 rounded-md text-xs font-medium transition-colors ${
             mode === "login"
@@ -70,58 +79,74 @@ export function StudioAuthForm({
         <button
           type="button"
           onClick={() => {
-            setMode("register");
+            setMode("request");
             setError(null);
+            setSuccessMsg(null);
           }}
           className={`h-8 rounded-md text-xs font-medium transition-colors ${
-            mode === "register"
+            mode === "request"
               ? "studio-control text-[var(--text-primary)]"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          Crear cuenta
+          Solicitar acceso
         </button>
       </OledDisplay>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <Input
           id={`${idPrefix}-email`}
-          type="email"
+          type={mode === "login" ? "text" : "email"}
           required
-          label="Correo electrónico"
+          label={mode === "login" ? "Correo electrónico o usuario" : "Correo electrónico"}
           placeholder="producer@studiohub.audio"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           leftIcon={<Mail className="h-3.5 w-3.5" />}
         />
 
-        {mode === "register" && (
+        {mode === "request" && (
+          <>
+            <Input
+              id={`${idPrefix}-username`}
+              type="text"
+              required
+              minLength={2}
+              label="Alias de productor / DJ"
+              placeholder="Monchi 808"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              leftIcon={<UserIcon className="h-3.5 w-3.5" />}
+            />
+            <Input
+              id={`${idPrefix}-message`}
+              type="text"
+              maxLength={400}
+              label="Nota para el administrador (opcional)"
+              placeholder="Ej. Productor de beats / invitación"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
+            />
+          </>
+        )}
+
+        {mode === "login" && (
           <Input
-            id={`${idPrefix}-username`}
-            type="text"
+            id={`${idPrefix}-password`}
+            type="password"
             required
-            minLength={2}
-            label="Alias de productor / DJ"
-            placeholder="Monchi 808"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            leftIcon={<UserIcon className="h-3.5 w-3.5" />}
+            minLength={4}
+            label="Contraseña"
+            placeholder="Tu contraseña"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            leftIcon={<KeyRound className="h-3.5 w-3.5" />}
           />
         )}
 
-        <Input
-          id={`${idPrefix}-password`}
-          type="password"
-          required
-          minLength={6}
-          label="Contraseña"
-          placeholder="Mínimo 6 caracteres"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          leftIcon={<KeyRound className="h-3.5 w-3.5" />}
-        />
-
         {error && <AlertBanner tone="error">{error}</AlertBanner>}
+        {successMsg && <AlertBanner tone="success">{successMsg}</AlertBanner>}
 
         <Button
           id={`${idPrefix}-submit`}
@@ -131,7 +156,7 @@ export function StudioAuthForm({
           loading={loading}
           className="w-full"
         >
-          {mode === "login" ? "Entrar al estudio" : "Registrar cuenta JWT"}
+          {mode === "login" ? "Entrar al estudio" : "Enviar solicitud al admin"}
         </Button>
       </form>
 

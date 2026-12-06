@@ -1,4 +1,12 @@
-import type { HealthResponse, RadarItem, SampleItem, User } from "./types";
+import type {
+  AccessRequestItem,
+  AdminOverview,
+  AdminUserItem,
+  HealthResponse,
+  RadarItem,
+  SampleItem,
+  User,
+} from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:7860").replace(/\/$/, "");
 const TOKEN_KEY = "studio_hub_jwt";
@@ -34,7 +42,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 /**
- * Flujo A: Petición silenciosa GET /api/health para despertar el Space de Hugging Face.
+ * Flujo A: Petición silenciosa GET /api/health para despertar el backend.
  */
 export async function pingBackendHealth(signal?: AbortSignal): Promise<HealthResponse> {
   const resp = await fetch(`${API_BASE}/api/health`, { signal });
@@ -51,19 +59,75 @@ export async function loginUser(email: string, password: string): Promise<{ acce
   });
 }
 
-export async function registerUser(
+export async function requestAccess(
   email: string,
   username: string,
-  password: string
-): Promise<{ access_token: string; user: User }> {
-  return apiFetch("/api/auth/register", {
+  message = ""
+): Promise<{ ok: boolean; message: string }> {
+  return apiFetch("/api/auth/request-access", {
     method: "POST",
-    body: JSON.stringify({ email, username, password }),
+    body: JSON.stringify({ email, username, message }),
   });
 }
 
 export async function fetchCurrentUser(): Promise<User> {
   return apiFetch("/api/auth/me");
+}
+
+export async function adminLogin(
+  username: string,
+  password: string
+): Promise<{ access_token: string; user: User }> {
+  return apiFetch("/api/admin/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  return apiFetch("/api/admin/overview");
+}
+
+export async function fetchAccessRequests(): Promise<{ items: AccessRequestItem[] }> {
+  return apiFetch("/api/admin/requests");
+}
+
+export async function approveAccessRequest(
+  requestId: string,
+  password: string
+): Promise<{ ok: boolean; user: AdminUserItem }> {
+  return apiFetch(`/api/admin/requests/${requestId}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
+export async function rejectAccessRequest(requestId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/admin/requests/${requestId}/reject`, {
+    method: "POST",
+  });
+}
+
+export async function fetchAdminUsers(): Promise<{ items: AdminUserItem[] }> {
+  return apiFetch("/api/admin/users");
+}
+
+export async function createAdminUser(payload: {
+  email: string;
+  username: string;
+  password: string;
+  role: "producer" | "admin";
+}): Promise<{ user: AdminUserItem }> {
+  return apiFetch("/api/admin/users", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminUser(userId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/admin/users/${userId}`, {
+    method: "DELETE",
+  });
 }
 
 export async function fetchSamples(params: {

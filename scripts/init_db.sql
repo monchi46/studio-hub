@@ -18,6 +18,18 @@ CREATE TABLE IF NOT EXISTS core.users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS core.access_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL,
+    username TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_core_access_requests_status ON core.access_requests (status, created_at DESC);
+
 -- 2. Schema SPLICE (Samples, presets, embeddings y radar de descubrimiento)
 CREATE SCHEMA IF NOT EXISTS splice;
 

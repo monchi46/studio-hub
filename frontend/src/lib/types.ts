@@ -45,3 +45,37 @@ export interface RadarItem {
   summary: string | null;
   published_at: string;
 }
+
+export interface AccessRequestItem {
+  id: string;
+  email: string;
+  username: string;
+  message: string;
+  status: "pending" | "approved" | "rejected" | string;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+export interface AdminOverview {
+  services: {
+    neon_db: string;
+    backblaze_b2: string;
+    google_drive_oauth: string;
+  };
+  stats: {
+    users_count: number;
+    pending_requests_count: number;
+    samples_count: number;
+    favorites_count: number;
+    radar_items_count: number;
+    beats_count: number;
+  };
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  username: string;
+  role: string;
+  created_at: string;
+}

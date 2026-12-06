@@ -32,13 +32,14 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, email: str, username: str) -> str:
+def create_access_token(user_id: str, email: str, username: str, role: str = "producer") -> str:
     settings = get_settings()
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "email": email,
         "username": username,
+        "role": role,
         "iat": now,
         "exp": now + timedelta(hours=settings.jwt_expire_hours),
     }
@@ -65,6 +66,45 @@ async def get_current_user(
             detail="Autenticación JWT requerida",
         )
     return decode_access_token(creds.credentials)
+
+
+async def get_current_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acceso restringido a administradores",
+        )
+    return user
+
+
+async def ensure_default_admin(pool: Any) -> None:
+    """Crea el usuario administrador inicial si no existe ninguno en core.users."""
+    if pool is None:
+        return
+    settings = get_settings()
+    admin_user = settings.admin_username.strip().lower()
+    async with pool.acquire() as conn:
+        exists = await conn.fetchval("SELECT 1 FROM core.users WHERE role = 'admin' LIMIT 1")
+        if exists:
+            return
+        conflict = await conn.fetchval("SELECT id FROM core.users WHERE LOWER(email) = $1", admin_user)
+        pw_hash = hash_password(settings.admin_password)
+        if conflict:
+            await conn.execute(
+                "UPDATE core.users SET role = 'admin', password_hash = $1 WHERE id = $2",
+                pw_hash,
+                conflict,
+            )
+        else:
+            await conn.execute(
+                """
+                INSERT INTO core.users (email, username, password_hash, role)
+                VALUES ($1, $2, $3, 'admin')
+                """,
+                admin_user,
+                settings.admin_username.strip(),
+                pw_hash,
+            )
 
 
 async def get_current_user_for_stream(

@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.apps import auth_router, splice_router
+from app.apps import admin_router, auth_router, splice_router
+from app.core.auth import ensure_default_admin
 from app.core.config import get_settings
-from app.core.db import check_db_health, close_db_pool, init_db_pool
+from app.core.db import check_db_health, close_db_pool, get_db_pool, init_db_pool
 from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
 
@@ -15,6 +16,11 @@ from app.core.storage_drive import drive_storage
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await init_db_pool()
+    try:
+        pool = get_db_pool()
+        await ensure_default_admin(pool)
+    except RuntimeError:
+        pass
     yield
     await close_db_pool()
 
@@ -55,3 +61,4 @@ async def health_check():
 
 app.include_router(auth_router.router)
 app.include_router(splice_router.router)
+app.include_router(admin_router.router)
