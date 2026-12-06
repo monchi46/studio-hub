@@ -23,12 +23,12 @@ REDDIT_SOURCES = [
 
 RSS_SOURCES = [
     {"name": "Kits4Beats", "url": "https://kits4beats.com/feed/", "category": "pack"},
-    {"name": "AudioTools", "url": "https://audiotools.in/feed/", "category": "plugin"},
+    {"name": "AudioTools", "url": "https://audiotools.me/feed/", "category": "plugin"},
 ]
 
 ALL_RADAR_SOURCE_NAMES = [f"r/{s['subreddit']}" for s in REDDIT_SOURCES] + [s["name"] for s in RSS_SOURCES]
 
-USER_AGENT = "StudioHubRadarBot/1.1 (+https://github.com/monchi46/studio-hub)"
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -320,7 +320,16 @@ async def _search_wordpress(
             )
     except Exception:
         pass
-    return wp_items
+
+    # Fallback 3: leer el feed principal y filtrar localmente por las palabras buscadas
+    if not wp_items:
+        feed_items = await _fetch_rss(client, source_name, feed_url, category)
+        tokens = [t.lower() for t in query.split() if t.strip()]
+        for it in feed_items:
+            hay = f"{it['title']} {it.get('summary') or ''}".lower()
+            if all(tok in hay for tok in tokens):
+                wp_items.append(it)
+    return wp_items[:limit]
 
 
 async def search_all_radar_sources(query: str, limit_per_source: int = 25) -> list[dict[str, Any]]:

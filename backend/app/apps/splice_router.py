@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -522,6 +523,36 @@ async def export_custom_kit_zip(
     return FileResponse(path=zip_path, filename=f"{kit_name}.zip", media_type="application/zip")
 
 
+_last_radar_auto_sync: float = 0.0
+
+
+async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
+    inserted = 0
+    for item in items:
+        res = await conn.fetchval(
+            """
+            INSERT INTO splice.radar_items
+                (title, source, category, url, author, thumbnail_url, summary, published_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (url) DO UPDATE SET
+                thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
+                summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
+            RETURNING (xmax = 0)
+            """,
+            item["title"],
+            item["source"],
+            item["category"],
+            item["url"],
+            item["author"],
+            item["thumbnail_url"],
+            item["summary"],
+            item["published_at"],
+        )
+        if res:
+            inserted += 1
+    return inserted
+
+
 @router.get("/radar")
 async def list_radar_items(
     source: str = Query(default="all"),
@@ -533,33 +564,52 @@ async def list_radar_items(
     user: dict = Depends(get_current_user),
 ):
     """
-    Flujo D: Lee los packs descubiertos por GitHub Actions (radar_cron.yml) o sincronización manual en Neon.
+    Flujo D: Devuelve los últimos posts de los Reddits, AudioTools y Kits4Beats.
+    Si el caché en Neon está vacío o lleva >10 min sin refrescarse, sincroniza en vivo automáticamente.
     """
+    global _last_radar_auto_sync
     pool = get_db_pool()
     user_id = user["sub"]
-    conditions = ["1=1"]
-    params: list[Any] = [user_id]
 
-    if not include_dismissed:
-        conditions.append("d.radar_item_id IS NULL")
-    if saved_only:
-        conditions.append("sv.radar_item_id IS NOT NULL")
-    if source != "all":
-        params.append(source)
-        conditions.append(f"r.source = ${len(params)}")
-    if category != "all":
-        params.append(category)
-        conditions.append(f"r.category = ${len(params)}")
-    if q.strip():
-        params.append(f"%{q.strip()}%")
-        conditions.append(
-            f"(r.title ILIKE ${len(params)} OR COALESCE(r.summary, '') ILIKE ${len(params)} OR r.source ILIKE ${len(params)})"
-        )
-
-    where_sql = " AND ".join(conditions)
-    params.append(limit)
-
+    now = time.monotonic()
+    should_auto_sync = (now - _last_radar_auto_sync) > 600
     async with pool.acquire() as conn:
+        if not should_auto_sync:
+            total_in_db = await conn.fetchval("SELECT COUNT(*) FROM splice.radar_items")
+            if not total_in_db:
+                should_auto_sync = True
+
+        if should_auto_sync:
+            try:
+                fresh = await fetch_all_radar_items()
+                if fresh:
+                    await _upsert_radar_items(conn, fresh)
+                    _last_radar_auto_sync = time.monotonic()
+            except Exception:
+                pass
+
+        conditions = ["1=1"]
+        params: list[Any] = [user_id]
+
+        if not include_dismissed:
+            conditions.append("d.radar_item_id IS NULL")
+        if saved_only:
+            conditions.append("sv.radar_item_id IS NOT NULL")
+        if source != "all":
+            params.append(source)
+            conditions.append(f"r.source = ${len(params)}")
+        if category != "all":
+            params.append(category)
+            conditions.append(f"r.category = ${len(params)}")
+        if q.strip():
+            params.append(f"%{q.strip()}%")
+            conditions.append(
+                f"(r.title ILIKE ${len(params)} OR COALESCE(r.summary, '') ILIKE ${len(params)} OR r.source ILIKE ${len(params)})"
+            )
+
+        where_sql = " AND ".join(conditions)
+        params.append(limit)
+
         rows = await conn.fetch(
             f"""
             SELECT r.id::text, r.title, r.source, r.category, r.url, r.author,
