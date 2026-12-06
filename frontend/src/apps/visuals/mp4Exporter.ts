@@ -1,7 +1,6 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 
-const FPS = 60;
-const VIDEO_BITRATE = 6_000_000;
+const DEFAULT_FPS = 30;
 const AUDIO_BITRATE = 192_000;
 const FFMPEG_CORE_BASE = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
 
@@ -10,6 +9,9 @@ export interface ExportMp4Options {
   audioFile: File;
   startOffset: number;
   clipDuration: number;
+  fps?: 30 | 60;
+  videoBitrate?: number;
+  needsFft?: boolean;
   renderFrame: (
     elapsedSec: number,
     customBins?: Uint8Array,
@@ -18,24 +20,31 @@ export interface ExportMp4Options {
   onProgress: (percent: number, stage: string) => void;
 }
 
+const FFT_N = 256;
+const HANN_WINDOW = new Float32Array(FFT_N);
+for (let i = 0; i < FFT_N; i++) {
+  HANN_WINDOW[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (FFT_N - 1)));
+}
+
 /**
- * Calcula un espectro de 128 bins (0..255) mediante FFT Radix-2 sobre PCM
- * para renderizar offline a máxima velocidad sin esperar reproducción en tiempo real.
+ * Calcula un espectro de 128 bins (0..255) mediante FFT Radix-2 reutilizando buffers
+ * preasignados (cero asignaciones por fotograma).
  */
 function computeFftBinsAtTime(
   monoPcm: Float32Array,
   sampleRate: number,
-  timeSec: number
+  timeSec: number,
+  re: Float32Array,
+  im: Float32Array,
+  binsOut: Uint8Array
 ): Uint8Array {
-  const N = 256;
+  const N = FFT_N;
   const centerIdx = Math.floor(timeSec * sampleRate);
   const startIdx = Math.max(0, Math.min(monoPcm.length - N, centerIdx - (N >> 1)));
 
-  const re = new Float32Array(N);
-  const im = new Float32Array(N);
   for (let i = 0; i < N; i++) {
-    const hann = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (N - 1)));
-    re[i] = (monoPcm[startIdx + i] || 0) * hann;
+    re[i] = (monoPcm[startIdx + i] || 0) * HANN_WINDOW[i];
+    im[i] = 0;
   }
 
   // Bit-reversal permutation
@@ -79,21 +88,22 @@ function computeFftBinsAtTime(
     }
   }
 
-  const bins = new Uint8Array(N >> 1);
   for (let i = 0; i < N >> 1; i++) {
     const mag = Math.hypot(re[i], im[i]) / (N * 0.25);
     const db = 20 * Math.log10(Math.max(mag, 1e-5));
     const norm = Math.max(0, Math.min(1, (db + 65) / 60));
-    bins[i] = Math.round(norm * 255);
+    binsOut[i] = Math.round(norm * 255);
   }
-  return bins;
+  return binsOut;
 }
 
 async function probeWebCodecsMp4Support(
   width: number,
   height: number,
   sampleRate: number,
-  channels: number
+  channels: number,
+  fps: number,
+  videoBitrate: number
 ): Promise<string | null> {
   if (typeof VideoEncoder === "undefined" || typeof AudioEncoder === "undefined") {
     return null;
@@ -112,8 +122,8 @@ async function probeWebCodecsMp4Support(
         codec,
         width,
         height,
-        bitrate: VIDEO_BITRATE,
-        framerate: FPS,
+        bitrate: videoBitrate,
+        framerate: fps,
       });
       if (videoSup.supported) return codec;
     }
@@ -124,23 +134,25 @@ async function probeWebCodecsMp4Support(
 }
 
 /**
- * Ruta primaria: WebCodecs (H.264 + AAC) + mp4-muxer offline a alta velocidad.
+ * Ruta primaria: WebCodecs (H.264 + AAC) + mp4-muxer offline con backpressure real y cero fugas de RAM.
  */
 async function exportWithWebCodecs(
   opts: ExportMp4Options,
   audioBuffer: AudioBuffer,
-  avcCodec: string
+  avcCodec: string,
+  fps: number,
+  videoBitrate: number
 ): Promise<Blob> {
-  const { canvas, startOffset, clipDuration, renderFrame, onProgress } = opts;
+  const { canvas, startOffset, clipDuration, needsFft = true, renderFrame, onProgress } = opts;
   const sampleRate = audioBuffer.sampleRate;
   const numChannels = Math.min(2, audioBuffer.numberOfChannels);
   const actualDuration = Math.max(
     0.5,
     Math.min(clipDuration, audioBuffer.duration - startOffset)
   );
-  const totalFrames = Math.ceil(actualDuration * FPS);
+  const totalFrames = Math.ceil(actualDuration * fps);
 
-  // Mezclar mono para análisis FFT por fotograma
+  // Mezclar en mono únicamente la ventana recortada [startOffset, startOffset + actualDuration]
   const startSample = Math.floor(startOffset * sampleRate);
   const totalSamples = Math.floor(actualDuration * sampleRate);
   const monoSlice = new Float32Array(totalSamples);
@@ -158,7 +170,7 @@ async function exportWithWebCodecs(
       codec: "avc",
       width: canvas.width,
       height: canvas.height,
-      frameRate: FPS,
+      frameRate: fps,
     },
     audio: {
       codec: "aac",
@@ -180,8 +192,8 @@ async function exportWithWebCodecs(
     codec: avcCodec,
     width: canvas.width,
     height: canvas.height,
-    bitrate: VIDEO_BITRATE,
-    framerate: FPS,
+    bitrate: videoBitrate,
+    framerate: fps,
   });
 
   const audioEncoder = new AudioEncoder({
@@ -197,12 +209,13 @@ async function exportWithWebCodecs(
     bitrate: AUDIO_BITRATE,
   });
 
-  // Codificar audio en bloques de 4096 frames planares
+  // Codificar audio reutilizando un único buffer planar
   const chunkFrames = 4096;
+  const fullPlanar = new Float32Array(chunkFrames * numChannels);
   for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
     if (encoderError) throw encoderError;
     const count = Math.min(chunkFrames, totalSamples - offset);
-    const planar = new Float32Array(count * numChannels);
+    const planar = count === chunkFrames ? fullPlanar : new Float32Array(count * numChannels);
     for (let ch = 0; ch < numChannels; ch++) {
       const src = audioBuffer.getChannelData(ch);
       planar.set(src.subarray(startSample + offset, startSample + offset + count), ch * count);
@@ -220,34 +233,47 @@ async function exportWithWebCodecs(
     audioData.close();
   }
 
-  // Renderizar y codificar vídeo H.264 cuadro a cuadro
-  const tdWindow = new Float32Array(256);
+  // Buffers preasignados para el bucle de vídeo
+  const tdWindow = new Float32Array(FFT_N);
+  const fftRe = new Float32Array(FFT_N);
+  const fftIm = new Float32Array(FFT_N);
+  const fftBins = new Uint8Array(FFT_N >> 1);
+  const frameDurationUs = Math.round((1 / fps) * 1_000_000);
+  let lastYieldMs = performance.now();
+
   for (let f = 0; f < totalFrames; f++) {
     if (encoderError) throw encoderError;
-    const elapsed = f / FPS;
-    const bins = computeFftBinsAtTime(monoSlice, sampleRate, elapsed);
+    const elapsed = f / fps;
 
     const centerIdx = Math.floor(elapsed * sampleRate);
-    const startIdx = Math.max(0, Math.min(monoSlice.length - 256, centerIdx - 128));
-    for (let i = 0; i < 256; i++) {
+    const startIdx = Math.max(0, Math.min(monoSlice.length - FFT_N, centerIdx - (FFT_N >> 1)));
+    for (let i = 0; i < FFT_N; i++) {
       tdWindow[i] = monoSlice[startIdx + i] || 0;
     }
 
+    const bins = needsFft
+      ? computeFftBinsAtTime(monoSlice, sampleRate, elapsed, fftRe, fftIm, fftBins)
+      : undefined;
+
     renderFrame(elapsed, bins, tdWindow);
 
-    const timestampUs = Math.round((f / FPS) * 1_000_000);
-    const durationUs = Math.round((1 / FPS) * 1_000_000);
-    const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: durationUs });
-    videoEncoder.encode(frame, { keyFrame: f % (FPS * 2) === 0 });
+    const timestampUs = Math.round((f / fps) * 1_000_000);
+    const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs });
+    videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
     frame.close();
 
-    // Evitar saturar la cola de hardware del encoder
-    if (videoEncoder.encodeQueueSize > 12) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 4));
+    // Backpressure real: esperar si el encoder acumula >= 4 frames para evitar picos de RAM/VRAM
+    while (videoEncoder.encodeQueueSize >= 4) {
+      if (encoderError) throw encoderError;
+      await new Promise<void>((resolve) => setTimeout(resolve, 6));
+      lastYieldMs = performance.now();
     }
-    if (f % 10 === 0 || f === totalFrames - 1) {
-      onProgress(Math.round(((f + 1) / totalFrames) * 95), "Codificando H.264/AAC...");
+
+    // Ceder al hilo principal cada ~16 ms para mantener la UI fluida
+    if (f % 4 === 0 || f === totalFrames - 1 || performance.now() - lastYieldMs > 16) {
+      onProgress(Math.round(((f + 1) / totalFrames) * 95), `Codificando MP4 (${fps} FPS)...`);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYieldMs = performance.now();
     }
   }
 
@@ -263,12 +289,14 @@ async function exportWithWebCodecs(
 
 /**
  * Ruta universal de respaldo: captura en tiempo real + transcodificación garantizada a .mp4
- * con @ffmpeg/ffmpeg (WASM single-thread, sin requerir cabeceras COOP/COEP).
+ * con @ffmpeg/ffmpeg (WASM single-thread).
  */
 async function exportWithMediaRecorderAndFfmpeg(
   opts: ExportMp4Options,
   audioElement: HTMLAudioElement,
-  audioStream: MediaStream
+  audioStream: MediaStream,
+  fps: number,
+  videoBitrate: number
 ): Promise<Blob> {
   const { canvas, startOffset, clipDuration, renderFrame, onProgress } = opts;
 
@@ -279,7 +307,7 @@ async function exportWithMediaRecorderAndFfmpeg(
   ].find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m));
 
   const recordMime = nativeMp4Mime || "video/webm;codecs=vp8,opus";
-  const canvasStream = canvas.captureStream(FPS);
+  const canvasStream = canvas.captureStream(fps);
   const combined = new MediaStream([
     ...canvasStream.getVideoTracks(),
     ...audioStream.getAudioTracks(),
@@ -289,7 +317,7 @@ async function exportWithMediaRecorderAndFfmpeg(
     const chunks: BlobPart[] = [];
     const recorder = new MediaRecorder(combined, {
       mimeType: recordMime,
-      videoBitsPerSecond: VIDEO_BITRATE,
+      videoBitsPerSecond: videoBitrate,
     });
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
@@ -307,7 +335,7 @@ async function exportWithMediaRecorderAndFfmpeg(
       const ratio = Math.min(1, elapsed / clipDuration);
       onProgress(
         Math.round(ratio * (nativeMp4Mime ? 98 : 65)),
-        "Capturando vídeo 60 FPS..."
+        `Capturando vídeo ${fps} FPS...`
       );
       renderFrame(elapsed);
       if (elapsed >= clipDuration || audioElement.ended) {
@@ -326,7 +354,6 @@ async function exportWithMediaRecorderAndFfmpeg(
     return new Blob([recordedBlob], { type: "video/mp4" });
   }
 
-  // Transcodificar WebM -> MP4 (H.264 + AAC) en cliente con ffmpeg.wasm
   onProgress(70, "Cargando motor MP4 (ffmpeg.wasm)...");
   const [{ FFmpeg }, { fetchFile, toBlobURL }] = await Promise.all([
     import("@ffmpeg/ffmpeg"),
@@ -355,7 +382,7 @@ async function exportWithMediaRecorderAndFfmpeg(
     "-pix_fmt",
     "yuv420p",
     "-r",
-    String(FPS),
+    String(fps),
     "-c:a",
     "aac",
     "-b:a",
@@ -376,34 +403,51 @@ async function exportWithMediaRecorderAndFfmpeg(
   return new Blob([bytes], { type: "video/mp4" });
 }
 
+async function decodeAudioFile(audioFile: File): Promise<AudioBuffer> {
+  const decodeCtx = new AudioContext();
+  try {
+    const rawBuf = await audioFile.arrayBuffer();
+    return await decodeCtx.decodeAudioData(rawBuf);
+  } finally {
+    await decodeCtx.close().catch(() => undefined);
+  }
+}
+
 export async function exportAlwaysMp4(
   opts: ExportMp4Options,
   fallbackAudioEl: HTMLAudioElement,
   ensureLiveStream: () => Promise<MediaStream>
 ): Promise<{ blob: Blob; engine: "webcodecs" | "ffmpeg-wasm" }> {
+  const fps = opts.fps ?? DEFAULT_FPS;
+  const videoBitrate = opts.videoBitrate ?? (fps === 60 ? 5_200_000 : 3_200_000);
+
   opts.onProgress(2, "Decodificando audio...");
-  const decodeCtx = new AudioContext();
   try {
-    const rawBuf = await opts.audioFile.arrayBuffer();
-    const audioBuffer = await decodeCtx.decodeAudioData(rawBuf);
+    const audioBuffer = await decodeAudioFile(opts.audioFile);
     const avcCodec = await probeWebCodecsMp4Support(
       opts.canvas.width,
       opts.canvas.height,
       audioBuffer.sampleRate,
-      Math.min(2, audioBuffer.numberOfChannels)
+      Math.min(2, audioBuffer.numberOfChannels),
+      fps,
+      videoBitrate
     );
 
     if (avcCodec) {
-      const blob = await exportWithWebCodecs(opts, audioBuffer, avcCodec);
+      const blob = await exportWithWebCodecs(opts, audioBuffer, avcCodec, fps, videoBitrate);
       return { blob, engine: "webcodecs" };
     }
   } catch {
     // Si falla WebCodecs en algún SO/driver, cae limpiamente al respaldo ffmpeg.wasm
-  } finally {
-    await decodeCtx.close().catch(() => undefined);
   }
 
   const stream = await ensureLiveStream();
-  const blob = await exportWithMediaRecorderAndFfmpeg(opts, fallbackAudioEl, stream);
+  const blob = await exportWithMediaRecorderAndFfmpeg(
+    opts,
+    fallbackAudioEl,
+    stream,
+    fps,
+    videoBitrate
+  );
   return { blob, engine: "ffmpeg-wasm" };
 }

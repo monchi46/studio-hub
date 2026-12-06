@@ -12,9 +12,13 @@ import { exportAlwaysMp4 } from "./mp4Exporter";
 
 type TemplateId = "reactive" | "minimal" | "vhs" | "untitled-light" | "untitled-dark";
 type ClipDuration = 15 | 30 | 60;
+type ExportFps = 30 | 60;
 
 const CANVAS_W = 1080;
 const CANVAS_H = 1920;
+const RIBBON_POINTS = 64;
+const RIBBON_X = new Float32Array(RIBBON_POINTS);
+const RIBBON_Y = new Float32Array(RIBBON_POINTS);
 
 function formatTimecodeShort(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -24,60 +28,61 @@ function formatTimecodeShort(sec: number): string {
 }
 
 /**
- * Dibuja la onda vertical continua estilo [untitled] / [membership]:
- * Toma muestras reales en el dominio del tiempo (PCM [-1..1]) y las suaviza
- * con curvas cuadráticas sobre un eje vertical central con envolvente orgánica.
+ * Dibuja la onda vertical continua estilo [untitled] / [membership] sin asignaciones por frame
+ * ni shadowBlur costoso (usa doble trazo para halo luminoso en modo oscuro).
  */
 function drawVerticalRibbonWave(
   ctx: CanvasRenderingContext2D,
   samples: Float32Array,
   timeSec: number,
   strokeColor: string,
-  glowColor?: string
+  haloColor?: string
 ) {
   const centerX = CANVAS_W / 2;
   const topY = 670;
   const height = 700;
-  const pointCount = 64;
-  const step = Math.max(1, Math.floor(samples.length / pointCount));
+  const step = Math.max(1, Math.floor(samples.length / RIBBON_POINTS));
 
-  const points: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i < pointCount; i++) {
-    const progress = i / (pointCount - 1);
+  for (let i = 0; i < RIBBON_POINTS; i++) {
+    const progress = i / (RIBBON_POINTS - 1);
     const y = topY + progress * height;
-    // Envolvente gradual: sutil arriba, más expresiva hacia la base (como la referencia)
     const envelope = 0.28 + Math.pow(progress, 1.15) * 0.92;
-    // Pico de entrada suave en los extremos
-    const edgeFade = Math.sin(Math.min(1, progress * 8) * (Math.PI / 2)) *
+    const edgeFade =
+      Math.sin(Math.min(1, progress * 8) * (Math.PI / 2)) *
       Math.sin(Math.min(1, (1 - progress) * 10) * (Math.PI / 2));
 
     const sampleIdx = Math.min(samples.length - 1, i * step);
     const rawSample = samples[sampleIdx] || 0;
-    // Suave modulación portadora para que incluso en pasajes graves mantenga ritmo sinuoso
     const carrier = Math.sin(progress * Math.PI * 16 - timeSec * 7.5) * 0.12;
-    const displacement = (rawSample * 240 + carrier * 95) * envelope * edgeFade;
-    points.push({ x: centerX + displacement, y });
+    RIBBON_X[i] = centerX + (rawSample * 240 + carrier * 95) * envelope * edgeFade;
+    RIBBON_Y[i] = y;
   }
+
+  const tracePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(RIBBON_X[0], RIBBON_Y[0]);
+    for (let i = 1; i < RIBBON_POINTS - 1; i++) {
+      const xc = (RIBBON_X[i] + RIBBON_X[i + 1]) / 2;
+      const yc = (RIBBON_Y[i] + RIBBON_Y[i + 1]) / 2;
+      ctx.quadraticCurveTo(RIBBON_X[i], RIBBON_Y[i], xc, yc);
+    }
+    ctx.lineTo(RIBBON_X[RIBBON_POINTS - 1], RIBBON_Y[RIBBON_POINTS - 1]);
+  };
 
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.lineWidth = 18;
-  ctx.strokeStyle = strokeColor;
-  if (glowColor) {
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = 24;
+
+  if (haloColor) {
+    ctx.lineWidth = 34;
+    ctx.strokeStyle = haloColor;
+    tracePath();
+    ctx.stroke();
   }
 
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-  for (let i = 1; i < points.length - 1; i++) {
-    const xc = (points[i].x + points[i + 1].x) / 2;
-    const yc = (points[i].y + points[i + 1].y) / 2;
-    ctx.quadraticCurveTo(points[i].x, points[i].y, xc, yc);
-  }
-  const last = points[points.length - 1];
-  ctx.lineTo(last.x, last.y);
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = strokeColor;
+  tracePath();
   ctx.stroke();
   ctx.restore();
 }
@@ -88,6 +93,7 @@ export default function VisualsApp() {
   const [audioDuration, setAudioDuration] = useState(0);
   const [startOffset, setStartOffset] = useState(0);
   const [clipDuration, setClipDuration] = useState<ClipDuration>(15);
+  const [exportFps, setExportFps] = useState<ExportFps>(30);
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
   const [handle, setHandle] = useState("@studiohub");
@@ -104,6 +110,12 @@ export default function VisualsApp() {
   );
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const bgCacheCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bgCacheKeyRef = useRef<string>("");
+  const liveBinsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(128));
+  const liveTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
+  const idleTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
+
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -123,9 +135,14 @@ export default function VisualsApp() {
 
   function handleCoverSelect(file: File | undefined) {
     if (!file) return;
+    const imgUrl = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => setCoverImg(img);
-    img.src = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(imgUrl);
+      setCoverImg(img);
+    };
+    img.onerror = () => URL.revokeObjectURL(imgUrl);
+    img.src = imgUrl;
   }
 
   const ensureAudioGraph = useCallback(() => {
@@ -155,7 +172,92 @@ export default function VisualsApp() {
     };
   }, []);
 
-  // Renderizado a 60 FPS en Canvas 1080x1920
+  /** Pre-renderiza la capa estática de cada plantilla para evitar draw calls repetidos por frame. */
+  const getStaticBackground = useCallback((): HTMLCanvasElement => {
+    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}`;
+    if (bgCacheCanvasRef.current && bgCacheKeyRef.current === cacheKey) {
+      return bgCacheCanvasRef.current;
+    }
+
+    const bg = bgCacheCanvasRef.current || document.createElement("canvas");
+    bg.width = CANVAS_W;
+    bg.height = CANVAS_H;
+    const bctx = bg.getContext("2d")!;
+
+    if (template === "untitled-light" || template === "untitled-dark") {
+      const isLight = template === "untitled-light";
+      bctx.fillStyle = isLight ? "#141416" : "#050507";
+      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      const pad = 28;
+      bctx.save();
+      bctx.beginPath();
+      bctx.roundRect(pad, pad, CANVAS_W - pad * 2, CANVAS_H - pad * 2, 54);
+      bctx.fillStyle = isLight ? "#F5F5F7" : "#121215";
+      bctx.fill();
+      bctx.restore();
+
+      const rawTag = (handle || "[studio]").trim();
+      const tagLabel =
+        rawTag.startsWith("[") && rawTag.endsWith("]")
+          ? rawTag
+          : `[${rawTag.replace(/^@/, "")}]`;
+      bctx.textAlign = "right";
+      bctx.fillStyle = isLight ? "#1D1D1F" : "#F5F5F7";
+      bctx.font = "700 46px Inter, -apple-system, sans-serif";
+      bctx.fillText(tagLabel, CANVAS_W - 88, 138);
+
+      bctx.textAlign = "center";
+      bctx.fillStyle = isLight ? "#AEAEB2" : "#8E8E93";
+      bctx.font = "500 32px 'JetBrains Mono', monospace";
+      bctx.fillText(title.slice(0, 32), CANVAS_W / 2, 510);
+    } else if (template === "vhs") {
+      bctx.fillStyle = "#0a0a0c";
+      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      bctx.fillStyle = "rgba(255,255,255,0.03)";
+      for (let y = 0; y < CANVAS_H; y += 6) {
+        bctx.fillRect(0, y, CANVAS_W, 2);
+      }
+    } else if (template === "minimal") {
+      bctx.fillStyle = "#09090b";
+      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+
+    if (template === "vhs" || template === "minimal") {
+      const coverSize = 560;
+      const cx = (CANVAS_W - coverSize) / 2;
+      const cy = 420;
+      bctx.save();
+      bctx.beginPath();
+      bctx.roundRect(cx, cy, coverSize, coverSize, template === "minimal" ? 12 : 28);
+      bctx.clip();
+      if (coverImg) {
+        bctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
+      } else {
+        bctx.fillStyle = "#14171f";
+        bctx.fillRect(cx, cy, coverSize, coverSize);
+        bctx.strokeStyle = "rgba(255,255,255,0.1)";
+        bctx.lineWidth = 4;
+        bctx.strokeRect(cx, cy, coverSize, coverSize);
+      }
+      bctx.restore();
+
+      bctx.textAlign = "center";
+      bctx.fillStyle = "#f4f4f6";
+      bctx.font = "700 54px Inter, sans-serif";
+      bctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
+
+      bctx.fillStyle = "#a0a6b2";
+      bctx.font = "500 32px 'JetBrains Mono', monospace";
+      bctx.fillText(handle, CANVAS_W / 2, 1470);
+    }
+
+    bgCacheCanvasRef.current = bg;
+    bgCacheKeyRef.current = cacheKey;
+    return bg;
+  }, [coverImg, handle, template, title]);
+
+  // Renderizado optimizado en Canvas 1080x1920
   const drawFrame = useCallback(
     (timeSec: number, customBins?: Uint8Array, customTimeDomain?: Float32Array) => {
       const canvas = canvasRef.current;
@@ -164,66 +266,28 @@ export default function VisualsApp() {
       if (!ctx) return;
 
       const analyser = analyserRef.current;
-      let bins: Uint8Array;
-      if (customBins) {
-        bins = customBins;
-      } else {
-        const liveBins = new Uint8Array(analyser ? analyser.frequencyBinCount : 128);
-        if (analyser) analyser.getByteFrequencyData(liveBins);
-        bins = liveBins;
-      }
-
-      let timeSamples: Float32Array;
-      if (customTimeDomain) {
-        timeSamples = customTimeDomain;
-      } else if (analyser && audioElRef.current && !audioElRef.current.paused) {
-        const liveTd = new Float32Array(analyser.fftSize);
-        analyser.getFloatTimeDomainData(liveTd);
-        timeSamples = liveTd;
-      } else {
-        // Onda de reposo elegante para previsualización inicial antes de pulsar Play
-        const idle = new Float32Array(256);
-        for (let i = 0; i < idle.length; i++) {
-          const p = i / idle.length;
-          idle[i] = Math.sin(p * Math.PI * 16 + timeSec * 4) * 0.24;
-        }
-        timeSamples = idle;
-      }
 
       if (template === "untitled-light" || template === "untitled-dark") {
         const isLight = template === "untitled-light";
-        // Marco exterior sutil como en la referencia
-        ctx.fillStyle = isLight ? "#141416" : "#050507";
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.drawImage(getStaticBackground(), 0, 0);
 
-        // Tarjeta galería redondeada 9:16
-        const pad = 28;
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(pad, pad, CANVAS_W - pad * 2, CANVAS_H - pad * 2, 54);
-        ctx.fillStyle = isLight ? "#F5F5F7" : "#121215";
-        ctx.fill();
-        ctx.restore();
+        let timeSamples: Float32Array;
+        if (customTimeDomain) {
+          timeSamples = customTimeDomain;
+        } else if (analyser && audioElRef.current && !audioElRef.current.paused) {
+          analyser.getFloatTimeDomainData(liveTdRef.current);
+          timeSamples = liveTdRef.current;
+        } else {
+          const idle = idleTdRef.current;
+          for (let i = 0; i < idle.length; i++) {
+            idle[i] = Math.sin((i / idle.length) * Math.PI * 16 + timeSec * 4) * 0.24;
+          }
+          timeSamples = idle;
+        }
 
-        // Etiqueta superior derecha estilo [membership] / [studio]
-        const rawTag = (handle || "[studio]").trim();
-        const tagLabel =
-          rawTag.startsWith("[") && rawTag.endsWith("]")
-            ? rawTag
-            : `[${rawTag.replace(/^@/, "")}]`;
-        ctx.textAlign = "right";
-        ctx.fillStyle = isLight ? "#1D1D1F" : "#F5F5F7";
-        ctx.font = "700 46px Inter, -apple-system, sans-serif";
-        ctx.fillText(tagLabel, CANVAS_W - 88, 138);
-
-        // Título y timecode centrado en monospace sutil
         const currentTotalSec = startOffset + Math.max(0, timeSec);
         const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
         ctx.textAlign = "center";
-        ctx.fillStyle = isLight ? "#AEAEB2" : "#8E8E93";
-        ctx.font = "500 32px 'JetBrains Mono', monospace";
-        ctx.fillText(title.slice(0, 32), CANVAS_W / 2, 510);
-
         ctx.fillStyle = isLight ? "#AEAEB2" : "#6E6E73";
         ctx.font = "500 30px 'JetBrains Mono', monospace";
         ctx.fillText(
@@ -232,28 +296,29 @@ export default function VisualsApp() {
           574
         );
 
-        // Onda vertical continua real del tema
         drawVerticalRibbonWave(
           ctx,
           timeSamples,
           timeSec,
           isLight ? "#DCDCE0" : "#E4E4E7",
-          isLight ? undefined : "rgba(255,255,255,0.18)"
+          isLight ? undefined : "rgba(255,255,255,0.12)"
         );
         return;
       }
 
-      let bassSum = 0;
-      for (let i = 0; i < 12; i++) bassSum += bins[i] || 0;
-      const bassNorm = bassSum / (12 * 255);
-
-      if (template === "vhs") {
-        ctx.fillStyle = "#0a0a0c";
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-      } else if (template === "minimal") {
-        ctx.fillStyle = "#09090b";
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      let bins: Uint8Array;
+      if (customBins) {
+        bins = customBins;
       } else {
+        if (analyser) analyser.getByteFrequencyData(liveBinsRef.current);
+        bins = liveBinsRef.current;
+      }
+
+      if (template === "reactive") {
+        let bassSum = 0;
+        for (let i = 0; i < 12; i++) bassSum += bins[i] || 0;
+        const bassNorm = bassSum / (12 * 255);
+
         const grad = ctx.createRadialGradient(
           CANVAS_W / 2,
           CANVAS_H * 0.42,
@@ -266,27 +331,37 @@ export default function VisualsApp() {
         grad.addColorStop(1, "#09090b");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-      }
 
-      const coverSize = 560 + (template === "reactive" ? bassNorm * 44 : 0);
-      const cx = (CANVAS_W - coverSize) / 2;
-      const cy = 420 - (coverSize - 560) / 2;
+        const coverSize = 560 + bassNorm * 44;
+        const cx = (CANVAS_W - coverSize) / 2;
+        const cy = 420 - (coverSize - 560) / 2;
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(cx, cy, coverSize, coverSize, template === "minimal" ? 12 : 28);
-      ctx.clip();
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, coverSize, coverSize, 28);
+        ctx.clip();
+        if (coverImg) {
+          ctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
+        } else {
+          ctx.fillStyle = "#14171f";
+          ctx.fillRect(cx, cy, coverSize, coverSize);
+          ctx.strokeStyle = "rgba(255,255,255,0.1)";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(cx, cy, coverSize, coverSize);
+        }
+        ctx.restore();
 
-      if (coverImg) {
-        ctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#f4f4f6";
+        ctx.font = "700 54px Inter, sans-serif";
+        ctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
+
+        ctx.fillStyle = "#a0a6b2";
+        ctx.font = "500 32px 'JetBrains Mono', monospace";
+        ctx.fillText(handle, CANVAS_W / 2, 1470);
       } else {
-        ctx.fillStyle = "#14171f";
-        ctx.fillRect(cx, cy, coverSize, coverSize);
-        ctx.strokeStyle = "rgba(255,255,255,0.1)";
-        ctx.lineWidth = 4;
-        ctx.strokeRect(cx, cy, coverSize, coverSize);
+        ctx.drawImage(getStaticBackground(), 0, 0);
       }
-      ctx.restore();
 
       const barCount = 48;
       const barWidth = 12;
@@ -311,27 +386,14 @@ export default function VisualsApp() {
         ctx.fill();
       }
 
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#f4f4f6";
-      ctx.font = "700 54px Inter, sans-serif";
-      ctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
-
-      ctx.fillStyle = "#a0a6b2";
-      ctx.font = "500 32px 'JetBrains Mono', monospace";
-      ctx.fillText(handle, CANVAS_W / 2, 1470);
-
       if (template === "vhs") {
-        ctx.fillStyle = "rgba(255,255,255,0.03)";
-        for (let y = 0; y < CANVAS_H; y += 6) {
-          ctx.fillRect(0, y, CANVAS_W, 2);
-        }
         ctx.textAlign = "left";
         ctx.fillStyle = "#e4e4e7";
         ctx.font = "600 28px 'JetBrains Mono', monospace";
         ctx.fillText(`REC • ${timeSec.toFixed(1)}s`, 84, 150);
       }
     },
-    [audioDuration, clipDuration, coverImg, handle, startOffset, template, title]
+    [audioDuration, clipDuration, coverImg, getStaticBackground, handle, startOffset, template, title]
   );
 
   useEffect(() => {
@@ -385,12 +447,25 @@ export default function VisualsApp() {
     setExportStage("Inicializando motor MP4...");
 
     try {
+      const needsFft = template !== "untitled-light" && template !== "untitled-dark";
+      const videoBitrate =
+        exportFps === 60
+          ? needsFft
+            ? 5_200_000
+            : 4_000_000
+          : needsFft
+            ? 3_400_000
+            : 2_600_000;
+
       const { blob, engine } = await exportAlwaysMp4(
         {
           canvas: canvasRef.current,
           audioFile,
           startOffset,
           clipDuration,
+          fps: exportFps,
+          videoBitrate,
+          needsFft,
           renderFrame: (elapsed, customBins, customTimeDomain) =>
             drawFrame(elapsed, customBins, customTimeDomain),
           onProgress: (pct, stage) => {
@@ -413,12 +488,14 @@ export default function VisualsApp() {
       const a = document.createElement("a");
       a.href = url;
       a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/gi, "_") || "reel"}_9x16.mp4`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
       setExportNote({
         tone: "success",
-        text: `Reel exportado en .mp4 (H.264 + AAC, 1080×1920 @ 60 FPS) mediante ${
+        text: `Reel exportado en .mp4 (H.264 + AAC, 1080×1920 @ ${exportFps} FPS, ${(blob.size / (1024 * 1024)).toFixed(1)} MB) mediante ${
           engine === "webcodecs" ? "WebCodecs acelerado por hardware" : "FFmpeg.wasm"
         }.`,
       });
@@ -442,7 +519,7 @@ export default function VisualsApp() {
             Visuals 9:16 para Instagram
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Renderizado 1080×1920 a 60 FPS en el navegador • Exportación garantizada en .mp4
+            Renderizado 1080×1920 ({exportFps} FPS) en el navegador • Exportación directa en .mp4
           </p>
         </div>
         <EngineBadge mode="local" />
@@ -516,22 +593,40 @@ export default function VisualsApp() {
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 2. Recorte temporal
               </h2>
-              <OledDisplay className="flex items-center gap-1 p-1">
-                {([15, 30, 60] as ClipDuration[]).map((sec) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    onClick={() => setClipDuration(sec)}
-                    className={`h-7 rounded-md px-3 font-mono text-xs font-medium tabular-nums transition-colors ${
-                      clipDuration === sec
-                        ? "studio-control text-[var(--accent)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {sec}s
-                  </button>
-                ))}
-              </OledDisplay>
+              <div className="flex flex-wrap items-center gap-2">
+                <OledDisplay className="flex items-center gap-1 p-1">
+                  {([30, 60] as ExportFps[]).map((fps) => (
+                    <button
+                      key={fps}
+                      type="button"
+                      onClick={() => setExportFps(fps)}
+                      className={`h-7 rounded-md px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
+                        exportFps === fps
+                          ? "studio-control text-[var(--accent)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {fps} FPS
+                    </button>
+                  ))}
+                </OledDisplay>
+                <OledDisplay className="flex items-center gap-1 p-1">
+                  {([15, 30, 60] as ClipDuration[]).map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setClipDuration(sec)}
+                      className={`h-7 rounded-md px-3 font-mono text-xs font-medium tabular-nums transition-colors ${
+                        clipDuration === sec
+                          ? "studio-control text-[var(--accent)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </OledDisplay>
+              </div>
             </div>
 
             <OledDisplay className="mt-3 p-3.5">
