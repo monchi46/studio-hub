@@ -24,8 +24,6 @@ REDDIT_SOURCES = [
 RSS_SOURCES = [
     {"name": "Kits4Beats", "url": "https://kits4beats.com/feed/", "category": "pack"},
     {"name": "AudioTools", "url": "https://audiotools.in/feed/", "category": "plugin"},
-    {"name": "Bedroom Producers Blog", "url": "https://bedroomproducersblog.com/feed/", "category": "plugin"},
-    {"name": "Rekkerd", "url": "https://rekkerd.org/feed/", "category": "plugin"},
 ]
 
 ALL_RADAR_SOURCE_NAMES = [f"r/{s['subreddit']}" for s in REDDIT_SOURCES] + [s["name"] for s in RSS_SOURCES]
@@ -95,43 +93,60 @@ def _parse_rss_date(raw: str | None) -> datetime:
         return datetime.now(timezone.utc)
 
 
-async def _fetch_reddit(client: httpx.AsyncClient, subreddit: str, category: str) -> list[dict[str, Any]]:
-    url = f"https://www.reddit.com/r/{subreddit}/new.json?limit=20"
+def _parse_reddit_posts(posts: list[dict[str, Any]], subreddit: str, category: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
+    for post in posts:
+        if post.get("stickied"):
+            continue
+        permalink = post.get("permalink", "")
+        post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
+        if not post_url:
+            continue
+        title = (post.get("title") or "Untitled")[:300]
+        created_utc = post.get("created_utc")
+        published_at = (
+            datetime.fromtimestamp(float(created_utc), tz=timezone.utc)
+            if created_utc
+            else datetime.now(timezone.utc)
+        )
+        items.append(
+            {
+                "title": title,
+                "source": f"r/{subreddit}",
+                "category": classify_category(title, category),
+                "url": post_url,
+                "author": post.get("author"),
+                "thumbnail_url": _extract_reddit_thumbnail(post),
+                "summary": clean_html_summary(post.get("selftext")),
+                "published_at": published_at,
+            }
+        )
+    return items
+
+
+async def _fetch_reddit(client: httpx.AsyncClient, subreddit: str, category: str) -> list[dict[str, Any]]:
+    pullpush_url = (
+        f"https://api.pullpush.io/reddit/search/submission/"
+        f"?subreddit={subreddit}&sort=desc&sort_type=created_utc&size=20"
+    )
     try:
-        resp = await client.get(url, timeout=12.0)
+        resp = await client.get(pullpush_url, timeout=12.0)
         resp.raise_for_status()
-        data = resp.json()
-        for child in data.get("data", {}).get("children", []):
-            post = child.get("data", {})
-            if post.get("stickied"):
-                continue
-            permalink = post.get("permalink", "")
-            post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
-            if not post_url:
-                continue
-            title = (post.get("title") or "Untitled")[:300]
-            created_utc = post.get("created_utc")
-            published_at = (
-                datetime.fromtimestamp(created_utc, tz=timezone.utc)
-                if created_utc
-                else datetime.now(timezone.utc)
-            )
-            items.append(
-                {
-                    "title": title,
-                    "source": f"r/{subreddit}",
-                    "category": classify_category(title, category),
-                    "url": post_url,
-                    "author": post.get("author"),
-                    "thumbnail_url": _extract_reddit_thumbnail(post),
-                    "summary": clean_html_summary(post.get("selftext")),
-                    "published_at": published_at,
-                }
-            )
+        data = resp.json().get("data", [])
+        if isinstance(data, list) and data:
+            return _parse_reddit_posts(data, subreddit, category)
     except Exception:
         pass
-    return items
+
+    reddit_url = f"https://www.reddit.com/r/{subreddit}/new.json?limit=20"
+    try:
+        resp = await client.get(reddit_url, timeout=12.0)
+        resp.raise_for_status()
+        children = resp.json().get("data", {}).get("children", [])
+        posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
+        return _parse_reddit_posts(posts, subreddit, category)
+    except Exception:
+        return []
 
 
 def _find_child_text(el: ET.Element, *names: str) -> str | None:
@@ -234,40 +249,28 @@ async def _search_reddit(
     client: httpx.AsyncClient, subreddit: str, category: str, query: str, limit: int = 25
 ) -> list[dict[str, Any]]:
     encoded_q = quote_plus(query)
-    url = f"https://www.reddit.com/r/{subreddit}/search.json?q={encoded_q}&restrict_sr=1&sort=new&limit={limit}"
-    items: list[dict[str, Any]] = []
+    pullpush_url = (
+        f"https://api.pullpush.io/reddit/search/submission/"
+        f"?subreddit={subreddit}&q={encoded_q}&sort=desc&sort_type=created_utc&size={limit}"
+    )
     try:
-        resp = await client.get(url, timeout=10.0)
+        resp = await client.get(pullpush_url, timeout=12.0)
         resp.raise_for_status()
-        data = resp.json()
-        for child in data.get("data", {}).get("children", []):
-            post = child.get("data", {})
-            permalink = post.get("permalink", "")
-            post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
-            if not post_url:
-                continue
-            title = (post.get("title") or "Untitled")[:300]
-            created_utc = post.get("created_utc")
-            published_at = (
-                datetime.fromtimestamp(created_utc, tz=timezone.utc)
-                if created_utc
-                else datetime.now(timezone.utc)
-            )
-            items.append(
-                {
-                    "title": title,
-                    "source": f"r/{subreddit}",
-                    "category": classify_category(title, category),
-                    "url": post_url,
-                    "author": post.get("author"),
-                    "thumbnail_url": _extract_reddit_thumbnail(post),
-                    "summary": clean_html_summary(post.get("selftext")),
-                    "published_at": published_at,
-                }
-            )
+        data = resp.json().get("data", [])
+        if isinstance(data, list) and data:
+            return _parse_reddit_posts(data, subreddit, category)
     except Exception:
         pass
-    return items
+
+    reddit_url = f"https://www.reddit.com/r/{subreddit}/search.json?q={encoded_q}&restrict_sr=1&sort=new&limit={limit}"
+    try:
+        resp = await client.get(reddit_url, timeout=10.0)
+        resp.raise_for_status()
+        children = resp.json().get("data", {}).get("children", [])
+        posts = [c.get("data", {}) for c in children if isinstance(c, dict)]
+        return _parse_reddit_posts(posts, subreddit, category)
+    except Exception:
+        return []
 
 
 async def _search_wordpress(

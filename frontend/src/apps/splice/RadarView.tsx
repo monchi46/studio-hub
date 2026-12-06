@@ -38,11 +38,10 @@ const DEFAULT_SOURCES = [
   "r/SerumPresets",
   "r/VitalSynth",
   "r/FreeVST",
+  "r/AudioProductionDeals",
   "r/SamplePacks",
   "Kits4Beats",
   "AudioTools",
-  "Bedroom Producers Blog",
-  "Rekkerd",
 ];
 
 const CATEGORIES = [
@@ -112,20 +111,6 @@ const DEMO_RADAR_ITEMS: RadarItem[] = [
   },
   {
     id: "radar-demo-5",
-    title: "BPB Saturator & Tape Delay — Freeware VST3/AU Release",
-    source: "Bedroom Producers Blog",
-    category: "plugin",
-    url: "https://bedroomproducersblog.com/",
-    author: "BPB Editorial",
-    thumbnail_url: null,
-    summary:
-      "Plugin gratuito de saturación analógica y delay de cinta con oversampling 4x y bajo consumo de CPU.",
-    published_at: "2026-12-04T16:45:00Z",
-    is_dismissed: false,
-    is_saved: false,
-  },
-  {
-    id: "radar-demo-6",
     title: "Dusty Boom-Bap & Lo-Fi Breaks Vol. 2 (Free Royalty-Free)",
     source: "r/freedrumkits",
     category: "drumkit",
@@ -333,8 +318,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             Radar de Descubrimiento
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            11 fuentes activas (Reddit + Blogs de audio) actualizadas cada 6h y bajo demanda, sin
-            ruido ni publicidad.
+            9 fuentes activas (Reddits de producción + Kits4Beats + AudioTools) actualizadas cada 6h
+            y con búsqueda en vivo.
           </p>
         </div>
 
@@ -421,7 +406,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               id="radar-search-input"
               value={query}
               onChange={setQuery}
-              placeholder="Buscar en vivo en Reddit, AudioTools, Kits4Beats, BPB, Rekkerd (ej: serum, vital, 808)..."
+              placeholder="Buscar en vivo en los Reddits, Kits4Beats y AudioTools (ej: serum, vital, 808)..."
             />
             {liveSearchInfo && (
               <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--accent)]">
