@@ -147,6 +147,12 @@ export default function BeatsLibraryPage() {
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
+            <div className="mb-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-[var(--beats-ink)]">
+              <strong>En construcción:</strong> Por favor, sube archivos en formato{" "}
+              <strong>.mp3</strong> dentro de lo posible y no subas más de <strong>50 beats</strong>{" "}
+              mientras seguimos mejorando este apartado.
+            </div>
+
             {error && (
               <div className="mb-6 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
                 {error}

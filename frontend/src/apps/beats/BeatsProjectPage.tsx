@@ -484,6 +484,11 @@ export default function BeatsProjectPage() {
         {/* Banda gris con pistas */}
         <section className="min-h-[45vh] py-10" style={{ backgroundColor: "var(--beats-mist)" }}>
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
+            <div className="mb-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-[var(--beats-ink)]">
+              <strong>En construcción:</strong> Por favor, sube archivos en formato{" "}
+              <strong>.mp3</strong> dentro de lo posible y no subas más de <strong>50 beats</strong>.
+            </div>
+
             {notice && (
               <div className="mb-4 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-700">
                 {notice}
