@@ -483,6 +483,7 @@ async def _process_beat_version_bg(
     track_id: str,
     project_id: str,
     user_id: str,
+    username: str = "",
     workdir: Path,
     local_audio: Path,
     safe_name: str,
@@ -515,6 +516,7 @@ async def _process_beat_version_bg(
                     local_audio,
                     safe_name,
                     subfolder="Beats_Masters",
+                    user_folder=username or user_id,
                 )
 
             async def _encode_and_upload_b2() -> str | None:
@@ -695,6 +697,7 @@ async def upload_new_track(
             track_id=t_row["id"],
             project_id=project_id,
             user_id=user_id,
+            username=user.get("username") or user_id,
             workdir=workdir,
             local_audio=local_audio,
             safe_name=safe_name,
@@ -787,6 +790,7 @@ async def upload_track_version(
             track_id=track_id,
             project_id=t_row["project_id"],
             user_id=user_id,
+            username=user.get("username") or user_id,
             workdir=workdir,
             local_audio=local_audio,
             safe_name=safe_name,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from pathlib import Path
 from typing import AsyncIterator
@@ -16,10 +17,16 @@ from app.core.config import get_settings
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 
 
+def _sanitize_folder_name(name: str, fallback: str = "default") -> str:
+    cleaned = re.sub(r"[\\/'\"<>:|?*]+", "_", (name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or fallback
+
+
 class GoogleDriveOAuthClient:
     """
     Cliente Google Drive API v3 usando OAuth 2.0 con refresh_token cacheado en memoria.
-    Organización: /StudioHub/{Splice_WAVs, Presets, Beats_Masters}
+    Organización: /monchihub/{usuario}/{Splice_WAVs, Presets, Beats_Masters}
     Soporta streaming por bloques (chunks) y cabeceras HTTP Range sin bloquear el event loop.
     """
 
@@ -54,11 +61,13 @@ class GoogleDriveOAuthClient:
         return build("drive", "v3", credentials=self._get_credentials(), cache_discovery=False)
 
     def _find_or_create_folder(self, service, name: str, parent_id: str | None = None) -> str:
-        cache_key = f"{parent_id or 'root'}:{name}"
+        safe_name = _sanitize_folder_name(name)
+        cache_key = f"{parent_id or 'root'}:{safe_name}"
         if cache_key in self._folder_cache:
             return self._folder_cache[cache_key]
 
-        q = f"name = '{name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+        escaped_name = safe_name.replace("'", "\\'")
+        q = f"name = '{escaped_name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
         if parent_id:
             q += f" and '{parent_id}' in parents"
 
@@ -68,7 +77,7 @@ class GoogleDriveOAuthClient:
             folder_id = files[0]["id"]
         else:
             metadata: dict = {
-                "name": name,
+                "name": safe_name,
                 "mimeType": "application/vnd.google-apps.folder",
             }
             if parent_id:
@@ -79,13 +88,19 @@ class GoogleDriveOAuthClient:
         self._folder_cache[cache_key] = folder_id
         return folder_id
 
-    def _ensure_app_folder_with_service(self, service, subfolder: str) -> str:
-        root_id = self._find_or_create_folder(service, self.settings.google_drive_root_folder)
-        return self._find_or_create_folder(service, subfolder, parent_id=root_id)
+    def _ensure_app_folder_with_service(
+        self, service, subfolder: str, user_folder: str | None = None
+    ) -> str:
+        configured_root = (self.settings.google_drive_root_folder or "").strip()
+        root_name = "monchihub" if not configured_root or configured_root == "StudioHub" else configured_root
+        parent_id = self._find_or_create_folder(service, root_name)
+        if user_folder:
+            parent_id = self._find_or_create_folder(service, user_folder, parent_id=parent_id)
+        return self._find_or_create_folder(service, subfolder, parent_id=parent_id)
 
-    def ensure_app_folder(self, subfolder: str) -> str:
+    def ensure_app_folder(self, subfolder: str, user_folder: str | None = None) -> str:
         service = self._get_service()
-        return self._ensure_app_folder_with_service(service, subfolder)
+        return self._ensure_app_folder_with_service(service, subfolder, user_folder=user_folder)
 
     def upload_file(
         self,
@@ -93,9 +108,12 @@ class GoogleDriveOAuthClient:
         filename: str,
         subfolder: str,
         mime_type: str = "application/octet-stream",
+        user_folder: str | None = None,
     ) -> str:
         service = self._get_service()
-        folder_id = self._ensure_app_folder_with_service(service, subfolder)
+        folder_id = self._ensure_app_folder_with_service(
+            service, subfolder, user_folder=user_folder
+        )
         metadata = {"name": filename, "parents": [folder_id]}
         media = MediaFileUpload(
             str(local_path),
@@ -112,8 +130,11 @@ class GoogleDriveOAuthClient:
         filename: str,
         subfolder: str,
         mime_type: str = "application/octet-stream",
+        user_folder: str | None = None,
     ) -> str:
-        return await asyncio.to_thread(self.upload_file, local_path, filename, subfolder, mime_type)
+        return await asyncio.to_thread(
+            self.upload_file, local_path, filename, subfolder, mime_type, user_folder
+        )
 
     async def stream_file_range(
         self, file_id: str, range_header: str | None = None

@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     google_refresh_token: str = ""
-    google_drive_root_folder: str = "StudioHub"
+    google_drive_root_folder: str = "monchihub"
 
     @property
     def cors_origin_list(self) -> list[str]:

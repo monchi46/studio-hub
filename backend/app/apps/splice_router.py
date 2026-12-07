@@ -252,7 +252,10 @@ async def upload_pack_or_sample(
                 if not drive_storage.enabled:
                     return None
                 return await drive_storage.upload_file_async(
-                    asset.path, asset.filename, subfolder=drive_subfolder
+                    asset.path,
+                    asset.filename,
+                    subfolder=drive_subfolder,
+                    user_folder=user.get("username") or user_id,
                 )
 
             async def _encode_and_upload_b2() -> tuple[str | None, str | None]:
