@@ -1,4 +1,4 @@
-import { Disc3, Loader2, Pause, Play } from "lucide-react";
+import { Disc3, Loader2, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import { finishFor, projectInitials } from "./coverFinishes";
 
@@ -22,8 +22,12 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
     isBuffering,
     currentTime,
     duration,
+    volume,
+    isMuted,
     togglePlayPause,
     seekTo,
+    setVolume,
+    toggleMute,
   } = useGlobalPlayer();
 
   if (!currentSample || !currentSample.id.startsWith("beat-")) {
@@ -124,23 +128,54 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              togglePlayPause();
-            }}
-            aria-label={isPlaying ? "Pausar" : "Reproducir"}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--beats-ink)] text-[var(--beats-canvas)] transition-transform active:scale-95"
-          >
-            {isBuffering ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="h-4 w-4 fill-current" />
-            ) : (
-              <Play className="h-4 w-4 translate-x-0.5 fill-current" />
-            )}
-          </button>
+          <div className="flex shrink-0 items-center gap-3">
+            <div
+              className="hidden items-center gap-1.5 md:flex"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={isMuted || volume === 0 ? "Activar sonido" : "Silenciar"}
+                title={isMuted || volume === 0 ? "Activar sonido" : "Silenciar"}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] transition-colors hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="h-4 w-4" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                aria-label="Volumen"
+                value={isMuted ? 0 : volume}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                className="h-1.5 w-20 cursor-pointer accent-[var(--beats-accent)]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePlayPause();
+              }}
+              aria-label={isPlaying ? "Pausar" : "Reproducir"}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--beats-ink)] text-[var(--beats-canvas)] transition-transform active:scale-95"
+            >
+              {isBuffering ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isPlaying ? (
+                <Pause className="h-4 w-4 fill-current" />
+              ) : (
+                <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Móvil: Onda interactiva en vez de línea de progreso */}

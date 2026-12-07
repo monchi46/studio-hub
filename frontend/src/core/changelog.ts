@@ -19,6 +19,7 @@ export const HUB_CHANGELOG: ChangelogEntry[] = [
       "Selección libre del rango temporal sobre la onda: arrastra los bordes izquierdo y derecho para elegir exactamente el trozo que quieras (en móvil y escritorio).",
       "Onda de audio interactiva en el minirreproductor inferior de Beats en móvil en lugar de una línea simple.",
       "Nuevo menú de descarga en Beats para elegir entre MP3 (320 kbps) o la calidad original subida (WAV/FLAC/etc.).",
+      "Control deslizante de volumen y botón de silencio en el reproductor de Beats en ordenador.",
     ],
     fixes: [
       "Corregido el salto al siguiente/anterior beat en el reproductor de Beats tanto al pulsar los botones como al finalizar la reproducción.",

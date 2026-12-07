@@ -18,6 +18,8 @@ import {
   SkipForward,
   SlidersHorizontal,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -138,12 +140,16 @@ export function BeatExpandablePlayer({
     audioError,
     currentTime,
     duration,
+    volume,
+    isMuted,
     isLooping,
     playbackRate,
     varispeed,
     playSample,
     togglePlayPause,
     seekTo,
+    setVolume,
+    toggleMute,
     setIsLooping,
     setPlaybackRate,
     setVarispeed,
@@ -521,6 +527,34 @@ export function BeatExpandablePlayer({
                 <Repeat className="h-5 w-5" />
               </button>
             </div>
+
+            <div className="mt-4 hidden items-center justify-center gap-2.5 md:flex">
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={isMuted || volume === 0 ? "Activar sonido" : "Silenciar"}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="h-4 w-4" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                aria-label="Volumen"
+                value={isMuted ? 0 : volume}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                className="h-1.5 w-36 cursor-pointer accent-[#FACC15]"
+              />
+              <span className="w-8 text-right font-mono text-[11px] tabular-nums text-white/50">
+                {Math.round((isMuted ? 0 : volume) * 100)}%
+              </span>
+            </div>
           </>
         )}
 
@@ -807,6 +841,44 @@ export function BeatExpandablePlayer({
                   className="accent-[#FACC15]"
                 />
               </label>
+
+              <div className="border-t border-white/10 pt-3">
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="text-white/65">
+                    Volumen:{" "}
+                    <strong className="font-mono text-white tabular-nums">
+                      {Math.round((isMuted ? 0 : volume) * 100)}%
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+                  >
+                    {isMuted || volume === 0 ? (
+                      <>
+                        <VolumeX className="h-3 w-3" />
+                        Silenciado
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3 w-3" />
+                        Silenciar
+                      </>
+                    )}
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  aria-label="Volumen"
+                  value={isMuted ? 0 : volume}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  className="w-full accent-[#FACC15]"
+                />
+              </div>
             </div>
           </div>
         )}
