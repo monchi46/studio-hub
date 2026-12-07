@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
-import { Disc3, Download, Image as ImageIcon, Loader2, Music, Play, RotateCcw, Square } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  Check,
+  Disc3,
+  Download,
+  Image as ImageIcon,
+  Loader2,
+  Music,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import {
   AlertBanner,
   Button,
@@ -271,6 +285,24 @@ export default function VisualsApp() {
     FONT_PRESETS.find((f) => f.id === fontPreset)?.family || "'JetBrains Mono', monospace";
 
   const location = useLocation();
+  const navigate = useNavigate();
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
+  );
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const [previewElapsed, setPreviewElapsed] = useState(0);
+  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
+  const mobileScrollLockRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
   const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [projectTracks, setProjectTracks] = useState<BeatTrack[]>([]);
@@ -892,6 +924,7 @@ export default function VisualsApp() {
     }
     audioElRef.current?.pause();
     setIsPreviewing(false);
+    setPreviewElapsed(0);
   }
 
   async function togglePreview() {
@@ -909,6 +942,7 @@ export default function VisualsApp() {
     audioElRef.current.currentTime = startOffsetRef.current;
     await audioElRef.current.play();
     setIsPreviewing(true);
+    setPreviewElapsed(0);
 
     const tick = () => {
       if (!audioElRef.current) return;
@@ -917,6 +951,7 @@ export default function VisualsApp() {
         stopPlayback();
         return;
       }
+      setPreviewElapsed(Math.round(elapsed * 20) / 20);
       drawFrameRef.current(elapsed);
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -1012,82 +1047,611 @@ export default function VisualsApp() {
   const windowWidthPct =
     audioDuration > 0 ? Math.min(100 - startPct, (clipDuration / audioDuration) * 100) : 0;
 
-  return (
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Visuales para Reels e Instagram
-          </h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Vídeos verticales 9:16 ({exportFps} FPS) listos para descargar en .mp4
-          </p>
-        </div>
-        <EngineBadge mode="local" />
-      </header>
+  const MOBILE_TEMPLATES: { id: TemplateId; label: string }[] = [
+    { id: "untitled-light", label: "Onda Claro" },
+    { id: "untitled-dark", label: "Onda Oscuro" },
+    { id: "aura-side", label: "Aura & Ondas" },
+    { id: "minimal", label: "Minimalista" },
+  ];
 
+  const selectMobileTemplate = (id: TemplateId) => {
+    setTemplate(id);
+    const container = mobileCarouselRef.current;
+    if (!container) return;
+    const idx = MOBILE_TEMPLATES.findIndex((t) => t.id === id);
+    const child = container.children[idx] as HTMLElement | undefined;
+    if (child) {
+      mobileScrollLockRef.current = Date.now() + 450;
+      child.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    }
+  };
+
+  const handleMobileCarouselScroll = () => {
+    if (Date.now() < mobileScrollLockRef.current) return;
+    const container = mobileCarouselRef.current;
+    if (!container) return;
+    const centerX = container.scrollLeft + container.clientWidth / 2;
+    let closestIdx = 0;
+    let closestDist = Infinity;
+    Array.from(container.children).forEach((el, idx) => {
+      const node = el as HTMLElement;
+      const nodeCenter = node.offsetLeft + node.offsetWidth / 2;
+      const dist = Math.abs(nodeCenter - centerX);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestIdx = idx;
+      }
+    });
+    const nextId = MOBILE_TEMPLATES[closestIdx]?.id;
+    if (nextId && nextId !== template) {
+      setTemplate(nextId);
+    }
+  };
+
+  const playheadPct =
+    audioDuration > 0
+      ? Math.min(
+          100,
+          startPct +
+            (windowWidthPct || 100) *
+              Math.min(1, Math.max(0, previewElapsed / Math.max(1, clipDuration)))
+        )
+      : 0;
+
+  return (
+    <>
       <audio
         ref={audioElRef}
         src={audioUrl ?? undefined}
         onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
         className="hidden"
       />
+      <input
+        id="visuals-audio-input"
+        type="file"
+        accept="audio/*"
+        className="hidden"
+        onChange={(e) => handleAudioSelect(e.target.files?.[0])}
+      />
+      <input
+        id="visuals-cover-input"
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => handleCoverSelect(e.target.files?.[0])}
+      />
 
-      {/* Split View: Controles a la izquierda, Lienzo 9:16 empotrado a la derecha */}
-      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
-        <SurfaceCard padding="lg" className="space-y-6">
-          {/* 1. Archivos de entrada */}
-          <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              1. Fuentes locales
-            </h2>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      {isMobile ? (
+        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[#09090b] pb-10 text-white">
+          {/* 1. Barra superior estilo [untitled] */}
+          <header className="flex items-center justify-between px-4 py-3">
+            <button
+              type="button"
+              onClick={() => {
+                stopPlayback();
+                navigate(-1);
+              }}
+              aria-label="Cerrar"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors active:bg-white/10"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h1 className="text-sm font-semibold tracking-tight text-white">Nuevo Visual</h1>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={togglePreview}
+                disabled={!audioUrl || isExporting}
+                aria-label={isPreviewing ? "Pausar audio" : "Previsualizar audio"}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
+                  isPreviewing
+                    ? "border-amber-400/50 bg-amber-400/20 text-amber-300"
+                    : "border-white/15 bg-white/10 text-white"
+                }`}
+              >
+                {isPreviewing ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={exportReelVideo}
+                disabled={!audioFile || isExporting}
+                aria-label="Exportar MP4"
+                className="flex h-9 min-w-[36px] items-center justify-center rounded-full bg-white px-3 text-xs font-semibold text-black transition-opacity disabled:opacity-35"
+              >
+                {isExporting ? (
+                  <span className="font-mono text-[11px]">{Math.round(exportProgress)}%</span>
+                ) : (
+                  <Check className="h-4 w-4 stroke-[2.5]" />
+                )}
+              </button>
+            </div>
+          </header>
+
+          {/* 2. Carrusel horizontal deslizable de plantillas 9:16 */}
+          <div className="mt-1">
+            <div
+              ref={mobileCarouselRef}
+              onScroll={handleMobileCarouselScroll}
+              className="flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-[16vw] py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {MOBILE_TEMPLATES.map((item) => {
+                const isActive = item.id === template;
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      if (!isActive) selectMobileTemplate(item.id);
+                    }}
+                    className={`w-[68vw] max-w-[250px] shrink-0 snap-center transition-all duration-200 ${
+                      isActive ? "scale-100 opacity-100" : "scale-[0.93] opacity-55"
+                    }`}
+                  >
+                    <div
+                      className={`relative aspect-[9/16] w-full overflow-hidden rounded-2xl border ${
+                        isActive ? "border-white/40 shadow-2xl" : "border-white/10"
+                      }`}
+                    >
+                      {isActive ? (
+                        <canvas
+                          ref={canvasRef}
+                          width={CANVAS_W}
+                          height={CANVAS_H}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div
+                          className={`flex h-full w-full flex-col items-center justify-between p-4 select-none ${
+                            item.id === "untitled-light"
+                              ? "bg-[#efece6] text-[#111111]"
+                              : item.id === "aura-side"
+                              ? "bg-[#070709] text-white"
+                              : item.id === "minimal"
+                              ? "bg-[#09090b] text-white"
+                              : "bg-[#0b0b0d] text-white"
+                          }`}
+                        >
+                          <div className="mt-4 text-center">
+                            <p className="truncate text-[11px] font-semibold tracking-tight opacity-90">
+                              {title || "MIDNIGHT SESSION"}
+                            </p>
+                            <p className="text-[9px] opacity-50">{handle || "@monchihub"}</p>
+                          </div>
+
+                          {item.id === "aura-side" ? (
+                            <div className="relative flex items-center justify-center">
+                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-amber-500/40 to-zinc-800 shadow-[0_0_32px_rgba(245,158,11,0.45)]" />
+                            </div>
+                          ) : (
+                            <div className="flex h-16 w-full items-center justify-center gap-[3px]">
+                              {Array.from({ length: 24 }).map((_, idx) => {
+                                const h = 14 + Math.abs(Math.sin(idx * 0.65)) * 34;
+                                return (
+                                  <span
+                                    key={idx}
+                                    style={{ height: `${h}px` }}
+                                    className={`w-[3px] rounded-full ${
+                                      item.id === "untitled-light"
+                                        ? "bg-[#111111]/80"
+                                        : "bg-white/80"
+                                    }`}
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <span className="mb-2 rounded-full border border-current/15 px-2.5 py-0.5 text-[9px] font-medium opacity-70">
+                            {item.label}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Puntos de paginación */}
+            <div className="mt-2 flex flex-col items-center gap-1">
+              <div className="flex items-center gap-1.5">
+                {MOBILE_TEMPLATES.map((item) => {
+                  const isActive = item.id === template;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectMobileTemplate(item.id)}
+                      aria-label={item.label}
+                      className={`h-1.5 rounded-full transition-all ${
+                        isActive ? "w-4 bg-white" : "w-1.5 bg-white/30"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+              <span className="text-[11px] font-medium text-white/55">
+                {MOBILE_TEMPLATES.find((t) => t.id === template)?.label}
+              </span>
+            </div>
+          </div>
+
+          {/* 3. Selector de rango temporal sobre waveform */}
+          <section className="mt-3 px-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-mono text-[11px] text-white/80">
+                <span>{formatTimecodeShort(startOffset)}</span>
+                <span className="text-white/35">–</span>
+                <span>{formatTimecodeShort(endSec)}</span>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {([15, 30, 60] as ClipDuration[]).map((dur) => (
+                  <button
+                    key={dur}
+                    type="button"
+                    onClick={() => setClipDuration(dur)}
+                    className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                      clipDuration === dur
+                        ? "bg-white text-black"
+                        : "bg-white/10 text-white/65"
+                    }`}
+                  >
+                    {dur}s
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              onPointerDown={(e) => {
+                if (!audioDuration) return;
+                draggingWaveRef.current = true;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateOffsetFromPointer(e.clientX, e.currentTarget);
+              }}
+              onPointerMove={(e) => {
+                if (!draggingWaveRef.current || !audioDuration) return;
+                updateOffsetFromPointer(e.clientX, e.currentTarget);
+              }}
+              onPointerUp={(e) => {
+                draggingWaveRef.current = false;
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }}
+              className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[#141416] px-1"
+            >
+              {/* Barras de waveform */}
+              <div className="flex h-10 w-full items-center justify-between gap-[2px]">
+                {(waveformPeaks.length > 0
+                  ? waveformPeaks
+                  : Array.from({ length: 64 }, (_, i) => 0.2 + 0.4 * Math.abs(Math.sin(i * 0.45)))
+                ).map((peak, idx) => (
+                  <span
+                    key={idx}
+                    style={{ height: `${Math.max(14, Math.round(peak * 100))}%` }}
+                    className="w-[2px] flex-1 rounded-full bg-white/45"
+                  />
+                ))}
+              </div>
+
+              {/* Ventana de selección blanca */}
+              {audioDuration > 0 && (
+                <>
+                  <div
+                    className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
+                    style={{ width: `${startPct}%` }}
+                  />
+                  <div
+                    className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
+                    style={{ width: `${Math.max(0, 100 - startPct - windowWidthPct)}%` }}
+                  />
+                  <div
+                    className="pointer-events-none absolute inset-y-0.5 rounded-lg border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.4)]"
+                    style={{
+                      left: `${startPct}%`,
+                      width: `${Math.max(6, windowWidthPct)}%`,
+                    }}
+                  />
+                  {/* Línea amarilla de reproducción */}
+                  <div
+                    className="pointer-events-none absolute inset-y-1 w-[2px] rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.8)]"
+                    style={{ left: `${playheadPct}%` }}
+                  />
+                </>
+              )}
+            </div>
+          </section>
+
+          {/* Estado de exportación */}
+          {(isExporting || exportNote) && (
+            <div className="mt-3 px-4">
+              {isExporting ? (
+                <div className="rounded-xl border border-white/10 bg-[#141416] px-3 py-2">
+                  <div className="flex items-center justify-between text-[11px] text-white/80">
+                    <span>{exportStage}</span>
+                    <span className="font-mono">{Math.round(exportProgress)}%</span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full bg-white transition-all"
+                      style={{ width: `${exportProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                exportNote && (
+                  <AlertBanner tone={exportNote.tone}>
+                    {exportNote.text}
+                  </AlertBanner>
+                )
+              )}
+            </div>
+          )}
+
+          {/* 4. Selector de Beat (Proyectos de Beats o Beat Externo) */}
+          <section className="mt-4 space-y-2.5 px-4">
+            <div className="rounded-2xl border border-white/10 bg-[#141416] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Disc3 className="h-4 w-4 text-amber-400" />
+                  Elegir Beat de tus Proyectos
+                </span>
+                {loadingBeatSource && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-amber-400">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Cargando...
+                  </span>
+                )}
+              </div>
+
+              {beatProjects.length > 0 ? (
+                <div className="mt-2.5 grid grid-cols-1 gap-2">
+                  <select
+                    value={selectedProjectId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedProjectId(nextId);
+                      setSelectedTrackId("");
+                    }}
+                    className="w-full rounded-xl border border-white/10 bg-[#09090b] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
+                  >
+                    <option value="">Selecciona carpeta / proyecto...</option>
+                    {beatProjects.map((proj) => (
+                      <option key={proj.id} value={proj.id}>
+                        {proj.title} ({proj.track_count})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={selectedTrackId}
+                    onChange={(e) => {
+                      const nextTrackId = e.target.value;
+                      setSelectedTrackId(nextTrackId);
+                      const track = projectTracks.find((t) => t.id === nextTrackId);
+                      const proj = beatProjects.find((p) => p.id === selectedProjectId);
+                      const ver = track?.active_version;
+                      if (!track || !ver) return;
+                      const url =
+                        ver.stream_url || (ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id) : "");
+                      if (!url) return;
+                      void loadBeatPreset({
+                        trackId: track.id,
+                        projectId: selectedProjectId,
+                        title: track.title,
+                        audioUrl: url,
+                        filename: ver.original_filename || `${track.title}.mp3`,
+                        coverUrl: proj?.cover_url ?? null,
+                      });
+                    }}
+                    disabled={!selectedProjectId || projectTracks.length === 0 || loadingBeatSource}
+                    className="w-full rounded-xl border border-white/10 bg-[#09090b] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none disabled:opacity-45"
+                  >
+                    <option value="">
+                      {selectedProjectId
+                        ? projectTracks.length > 0
+                          ? "Selecciona beat..."
+                          : "Sin beats en este proyecto"
+                        : "Primero elige un proyecto"}
+                    </option>
+                    {projectTracks.map((tr) => (
+                      <option key={tr.id} value={tr.id}>
+                        {tr.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] text-white/50">
+                  No hay proyectos en Beats todavía. Puedes cargar un beat externo abajo.
+                </p>
+              )}
+
+              {beatSourceError && (
+                <p className="mt-2 text-[11px] text-rose-400">{beatSourceError}</p>
+              )}
+            </div>
+
+            {/* Beat externo y Portada */}
+            <div className="grid grid-cols-2 gap-2.5">
               <label
                 htmlFor="visuals-audio-input"
-                className="oled-well flex cursor-pointer items-center gap-3 rounded-lg p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[#141416] px-3 py-2.5 active:bg-white/5"
               >
-                <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-amber-400">
                   <Music className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-[var(--text-primary)]">
-                    {audioFile ? audioFile.name : "Seleccionar Beat / Master"}
+                  <p className="truncate text-xs font-medium text-white">
+                    {audioFile ? audioFile.name : "Beat externo"}
                   </p>
-                  <p className="text-[11px] text-[var(--text-muted)]">WAV, FLAC, MP3 o AIFF</p>
+                  <p className="text-[10px] text-white/45">MP3, WAV, FLAC</p>
                 </div>
-                <input
-                  id="visuals-audio-input"
-                  type="file"
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={(e) => handleAudioSelect(e.target.files?.[0])}
-                />
               </label>
 
               <label
                 htmlFor="visuals-cover-input"
-                className="oled-well flex cursor-pointer items-center gap-3 rounded-lg p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[#141416] px-3 py-2.5 active:bg-white/5"
               >
-                <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)]">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/75">
                   <ImageIcon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-[var(--text-primary)]">
-                    {coverImg ? "Portada cargada" : "Portada cuadrada (opcional)"}
+                  <p className="truncate text-xs font-medium text-white">
+                    {coverImg ? "Portada lista" : "Portada (opc.)"}
                   </p>
-                  <p className="text-[11px] text-[var(--text-muted)]">PNG, JPG o WebP</p>
+                  <p className="text-[10px] text-white/45">PNG, JPG, WebP</p>
                 </div>
-                <input
-                  id="visuals-cover-input"
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => handleCoverSelect(e.target.files?.[0])}
-                />
               </label>
             </div>
 
-            {beatProjects.length > 0 && (
+            {/* Ajustes colapsables */}
+            <div className="rounded-2xl border border-white/10 bg-[#141416] p-3">
+              <button
+                type="button"
+                onClick={() => setMobileSettingsOpen((v) => !v)}
+                className="flex w-full items-center justify-between text-xs font-medium text-white/80"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-white/60" />
+                  Personalizar texto, fuente y colores
+                </span>
+                <span className="text-[11px] text-white/45">
+                  {mobileSettingsOpen ? "Ocultar" : "Abrir"}
+                </span>
+              </button>
+
+              {mobileSettingsOpen && (
+                <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[10px] text-white/50">Título</label>
+                      <input
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] text-white/50">Handle</label>
+                      <input
+                        type="text"
+                        value={handle}
+                        onChange={(e) => setHandle(e.target.value)}
+                        className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[10px] text-white/50">Tipografía</label>
+                    <select
+                      value={fontPreset}
+                      onChange={(e) => setFontPreset(e.target.value as FontPresetId)}
+                      className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                    >
+                      {FONT_PRESETS.map((fp) => (
+                        <option key={fp.id} value={fp.id}>
+                          {fp.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-white/75">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showTimecode}
+                        onChange={(e) => setShowTimecode(e.target.checked)}
+                        className="rounded border-white/20 bg-transparent"
+                      />
+                      Minutero
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showWatermark}
+                        onChange={(e) => setShowWatermark(e.target.checked)}
+                        className="rounded border-white/20 bg-transparent"
+                      />
+                      Marca de agua
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showCoverInWave}
+                        onChange={(e) => setShowCoverInWave(e.target.checked)}
+                        className="rounded border-white/20 bg-transparent"
+                      />
+                      Portada en onda
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </main>
+      ) : (
+        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+                Visuales para Reels e Instagram
+              </h1>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Vídeos verticales 9:16 ({exportFps} FPS) listos para descargar en .mp4
+              </p>
+            </div>
+            <EngineBadge mode="local" />
+          </header>
+
+          {/* Split View: Controles a la izquierda, Lienzo 9:16 empotrado a la derecha */}
+          <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
+            <SurfaceCard padding="lg" className="space-y-6">
+              {/* 1. Archivos de entrada */}
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  1. Fuentes locales
+                </h2>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label
+                    htmlFor="visuals-audio-input"
+                    className="oled-well flex cursor-pointer items-center gap-3 rounded-lg p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                  >
+                    <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
+                      <Music className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-[var(--text-primary)]">
+                        {audioFile ? audioFile.name : "Seleccionar Beat / Master"}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">WAV, FLAC, MP3 o AIFF</p>
+                    </div>
+                  </label>
+
+                  <label
+                    htmlFor="visuals-cover-input"
+                    className="oled-well flex cursor-pointer items-center gap-3 rounded-lg p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                  >
+                    <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)]">
+                      <ImageIcon className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-[var(--text-primary)]">
+                        {coverImg ? "Portada cargada" : "Portada cuadrada (opcional)"}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">PNG, JPG o WebP</p>
+                    </div>
+                  </label>
+                </div>
+
+                {beatProjects.length > 0 && (
               <div className="mt-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
@@ -1577,5 +2141,7 @@ export default function VisualsApp() {
         </SurfaceCard>
       </div>
     </main>
+      )}
+    </>
   );
 }
