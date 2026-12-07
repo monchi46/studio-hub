@@ -1,0 +1,17 @@
+{
+  "name": "Studio Hub",
+  "short_name": "Studio Hub",
+  "description": "Tu estudio de producción musical: sonidos, beats y visuales 9:16.",
+  "start_url": "/beats",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

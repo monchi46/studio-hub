@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   Bug,
+  CheckCircle2,
   Code2,
   Disc3,
   Lightbulb,
@@ -9,12 +10,18 @@ import {
   LogOut,
   MessageSquarePlus,
   MonitorDown,
+  Moon,
   RefreshCw,
   Send,
+  Sparkles,
+  Sun,
+  Wrench,
 } from "lucide-react";
 import { DESKTOP_APP_DOWNLOAD_URL, submitFeedback } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
+import { HUB_CHANGELOG } from "./changelog";
 import { useDevView } from "./DevViewContext";
+import { useHubTheme } from "./ThemeContext";
 import { AlertBanner, Button, Modal } from "./ui";
 
 interface ShellLayoutProps {
@@ -46,6 +53,8 @@ export function ShellLayout({
 }: ShellLayoutProps) {
   const location = useLocation();
   const { isDevView, canToggleDevView, toggleDevView } = useDevView();
+  const { theme, toggleTheme } = useHubTheme();
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackKind, setFeedbackKind] = useState<"suggestion" | "bug">("suggestion");
   const [feedbackMsg, setFeedbackMsg] = useState("");
@@ -100,10 +109,10 @@ export function ShellLayout({
   }[backendStatus];
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="min-h-screen overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Barra superior compartida */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[#0C0E12]">
-        <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur">
+        <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
           <div className="flex items-center gap-6">
             <Link
               id="nav-brand-link"
@@ -156,7 +165,29 @@ export function ShellLayout({
             </nav>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              id="nav-changelog-btn"
+              type="button"
+              onClick={() => setChangelogOpen(true)}
+              title="Ver novedades y correcciones"
+              className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span className="hidden lg:inline">Novedades</span>
+            </button>
+
+            <button
+              id="nav-theme-toggle"
+              type="button"
+              onClick={toggleTheme}
+              title={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+              aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+              className="oled-well inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+            >
+              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+
             {canToggleDevView && (
               <button
                 id="nav-dev-view-toggle"
@@ -253,7 +284,7 @@ export function ShellLayout({
         {/* Barra de pestañas Mobile (< md) */}
         <nav
           aria-label="Módulos móvil"
-          className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[#090B0E] px-4 py-1.5 whitespace-nowrap md:hidden"
+          className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 whitespace-nowrap md:hidden"
         >
           {visibleLinks.map((item) => {
             const isActive =
@@ -372,6 +403,62 @@ export function ShellLayout({
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Tablón de Novedades y Actualizaciones */}
+      <Modal
+        open={changelogOpen}
+        onClose={() => setChangelogOpen(false)}
+        title="Novedades y Actualizaciones"
+      >
+        <div className="max-h-[68vh] space-y-5 overflow-y-auto pr-1">
+          {HUB_CHANGELOG.map((entry) => (
+            <div
+              key={entry.id}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
+                  {entry.version}
+                </span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  {entry.date}
+                </span>
+              </div>
+              <h3 className="mt-2 text-sm font-semibold text-[var(--text-primary)]">
+                {entry.title}
+              </h3>
+
+              {entry.features.length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Nuevas funciones
+                  </p>
+                  <ul className="space-y-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {entry.features.map((item, idx) => (
+                      <li key={idx}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {entry.fixes.length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+                    <Wrench className="h-3.5 w-3.5" />
+                    Errores corregidos
+                  </p>
+                  <ul className="space-y-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {entry.fixes.map((item, idx) => (
+                      <li key={idx}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       </Modal>
     </div>
   );

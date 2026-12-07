@@ -605,18 +605,18 @@ export default function BeatsProjectPage() {
                       onClick={() => {
                         if (!isProcessing && !isError) handlePlayTrack(track);
                       }}
-                      className={`flex items-center justify-between gap-3 px-5 py-4 transition-colors ${
+                      className={`flex flex-col gap-2.5 px-4 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-4 ${
                         isProcessing || isError
                           ? "cursor-default opacity-80"
                           : "cursor-pointer hover:bg-[var(--beats-mist)]/60"
                       }`}
                     >
-                      <div className="flex min-w-0 items-center gap-3.5">
-                        <span className="w-5 text-center text-xs font-medium text-[var(--beats-steel)] tabular-nums">
+                      <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
+                        <span className="hidden w-5 text-center text-xs font-medium text-[var(--beats-steel)] tabular-nums sm:inline-block">
                           {index + 1}
                         </span>
                         <span
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors sm:h-9 sm:w-9 ${
                             isCurrent
                               ? "bg-[var(--beats-accent)] text-white"
                               : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
@@ -633,7 +633,7 @@ export default function BeatsProjectPage() {
                           )}
                         </span>
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <p
                               className={`truncate text-[15px] font-semibold ${
@@ -665,7 +665,7 @@ export default function BeatsProjectPage() {
                             {isError
                               ? ver?.error_message || "No se pudo procesar el audio"
                               : isProcessing
-                                ? "Generando stream MP3 ligero y picos de onda..."
+                                ? "Preparando audio y forma de onda..."
                                 : `${formatDuration(ver?.duration_ms ?? 0)}${
                                     track.bpm ? ` · ${track.bpm} BPM` : ""
                                   }${track.musical_key ? ` · ${track.musical_key}` : ""}`}
@@ -674,7 +674,7 @@ export default function BeatsProjectPage() {
                       </div>
 
                       <div
-                        className="flex items-center gap-1"
+                        className="flex flex-wrap items-center justify-start gap-1.5 pl-13 sm:justify-end sm:gap-1 sm:pl-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {!isProcessing && !isError && (

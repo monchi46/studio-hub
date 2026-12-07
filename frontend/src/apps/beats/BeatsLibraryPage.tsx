@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Disc3, Plus, Search, Trash2, X } from "lucide-react";
+import { Disc3, Plus, Search, Smartphone, Trash2, X } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import { createBeatProject, deleteBeatProject, fetchBeatProjects } from "../../lib/api";
 import type { BeatProject } from "../../lib/types";
@@ -19,6 +19,7 @@ export default function BeatsLibraryPage() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(searchParams.get("new") === "1");
+  const [showMobileGuide, setShowMobileGuide] = useState(false);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -102,14 +103,25 @@ export default function BeatsLibraryPage() {
         className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
         style={{ backgroundColor: "var(--beats-frost)" }}
       >
-        <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-4">
+        <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-2 px-4">
           <span className="text-[19px] font-semibold tracking-tight text-[var(--beats-ink)]">
             Beats
           </span>
-          <button type="button" onClick={() => setShowCreate(true)} className="beats-pill-blue">
-            <Plus className="h-3.5 w-3.5" />
-            Nuevo proyecto
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMobileGuide(true)}
+              className="beats-pill-outline"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Añadir al móvil</span>
+              <span className="sm:hidden">Móvil</span>
+            </button>
+            <button type="button" onClick={() => setShowCreate(true)} className="beats-pill-blue">
+              <Plus className="h-3.5 w-3.5" />
+              Nuevo proyecto
+            </button>
+          </div>
         </div>
       </header>
 
@@ -346,6 +358,80 @@ export default function BeatsLibraryPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Guía: Añadir al móvil */}
+      {showMobileGuide && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowMobileGuide(false);
+          }}
+        >
+          <div
+            className="beats-card max-h-[88vh] w-full max-w-lg overflow-y-auto p-6 shadow-xl"
+            style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-5 w-5 text-[var(--beats-accent)]" />
+                <h2 className="text-[19px] font-semibold">Añadir Beats al móvil</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileGuide(false)}
+                className="rounded-full p-1.5 hover:bg-[var(--beats-control)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--beats-slate)]">
+              Instala Studio Hub en tu pantalla de inicio para abrir tus beats a pantalla completa como una app normal, sin navegador.
+            </p>
+
+            <div className="mt-5 space-y-4">
+              <div
+                className="rounded-2xl p-4"
+                style={{ backgroundColor: "var(--beats-mist)" }}
+              >
+                <h3 className="text-sm font-semibold text-[var(--beats-ink)]">
+                  iPhone / iPad (Safari)
+                </h3>
+                <ol className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--beats-slate)]">
+                  <li>1. Abre <strong>monchihub.vercel.app</strong> desde <strong>Safari</strong>.</li>
+                  <li>2. Pulsa el botón <strong>Compartir</strong> (el cuadrado con la flecha hacia arriba, abajo en el centro).</li>
+                  <li>3. Baja y elige <strong>“Añadir a pantalla de inicio”</strong>.</li>
+                  <li>4. Pulsa <strong>Añadir</strong> arriba a la derecha. ¡Listo!</li>
+                </ol>
+              </div>
+
+              <div
+                className="rounded-2xl p-4"
+                style={{ backgroundColor: "var(--beats-mist)" }}
+              >
+                <h3 className="text-sm font-semibold text-[var(--beats-ink)]">
+                  Android (Chrome)
+                </h3>
+                <ol className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--beats-slate)]">
+                  <li>1. Abre <strong>monchihub.vercel.app</strong> en <strong>Google Chrome</strong>.</li>
+                  <li>2. Pulsa el menú <strong>⋮</strong> arriba a la derecha.</li>
+                  <li>3. Toca <strong>“Instalar aplicación”</strong> o <strong>“Añadir a pantalla de inicio”</strong>.</li>
+                  <li>4. Confirma pulsando <strong>Instalar</strong>.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowMobileGuide(false)}
+                className="beats-btn-blue"
+              >
+                Entendido
+              </button>
+            </div>
           </div>
         </div>
       )}

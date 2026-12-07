@@ -407,7 +407,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   const pendingCount = overview?.stats.pending_requests_count ?? 0;
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
+    <main className="mx-auto max-w-7xl space-y-6 overflow-x-hidden px-4 py-6 sm:px-6 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
@@ -654,7 +654,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Solicitudes de acceso */}
-        <section className="lg:col-span-7">
+        <section className="min-w-0 lg:col-span-7">
           <SurfaceCard padding="lg">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -814,7 +814,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
         </section>
 
         {/* Crear cuenta manual + Lista de cuentas */}
-        <section className="space-y-6 lg:col-span-5">
+        <section className="min-w-0 space-y-6 lg:col-span-5">
           <SurfaceCard padding="lg">
             <div className="mb-4 flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-[var(--accent)]" />

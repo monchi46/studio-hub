@@ -7,6 +7,13 @@ interface BeatsMiniPlayerProps {
   onExpand?: () => void;
 }
 
+function formatTimeMini(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlayerProps) {
   const {
     currentSample,
@@ -16,13 +23,15 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
     currentTime,
     duration,
     togglePlayPause,
+    seekTo,
   } = useGlobalPlayer();
 
   if (!currentSample || !currentSample.id.startsWith("beat-")) {
     return null;
   }
 
-  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const totalDur = duration > 0 ? duration : (currentSample.duration_ms || 0) / 1000;
+  const progressPct = totalDur > 0 ? Math.min(100, (currentTime / totalDur) * 100) : 0;
   const projectTitle = beatMeta?.projectTitle || currentSample.pack_name || "Beats";
   const finish = finishFor(beatMeta?.projectId || projectTitle, beatMeta?.coverFinish);
   const verLabel = beatMeta?.versionNumber
@@ -30,6 +39,14 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
     : currentSample.tags[0]
       ? ` · ${currentSample.tags[0]}`
       : "";
+
+  function handleSeekClick(e: React.MouseEvent<HTMLDivElement>) {
+    e.stopPropagation();
+    if (totalDur <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    seekTo(ratio * totalDur);
+  }
 
   return (
     <div
@@ -45,66 +62,83 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
           if (e.key === "Enter" && onExpand) onExpand();
         }}
         style={{ backgroundColor: "var(--beats-frost)" }}
-        className={`beats-card relative mx-auto flex max-w-2xl items-center justify-between gap-3 overflow-hidden border border-[var(--beats-hairline)]/40 px-3.5 py-2.5 shadow-lg backdrop-blur-[20px] ${
+        className={`beats-card relative mx-auto max-w-2xl overflow-hidden border border-[var(--beats-hairline)]/40 px-3.5 pb-2.5 pt-3 shadow-lg backdrop-blur-[20px] ${
           onExpand ? "cursor-pointer" : ""
         }`}
       >
-        {/* Barra de progreso superior de 2px */}
-        <div
-          className="absolute inset-x-0 top-0 h-[2px]"
-          style={{ backgroundColor: "var(--beats-control)" }}
-        >
-          <div
-            className="h-full transition-[width] duration-150"
-            style={{ width: `${progressPct}%`, backgroundColor: "var(--beats-ink)" }}
-          />
-        </div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div
+              className="h-10 w-10 shrink-0 overflow-hidden rounded-[10px]"
+              style={
+                beatMeta?.coverUrl
+                  ? { backgroundColor: "var(--beats-mist)" }
+                  : { backgroundColor: finish.bg, color: finish.fg }
+              }
+            >
+              {beatMeta?.coverUrl ? (
+                <img src={beatMeta.coverUrl} alt={projectTitle} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-xs font-bold">
+                  {projectTitle ? projectInitials(projectTitle) : <Disc3 className="h-5 w-5" />}
+                </div>
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-semibold text-[var(--beats-ink)]">
+                {currentSample.filename}
+              </p>
+              <p className="truncate text-[12px] text-[var(--beats-slate)]">
+                {projectTitle}
+                {verLabel}
+                {totalDur > 0 && (
+                  <span className="ml-1.5 font-mono text-[11px] tabular-nums opacity-80">
+                    · {formatTimeMini(currentTime)} / {formatTimeMini(totalDur)}
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
 
-        <div className="flex min-w-0 items-center gap-3">
-          <div
-            className="h-10 w-10 shrink-0 overflow-hidden rounded-[10px]"
-            style={
-              beatMeta?.coverUrl
-                ? { backgroundColor: "var(--beats-mist)" }
-                : { backgroundColor: finish.bg, color: finish.fg }
-            }
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlayPause();
+            }}
+            aria-label={isPlaying ? "Pausar" : "Reproducir"}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--beats-ink)] text-[var(--beats-canvas)] transition-transform active:scale-95"
           >
-            {beatMeta?.coverUrl ? (
-              <img src={beatMeta.coverUrl} alt={projectTitle} className="h-full w-full object-cover" />
+            {isBuffering ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="h-4 w-4 fill-current" />
             ) : (
-              <div className="flex h-full w-full items-center justify-center text-xs font-bold">
-                {projectTitle ? projectInitials(projectTitle) : <Disc3 className="h-5 w-5" />}
-              </div>
+              <Play className="h-4 w-4 translate-x-0.5 fill-current" />
             )}
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-semibold text-[var(--beats-ink)]">
-              {currentSample.filename}
-            </p>
-            <p className="truncate text-[12px] text-[var(--beats-slate)]">
-              {projectTitle}
-              {verLabel}
-            </p>
-          </div>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            togglePlayPause();
-          }}
-          aria-label={isPlaying ? "Pausar" : "Reproducir"}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--beats-ink)] text-[var(--beats-canvas)] transition-transform active:scale-95"
+        {/* Barra de progreso visible e interactiva */}
+        <div
+          role="slider"
+          aria-label="Progreso del beat"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(totalDur)}
+          aria-valuenow={Math.round(currentTime)}
+          onClick={handleSeekClick}
+          className="mt-2.5 cursor-pointer py-1"
         >
-          {isBuffering ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : isPlaying ? (
-            <Pause className="h-4 w-4 fill-current" />
-          ) : (
-            <Play className="h-4 w-4 translate-x-0.5 fill-current" />
-          )}
-        </button>
+          <div
+            className="h-1.5 w-full overflow-hidden rounded-full"
+            style={{ backgroundColor: "var(--beats-control)" }}
+          >
+            <div
+              className="h-full rounded-full transition-[width] duration-150"
+              style={{ width: `${progressPct}%`, backgroundColor: "var(--beats-accent)" }}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );

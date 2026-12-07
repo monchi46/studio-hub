@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Clock,
@@ -130,21 +130,32 @@ export function BeatExpandablePlayer({
   const trackTimeSec = isThisTrackLoaded ? currentTime : 0;
   const progressPct = Math.max(0, Math.min(100, (trackTimeSec / trackDurationSec) * 100));
 
+  const onCommentCountChangeRef = useRef(onCommentCountChange);
+  onCommentCountChangeRef.current = onCommentCountChange;
+  const trackCommentCountRef = useRef(track?.comment_count ?? 0);
+  trackCommentCountRef.current = track?.comment_count ?? 0;
+
+  const trackId = track?.id;
+  const shareSlug = shareMode?.slug;
+  const shareToken = shareMode?.shareToken ?? null;
+
   const loadComments = useCallback(async () => {
-    if (!track || !open) return;
+    if (!trackId || !open) return;
     setLoadingComments(true);
     try {
-      const res = shareMode
-        ? await fetchSharedComments(shareMode.slug, track.id, shareMode.shareToken)
-        : await fetchBeatComments(track.id);
+      const res = shareSlug
+        ? await fetchSharedComments(shareSlug, trackId, shareToken)
+        : await fetchBeatComments(trackId);
       setComments(res.items);
-      onCommentCountChange?.(track.id, res.items.length);
+      if (res.items.length !== trackCommentCountRef.current) {
+        onCommentCountChangeRef.current?.(trackId, res.items.length);
+      }
     } catch {
       setComments([]);
     } finally {
       setLoadingComments(false);
     }
-  }, [track, open, shareMode, onCommentCountChange]);
+  }, [trackId, open, shareSlug, shareToken]);
 
   useEffect(() => {
     void loadComments();

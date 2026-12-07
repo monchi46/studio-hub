@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { Disc3 } from "lucide-react";
 import { PlayerProvider, useGlobalPlayer } from "./core/audio/PlayerContext";
 import { DevViewProvider } from "./core/DevViewContext";
+import { ThemeProvider } from "./core/ThemeContext";
 import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, Skeleton } from "./core/ui";
@@ -233,8 +234,9 @@ export function App() {
   };
 
   return (
-    <BrowserRouter>
-      <DevViewProvider isAdmin={isAdmin}>
+    <ThemeProvider>
+      <BrowserRouter>
+        <DevViewProvider isAdmin={isAdmin}>
         <PlayerProvider>
           <RouteAudioGuard />
           <Routes>
@@ -342,7 +344,8 @@ export function App() {
         </Routes>
         </PlayerProvider>
       </DevViewProvider>
-    </BrowserRouter>
+      </BrowserRouter>
+    </ThemeProvider>
   );
 }
 
