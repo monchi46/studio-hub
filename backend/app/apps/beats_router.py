@@ -5,11 +5,11 @@ import json
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import jwt
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.audio_processor import (
@@ -892,6 +892,7 @@ async def delete_track(track_id: str, user: dict = Depends(get_current_user)):
 @router.get("/versions/{version_id}/download")
 async def download_version_original(
     version_id: str,
+    format: Literal["original", "mp3"] = Query(default="original"),
     range_header: str | None = Header(default=None, alias="Range"),
     user: dict = Depends(get_current_user_for_stream),
 ):
@@ -899,7 +900,7 @@ async def download_version_original(
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT tv.original_filename, tv.drive_file_id
+            SELECT tv.original_filename, tv.drive_file_id, tv.b2_stream_key, t.title AS track_title
             FROM beats.track_versions tv
             JOIN beats.tracks t ON t.id = tv.track_id
             JOIN beats.projects p ON p.id = t.project_id
@@ -908,7 +909,17 @@ async def download_version_original(
             version_id,
             user["sub"],
         )
-    if not row or not row["drive_file_id"]:
+    if not row:
+        raise HTTPException(status_code=404, detail="Versión no encontrada")
+
+    if format == "mp3" or (not row["drive_file_id"] and row["b2_stream_key"]):
+        if not row["b2_stream_key"] or not b2_storage.enabled:
+            raise HTTPException(status_code=404, detail="Versión MP3 no disponible todavía")
+        stem = Path(row["original_filename"] or row["track_title"] or "beat").stem
+        mp3_url = b2_storage.get_presigned_download_url(row["b2_stream_key"], f"{stem}.mp3")
+        return RedirectResponse(url=mp3_url, status_code=302)
+
+    if not row["drive_file_id"]:
         raise HTTPException(status_code=404, detail="Original no disponible en Google Drive")
     if not drive_storage.enabled:
         raise HTTPException(status_code=503, detail="Google Drive OAuth no configurado")
@@ -1161,6 +1172,7 @@ async def download_shared_version_original(
     slug: str,
     version_id: str,
     share_token: str | None = Query(default=None),
+    format: Literal["original", "mp3"] = Query(default="original"),
     range_header: str | None = Header(default=None, alias="Range"),
 ):
     pool = get_db_pool()
@@ -1168,7 +1180,7 @@ async def download_shared_version_original(
         row = await conn.fetchrow(
             """
             SELECT p.is_public, p.share_password_hash, p.allow_downloads,
-                   tv.original_filename, tv.drive_file_id
+                   tv.original_filename, tv.drive_file_id, tv.b2_stream_key, t.title AS track_title
             FROM beats.track_versions tv
             JOIN beats.tracks t ON t.id = tv.track_id
             JOIN beats.projects p ON p.id = t.project_id
@@ -1183,6 +1195,14 @@ async def download_shared_version_original(
         raise HTTPException(status_code=401, detail="Enlace protegido por contraseña")
     if not row["allow_downloads"]:
         raise HTTPException(status_code=403, detail="Las descargas están desactivadas en este proyecto")
+
+    if format == "mp3" or (not row["drive_file_id"] and row["b2_stream_key"]):
+        if not row["b2_stream_key"] or not b2_storage.enabled:
+            raise HTTPException(status_code=404, detail="Versión MP3 no disponible todavía")
+        stem = Path(row["original_filename"] or row["track_title"] or "beat").stem
+        mp3_url = b2_storage.get_presigned_download_url(row["b2_stream_key"], f"{stem}.mp3")
+        return RedirectResponse(url=mp3_url, status_code=302)
+
     if not row["drive_file_id"] or not drive_storage.enabled:
         raise HTTPException(status_code=404, detail="Original no disponible en Drive")
 

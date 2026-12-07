@@ -108,6 +108,26 @@ class BackblazeB2Client:
         self._presign_cache[clean_key] = (now + ttl, url)
         return url
 
+    def get_presigned_download_url(
+        self, object_key: str, filename: str, expires_in: int = 900
+    ) -> str:
+        """Genera una URL firmada con Content-Disposition: attachment para forzar descarga."""
+        if not self.enabled or not object_key:
+            return ""
+        clean_key = object_key.lstrip("/")
+        safe_name = filename.replace('"', "").replace("\n", " ").replace("\r", " ").strip() or "beat.mp3"
+        client = self._get_client()
+        return client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": self.settings.b2_bucket_name,
+                "Key": clean_key,
+                "ResponseContentDisposition": f'attachment; filename="{safe_name}"',
+                "ResponseContentType": "audio/mpeg",
+            },
+            ExpiresIn=expires_in,
+        )
+
     def upload_preview(self, local_path: Path, object_key: str, content_type: str = "audio/mpeg") -> str:
         if not self.enabled:
             raise RuntimeError("Backblaze B2 no está configurado en las variables de entorno.")

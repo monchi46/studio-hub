@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import {
   Check,
   Clock,
-  Download,
   FileText,
   Film,
   ListMusic,
@@ -35,6 +34,7 @@ import {
   getSharedVersionDownloadUrl,
 } from "../../lib/api";
 import type { BeatComment, BeatTrack, BeatVersion, SampleItem } from "../../lib/types";
+import { DownloadBeatMenu } from "./DownloadBeatMenu";
 
 export function beatTrackToSampleItem(track: BeatTrack, projectTitle: string): SampleItem {
   const ver = track.active_version;
@@ -218,13 +218,19 @@ export function BeatExpandablePlayer({
   if (!open || !track) return null;
 
   const readyVersions = (track.versions ?? []).filter((v) => !v.status || v.status === "ready");
-  const downloadUrl =
-    activeVer?.drive_file_id &&
-    (shareMode
-      ? shareMode.allowDownloads
-        ? getSharedVersionDownloadUrl(shareMode.slug, activeVer.id, shareMode.shareToken)
-        : null
-      : getBeatVersionDownloadUrl(activeVer.id));
+  const canDownload = shareMode ? shareMode.allowDownloads : true;
+  const mp3DownloadUrl =
+    canDownload && activeVer && (!activeVer.status || activeVer.status === "ready") && activeVer.stream_url
+      ? shareMode
+        ? getSharedVersionDownloadUrl(shareMode.slug, activeVer.id, shareMode.shareToken, "mp3")
+        : getBeatVersionDownloadUrl(activeVer.id, "mp3")
+      : null;
+  const originalDownloadUrl =
+    canDownload && activeVer?.drive_file_id
+      ? shareMode
+        ? getSharedVersionDownloadUrl(shareMode.slug, activeVer.id, shareMode.shareToken, "original")
+        : getBeatVersionDownloadUrl(activeVer.id, "original")
+      : null;
 
   function buildMeta(): BeatPlaybackContextMeta {
     return {
@@ -611,15 +617,17 @@ export function BeatExpandablePlayer({
             )}
 
             <div className="flex flex-wrap gap-2">
-              {downloadUrl && (
-                <a
-                  href={downloadUrl}
-                  download={activeVer?.original_filename || track.title}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-xs font-medium text-white hover:bg-white/10"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Descargar
-                </a>
+              {(mp3DownloadUrl || originalDownloadUrl) && (
+                <div className="flex-1">
+                  <DownloadBeatMenu
+                    trackTitle={track.title}
+                    originalFilename={activeVer?.original_filename}
+                    mp3Url={mp3DownloadUrl}
+                    originalUrl={originalDownloadUrl}
+                    variant="dark-pill"
+                    align="left"
+                  />
+                </div>
               )}
 
               {!shareMode && activeVer && (activeVer.stream_url || activeVer.drive_file_id) && (
@@ -840,6 +848,16 @@ export function BeatExpandablePlayer({
               <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-[#FACC15]" />
             )}
           </button>
+          {(mp3DownloadUrl || originalDownloadUrl) && (
+            <DownloadBeatMenu
+              trackTitle={track.title}
+              originalFilename={activeVer?.original_filename}
+              mp3Url={mp3DownloadUrl}
+              originalUrl={originalDownloadUrl}
+              variant="dark-icon"
+              align="right"
+            />
+          )}
         </div>
 
         <button

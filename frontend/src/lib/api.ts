@@ -521,10 +521,17 @@ export async function deleteBeatTrack(trackId: string): Promise<{ deleted: boole
   return apiFetch(`/api/beats/tracks/${trackId}`, { method: "DELETE" });
 }
 
-export function getBeatVersionDownloadUrl(versionId: string): string {
+export function getBeatVersionDownloadUrl(
+  versionId: string,
+  format: "original" | "mp3" = "original"
+): string {
   const token = getToken();
+  const params = new URLSearchParams();
+  if (token) params.set("token", token);
+  if (format !== "original") params.set("format", format);
+  const qs = params.toString();
   const base = `${API_BASE}/api/beats/versions/${versionId}/download`;
-  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+  return qs ? `${base}?${qs}` : base;
 }
 
 export async function fetchBeatComments(trackId: string): Promise<{ items: BeatComment[] }> {
@@ -595,8 +602,13 @@ export async function addSharedComment(
 export function getSharedVersionDownloadUrl(
   slug: string,
   versionId: string,
-  shareToken?: string | null
+  shareToken?: string | null,
+  format: "original" | "mp3" = "original"
 ): string {
+  const params = new URLSearchParams();
+  if (shareToken) params.set("share_token", shareToken);
+  if (format !== "original") params.set("format", format);
+  const qs = params.toString();
   const base = `${API_BASE}/api/beats/share/${slug}/versions/${versionId}/download`;
-  return shareToken ? `${base}?share_token=${encodeURIComponent(shareToken)}` : base;
+  return qs ? `${base}?${qs}` : base;
 }

@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   Check,
   Copy,
-  Download,
   ExternalLink,
   FileAudio,
   Film,
@@ -40,6 +39,7 @@ import type { BeatProjectDetail, BeatTrack, UserCover } from "../../lib/types";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
+import { DownloadBeatMenu } from "./DownloadBeatMenu";
 import { COVER_FINISHES, finishFor, projectInitials } from "./coverFinishes";
 import { useBeatsTheme } from "./theme";
 
@@ -741,15 +741,16 @@ export default function BeatsProjectPage() {
                           </Link>
                         )}
 
-                        {ver?.drive_file_id && (
-                          <a
-                            href={getBeatVersionDownloadUrl(ver.id)}
-                            download={ver.original_filename || track.title}
-                            title="Descargar original"
-                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </a>
+                        {ver && (!ver.status || ver.status === "ready") && (ver.stream_url || ver.drive_file_id) && (
+                          <DownloadBeatMenu
+                            trackTitle={track.title}
+                            originalFilename={ver.original_filename}
+                            mp3Url={ver.stream_url ? getBeatVersionDownloadUrl(ver.id, "mp3") : null}
+                            originalUrl={
+                              ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id, "original") : null
+                            }
+                            variant="icon"
+                          />
                         )}
 
                         <button

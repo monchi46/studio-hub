@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Download, Loader2, Lock, MessageSquare, Pause, Play } from "lucide-react";
+import { Loader2, Lock, MessageSquare, Pause, Play } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import {
   fetchSharedProject,
@@ -10,6 +10,7 @@ import {
 import type { BeatTrack, SharedProjectResponse } from "../../lib/types";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
+import { DownloadBeatMenu } from "./DownloadBeatMenu";
 import { finishFor, projectInitials } from "./coverFinishes";
 import { useBeatsTheme } from "./theme";
 
@@ -204,10 +205,6 @@ export default function BeatsSharedPage() {
                 const isCurrent = currentSample?.id === sampleId;
                 const rowPlaying = isCurrent && isPlaying;
                 const rowBuffering = isCurrent && isBuffering;
-                const dlUrl =
-                  data.allow_downloads && ver?.drive_file_id && slug
-                    ? getSharedVersionDownloadUrl(slug, ver.id, shareToken)
-                    : null;
 
                 return (
                   <div
@@ -254,14 +251,22 @@ export default function BeatsSharedPage() {
                         <MessageSquare className="h-3.5 w-3.5" />
                         <span>{track.comment_count}</span>
                       </button>
-                      {dlUrl && (
-                        <a
-                          href={dlUrl}
-                          download={ver?.original_filename || track.title}
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)]"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </a>
+                      {(data.allow_downloads && slug && ver && (!ver.status || ver.status === "ready") && (ver.stream_url || ver.drive_file_id)) && (
+                        <DownloadBeatMenu
+                          trackTitle={track.title}
+                          originalFilename={ver.original_filename}
+                          mp3Url={
+                            ver.stream_url
+                              ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "mp3")
+                              : null
+                          }
+                          originalUrl={
+                            ver.drive_file_id
+                              ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "original")
+                              : null
+                          }
+                          variant="icon"
+                        />
                       )}
                     </div>
                   </div>
