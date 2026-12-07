@@ -100,7 +100,7 @@ export default function BeatsLibraryPage() {
     >
       {/* Barra superior minimalista */}
       <header
-        className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
+        className="sticky top-[92px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px] md:top-[54px]"
         style={{ backgroundColor: "var(--beats-frost)" }}
       >
         <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-2 px-4">
@@ -440,7 +440,7 @@ export default function BeatsLibraryPage() {
         hasBottomNav
         onExpand={() => {
           if (beatMeta?.projectId) {
-            navigate(`/beats/${beatMeta.projectId}`);
+            navigate(`/beats/${beatMeta.projectId}?expand=1`);
           }
         }}
       />

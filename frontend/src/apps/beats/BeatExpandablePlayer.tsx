@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  Check,
   Clock,
   Download,
+  FileText,
   Film,
-  Gauge,
+  ListMusic,
   Loader2,
-  MessageSquare,
+  MessageCircle,
   Pause,
   Play,
   Repeat,
   RotateCcw,
   Send,
+  Share,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -31,7 +35,6 @@ import {
   getSharedVersionDownloadUrl,
 } from "../../lib/api";
 import type { BeatComment, BeatTrack, BeatVersion, SampleItem } from "../../lib/types";
-import { useBeatsTheme } from "./theme";
 
 export function beatTrackToSampleItem(track: BeatTrack, projectTitle: string): SampleItem {
   const ver = track.active_version;
@@ -63,7 +66,41 @@ function formatTimeSec(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-interface BeatExpandablePlayerProps {
+function downsamplePeaks(peaks: number[], targetCount = 68): number[] {
+  if (peaks.length === 0) {
+    return Array.from({ length: targetCount }, (_, i) => 0.22 + ((i * 19) % 68) / 100);
+  }
+  if (peaks.length <= targetCount) return peaks;
+  const out: number[] = [];
+  const step = peaks.length / targetCount;
+  for (let i = 0; i < targetCount; i++) {
+    const start = Math.floor(i * step);
+    const end = Math.max(start + 1, Math.floor((i + 1) * step));
+    let sum = 0;
+    for (let j = start; j < end && j < peaks.length; j++) {
+      sum += peaks[j];
+    }
+    out.push(sum / (end - start));
+  }
+  return out;
+}
+
+const ORB_GRADIENTS = [
+  "linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%)",
+  "linear-gradient(135deg, #0ea5e9 0%, #6366f1 55%, #8b5cf6 100%)",
+  "linear-gradient(135deg, #f59e0b 0%, #ef4444 55%, #ec4899 100%)",
+  "linear-gradient(135deg, #10b981 0%, #06b6d4 55%, #3b82f6 100%)",
+];
+
+function orbGradientFor(id: string): string {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return ORB_GRADIENTS[h % ORB_GRADIENTS.length];
+}
+
+type PlayerSheetTab = "player" | "queue" | "info" | "comments" | "edit";
+
+export interface BeatExpandablePlayerProps {
   open: boolean;
   onClose: () => void;
   track: BeatTrack | null;
@@ -78,6 +115,7 @@ interface BeatExpandablePlayerProps {
   };
   onSwitchVersion?: (trackId: string, versionId: string) => Promise<void>;
   onCommentCountChange?: (trackId: string, count: number) => void;
+  onSelectTrack?: (track: BeatTrack) => void;
 }
 
 export function BeatExpandablePlayer({
@@ -90,8 +128,8 @@ export function BeatExpandablePlayer({
   shareMode,
   onSwitchVersion,
   onCommentCountChange,
+  onSelectTrack,
 }: BeatExpandablePlayerProps) {
-  const [theme] = useBeatsTheme();
   const {
     currentSample,
     isPlaying,
@@ -112,13 +150,14 @@ export function BeatExpandablePlayer({
     setVarispeed,
   } = useGlobalPlayer();
 
+  const [activeTab, setActiveTab] = useState<PlayerSheetTab>("player");
   const [comments, setComments] = useState<BeatComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentBody, setCommentBody] = useState("");
   const [guestName, setGuestName] = useState("");
   const [pinTimestamp, setPinTimestamp] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [showSpeedPanel, setShowSpeedPanel] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   const activeVer: BeatVersion | null = track?.active_version ?? null;
   const targetSampleId = track ? `beat-${track.id}-${activeVer?.id || "none"}` : "";
@@ -161,7 +200,32 @@ export function BeatExpandablePlayer({
     void loadComments();
   }, [loadComments]);
 
+  useEffect(() => {
+    if (!open) {
+      setActiveTab("player");
+    }
+  }, [open]);
+
+  const bars = useMemo(() => {
+    const rawPeaks = Array.isArray(activeVer?.peaks)
+      ? activeVer.peaks.map((n) => {
+          const val = Number(n);
+          return Number.isFinite(val) ? val : 0.3;
+        })
+      : [];
+    return downsamplePeaks(rawPeaks, 68);
+  }, [activeVer?.peaks]);
+
   if (!open || !track) return null;
+
+  const readyVersions = (track.versions ?? []).filter((v) => !v.status || v.status === "ready");
+  const downloadUrl =
+    activeVer?.drive_file_id &&
+    (shareMode
+      ? shareMode.allowDownloads
+        ? getSharedVersionDownloadUrl(shareMode.slug, activeVer.id, shareMode.shareToken)
+        : null
+      : getBeatVersionDownloadUrl(activeVer.id));
 
   function buildMeta(): BeatPlaybackContextMeta {
     return {
@@ -234,382 +298,517 @@ export function BeatExpandablePlayer({
     await loadComments();
   }
 
-  const rawPeaks = Array.isArray(activeVer?.peaks) ? activeVer.peaks : [];
-  const peaks =
-    rawPeaks.length > 0
-      ? rawPeaks.map((n) => {
-          const val = Number(n);
-          return Number.isFinite(val) ? val : 0.3;
-        })
-      : Array.from({ length: 100 }, (_, i) => 0.22 + ((i * 19) % 68) / 100);
+  function handleShareBeat() {
+    const url = window.location.href;
+    if (navigator.share) {
+      void navigator.share({ title: track?.title || projectTitle, url }).catch(() => undefined);
+    } else {
+      void navigator.clipboard.writeText(url);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 1800);
+    }
+  }
 
-  const readyVersions = (track?.versions ?? []).filter((v) => !v.status || v.status === "ready");
-
-  const downloadUrl =
-    activeVer?.drive_file_id &&
-    (shareMode
-      ? shareMode.allowDownloads
-        ? getSharedVersionDownloadUrl(shareMode.slug, activeVer.id, shareMode.shareToken)
-        : null
-      : getBeatVersionDownloadUrl(activeVer.id));
+  function toggleTab(tab: Exclude<PlayerSheetTab, "player">) {
+    setActiveTab((prev) => (prev === tab ? "player" : tab));
+  }
 
   return (
     <div
-      className="beats-theme fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-sm sm:items-center sm:p-4"
-      data-beats-theme={theme}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#0B0B0D]/95 px-4 pb-6 pt-4 text-white backdrop-blur-2xl"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        className="beats-card max-h-[92vh] w-full max-w-2xl overflow-y-auto p-6 shadow-2xl"
-        style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
-      >
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="truncate text-[22px] font-semibold text-[var(--beats-ink)]">
-              {track.title}
-            </h2>
-            <p className="mt-0.5 text-[13px] text-[var(--beats-slate)]">
-              {projectTitle}
-              {track.bpm ? ` · ${track.bpm} BPM` : ""}
-              {track.musical_key ? ` · ${track.musical_key}` : ""}
-            </p>
-          </div>
+      {/* Barra superior discreta para cerrar */}
+      <div className="flex w-full max-w-[400px] items-center justify-between">
+        <span className="text-[11px] font-medium uppercase tracking-widest text-white/40">
+          Reproduciendo
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Cerrar reproductor"
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/75 transition-colors hover:bg-white/20 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-          <div className="flex items-center gap-2">
-            {readyVersions.length > 1 && onSwitchVersion && (
-              <select
-                aria-label="Seleccionar versión"
-                value={activeVer?.id || ""}
-                onChange={(e) => void onSwitchVersion(track.id, e.target.value)}
-                className="rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-3 py-1.5 text-xs font-medium text-[var(--beats-ink)] focus:outline-none"
-              >
-                {readyVersions.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    v{v.version_number} {v.notes ? `— ${v.notes}` : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Cerrar"
-              className="rounded-full p-2 text-[var(--beats-slate)] hover:bg-[var(--beats-control)]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      {/* Tarjeta central estilo [untitled] */}
+      <div className="my-auto flex w-full max-w-[400px] flex-col justify-between rounded-[28px] border border-white/[0.07] bg-[#1C1C1E]/95 px-6 py-7 shadow-2xl">
+        {/* Cabecera centrada */}
+        <div className="text-center">
+          <h2 className="truncate text-[18px] font-semibold uppercase tracking-wide text-white">
+            {track.title}
+          </h2>
+          <p className="mt-1 truncate text-[13px] text-white/55">
+            {projectTitle}
+            {activeVer ? ` · v${activeVer.version_number}` : ""}
+          </p>
         </div>
 
-        {/* Waveform interactivo con marcadores de comentarios */}
-        <div
-          className="mt-5 rounded-2xl p-4"
-          style={{ backgroundColor: "var(--beats-mist)" }}
-        >
-          <div className="relative">
+        {activeTab === "player" && (
+          <>
+            {/* Portada circular / Orbe degradado */}
+            <div className="my-7 flex justify-center">
+              <div
+                className="h-52 w-52 overflow-hidden rounded-full shadow-[0_18px_45px_rgba(0,0,0,0.65)] sm:h-56 sm:w-56"
+                style={
+                  projectMeta?.coverUrl
+                    ? { backgroundColor: "#141416" }
+                    : { background: orbGradientFor(track.id) }
+                }
+              >
+                {projectMeta?.coverUrl && (
+                  <img
+                    src={projectMeta.coverUrl}
+                    alt={projectTitle}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Onda horizontal con barra amarilla */}
             <div
               role="slider"
-              aria-label="Línea de tiempo"
-              aria-valuenow={Math.round(progressPct)}
+              aria-label="Posición de reproducción"
               aria-valuemin={0}
-              aria-valuemax={100}
-              tabIndex={0}
+              aria-valuemax={Math.round(trackDurationSec)}
+              aria-valuenow={Math.round(trackTimeSec)}
               onClick={handleWaveformClick}
-              className="flex h-20 cursor-pointer items-center gap-[2px] select-none"
+              className="relative flex h-14 w-full cursor-pointer items-center justify-between gap-[2px] select-none"
             >
-              {peaks.map((amp, idx) => {
-                const barPct = ((idx + 0.5) / peaks.length) * 100;
-                const passed = barPct <= progressPct;
+              {bars.map((amp, idx) => {
+                const barPct = ((idx + 0.5) / bars.length) * 100;
+                const played = barPct <= progressPct;
                 return (
                   <span
                     key={idx}
-                    style={{
-                      height: `${Math.max(10, Math.round(amp * 100))}%`,
-                      backgroundColor: passed ? "var(--beats-ink)" : "var(--beats-hairline)",
-                    }}
-                    className="flex-1 rounded-full transition-colors"
+                    style={{ height: `${Math.max(12, Math.round(amp * 100))}%` }}
+                    className={`flex-1 rounded-full transition-colors ${
+                      played ? "bg-white/95" : "bg-white/25"
+                    }`}
                   />
                 );
               })}
+              {/* Indicador vertical amarillo */}
+              <div
+                className="pointer-events-none absolute inset-y-0 w-[2.5px] -translate-x-1/2 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.7)]"
+                style={{ left: `${progressPct}%` }}
+              />
             </div>
 
-            {trackDurationSec > 0 &&
-              comments
-                .filter((cm) => cm.timestamp_sec !== null)
-                .map((cm) => {
-                  const leftPct = Math.min(98, Math.max(2, ((cm.timestamp_sec ?? 0) / trackDurationSec) * 100));
-                  return (
-                    <button
-                      key={cm.id}
-                      type="button"
-                      title={`${cm.author_name}: ${cm.body}`}
-                      onClick={() => {
-                        if (!isThisTrackLoaded) handlePlayOrToggle();
-                        seekTo(cm.timestamp_sec ?? 0);
-                      }}
-                      style={{ left: `${leftPct}%`, backgroundColor: "var(--beats-accent)" }}
-                      aria-label={`Ir al comentario de ${cm.author_name}`}
-                      className="absolute -bottom-1.5 h-2.5 w-2.5 -translate-x-1/2 rounded-full border-2 border-white transition-transform hover:scale-125"
-                    />
-                  );
-                })}
-          </div>
+            {/* Minutero centrado */}
+            <div className="mt-3 text-center font-mono text-xs tabular-nums text-white/70">
+              {formatTimeSec(trackTimeSec)} / {formatTimeSec(trackDurationSec)}
+            </div>
 
-          <div className="mt-2.5 flex items-center justify-between text-xs text-[var(--beats-slate)] tabular-nums">
-            <span>{formatTimeSec(trackTimeSec)}</span>
-            {activeVer?.notes && (
-              <span className="max-w-[65%] truncate text-center">
-                v{activeVer.version_number}: {activeVer.notes}
-              </span>
-            )}
-            <span>{formatTimeSec(trackDurationSec)}</span>
-          </div>
-        </div>
-
-        {isThisTrackLoaded && audioError && (
-          <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{audioError}</p>
-        )}
-
-        {/* Controles de transporte estilo original: Loop, Prev, Play, Next, Speed/Varispeed */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setIsLooping(!isLooping)}
-              aria-label="Bucle"
-              title="Repetir en bucle"
-              className={`rounded-full p-2 transition-colors ${
-                isLooping
-                  ? "bg-[var(--beats-accent)]/15 text-[var(--beats-accent)]"
-                  : "text-[var(--beats-steel)] hover:text-[var(--beats-ink)]"
-              }`}
-            >
-              <Repeat className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={playPrev}
-              aria-label="Anterior"
-              className="rounded-full p-2 text-[var(--beats-ink)] transition-transform active:scale-90"
-            >
-              <SkipBack className="h-5 w-5 fill-current" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePlayOrToggle}
-              disabled={activeVer?.status === "processing"}
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--beats-ink)] text-[var(--beats-canvas)] transition-transform active:scale-95 disabled:opacity-40"
-              aria-label={isThisPlaying ? "Pausar" : "Reproducir"}
-            >
-              {isThisTrackLoaded && isBuffering ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : isThisPlaying ? (
-                <Pause className="h-5 w-5 fill-current" />
-              ) : (
-                <Play className="h-5 w-5 translate-x-[1px] fill-current" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={playNext}
-              aria-label="Siguiente"
-              className="rounded-full p-2 text-[var(--beats-ink)] transition-transform active:scale-90"
-            >
-              <SkipForward className="h-5 w-5 fill-current" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowSpeedPanel((s) => !s)}
-              aria-label="Velocidad y Varispeed"
-              title="Velocidad y Pitch"
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors ${
-                playbackRate !== 1 || varispeed || showSpeedPanel
-                  ? "bg-[var(--beats-accent)]/15 text-[var(--beats-accent)]"
-                  : "text-[var(--beats-steel)] hover:text-[var(--beats-ink)]"
-              }`}
-            >
-              <Gauge className="h-4 w-4" />
-              <span>{playbackRate.toFixed(2)}x</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {downloadUrl && (
-              <a
-                href={downloadUrl}
-                download={activeVer?.original_filename || track.title}
-                className="beats-pill-outline"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Original
-              </a>
+            {audioError && isThisTrackLoaded && (
+              <p className="mt-2 text-center text-xs text-rose-400">{audioError}</p>
             )}
 
-            {!shareMode && activeVer && (activeVer.stream_url || activeVer.drive_file_id) && (
-              <Link
-                to="/visuals"
-                state={{
-                  beatPreset: {
-                    trackId: track.id,
-                    projectId: projectMeta?.projectId || track.project_id,
-                    title: track.title,
-                    audioUrl: activeVer.stream_url || getBeatVersionDownloadUrl(activeVer.id),
-                    filename: activeVer.original_filename || `${track.title}.mp3`,
-                    coverUrl: projectMeta?.coverUrl ?? null,
-                  },
-                }}
-                onClick={onClose}
-                className="beats-pill-outline"
-              >
-                <Film className="h-3.5 w-3.5" />
-                Crear visual 9:16
-              </Link>
-            )}
-          </div>
-        </div>
-
-        {/* Panel de Velocidad y Varispeed */}
-        {showSpeedPanel && (
-          <div
-            className="mt-4 space-y-3 rounded-2xl p-4"
-            style={{ backgroundColor: "var(--beats-mist)" }}
-          >
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[var(--beats-slate)]">
-                Velocidad:{" "}
-                <strong className="text-[var(--beats-ink)] tabular-nums">
-                  {playbackRate.toFixed(2)}x
-                </strong>
-              </span>
+            {/* Controles de transporte */}
+            <div className="mt-6 flex items-center justify-around px-2">
               <button
                 type="button"
-                onClick={() => setPlaybackRate(1.0)}
-                className="beats-pill-outline"
+                onClick={handleShareBeat}
+                aria-label="Compartir"
+                title={copiedShare ? "Enlace copiado" : "Compartir"}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:text-white"
               >
-                <RotateCcw className="h-3 w-3" />
-                1.0x
+                {copiedShare ? (
+                  <Check className="h-5 w-5 text-emerald-400" />
+                ) : (
+                  <Share className="h-5 w-5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={playPrev}
+                aria-label="Anterior"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white"
+              >
+                <SkipBack className="h-6 w-6 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePlayOrToggle}
+                aria-label={isThisPlaying ? "Pausar" : "Reproducir"}
+                className="flex h-12 w-12 items-center justify-center rounded-full text-white transition-transform active:scale-95"
+              >
+                {isThisTrackLoaded && isBuffering ? (
+                  <Loader2 className="h-7 w-7 animate-spin" />
+                ) : isThisPlaying ? (
+                  <Pause className="h-8 w-8 fill-current" />
+                ) : (
+                  <Play className="h-8 w-8 translate-x-0.5 fill-current" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={playNext}
+                aria-label="Siguiente"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white"
+              >
+                <SkipForward className="h-6 w-6 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsLooping(!isLooping)}
+                aria-label="Repetir en bucle"
+                title="Repetir"
+                className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                  isLooping ? "text-[#FACC15]" : "text-white/55 hover:text-white"
+                }`}
+              >
+                <Repeat className="h-5 w-5" />
               </button>
             </div>
-            <input
-              type="range"
-              min="0.5"
-              max="1.5"
-              step="0.05"
-              value={playbackRate}
-              onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
-              className="w-full accent-[#0071e3]"
-            />
-            <label className="flex cursor-pointer items-center justify-between gap-4 text-xs text-[var(--beats-ink)]">
-              <span>Varispeed (cambiar tono junto a la velocidad)</span>
-              <input
-                type="checkbox"
-                checked={varispeed}
-                onChange={(e) => setVarispeed(e.target.checked)}
-                className="h-4 w-4 accent-[#0071e3]"
-              />
-            </label>
+          </>
+        )}
+
+        {activeTab === "queue" && (
+          <div className="mt-5 max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
+            <div className="mb-2 flex items-center justify-between text-xs text-white/50">
+              <span>Pistas del proyecto ({allTracks.length})</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab("player")}
+                className="text-white/80 hover:text-white"
+              >
+                Volver
+              </button>
+            </div>
+            {allTracks.map((t, idx) => {
+              const active = t.id === track.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectTrack?.(t);
+                    const queue = allTracks.map((item) => beatTrackToSampleItem(item, projectTitle));
+                    void playSample(beatTrackToSampleItem(t, projectTitle), queue, {
+                      projectId: projectMeta?.projectId,
+                      projectTitle,
+                      coverUrl: projectMeta?.coverUrl ?? null,
+                      coverFinish: projectMeta?.coverFinish ?? null,
+                      versionNumber: t.active_version?.version_number,
+                    });
+                    setActiveTab("player");
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
+                    active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span className="truncate font-medium">
+                    {idx + 1}. {t.title}
+                  </span>
+                  <span className="ml-2 shrink-0 font-mono text-[11px] text-white/45">
+                    {formatTimeSec((t.active_version?.duration_ms ?? 0) / 1000)}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
 
-        {/* Comentarios */}
-        <div className="mt-5 space-y-3">
-          <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--beats-slate)]">
-            <MessageSquare className="h-3.5 w-3.5" />
-            Notas ({comments.length})
-          </h3>
+        {activeTab === "info" && (
+          <div className="mt-5 space-y-4">
+            <div className="flex items-center justify-between text-xs text-white/50">
+              <span>Detalles y acciones</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab("player")}
+                className="text-white/80 hover:text-white"
+              >
+                Volver
+              </button>
+            </div>
 
-          <div className="max-h-44 space-y-2 overflow-y-auto pr-1">
-            {loadingComments ? (
-              <p className="py-3 text-center text-xs text-[var(--beats-slate)]">Cargando...</p>
-            ) : comments.length === 0 ? (
-              <p className="py-3 text-center text-xs text-[var(--beats-slate)]">
-                Sin comentarios todavía.
-              </p>
-            ) : (
-              comments.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex items-start justify-between gap-3 rounded-2xl px-3.5 py-2.5"
-                  style={{ backgroundColor: "var(--beats-mist)" }}
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-xl bg-white/[0.05] p-3">
+                <p className="text-[10px] uppercase text-white/45">BPM</p>
+                <p className="mt-0.5 font-mono text-sm font-semibold">
+                  {track.bpm || "—"}
+                </p>
+              </div>
+              <div className="rounded-xl bg-white/[0.05] p-3">
+                <p className="text-[10px] uppercase text-white/45">Tonalidad</p>
+                <p className="mt-0.5 font-mono text-sm font-semibold">
+                  {track.musical_key || "—"}
+                </p>
+              </div>
+            </div>
+
+            {readyVersions.length > 1 && onSwitchVersion && (
+              <div>
+                <label className="mb-1.5 block text-[11px] text-white/55">Versión activa</label>
+                <select
+                  value={activeVer?.id || ""}
+                  onChange={(e) => void onSwitchVersion(track.id, e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-white focus:outline-none"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-[var(--beats-ink)]">
-                        {c.author_name}
-                      </span>
-                      {c.timestamp_sec !== null && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isThisTrackLoaded) handlePlayOrToggle();
-                            seekTo(c.timestamp_sec ?? 0);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-full bg-[var(--beats-accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--beats-accent)]"
-                        >
-                          <Clock className="h-2.5 w-2.5" />
-                          {formatTimeSec(c.timestamp_sec)}
-                        </button>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--beats-deep)]">{c.body}</p>
-                  </div>
+                  {readyVersions.map((v) => (
+                    <option key={v.id} value={v.id} className="bg-[#1C1C1E]">
+                      v{v.version_number}
+                      {v.notes ? ` — ${v.notes}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-                  {!shareMode && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteComment(c.id)}
-                      className="text-[var(--beats-steel)] hover:text-red-500"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+            <div className="flex flex-wrap gap-2">
+              {downloadUrl && (
+                <a
+                  href={downloadUrl}
+                  download={activeVer?.original_filename || track.title}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-xs font-medium text-white hover:bg-white/10"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Descargar
+                </a>
+              )}
+
+              {!shareMode && activeVer && (activeVer.stream_url || activeVer.drive_file_id) && (
+                <Link
+                  to="/visuals"
+                  state={{
+                    beatPreset: {
+                      trackId: track.id,
+                      projectId: projectMeta?.projectId || track.project_id,
+                      title: track.title,
+                      audioUrl: activeVer.stream_url || getBeatVersionDownloadUrl(activeVer.id),
+                      filename: activeVer.original_filename || `${track.title}.mp3`,
+                      coverUrl: projectMeta?.coverUrl ?? null,
+                    },
+                  }}
+                  onClick={onClose}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  Crear visual 9:16
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "comments" && (
+          <div className="mt-5 space-y-3">
+            <div className="flex items-center justify-between text-xs text-white/50">
+              <span>Notas y comentarios ({comments.length})</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab("player")}
+                className="text-white/80 hover:text-white"
+              >
+                Volver
+              </button>
+            </div>
+
+            <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+              {loadingComments ? (
+                <p className="py-4 text-center text-xs text-white/45">Cargando...</p>
+              ) : comments.length === 0 ? (
+                <p className="py-4 text-center text-xs text-white/45">
+                  Sin notas todavía. Añade la primera abajo.
+                </p>
+              ) : (
+                comments.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-start justify-between gap-2 rounded-xl bg-white/[0.05] px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-white">{c.author_name}</span>
+                        {c.timestamp_sec !== null && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isThisTrackLoaded) {
+                                seekTo(c.timestamp_sec!);
+                                setActiveTab("player");
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-[#FACC15]"
+                          >
+                            <Clock className="h-2.5 w-2.5" />
+                            {formatTimeSec(c.timestamp_sec)}
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-white/80">{c.body}</p>
+                    </div>
+
+                    {!shareMode && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteComment(c.id)}
+                        className="rounded-full p-1 text-white/40 hover:text-rose-400"
+                        aria-label="Eliminar comentario"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {(!shareMode || shareMode.allowGuestComments) && (
+              <form onSubmit={(e) => void handleSubmitComment(e)} className="space-y-2">
+                {shareMode && (
+                  <input
+                    type="text"
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder="Tu nombre (opcional)"
+                    className="w-full rounded-full border border-white/10 bg-white/[0.06] px-4 py-2 text-xs text-white placeholder-white/40 focus:outline-none"
+                  />
+                )}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={commentBody}
+                    onChange={(e) => setCommentBody(e.target.value)}
+                    placeholder="Escribe una nota..."
+                    className="min-w-0 flex-1 rounded-full border border-white/10 bg-white/[0.06] px-4 py-2 text-xs text-white placeholder-white/40 focus:outline-none"
+                  />
+                  <label className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-white/60">
+                    <input
+                      type="checkbox"
+                      checked={pinTimestamp}
+                      onChange={(e) => setPinTimestamp(e.target.checked)}
+                      className="accent-[#FACC15]"
+                    />
+                    <span>{isThisTrackLoaded ? formatTimeSec(trackTimeSec) : "Marca"}</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:opacity-40"
+                    aria-label="Enviar comentario"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-              ))
+              </form>
             )}
           </div>
+        )}
 
-          {(!shareMode || shareMode.allowGuestComments) && (
-            <form onSubmit={(e) => void handleSubmitComment(e)} className="space-y-2">
-              {shareMode && (
-                <input
-                  type="text"
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="Tu nombre (opcional)"
-                  className="w-full rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2 text-xs text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
-                />
-              )}
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={commentBody}
-                  onChange={(e) => setCommentBody(e.target.value)}
-                  placeholder="Escribe feedback o nota..."
-                  className="flex-1 rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2 text-xs text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
-                />
-                <label className="flex cursor-pointer items-center gap-1 text-[11px] text-[var(--beats-slate)]">
-                  <input
-                    type="checkbox"
-                    checked={pinTimestamp}
-                    onChange={(e) => setPinTimestamp(e.target.checked)}
-                    className="accent-[var(--beats-accent)]"
-                  />
-                  <span>{isThisTrackLoaded ? formatTimeSec(trackTimeSec) : "Marca"}</span>
-                </label>
-                <button type="submit" disabled={submitting} className="beats-pill-blue">
-                  <Send className="h-3.5 w-3.5" />
-                  Enviar
+        {activeTab === "edit" && (
+          <div className="mt-5 space-y-4">
+            <div className="flex items-center justify-between text-xs text-white/50">
+              <span>Velocidad y pitch</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab("player")}
+                className="text-white/80 hover:text-white"
+              >
+                Volver
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-white/[0.05] p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-white/65">
+                  Velocidad:{" "}
+                  <strong className="font-mono text-white tabular-nums">
+                    {playbackRate.toFixed(2)}x
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPlaybackRate(1.0)}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  1.0x
                 </button>
               </div>
-            </form>
-          )}
+              <input
+                type="range"
+                min="0.5"
+                max="1.5"
+                step="0.01"
+                value={playbackRate}
+                onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                className="w-full accent-[#FACC15]"
+              />
+              <label className="flex cursor-pointer items-center justify-between text-xs text-white/75">
+                <span>Modo Varispeed (cambia el tono)</span>
+                <input
+                  type="checkbox"
+                  checked={varispeed}
+                  onChange={(e) => setVarispeed(e.target.checked)}
+                  className="accent-[#FACC15]"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Barra inferior flotante estilo [untitled] */}
+      <div className="flex w-full max-w-[400px] items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1C1C1E]/95 p-1.5 shadow-lg">
+          <button
+            type="button"
+            onClick={() => toggleTab("queue")}
+            aria-label="Lista de pistas"
+            className={`flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+              activeTab === "queue" ? "bg-white/15 text-white" : "text-white/70 hover:text-white"
+            }`}
+          >
+            <ListMusic className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleTab("info")}
+            aria-label="Detalles y versiones"
+            className={`flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+              activeTab === "info" ? "bg-white/15 text-white" : "text-white/70 hover:text-white"
+            }`}
+          >
+            <FileText className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleTab("comments")}
+            aria-label="Comentarios"
+            className={`relative flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+              activeTab === "comments" ? "bg-white/15 text-white" : "text-white/70 hover:text-white"
+            }`}
+          >
+            <MessageCircle className="h-4 w-4" />
+            {track.comment_count > 0 && (
+              <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-[#FACC15]" />
+            )}
+          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => toggleTab("edit")}
+          className={`inline-flex h-12 items-center gap-2 rounded-full border border-white/[0.08] px-5 text-xs font-medium shadow-lg transition-colors ${
+            activeTab === "edit"
+              ? "bg-white text-black"
+              : "bg-[#1C1C1E]/95 text-white hover:bg-[#2C2C2E]"
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          <span>Edit</span>
+        </button>
       </div>
     </div>
   );

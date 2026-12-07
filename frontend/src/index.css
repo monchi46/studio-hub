@@ -77,6 +77,8 @@
     color: var(--text-primary);
     font-family: var(--font-sans);
     text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+    max-width: 100%;
   }
 
   code,

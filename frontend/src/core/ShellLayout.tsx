@@ -117,12 +117,12 @@ export function ShellLayout({
             <Link
               id="nav-brand-link"
               to="/"
-              className="flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-[var(--text-primary)]"
+              className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight text-[var(--text-primary)]"
             >
               <span className="oled-well flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)]">
                 <Disc3 className="h-4 w-4" />
               </span>
-              <span>Studio Hub</span>
+              <span className="hidden xs:inline sm:inline">Studio Hub</span>
             </Link>
 
             {/* Navegación Desktop */}
@@ -194,7 +194,7 @@ export function ShellLayout({
                 type="button"
                 onClick={toggleDevView}
                 title={isDevView ? "Cambiar a Vista Usuario normal" : "Cambiar a Vista Desarrollador"}
-                className={`oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 font-mono text-[11px] font-medium transition-colors ${
+                className={`oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2 font-mono text-[11px] font-medium transition-colors sm:px-2.5 ${
                   isDevView
                     ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
                     : "text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -215,7 +215,7 @@ export function ShellLayout({
                   setFeedbackOpen(true);
                 }}
                 title="Enviar sugerencia o reportar un bug"
-                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span className="hidden sm:inline">Feedback</span>
@@ -228,11 +228,11 @@ export function ShellLayout({
                 href={DESKTOP_APP_DOWNLOAD_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Descargar Local Splice Desktop (Windows / Tauri)"
-                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+                title="Descargar App de Escritorio"
+                className="oled-well hidden h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] md:inline-flex"
               >
                 <MonitorDown className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span className="hidden md:inline">App Escritorio</span>
+                <span className="hidden lg:inline">App Escritorio</span>
               </a>
             )}
 
@@ -240,11 +240,11 @@ export function ShellLayout({
               id="hf-health-pill"
               type="button"
               onClick={onRetryHealth}
-              title="Estado del servidor cloud (clic para comprobar)"
-              className="oled-well inline-flex h-8 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              title="Estado del servidor (clic para comprobar)"
+              className="oled-well hidden h-8 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
             >
               <span className={statusMeta.led} />
-              <span className="hidden sm:inline">{statusMeta.label}</span>
+              <span className="hidden md:inline">{statusMeta.label}</span>
               {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
             </button>
 

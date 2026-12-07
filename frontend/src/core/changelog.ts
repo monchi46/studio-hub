@@ -14,6 +14,7 @@ export const HUB_CHANGELOG: ChangelogEntry[] = [
     date: "07 Dic 2026",
     title: "Beats mejorado, Modo Oscuro global y vista móvil",
     features: [
+      "Nuevo reproductor en pantalla completa al pulsar un beat (portada circular, onda con indicador amarillo, cola, comentarios y ajustes).",
       "Modo oscuro y claro disponible desde la barra superior en todo el estudio.",
       "Nuevo tablón de Novedades para ver fácilmente las últimas mejoras y correcciones.",
       "Guía paso a paso en Beats («Añadir al móvil») para instalar la web en iPhone y Android como una app.",
@@ -25,7 +26,7 @@ export const HUB_CHANGELOG: ChangelogEntry[] = [
     fixes: [
       "Corregido el fallo por el que los comentarios en Beats se quedaban cargando indefinidamente.",
       "Corregida la barra de progreso del reproductor de Beats en móvil, ahora más visible y permite adelantar o retroceder tocando.",
-      "Corregido el diseño móvil del panel de administración para que no se descuadre.",
+      "Corregida la cabecera y barra de navegación en móvil para evitar superposiciones y desbordamientos.",
       "Al cambiar de Beats a otra herramienta, la reproducción se detiene automáticamente.",
     ],
   },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
@@ -54,8 +54,10 @@ function formatDuration(ms: number): string {
 export default function BeatsProjectPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [theme] = useBeatsTheme();
-  const { currentSample, isPlaying, isBuffering, playSample, togglePlayPause } = useGlobalPlayer();
+  const { currentSample, beatMeta, isPlaying, isBuffering, playSample, togglePlayPause } =
+    useGlobalPlayer();
 
   const [project, setProject] = useState<BeatProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -130,6 +132,17 @@ export default function BeatsProjectPage() {
   useEffect(() => {
     void loadDetail(false);
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!project || searchParams.get("expand") !== "1") return;
+    const playingTrack = project.tracks.find(
+      (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample?.id
+    );
+    if (playingTrack) {
+      setExpandedTrack(playingTrack);
+    }
+    setSearchParams({}, { replace: true });
+  }, [project, searchParams, setSearchParams, currentSample?.id]);
 
   // Sondeo ligero cada 2.5s mientras haya alguna versión procesándose en segundo plano
   useEffect(() => {
@@ -414,7 +427,7 @@ export default function BeatsProjectPage() {
       )}
 
       <header
-        className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
+        className="sticky top-[92px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px] md:top-[54px]"
         style={{ backgroundColor: "var(--beats-frost)" }}
       >
         <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-4">
@@ -445,12 +458,12 @@ export default function BeatsProjectPage() {
 
       <main>
         {/* Cabecera del proyecto */}
-        <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 pb-12 pt-10 sm:flex-row sm:items-end sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-col items-center gap-5 px-4 pb-8 pt-6 text-center sm:flex-row sm:items-end sm:gap-6 sm:px-6 sm:pb-12 sm:pt-10 sm:text-left">
           <button
             type="button"
             onClick={() => void openCoverModal()}
             title="Cambiar portada"
-            className="beats-card group relative h-44 w-44 shrink-0 overflow-hidden"
+            className="beats-card group relative h-36 w-36 shrink-0 overflow-hidden sm:h-44 sm:w-44"
             style={project.cover_url ? { backgroundColor: "var(--beats-control)" } : { backgroundColor: finish.bg }}
           >
             {project.cover_url ? (
@@ -467,7 +480,7 @@ export default function BeatsProjectPage() {
             </span>
           </button>
 
-          <div className="min-w-0 flex-1">
+          <div className="w-full min-w-0 flex-1">
             {editingTitle ? (
               <form
                 onSubmit={(e) => void handleSaveProjectTitle(e)}
@@ -759,6 +772,7 @@ export default function BeatsProjectPage() {
           coverFinish: project.cover_finish,
         }}
         allTracks={project.tracks}
+        onSelectTrack={(t) => setExpandedTrack(t)}
         onSwitchVersion={handleSwitchVersion}
         onCommentCountChange={(tid, cnt) => {
           setProject((prev) =>
@@ -1078,7 +1092,11 @@ export default function BeatsProjectPage() {
           const playingTrack = project.tracks.find(
             (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample?.id
           );
-          if (playingTrack) setExpandedTrack(playingTrack);
+          if (playingTrack) {
+            setExpandedTrack(playingTrack);
+          } else if (beatMeta?.projectId && beatMeta.projectId !== project.id) {
+            navigate(`/beats/${beatMeta.projectId}?expand=1`);
+          }
         }}
       />
       <BeatsBottomNav />
