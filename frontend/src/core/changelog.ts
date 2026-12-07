@@ -24,6 +24,7 @@ export const HUB_CHANGELOG: ChangelogEntry[] = [
     fixes: [
       "Corregido el salto al siguiente/anterior beat en el reproductor de Beats tanto al pulsar los botones como al finalizar la reproducción.",
       "Sincronización automática del reproductor expandido al cambiar de pista.",
+      "Corregido el fallo por el que algunos vídeos exportados en Visuales salían sin sonido: ahora el audio AAC se incrusta directamente desde la pista original.",
     ],
   },
   {
