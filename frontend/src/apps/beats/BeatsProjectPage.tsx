@@ -15,6 +15,7 @@ import {
   Lock,
   MessageSquare,
   Pause,
+  Pencil,
   Play,
   Plus,
   Share2,
@@ -92,6 +93,10 @@ export default function BeatsProjectPage() {
 
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragCounterRef = useRef(0);
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
 
   const loadDetail = useCallback(
     async (silent = false) => {
@@ -264,6 +269,22 @@ export default function BeatsProjectPage() {
     await updateBeatProject(project.id, { cover_id: coverId });
     setCoverModalOpen(false);
     await loadDetail(true);
+  }
+
+  async function handleSaveProjectTitle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project || !draftTitle.trim()) return;
+    setSavingTitle(true);
+    setError(null);
+    try {
+      const updated = await updateBeatProject(project.id, { title: draftTitle.trim() });
+      setProject(updated);
+      setEditingTitle(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo cambiar el nombre");
+    } finally {
+      setSavingTitle(false);
+    }
   }
 
   async function handleSaveShareSettings(e: React.FormEvent) {
@@ -447,16 +468,60 @@ export default function BeatsProjectPage() {
           </button>
 
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-[36px] font-bold leading-tight tracking-tight text-[var(--beats-ink)] sm:text-[44px]">
-                {project.title}
-              </h1>
-              {project.has_password && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--beats-mist)] px-2.5 py-1 text-xs font-medium text-[var(--beats-slate)]">
-                  <Lock className="h-3 w-3" /> Protegido
-                </span>
-              )}
-            </div>
+            {editingTitle ? (
+              <form
+                onSubmit={(e) => void handleSaveProjectTitle(e)}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setEditingTitle(false);
+                  }}
+                  className="beats-input max-w-md text-xl font-bold"
+                  placeholder="Nombre del proyecto"
+                />
+                <button type="submit" disabled={savingTitle} className="beats-btn-blue">
+                  <Check className="h-4 w-4" />
+                  {savingTitle ? "Guardando..." : "Guardar"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingTitle(false)}
+                  className="beats-pill-outline"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar
+                </button>
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="truncate text-[36px] font-bold leading-tight tracking-tight text-[var(--beats-ink)] sm:text-[44px]">
+                  {project.title}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftTitle(project.title);
+                    setEditingTitle(true);
+                  }}
+                  title="Editar nombre del proyecto"
+                  aria-label="Editar nombre del proyecto"
+                  className="rounded-full p-2 text-[var(--beats-slate)] transition-colors hover:bg-[var(--beats-control)] hover:text-[var(--beats-ink)]"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+                {project.has_password && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--beats-mist)] px-2.5 py-1 text-xs font-medium text-[var(--beats-slate)]">
+                    <Lock className="h-3 w-3" /> Protegido
+                  </span>
+                )}
+              </div>
+            )}
             {project.description && (
               <p className="mt-2 max-w-xl text-[16px] text-[var(--beats-slate)]">{project.description}</p>
             )}
