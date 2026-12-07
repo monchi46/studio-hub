@@ -43,6 +43,7 @@ export interface SampleItem {
   has_embedding?: boolean;
   similarity?: number;
   is_favorite?: boolean;
+  peaks?: number[] | null;
   created_at: string;
 }
 

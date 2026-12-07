@@ -55,6 +55,7 @@ export function beatTrackToSampleItem(track: BeatTrack, projectTitle: string): S
       ? (ver?.stream_url ?? (ver?.drive_file_id ? getBeatVersionDownloadUrl(ver.id) : null))
       : null,
     tags: ver ? [`v${ver.version_number}`] : [],
+    peaks: ver?.peaks ?? null,
     created_at: track.created_at,
   };
 }
@@ -143,8 +144,6 @@ export function BeatExpandablePlayer({
     playSample,
     togglePlayPause,
     seekTo,
-    playNext,
-    playPrev,
     setIsLooping,
     setPlaybackRate,
     setVarispeed,
@@ -245,6 +244,52 @@ export function BeatExpandablePlayer({
       const queue = allTracks.map((t) => beatTrackToSampleItem(t, projectTitle));
       void playSample(beatTrackToSampleItem(track, projectTitle), queue, buildMeta());
     }
+  }
+
+  function handleNextTrack() {
+    if (!track) return;
+    const playable = allTracks.filter((t) => {
+      const v = t.active_version;
+      return (!v?.status || v.status === "ready") && Boolean(v?.stream_url || v?.drive_file_id);
+    });
+    if (playable.length === 0) return;
+    const idx = playable.findIndex((t) => t.id === track.id);
+    const nextTrack = playable[(idx + 1) % playable.length];
+    if (!nextTrack) return;
+    onSelectTrack?.(nextTrack);
+    const queue = playable.map((t) => beatTrackToSampleItem(t, projectTitle));
+    void playSample(beatTrackToSampleItem(nextTrack, projectTitle), queue, {
+      projectId: projectMeta?.projectId,
+      projectTitle,
+      coverUrl: projectMeta?.coverUrl ?? null,
+      coverFinish: projectMeta?.coverFinish ?? null,
+      versionNumber: nextTrack.active_version?.version_number,
+    });
+  }
+
+  function handlePrevTrack() {
+    if (!track) return;
+    if (isThisTrackLoaded && currentTime > 3) {
+      seekTo(0);
+      return;
+    }
+    const playable = allTracks.filter((t) => {
+      const v = t.active_version;
+      return (!v?.status || v.status === "ready") && Boolean(v?.stream_url || v?.drive_file_id);
+    });
+    if (playable.length === 0) return;
+    const idx = playable.findIndex((t) => t.id === track.id);
+    const prevTrack = playable[(idx - 1 + playable.length) % playable.length];
+    if (!prevTrack) return;
+    onSelectTrack?.(prevTrack);
+    const queue = playable.map((t) => beatTrackToSampleItem(t, projectTitle));
+    void playSample(beatTrackToSampleItem(prevTrack, projectTitle), queue, {
+      projectId: projectMeta?.projectId,
+      projectTitle,
+      coverUrl: projectMeta?.coverUrl ?? null,
+      coverFinish: projectMeta?.coverFinish ?? null,
+      versionNumber: prevTrack.active_version?.version_number,
+    });
   }
 
   function handleWaveformClick(e: React.MouseEvent<HTMLDivElement>) {
@@ -427,7 +472,7 @@ export function BeatExpandablePlayer({
 
               <button
                 type="button"
-                onClick={playPrev}
+                onClick={handlePrevTrack}
                 aria-label="Anterior"
                 className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white"
               >
@@ -451,7 +496,7 @@ export function BeatExpandablePlayer({
 
               <button
                 type="button"
-                onClick={playNext}
+                onClick={handleNextTrack}
                 aria-label="Siguiente"
                 className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white"
               >

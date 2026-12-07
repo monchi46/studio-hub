@@ -48,6 +48,30 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
     seekTo(ratio * totalDur);
   }
 
+  const miniPeaks = (() => {
+    const targetCount = 52;
+    const raw = Array.isArray(currentSample.peaks)
+      ? currentSample.peaks.map((n) => (Number.isFinite(Number(n)) ? Number(n) : 0.3))
+      : [];
+    if (raw.length === 0) {
+      return Array.from({ length: targetCount }, (_, i) => {
+        const seed = (currentSample.id.charCodeAt(i % currentSample.id.length) || 37) + i * 17;
+        return 0.22 + ((seed * 13) % 68) / 100;
+      });
+    }
+    if (raw.length <= targetCount) return raw;
+    const out: number[] = [];
+    const step = raw.length / targetCount;
+    for (let i = 0; i < targetCount; i++) {
+      const start = Math.floor(i * step);
+      const end = Math.max(start + 1, Math.floor((i + 1) * step));
+      let sum = 0;
+      for (let j = start; j < end && j < raw.length; j++) sum += raw[j];
+      out.push(sum / (end - start));
+    }
+    return out;
+  })();
+
   return (
     <div
       className={`fixed inset-x-0 z-30 px-3 ${
@@ -119,7 +143,34 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
           </button>
         </div>
 
-        {/* Barra de progreso visible e interactiva */}
+        {/* Móvil: Onda interactiva en vez de línea de progreso */}
+        <div
+          role="slider"
+          aria-label="Onda de progreso del beat"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(totalDur)}
+          aria-valuenow={Math.round(currentTime)}
+          onClick={handleSeekClick}
+          className="mt-2.5 flex h-7 w-full cursor-pointer items-center gap-[2px] md:hidden"
+        >
+          {miniPeaks.map((peak, idx) => {
+            const barPct = ((idx + 0.5) / miniPeaks.length) * 100;
+            const played = barPct <= progressPct;
+            const hPct = Math.max(18, Math.min(100, Math.round(peak * 100)));
+            return (
+              <span
+                key={idx}
+                style={{
+                  height: `${hPct}%`,
+                  backgroundColor: played ? "var(--beats-accent)" : "var(--beats-control)",
+                }}
+                className="flex-1 rounded-full transition-colors duration-150"
+              />
+            );
+          })}
+        </div>
+
+        {/* Desktop: Barra de progreso clásica */}
         <div
           role="slider"
           aria-label="Progreso del beat"
@@ -127,7 +178,7 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
           aria-valuemax={Math.round(totalDur)}
           aria-valuenow={Math.round(currentTime)}
           onClick={handleSeekClick}
-          className="mt-2.5 cursor-pointer py-1"
+          className="mt-2.5 hidden cursor-pointer py-1 md:block"
         >
           <div
             className="h-1.5 w-full overflow-hidden rounded-full"

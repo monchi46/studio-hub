@@ -28,6 +28,16 @@ export default function BeatsSharedPage() {
   const [unlocking, setUnlocking] = useState(false);
   const [expandedTrack, setExpandedTrack] = useState<BeatTrack | null>(null);
 
+  useEffect(() => {
+    if (!expandedTrack || !data || !currentSample?.id.startsWith("beat-")) return;
+    const playing = (data.tracks ?? []).find(
+      (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample.id
+    );
+    if (playing && playing.id !== expandedTrack.id) {
+      setExpandedTrack(playing);
+    }
+  }, [currentSample?.id, data, expandedTrack]);
+
   const loadShared = useCallback(
     async (tok = shareToken) => {
       if (!slug) return;
@@ -285,6 +295,7 @@ export default function BeatsSharedPage() {
             coverFinish: data.cover_finish,
           }}
           allTracks={tracks}
+          onSelectTrack={(t) => setExpandedTrack(t)}
           shareMode={{
             slug,
             shareToken,

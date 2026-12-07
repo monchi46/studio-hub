@@ -40,10 +40,13 @@ interface BeatPresetPayload {
   coverUrl?: string | null;
 }
 
-type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal";
+type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player";
 type FontPresetId = "jetbrains" | "inter" | "space" | "plex" | "serif";
-type ClipDuration = 15 | 30 | 60;
+type ClipDuration = number;
 type ExportFps = 30 | 60;
+
+const MIN_CLIP_SEC = 3;
+const MAX_CLIP_SEC = 180;
 
 const CANVAS_W = 1080;
 const CANVAS_H = 1920;
@@ -859,6 +862,163 @@ export default function VisualsApp() {
         return;
       }
 
+      if (template === "untitled-player") {
+        ctx.fillStyle = customBg || "#09090b";
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        const glowRgb = customAccent ? hexToRgbString(customAccent) : coverGlowRgb;
+        let bassSum = 0;
+        for (let i = 0; i < 6; i++) bassSum += bins[i] || 0;
+        const bassLevel = bassSum / (6 * 255);
+        smoothBassRef.current = smoothBassRef.current + (bassLevel - smoothBassRef.current) * 0.24;
+        const smoothBass = smoothBassRef.current;
+
+        const coverSize = 640;
+        const cx = (CANVAS_W - coverSize) / 2;
+        const cy = 280;
+        const centerY = cy + coverSize / 2;
+
+        // Aura suave detrás de la portada
+        const auraGrad = ctx.createRadialGradient(
+          CANVAS_W / 2,
+          centerY,
+          coverSize * 0.2,
+          CANVAS_W / 2,
+          centerY,
+          560 + smoothBass * 120
+        );
+        auraGrad.addColorStop(0, `rgba(${glowRgb}, ${Math.min(0.45, 0.22 + smoothBass * 0.22)})`);
+        auraGrad.addColorStop(0.6, `rgba(${glowRgb}, 0.08)`);
+        auraGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = auraGrad;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        // Grabber superior estilo sheet [untitled]
+        ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.beginPath();
+        ctx.roundRect(CANVAS_W / 2 - 44, 110, 88, 8, 4);
+        ctx.fill();
+
+        // Portada cuadrada grande con sombra
+        ctx.save();
+        ctx.shadowColor = `rgba(${glowRgb}, ${Math.min(0.55, 0.25 + smoothBass * 0.28)})`;
+        ctx.shadowBlur = 64 + smoothBass * 40;
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, coverSize, coverSize, 32);
+        ctx.fillStyle = "#141418";
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, coverSize, coverSize, 32);
+        ctx.clip();
+        if (coverImg) {
+          ctx.drawImage(coverImg, cx, cy, coverSize, coverSize);
+        } else {
+          const fallbackGrad = ctx.createLinearGradient(cx, cy, cx + coverSize, cy + coverSize);
+          fallbackGrad.addColorStop(0, "#1e1b4b");
+          fallbackGrad.addColorStop(0.5, "#312e81");
+          fallbackGrad.addColorStop(1, "#0f172a");
+          ctx.fillStyle = fallbackGrad;
+          ctx.fillRect(cx, cy, coverSize, coverSize);
+        }
+        ctx.restore();
+
+        // Título y subtítulo estilo desplegable del beat
+        const textY = cy + coverSize + 105;
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `600 44px ${activeFont}`;
+        ctx.fillText(title.slice(0, 26), cx, textY);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.font = `400 26px ${activeFont}`;
+        ctx.fillText(handle.slice(0, 32), cx, textY + 46);
+
+        // Onda interactiva animada estilo [untitled]
+        const waveY = textY + 150;
+        const barCount = 64;
+        const barGap = 5;
+        const barW = (coverSize - (barCount - 1) * barGap) / barCount;
+        const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+        const currentTotalSec = startOffset + Math.max(0, timeSec);
+        const progress =
+          totalDurationSec > 0 ? Math.min(1, Math.max(0, currentTotalSec / totalDurationSec)) : 0;
+        const accentColor = customAccent || "#ffffff";
+
+        for (let i = 0; i < barCount; i++) {
+          const peakIdx =
+            waveformPeaks.length > 0
+              ? Math.min(waveformPeaks.length - 1, Math.floor((i / barCount) * waveformPeaks.length))
+              : -1;
+          const baseAmp =
+            peakIdx >= 0
+              ? waveformPeaks[peakIdx]
+              : 0.25 + 0.55 * Math.abs(Math.sin(i * 0.42 + 0.8));
+          const liveBoost = ((bins[i % bins.length] || 0) / 255) * 0.28 * intensity;
+          const barH = Math.max(14, Math.min(130, (baseAmp + liveBoost) * 115));
+          const bx = cx + i * (barW + barGap);
+          const isPlayed = (i + 0.5) / barCount <= progress;
+
+          ctx.fillStyle = isPlayed ? accentColor : "rgba(255, 255, 255, 0.22)";
+          ctx.beginPath();
+          ctx.roundRect(bx, waveY - barH / 2, barW, barH, barW / 2);
+          ctx.fill();
+        }
+
+        // Minutero izquierda / derecha
+        if (showTimecode) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.font = `500 22px ${activeFont}`;
+          ctx.textAlign = "left";
+          ctx.fillText(formatTimecodeShort(currentTotalSec), cx, waveY + 102);
+          ctx.textAlign = "right";
+          ctx.fillText(formatTimecodeShort(totalDurationSec), cx + coverSize, waveY + 102);
+        }
+
+        // Controles de reproductor centrados abajo
+        const ctrlY = waveY + 230;
+        const centerX = CANVAS_W / 2;
+
+        // Botón central Play/Pause (círculo blanco con barras de pausa)
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(centerX, ctrlY, 54, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#09090b";
+        ctx.beginPath();
+        ctx.roundRect(centerX - 15, ctrlY - 18, 10, 36, 3);
+        ctx.roundRect(centerX + 5, ctrlY - 18, 10, 36, 3);
+        ctx.fill();
+
+        // SkipBack izquierda
+        ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.beginPath();
+        ctx.moveTo(centerX - 165, ctrlY);
+        ctx.lineTo(centerX - 135, ctrlY - 18);
+        ctx.lineTo(centerX - 135, ctrlY + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(centerX - 172, ctrlY - 18, 6, 36, 2);
+        ctx.fill();
+
+        // SkipForward derecha
+        ctx.beginPath();
+        ctx.moveTo(centerX + 165, ctrlY);
+        ctx.lineTo(centerX + 135, ctrlY - 18);
+        ctx.lineTo(centerX + 135, ctrlY + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(centerX + 166, ctrlY - 18, 6, 36, 2);
+        ctx.fill();
+
+        return;
+      }
+
       ctx.drawImage(getStaticBackground(), 0, 0);
 
       const barCount = 48;
@@ -1029,27 +1189,62 @@ export default function VisualsApp() {
     }
   }
 
-  function updateOffsetFromPointer(clientX: number, el: HTMLDivElement) {
+  const dragModeRef = useRef<"move" | "start" | "end">("move");
+  const mobileWaveRef = useRef<HTMLDivElement | null>(null);
+  const desktopWaveRef = useRef<HTMLDivElement | null>(null);
+
+  function updateRangeFromPointer(
+    clientX: number,
+    el: HTMLDivElement,
+    mode: "move" | "start" | "end" = dragModeRef.current
+  ) {
     if (!audioDuration) return;
     const rect = el.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const maxStart = Math.max(0, audioDuration - 1);
-    const next = Math.round(ratio * maxStart * 2) / 2;
-    const clamped = Math.max(0, Math.min(maxStart, next));
-    setStartOffset(clamped);
+    const pointerSec = Math.round(ratio * audioDuration * 2) / 2;
+
+    if (mode === "start") {
+      const currentEnd = Math.min(audioDuration, startOffset + clipDuration);
+      const minStart = Math.max(0, currentEnd - MAX_CLIP_SEC);
+      const maxStart = Math.max(0, currentEnd - MIN_CLIP_SEC);
+      const nextStart = Math.max(minStart, Math.min(maxStart, pointerSec));
+      const nextDur = Math.max(MIN_CLIP_SEC, Math.round((currentEnd - nextStart) * 2) / 2);
+      setStartOffset(nextStart);
+      setClipDuration(nextDur);
+      if (isPreviewing && audioElRef.current) {
+        audioElRef.current.currentTime = nextStart;
+      }
+      return;
+    }
+
+    if (mode === "end") {
+      const minEnd = Math.min(audioDuration, startOffset + MIN_CLIP_SEC);
+      const maxEnd = Math.min(audioDuration, startOffset + MAX_CLIP_SEC);
+      const nextEnd = Math.max(minEnd, Math.min(maxEnd, pointerSec));
+      const nextDur = Math.max(MIN_CLIP_SEC, Math.round((nextEnd - startOffset) * 2) / 2);
+      setClipDuration(nextDur);
+      return;
+    }
+
+    const maxStart = Math.max(0, audioDuration - Math.min(clipDuration, audioDuration));
+    const next = Math.max(0, Math.min(maxStart, pointerSec));
+    setStartOffset(next);
     if (isPreviewing && audioElRef.current) {
-      audioElRef.current.currentTime = clamped;
+      audioElRef.current.currentTime = next;
     }
   }
 
   const startPct = audioDuration > 0 ? Math.min(100, (startOffset / audioDuration) * 100) : 0;
   const endSec = Math.min(audioDuration || clipDuration, startOffset + clipDuration);
   const windowWidthPct =
-    audioDuration > 0 ? Math.min(100 - startPct, (clipDuration / audioDuration) * 100) : 0;
+    audioDuration > 0
+      ? Math.min(100 - startPct, ((endSec - startOffset) / audioDuration) * 100)
+      : 0;
 
   const MOBILE_TEMPLATES: { id: TemplateId; label: string }[] = [
     { id: "untitled-light", label: "Onda Claro" },
     { id: "untitled-dark", label: "Onda Oscuro" },
+    { id: "untitled-player", label: "Desplegable Beat" },
     { id: "aura-side", label: "Aura & Ondas" },
     { id: "minimal", label: "Minimalista" },
   ];
@@ -1224,6 +1419,26 @@ export default function VisualsApp() {
                             <div className="relative flex items-center justify-center">
                               <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-amber-500/40 to-zinc-800 shadow-[0_0_32px_rgba(245,158,11,0.45)]" />
                             </div>
+                          ) : item.id === "untitled-player" ? (
+                            <div className="flex w-full flex-col items-center gap-2.5">
+                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-indigo-500/40 via-zinc-800 to-zinc-900 shadow-lg" />
+                              <div className="flex h-6 w-full items-center justify-center gap-[2px]">
+                                {Array.from({ length: 20 }).map((_, idx) => (
+                                  <span
+                                    key={idx}
+                                    style={{ height: `${8 + Math.abs(Math.sin(idx * 0.6)) * 14}px` }}
+                                    className={`w-[2px] rounded-full ${
+                                      idx < 8 ? "bg-white" : "bg-white/30"
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-3 opacity-80">
+                                <span className="h-2 w-2 rounded-full bg-white/60" />
+                                <span className="h-5 w-5 rounded-full bg-white" />
+                                <span className="h-2 w-2 rounded-full bg-white/60" />
+                              </div>
+                            </div>
                           ) : (
                             <div className="flex h-16 w-full items-center justify-center gap-[3px]">
                               {Array.from({ length: 24 }).map((_, idx) => {
@@ -1281,20 +1496,23 @@ export default function VisualsApp() {
           {/* 3. Selector de rango temporal sobre waveform */}
           <section className="mt-3 px-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-mono text-[11px] text-white/80">
+              <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/80">
                 <span>{formatTimecodeShort(startOffset)}</span>
                 <span className="text-white/35">–</span>
                 <span>{formatTimecodeShort(endSec)}</span>
+                <span className="ml-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/90">
+                  {Math.round(endSec - startOffset)}s
+                </span>
               </div>
 
               <div className="flex items-center gap-1">
-                {([15, 30, 60] as ClipDuration[]).map((dur) => (
+                {[15, 30, 60].map((dur) => (
                   <button
                     key={dur}
                     type="button"
                     onClick={() => setClipDuration(dur)}
                     className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition-colors ${
-                      clipDuration === dur
+                      Math.round(clipDuration) === dur
                         ? "bg-white text-black"
                         : "bg-white/10 text-white/65"
                     }`}
@@ -1306,21 +1524,26 @@ export default function VisualsApp() {
             </div>
 
             <div
+              ref={mobileWaveRef}
               onPointerDown={(e) => {
                 if (!audioDuration) return;
+                dragModeRef.current = "move";
                 draggingWaveRef.current = true;
                 e.currentTarget.setPointerCapture(e.pointerId);
-                updateOffsetFromPointer(e.clientX, e.currentTarget);
+                updateRangeFromPointer(e.clientX, e.currentTarget, "move");
               }}
               onPointerMove={(e) => {
                 if (!draggingWaveRef.current || !audioDuration) return;
-                updateOffsetFromPointer(e.clientX, e.currentTarget);
+                updateRangeFromPointer(e.clientX, e.currentTarget);
               }}
               onPointerUp={(e) => {
                 draggingWaveRef.current = false;
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   e.currentTarget.releasePointerCapture(e.pointerId);
                 }
+              }}
+              onPointerCancel={() => {
+                draggingWaveRef.current = false;
               }}
               className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[#141416] px-1"
             >
@@ -1338,7 +1561,7 @@ export default function VisualsApp() {
                 ))}
               </div>
 
-              {/* Ventana de selección blanca */}
+              {/* Ventana de selección blanca con tiradores izquierdo/derecho */}
               {audioDuration > 0 && (
                 <>
                   <div
@@ -1356,9 +1579,37 @@ export default function VisualsApp() {
                       width: `${Math.max(6, windowWidthPct)}%`,
                     }}
                   />
+                  {/* Tirador izquierdo (ajustar inicio) */}
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      dragModeRef.current = "start";
+                      draggingWaveRef.current = true;
+                      mobileWaveRef.current?.setPointerCapture(e.pointerId);
+                    }}
+                    aria-label="Ajustar inicio del recorte"
+                    style={{ left: `calc(${startPct}% - 10px)` }}
+                    className="absolute inset-y-0 z-20 flex w-6 cursor-ew-resize touch-none items-center justify-center"
+                  >
+                    <span className="h-7 w-1.5 rounded-full bg-white shadow" />
+                  </div>
+                  {/* Tirador derecho (ajustar fin) */}
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      dragModeRef.current = "end";
+                      draggingWaveRef.current = true;
+                      mobileWaveRef.current?.setPointerCapture(e.pointerId);
+                    }}
+                    aria-label="Ajustar fin del recorte"
+                    style={{ left: `calc(${Math.min(100, startPct + Math.max(6, windowWidthPct))}% - 14px)` }}
+                    className="absolute inset-y-0 z-20 flex w-6 cursor-ew-resize touch-none items-center justify-center"
+                  >
+                    <span className="h-7 w-1.5 rounded-full bg-white shadow" />
+                  </div>
                   {/* Línea amarilla de reproducción */}
                   <div
-                    className="pointer-events-none absolute inset-y-1 w-[2px] rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.8)]"
+                    className="pointer-events-none absolute inset-y-1 z-10 w-[2px] rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.8)]"
                     style={{ left: `${playheadPct}%` }}
                   />
                 </>
@@ -1748,13 +1999,13 @@ export default function VisualsApp() {
                   ))}
                 </OledDisplay>
                 <OledDisplay className="flex items-center gap-1 p-1">
-                  {([15, 30, 60] as ClipDuration[]).map((sec) => (
+                  {[15, 30, 60].map((sec) => (
                     <button
                       key={sec}
                       type="button"
                       onClick={() => setClipDuration(sec)}
                       className={`h-7 rounded-md px-3 font-mono text-xs font-medium tabular-nums transition-colors ${
-                        clipDuration === sec
+                        Math.round(clipDuration) === sec
                           ? "studio-control text-[var(--accent)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
@@ -1769,15 +2020,16 @@ export default function VisualsApp() {
             <OledDisplay className="mt-3 space-y-2.5 p-3.5">
               <div className="flex items-center justify-between font-mono text-[11px]">
                 <span className="text-[var(--text-muted)]">
-                  {decodingPeaks ? "ANALIZANDO ONDA..." : "ARRASTRA SOBRE LA ONDA"}
+                  {decodingPeaks ? "ANALIZANDO ONDA..." : "ARRASTRA LA ONDA O LOS BORDES"}
                 </span>
                 <span className="tabular-nums text-[var(--text-primary)]">
-                  {formatTimecodeShort(startOffset)} – {formatTimecodeShort(endSec)} /{" "}
-                  {formatTimecodeShort(audioDuration)}
+                  {formatTimecodeShort(startOffset)} – {formatTimecodeShort(endSec)} (
+                  {Math.round(endSec - startOffset)}s) / {formatTimecodeShort(audioDuration)}
                 </span>
               </div>
 
               <div
+                ref={desktopWaveRef}
                 role="slider"
                 aria-label="Selector visual de recorte sobre la onda"
                 aria-valuemin={0}
@@ -1786,33 +2038,67 @@ export default function VisualsApp() {
                 tabIndex={0}
                 onPointerDown={(e) => {
                   if (!audioUrl) return;
+                  dragModeRef.current = "move";
                   draggingWaveRef.current = true;
                   e.currentTarget.setPointerCapture(e.pointerId);
-                  updateOffsetFromPointer(e.clientX, e.currentTarget);
+                  updateRangeFromPointer(e.clientX, e.currentTarget, "move");
                 }}
                 onPointerMove={(e) => {
                   if (!draggingWaveRef.current || !audioUrl) return;
-                  updateOffsetFromPointer(e.clientX, e.currentTarget);
+                  updateRangeFromPointer(e.clientX, e.currentTarget);
                 }}
-                onPointerUp={() => {
+                onPointerUp={(e) => {
                   draggingWaveRef.current = false;
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
                 }}
                 onPointerCancel={() => {
                   draggingWaveRef.current = false;
                 }}
                 className={`relative flex h-16 items-center gap-[2px] overflow-hidden rounded-lg bg-black/35 px-1.5 select-none ${
-                  audioUrl ? "cursor-ew-resize" : "opacity-45"
+                  audioUrl ? "cursor-grab active:cursor-grabbing" : "opacity-45"
                 }`}
               >
-                {/* Ventana seleccionada [startOffset .. startOffset + clipDuration] */}
+                {/* Ventana seleccionada [startOffset .. endSec] con tiradores izquierdo/derecho */}
                 {audioDuration > 0 && (
-                  <div
-                    className="pointer-events-none absolute inset-y-0 border-x-2 border-[var(--accent)] bg-[var(--accent)]/15 transition-[left,width] duration-75"
-                    style={{
-                      left: `${startPct}%`,
-                      width: `${Math.max(2, windowWidthPct)}%`,
-                    }}
-                  />
+                  <>
+                    <div
+                      className="pointer-events-none absolute inset-y-0 border-x-2 border-[var(--accent)] bg-[var(--accent)]/15 transition-[left,width] duration-75"
+                      style={{
+                        left: `${startPct}%`,
+                        width: `${Math.max(2, windowWidthPct)}%`,
+                      }}
+                    />
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        dragModeRef.current = "start";
+                        draggingWaveRef.current = true;
+                        desktopWaveRef.current?.setPointerCapture(e.pointerId);
+                      }}
+                      title="Ajustar inicio"
+                      style={{ left: `calc(${startPct}% - 8px)` }}
+                      className="absolute inset-y-0 z-20 flex w-4 cursor-ew-resize items-center justify-center"
+                    >
+                      <span className="h-8 w-1 rounded-full bg-[var(--accent)] shadow" />
+                    </div>
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        dragModeRef.current = "end";
+                        draggingWaveRef.current = true;
+                        desktopWaveRef.current?.setPointerCapture(e.pointerId);
+                      }}
+                      title="Ajustar fin"
+                      style={{
+                        left: `calc(${Math.min(100, startPct + Math.max(2, windowWidthPct))}% - 8px)`,
+                      }}
+                      className="absolute inset-y-0 z-20 flex w-4 cursor-ew-resize items-center justify-center"
+                    >
+                      <span className="h-8 w-1 rounded-full bg-[var(--accent)] shadow" />
+                    </div>
+                  </>
                 )}
 
                 {(waveformPeaks.length > 0
@@ -1889,11 +2175,12 @@ export default function VisualsApp() {
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Plantilla visual
               </span>
-              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-4">
+              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-5">
                 {(
                   [
                     { id: "untitled-light", label: "Onda Claro" },
                     { id: "untitled-dark", label: "Onda Oscuro" },
+                    { id: "untitled-player", label: "Desplegable" },
                     { id: "aura-side", label: "Aura & Ondas" },
                     { id: "minimal", label: "Minimalista" },
                   ] as const

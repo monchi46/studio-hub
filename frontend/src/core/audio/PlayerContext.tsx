@@ -152,9 +152,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (list.length === 0) return;
     const cur = currentSampleRef.current;
     const idx = list.findIndex((s) => s.id === cur?.id);
-    const next = list[(idx + 1) % list.length];
+    const next = idx === -1 ? list[0] : list[(idx + 1) % list.length];
     if (next) {
-      void loadSampleIntoAudio(next);
+      const verTag = next.tags?.find((t) => /^v\d+$/.test(t));
+      const nextMeta =
+        next.id.startsWith("beat-") && beatMetaRef.current
+          ? {
+              ...beatMetaRef.current,
+              versionNumber: verTag ? Number(verTag.slice(1)) : beatMetaRef.current.versionNumber,
+            }
+          : undefined;
+      void loadSampleIntoAudio(next, nextMeta !== undefined ? { meta: nextMeta } : undefined);
     }
   }, [loadSampleIntoAudio]);
 
@@ -169,9 +177,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (list.length === 0) return;
     const cur = currentSampleRef.current;
     const idx = list.findIndex((s) => s.id === cur?.id);
-    const prev = list[(idx - 1 + list.length) % list.length];
+    const prev = idx === -1 ? list[list.length - 1] : list[(idx - 1 + list.length) % list.length];
     if (prev) {
-      void loadSampleIntoAudio(prev);
+      const verTag = prev.tags?.find((t) => /^v\d+$/.test(t));
+      const prevMeta =
+        prev.id.startsWith("beat-") && beatMetaRef.current
+          ? {
+              ...beatMetaRef.current,
+              versionNumber: verTag ? Number(verTag.slice(1)) : beatMetaRef.current.versionNumber,
+            }
+          : undefined;
+      void loadSampleIntoAudio(prev, prevMeta !== undefined ? { meta: prevMeta } : undefined);
     }
   }, [loadSampleIntoAudio]);
 

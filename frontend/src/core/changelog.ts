@@ -9,6 +9,22 @@ export interface ChangelogEntry {
 
 export const HUB_CHANGELOG: ChangelogEntry[] = [
   {
+    id: "v1.5",
+    version: "Actualización",
+    date: "07 Dic 2026",
+    title: "Visuales tipo reproductor, recorte libre y onda móvil en Beats",
+    features: [
+      "Nuevo selector de visuales en móvil con carrusel deslizable estilo [untitled], selector de proyectos de Beats y carga de beats externos.",
+      "Nueva plantilla visual «Desplegable Beat» inspirada en la pantalla del reproductor expandido (portada, onda animada, minutero y controles).",
+      "Selección libre del rango temporal sobre la onda: arrastra los bordes izquierdo y derecho para elegir exactamente el trozo que quieras (en móvil y escritorio).",
+      "Onda de audio interactiva en el minirreproductor inferior de Beats en móvil en lugar de una línea simple.",
+    ],
+    fixes: [
+      "Corregido el salto al siguiente/anterior beat en el reproductor de Beats tanto al pulsar los botones como al finalizar la reproducción.",
+      "Sincronización automática del reproductor expandido al cambiar de pista.",
+    ],
+  },
+  {
     id: "v1.4",
     version: "Actualización",
     date: "07 Dic 2026",

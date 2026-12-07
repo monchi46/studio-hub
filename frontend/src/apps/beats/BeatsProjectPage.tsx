@@ -79,6 +79,16 @@ export default function BeatsProjectPage() {
 
   const [expandedTrack, setExpandedTrack] = useState<BeatTrack | null>(null);
 
+  useEffect(() => {
+    if (!expandedTrack || !project || !currentSample?.id.startsWith("beat-")) return;
+    const playing = project.tracks.find(
+      (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample.id
+    );
+    if (playing && playing.id !== expandedTrack.id) {
+      setExpandedTrack(playing);
+    }
+  }, [currentSample?.id, expandedTrack, project]);
+
   const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [userCovers, setUserCovers] = useState<UserCover[]>([]);
   const [uploadingCover, setUploadingCover] = useState(false);
