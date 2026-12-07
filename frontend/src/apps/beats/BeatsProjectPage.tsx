@@ -90,6 +90,9 @@ export default function BeatsProjectPage() {
   const [savingShare, setSavingShare] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState(false);
 
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const dragCounterRef = useRef(0);
+
   const loadDetail = useCallback(
     async (silent = false) => {
       if (!projectId) return;
@@ -127,7 +130,7 @@ export default function BeatsProjectPage() {
   useEffect(() => {
     if (!project) return;
     const hasProcessing = project.tracks.some((t) =>
-      t.versions.some((v) => v.status === "processing")
+      (t.versions ?? []).some((v) => v.status === "processing")
     );
     if (!hasProcessing) return;
 
@@ -136,6 +139,35 @@ export default function BeatsProjectPage() {
     }, 2500);
     return () => clearInterval(timer);
   }, [project, loadDetail]);
+
+  async function handleDroppedAudioFiles(files: FileList | null) {
+    if (!projectId || !files || files.length === 0) return;
+    const audioFiles = Array.from(files).filter((f) =>
+      f.type.startsWith("audio/") || /\.(wav|mp3|flac|aiff|aif|m4a|ogg|aac)$/i.test(f.name)
+    );
+    if (audioFiles.length === 0) {
+      setError("Arrastra archivos de audio válidos (.wav, .mp3, .flac, .aiff, .m4a).");
+      return;
+    }
+
+    setUploadingTrack(true);
+    setError(null);
+    setNotice(`Subiendo ${audioFiles.length} ${audioFiles.length === 1 ? "beat" : "beats"}...`);
+    try {
+      for (const file of audioFiles) {
+        const cleanTitle = file.name.replace(/\.[^.]+$/, "");
+        await uploadBeatTrack(projectId, file, cleanTitle, "");
+      }
+      setNotice(
+        `${audioFiles.length} ${audioFiles.length === 1 ? "pista subida" : "pistas subidas"}. Optimizando audio y onda...`
+      );
+      await loadDetail(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudieron subir los archivos");
+    } finally {
+      setUploadingTrack(false);
+    }
+  }
 
   async function handleSubmitNewTrack(e: React.FormEvent) {
     e.preventDefault();
@@ -267,14 +299,18 @@ export default function BeatsProjectPage() {
   function handlePlayTrack(track: BeatTrack) {
     if (!project) return;
     const ver = track.active_version;
-    if (ver?.status === "processing" || !ver?.stream_url) return;
+    if (ver?.status === "processing" || (!ver?.stream_url && !ver?.drive_file_id)) return;
 
     const sample = beatTrackToSampleItem(track, project.title);
     if (currentSample?.id === sample.id) {
       togglePlayPause();
     } else {
       const queue = project.tracks
-        .filter((t) => t.active_version?.stream_url && t.active_version?.status !== "processing")
+        .filter(
+          (t) =>
+            (t.active_version?.stream_url || t.active_version?.drive_file_id) &&
+            t.active_version?.status !== "processing"
+        )
         .map((t) => beatTrackToSampleItem(t, project.title));
       void playSample(sample, queue, {
         projectId: project.id,
@@ -311,7 +347,51 @@ export default function BeatsProjectPage() {
   const shareUrl = `${window.location.origin}/s/${project.share_slug}`;
 
   return (
-    <div className="beats-theme min-h-screen pb-36" data-beats-theme={theme}>
+    <div
+      className="beats-theme relative min-h-screen pb-36"
+      data-beats-theme={theme}
+      onDragEnter={(e) => {
+        if (!e.dataTransfer?.types?.includes("Files")) return;
+        e.preventDefault();
+        dragCounterRef.current += 1;
+        setIsDraggingFiles(true);
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer?.types?.includes("Files")) return;
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        if (!e.dataTransfer?.types?.includes("Files")) return;
+        e.preventDefault();
+        dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+        if (dragCounterRef.current === 0) {
+          setIsDraggingFiles(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        dragCounterRef.current = 0;
+        setIsDraggingFiles(false);
+        void handleDroppedAudioFiles(e.dataTransfer?.files ?? null);
+      }}
+    >
+      {isDraggingFiles && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div
+            className="beats-card mx-4 flex max-w-md flex-col items-center gap-3 border-2 border-dashed border-[var(--beats-accent)] px-10 py-10 text-center shadow-2xl"
+            style={{ backgroundColor: "var(--beats-canvas)" }}
+          >
+            <Upload className="h-9 w-9 text-[var(--beats-accent)]" />
+            <p className="text-lg font-semibold text-[var(--beats-ink)]">
+              Suelta tus beats aquí
+            </p>
+            <p className="text-xs text-[var(--beats-slate)]">
+              Se subirán directamente a “{project.title}” (.wav, .mp3, .flac, .aiff)
+            </p>
+          </div>
+        </div>
+      )}
+
       <header
         className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
         style={{ backgroundColor: "var(--beats-frost)" }}
@@ -424,7 +504,7 @@ export default function BeatsProjectPage() {
                   Sin pistas todavía.
                 </p>
                 <p className="mt-2 text-[15px] text-[var(--beats-slate)]">
-                  Sube un archivo .wav, .mp3 o .flac para empezar.
+                  Arrastra aquí tus archivos .wav, .mp3 o .flac, o súbelos manualmente.
                 </p>
                 <button
                   type="button"

@@ -97,9 +97,11 @@ export interface AdminOverview {
   };
   storage?: {
     neon_db_bytes: number;
+    neon_quota_bytes?: number;
     splice_bytes: number;
     beats_bytes: number;
     total_media_bytes: number;
+    media_quota_bytes?: number;
     beats_projects_count: number;
     beats_versions_count: number;
   };

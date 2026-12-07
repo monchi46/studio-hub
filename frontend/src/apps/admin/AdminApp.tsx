@@ -483,36 +483,53 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             </span>
             <HardDrive className="h-4 w-4 text-[var(--accent)]" />
           </div>
-          <OledDisplay className="mt-3 px-3 py-2 font-mono text-xl font-semibold tabular-nums text-[var(--text-primary)]">
-            {formatBytes(overview?.storage?.total_media_bytes ?? 0)}
-          </OledDisplay>
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-            {(() => {
-              const total = Math.max(1, overview?.storage?.total_media_bytes ?? 0);
-              const splicePct = ((overview?.storage?.splice_bytes ?? 0) / total) * 100;
-              const beatsPct = ((overview?.storage?.beats_bytes ?? 0) / total) * 100;
-              return (
-                <div className="flex h-full w-full">
-                  <div className="bg-[var(--accent)]" style={{ width: `${splicePct}%` }} />
-                  <div className="bg-sky-400" style={{ width: `${beatsPct}%` }} />
+          {(() => {
+            const used = overview?.storage?.total_media_bytes ?? 0;
+            const quota = overview?.storage?.media_quota_bytes ?? 10 * 1024 ** 3;
+            const free = Math.max(0, quota - used);
+            const usedPct = Math.min(100, (used / Math.max(1, quota)) * 100);
+            const splicePct = Math.min(100, ((overview?.storage?.splice_bytes ?? 0) / Math.max(1, quota)) * 100);
+            const beatsPct = Math.min(100 - splicePct, ((overview?.storage?.beats_bytes ?? 0) / Math.max(1, quota)) * 100);
+            return (
+              <>
+                <OledDisplay className="mt-3 flex items-baseline justify-between px-3 py-2 font-mono tabular-nums">
+                  <span className="text-lg font-semibold text-[var(--text-primary)]">
+                    {formatBytes(used)}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    / {formatBytes(quota)} ({usedPct.toFixed(1)}%)
+                  </span>
+                </OledDisplay>
+                <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <div className="flex h-full w-full">
+                    <div className="bg-[var(--accent)]" style={{ width: `${Math.max(splicePct > 0 ? 1 : 0, splicePct)}%` }} />
+                    <div className="bg-sky-400" style={{ width: `${Math.max(beatsPct > 0 ? 1 : 0, beatsPct)}%` }} />
+                  </div>
                 </div>
-              );
-            })()}
-          </div>
-          <div className="mt-2 space-y-1 font-mono text-[11px] tabular-nums">
-            <div className="flex items-center justify-between">
-              <span className="font-sans text-[var(--text-secondary)]">● Splice</span>
-              <span>{formatBytes(overview?.storage?.splice_bytes ?? 0)}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="font-sans text-sky-400">● Beats</span>
-              <span>{formatBytes(overview?.storage?.beats_bytes ?? 0)}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="font-sans text-[var(--text-muted)]">Neon DB</span>
-              <span>{formatBytes(overview?.storage?.neon_db_bytes ?? 0)}</span>
-            </div>
-          </div>
+                <div className="mt-2 space-y-1 font-mono text-[11px] tabular-nums">
+                  <div className="flex items-center justify-between">
+                    <span className="font-sans text-emerald-400">Disponible libre</span>
+                    <span className="text-emerald-300">{formatBytes(free)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-sans text-[var(--text-secondary)]">● Splice</span>
+                    <span>{formatBytes(overview?.storage?.splice_bytes ?? 0)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-sans text-sky-400">● Beats</span>
+                    <span>{formatBytes(overview?.storage?.beats_bytes ?? 0)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-sans text-[var(--text-muted)]">Base de datos</span>
+                    <span>
+                      {formatBytes(overview?.storage?.neon_db_bytes ?? 0)} /{" "}
+                      {formatBytes(overview?.storage?.neon_quota_bytes ?? 512 * 1024 ** 2)}
+                    </span>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </SurfaceCard>
 
         <SurfaceCard padding="md">
@@ -858,11 +875,29 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-[var(--accent)]" />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Cuentas & Almacenamiento
-                </h2>
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Cuentas & Almacenamiento por Usuario
+                  </h2>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Disponible total:{" "}
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {formatBytes(overview?.storage?.media_quota_bytes ?? 10 * 1024 ** 3)}
+                    </span>{" "}
+                    · Libre:{" "}
+                    <span className="font-mono text-emerald-400">
+                      {formatBytes(
+                        Math.max(
+                          0,
+                          (overview?.storage?.media_quota_bytes ?? 10 * 1024 ** 3) -
+                            (overview?.storage?.total_media_bytes ?? 0)
+                        )
+                      )}
+                    </span>
+                  </p>
+                </div>
               </div>
-              <TagBadge>{users.length}</TagBadge>
+              <TagBadge>{users.length} cuentas</TagBadge>
             </div>
 
             <div className="relative mb-3">
@@ -876,8 +911,12 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
               />
             </div>
 
-            <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+            <div className="max-h-[28rem] space-y-2.5 overflow-y-auto pr-1">
               {filteredUsers.map((u) => {
+                const quotaBytes = Math.max(
+                  1,
+                  overview?.storage?.media_quota_bytes ?? 10 * 1024 ** 3
+                );
                 const maxUserBytes = Math.max(
                   1,
                   ...users.map((item) => item.total_bytes ?? 0)
@@ -887,16 +926,17 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 const beatsBytes = u.beats_bytes ?? 0;
                 const splicePct = (spliceBytes / maxUserBytes) * 100;
                 const beatsPct = (beatsBytes / maxUserBytes) * 100;
+                const quotaPct = (totalBytes / quotaBytes) * 100;
 
                 return (
                   <div
                     key={u.id}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3 py-2.5"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3.5 py-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
                             {u.username}
                           </span>
                           <TagBadge>{u.role}</TagBadge>
@@ -907,9 +947,14 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
-                          {formatBytes(totalBytes)}
-                        </span>
+                        <div className="text-right">
+                          <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                            {formatBytes(totalBytes)}
+                          </div>
+                          <div className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                            {quotaPct.toFixed(2)}% del total
+                          </div>
+                        </div>
                         {u.id !== user?.id && (
                           <Button
                             variant="ghost"
@@ -923,20 +968,20 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                       </div>
                     </div>
 
-                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                       <div className="flex h-full w-full">
                         <div className="bg-[var(--accent)]" style={{ width: `${splicePct}%` }} />
                         <div className="bg-sky-400" style={{ width: `${beatsPct}%` }} />
                       </div>
                     </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-muted)]">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-secondary)]">
                       <span>
-                        Splice: {u.samples_count ?? 0} ({formatBytes(spliceBytes)})
+                        ● Sonidos: {u.samples_count ?? 0} ({formatBytes(spliceBytes)})
                       </span>
                       <span>
-                        Beats: {u.beats_projects_count ?? 0}p · {u.beats_tracks_count ?? 0}t (
-                        {formatBytes(beatsBytes)})
+                        ● Beats: {u.beats_projects_count ?? 0} proy · {u.beats_tracks_count ?? 0}{" "}
+                        pistas ({formatBytes(beatsBytes)})
                       </span>
                     </div>
                   </div>

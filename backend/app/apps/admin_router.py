@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from typing import Literal
 
@@ -126,9 +127,11 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
         },
         "storage": {
             "neon_db_bytes": neon_db_bytes,
+            "neon_quota_bytes": int(os.getenv("NEON_QUOTA_BYTES", str(512 * 1024 * 1024))),
             "splice_bytes": splice_bytes,
             "beats_bytes": beats_bytes,
             "total_media_bytes": splice_bytes + beats_bytes,
+            "media_quota_bytes": int(os.getenv("B2_QUOTA_BYTES", str(10 * 1024 * 1024 * 1024))),
             "beats_projects_count": beats_projects_count,
             "beats_versions_count": beats_versions_count,
         },

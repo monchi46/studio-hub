@@ -48,7 +48,9 @@ export function beatTrackToSampleItem(track: BeatTrack, projectTitle: string): S
     size_bytes: ver?.size_bytes ?? 0,
     sha256_hash: track.id,
     drive_file_id: ver?.drive_file_id ?? null,
-    b2_preview_url: isReady ? (ver?.stream_url ?? null) : null,
+    b2_preview_url: isReady
+      ? (ver?.stream_url ?? (ver?.drive_file_id ? getBeatVersionDownloadUrl(ver.id) : null))
+      : null,
     tags: ver ? [`v${ver.version_number}`] : [],
     created_at: track.created_at,
   };
@@ -221,11 +223,16 @@ export function BeatExpandablePlayer({
     await loadComments();
   }
 
-  const peaks = activeVer?.peaks?.length
-    ? activeVer.peaks
-    : Array.from({ length: 100 }, (_, i) => 0.22 + ((i * 19) % 68) / 100);
+  const rawPeaks = Array.isArray(activeVer?.peaks) ? activeVer.peaks : [];
+  const peaks =
+    rawPeaks.length > 0
+      ? rawPeaks.map((n) => {
+          const val = Number(n);
+          return Number.isFinite(val) ? val : 0.3;
+        })
+      : Array.from({ length: 100 }, (_, i) => 0.22 + ((i * 19) % 68) / 100);
 
-  const readyVersions = track.versions.filter((v) => !v.status || v.status === "ready");
+  const readyVersions = (track?.versions ?? []).filter((v) => !v.status || v.status === "ready");
 
   const downloadUrl =
     activeVer?.drive_file_id &&
