@@ -339,7 +339,7 @@ export function BeatExpandablePlayer({
       <div className="my-auto flex w-full max-w-[400px] flex-col justify-between rounded-[28px] border border-white/[0.07] bg-[#1C1C1E]/95 px-6 py-7 shadow-2xl">
         {/* Cabecera centrada */}
         <div className="text-center">
-          <h2 className="truncate text-[18px] font-semibold uppercase tracking-wide text-white">
+          <h2 className="truncate font-sans text-[18px] font-semibold tracking-tight text-white">
             {track.title}
           </h2>
           <p className="mt-1 truncate text-[13px] text-white/55">

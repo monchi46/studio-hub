@@ -822,7 +822,7 @@ export default function VisualsApp() {
         if ("letterSpacing" in ctx) {
           (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "6px";
         }
-        ctx.fillText(title.toUpperCase().slice(0, 26), CANVAS_W / 2, barY + 108);
+        ctx.fillText(title.slice(0, 26), CANVAS_W / 2, barY + 108);
         ctx.restore();
         return;
       }
