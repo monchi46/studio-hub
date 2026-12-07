@@ -96,9 +96,10 @@ export function HubSelector({
   hiddenApps = [],
 }: HubSelectorProps) {
   const { isDevView } = useDevView();
+  const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  const visibleApps = LAUNCHER_APPS.filter((app) => isAdmin || !hiddenSet.has(app.id));
-  const showDesktop = isAdmin || !hiddenSet.has("desktop");
+  const visibleApps = LAUNCHER_APPS.filter((app) => showAllInUi || !hiddenSet.has(app.id));
+  const showDesktop = showAllInUi || !hiddenSet.has("desktop");
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">

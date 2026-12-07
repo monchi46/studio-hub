@@ -54,9 +54,10 @@ export function ShellLayout({
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
 
   const isAdmin = user?.role === "admin";
+  const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  const visibleLinks = NAV_LINKS.filter((item) => isAdmin || !hiddenSet.has(item.id));
-  const showDesktopDownload = isAdmin || !hiddenSet.has("desktop");
+  const visibleLinks = NAV_LINKS.filter((item) => showAllInUi || !hiddenSet.has(item.id));
+  const showDesktopDownload = showAllInUi || !hiddenSet.has("desktop");
 
   async function handleSendFeedback(e: React.FormEvent) {
     e.preventDefault();
