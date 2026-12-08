@@ -690,6 +690,33 @@ export function getRekordboxAudioUrl(jobId: string, trackId: string): string {
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
+export function getRekordboxCoverUrl(jobId: string, trackId: string): string {
+  const token = getToken();
+  const base = `${API_BASE}/api/rekordbox/jobs/${encodeURIComponent(jobId)}/tracks/${encodeURIComponent(trackId)}/cover`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+}
+
+export async function addUrlToRekordbox(
+  jobId: string,
+  payload: {
+    url: string;
+    playlist_name?: string;
+    auto_cues?: boolean;
+    quantize?: boolean;
+    cookie_text?: string;
+  }
+): Promise<{
+  added: import("./types").RekordboxTrack[];
+  failed: { artist?: string; title?: string; reason?: string }[];
+  playlist_name: string;
+  tracks: import("./types").RekordboxTrack[];
+}> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/add-url`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function saveRekordboxHotCues(
   jobId: string,
   payload: {

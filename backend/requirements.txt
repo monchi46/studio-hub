@@ -15,4 +15,7 @@ scipy>=1.11.0
 soundfile>=0.12.1
 librosa>=0.10.2
 Pillow>=10.0.0
+yt-dlp>=2024.10.0
+ytmusicapi>=1.8.0
+spotapi>=1.2.0
 

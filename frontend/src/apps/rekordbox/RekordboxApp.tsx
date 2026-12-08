@@ -16,6 +16,7 @@ import {
   Hand,
   HardDrive,
   Keyboard,
+  Link2,
   ListMusic,
   ListPlus,
   Loader2,
@@ -25,6 +26,7 @@ import {
   Pause,
   PencilRuler,
   Play,
+  Plus,
   RotateCcw,
   Save,
   ScanLine,
@@ -38,6 +40,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  addUrlToRekordbox,
   autoRekordboxHotCues,
   createOrGetRekordboxJob,
   deleteRekordboxTrack,
@@ -46,6 +49,7 @@ import {
   fetchRekordboxStagingFile,
   fetchRekordboxWaveform,
   getRekordboxAudioUrl,
+  getRekordboxCoverUrl,
   getRekordboxZipDownloadUrl,
   importBeatsToRekordbox,
   saveRekordboxHotCues,
@@ -139,6 +143,10 @@ export function RekordboxApp() {
   );
 
   // Paso 1: Origen
+  const [urlInput, setUrlInput] = useState("");
+  const [resolvingUrl, setResolvingUrl] = useState(false);
+  const [urlError, setUrlError] = useState(false);
+  const [cookieText, setCookieText] = useState("");
   const [playlistName, setPlaylistName] = useState("Mi USB");
   const [dropOver, setDropOver] = useState(false);
   const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
@@ -347,6 +355,38 @@ export function RekordboxApp() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Error al importar beats", "error");
     } finally {
+      setBusyMsg(null);
+    }
+  }
+
+  async function handleResolveUrl(e?: React.FormEvent) {
+    e?.preventDefault();
+    const clean = urlInput.trim();
+    if (!clean || !jobId || resolvingUrl) return;
+    setUrlError(false);
+    setResolvingUrl(true);
+    setBusyMsg("Resolviendo y descargando desde Spotify / SoundCloud...");
+    try {
+      const res = await addUrlToRekordbox(jobId, {
+        url: clean,
+        auto_cues: autoCuesOnUpload,
+        quantize: quantizeCues,
+        cookie_text: cookieText || undefined,
+      });
+      setTracks(res.tracks);
+      if (!selectedId && res.tracks[0]) setSelectedId(res.tracks[0].id);
+      setExportSummary(null);
+      setUrlInput("");
+      showToast(
+        `${res.added.length} pista(s) descargada(s) en "${res.playlist_name}"` +
+          (res.failed?.length ? ` (${res.failed.length} fallida(s))` : ""),
+        "success"
+      );
+    } catch (err) {
+      setUrlError(true);
+      showToast(err instanceof Error ? err.message : "Error al descargar el enlace", "error");
+    } finally {
+      setResolvingUrl(false);
       setBusyMsg(null);
     }
   }
@@ -730,9 +770,48 @@ export function RekordboxApp() {
                     <div>
                       <h2 className="card-title">¿De dónde sacamos la música?</h2>
                       <p className="card-sub">
-                        Sube archivos de tu equipo o importa directamente tus proyectos de Beats.
+                        Pega cualquier enlace de Spotify o SoundCloud, sube archivos de tu equipo o importa tus Beats.
                       </p>
                     </div>
+                  </div>
+
+                  {/* Barra unificada de enlaces (Spotify o SoundCloud) */}
+                  <div className="flex flex-col gap-2">
+                    <form className="flex gap-2" onSubmit={(e) => void handleResolveUrl(e)}>
+                      <div className="relative flex-1">
+                        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500">
+                          <Link2 className="h-4 w-4" />
+                        </span>
+                        <input
+                          className={`input has-icon ${urlError ? "border-red-400/60" : ""}`}
+                          value={urlInput}
+                          onChange={(e) => {
+                            setUrlInput(e.target.value);
+                            setUrlError(false);
+                          }}
+                          placeholder="Pega cualquier enlace de Spotify o SoundCloud (playlist, álbum, set, likes o canción)…"
+                          disabled={resolvingUrl}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-primary min-w-[128px]"
+                        disabled={!urlInput.trim() || resolvingUrl}
+                      >
+                        {resolvingUrl ? (
+                          <span className="flex items-center gap-2">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Bajando
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-2">
+                            <Plus className="h-4 w-4" />
+                            Añadir
+                          </span>
+                        )}
+                      </button>
+                    </form>
+                    {resolvingUrl && <div className="h-[54px] animate-pulse rounded-[18px] bg-white/5" />}
                   </div>
 
                   {/* Nombre de playlist + Dropzone */}
@@ -1399,14 +1478,23 @@ export function RekordboxApp() {
                         className="cover h-10 w-10 shrink-0 rounded-xl"
                         style={{ "--h": hueForId(t.id) } as React.CSSProperties}
                       >
+                        <img
+                          src={getRekordboxCoverUrl(jobId, t.id)}
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = "none";
+                          }}
+                          className="absolute inset-0 z-10 h-full w-full object-cover"
+                          alt=""
+                        />
                         {isSel && playing ? (
-                          <span className="eq">
+                          <span className="eq relative z-20">
                             <span />
                             <span />
                             <span />
                           </span>
                         ) : (
-                          <ListMusic className="h-4 w-4 opacity-80" />
+                          <ListMusic className="relative z-0 h-4 w-4 opacity-80" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -1471,7 +1559,15 @@ export function RekordboxApp() {
                     className="cover h-16 w-16 shrink-0 rounded-2xl"
                     style={{ "--h": hueForId(selectedTrack.id) } as React.CSSProperties}
                   >
-                    <Disc3 className="h-7 w-7" />
+                    <img
+                      src={getRekordboxCoverUrl(jobId, selectedTrack.id)}
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                      className="absolute inset-0 z-10 h-full w-full object-cover"
+                      alt=""
+                    />
+                    <Disc3 className="relative z-0 h-7 w-7" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[11px] text-zinc-500">{selectedTrack.playlist_name}</p>
@@ -1851,6 +1947,30 @@ export function RekordboxApp() {
                         className={`toggle ${export3Band ? "is-on" : ""}`}
                         onClick={() => setExport3Band((v) => !v)}
                       />
+                    </div>
+                    <div className="setting-row">
+                      <div>
+                        <p className="text-[14px] text-white">Cookies para enlaces (opcional)</p>
+                        <p className="card-sub">
+                          Archivo <span className="font-num">cookies.txt</span> para sets privados o restringidos.
+                        </p>
+                      </div>
+                      <label className="btn btn-ghost btn-sm cursor-pointer">
+                        {cookieText ? "Cargado ✓" : "Elegir .txt"}
+                        <input
+                          type="file"
+                          accept=".txt"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            void f.text().then((txt) => {
+                              setCookieText(txt);
+                              showToast("cookies.txt cargado para esta sesión", "success");
+                            });
+                          }}
+                        />
+                      </label>
                     </div>
                   </div>
                 )}

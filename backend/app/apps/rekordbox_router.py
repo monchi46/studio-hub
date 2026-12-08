@@ -11,16 +11,23 @@ import zipfile
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.apps.rekordbox.analyzer import analyze_track
+from app.apps.rekordbox.downloader import (
+    DownloadQuality,
+    fetch_spotify_metadata,
+    fetch_spotify_oembed_title,
+    prepare_grouped_sources,
+)
 from app.apps.rekordbox.hot_cues import (
     HotCuePoint,
     compute_editor_waveform,
     detect_auto_hot_cues,
 )
 from app.apps.rekordbox.pioneer_exporter import export_playlists_to_pioneer_usb
+from app.apps.rekordbox.url_parser import fetch_soundcloud_metadata, parse_media_url
 from app.core.auth import get_current_user, get_current_user_for_stream
 from app.core.db import get_db_pool
 from app.core.storage_b2 import b2_storage
@@ -371,6 +378,116 @@ async def import_beats_to_job(
     }
 
 
+class AddUrlPayload(BaseModel):
+    url: str = Field(..., min_length=6, max_length=1000)
+    playlist_name: str | None = None
+    audio_format: str = "mp3"
+    mp3_bitrate: str = "320k"
+    auto_cues: bool = True
+    quantize: bool = True
+    cookie_text: str | None = None
+
+
+@router.post("/jobs/{job_id}/add-url")
+async def add_url_to_job(
+    job_id: str,
+    payload: AddUrlPayload,
+    user: dict = Depends(get_current_user),
+):
+    jdir, data = _load_manifest(user["sub"], job_id)
+    parsed = parse_media_url(payload.url)
+    if not parsed.valid:
+        raise HTTPException(
+            status_code=400,
+            detail=parsed.error or "Enlace no reconocido (usa Spotify o SoundCloud)",
+        )
+
+    target_name = (payload.playlist_name or "").strip()
+    if not target_name:
+        if parsed.provider == "spotify":
+            try:
+                meta = await asyncio.to_thread(fetch_spotify_metadata, parsed.canonical_url)
+                target_name = str(meta.get("title") or "") if meta else ""
+            except Exception:
+                target_name = ""
+            if not target_name:
+                try:
+                    target_name = await asyncio.to_thread(fetch_spotify_oembed_title, parsed.canonical_url) or ""
+                except Exception:
+                    target_name = ""
+        elif parsed.provider == "soundcloud":
+            try:
+                meta = await asyncio.to_thread(fetch_soundcloud_metadata, parsed.canonical_url)
+                target_name = str(meta.get("title") or "") if meta else ""
+            except Exception:
+                target_name = ""
+    target_name = _safe_segment(target_name or ("Spotify" if parsed.provider == "spotify" else "SoundCloud"), "Playlist")
+
+    cookie_path: Path | None = None
+    if payload.cookie_text and payload.cookie_text.strip():
+        cookie_path = jdir / "cookies.txt"
+        cookie_path.write_text(payload.cookie_text.strip(), encoding="utf-8")
+
+    quality = DownloadQuality(
+        yt_cookie_file=str(cookie_path) if cookie_path else "",
+    )
+    grouped = [
+        {
+            "kind": parsed.kind,
+            "value": parsed.canonical_url,
+            "title": target_name,
+            "target_name": target_name,
+        }
+    ]
+    failed_tracks: list[dict[str, Any]] = []
+    sources_dir = jdir / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    result_map = await asyncio.to_thread(
+        prepare_grouped_sources,
+        grouped_sources=grouped,
+        staging_dir=sources_dir,
+        audio_format=payload.audio_format,
+        mp3_bitrate=payload.mp3_bitrate,
+        log_callback=lambda _m: None,
+        quality=quality,
+        failed_tracks_out=failed_tracks,
+    )
+
+    downloaded_paths = result_map.get(target_name, [])
+    existing_paths = {t.get("path") for t in data.get("tracks", [])}
+    added: list[dict[str, Any]] = []
+    for fpath in downloaded_paths:
+        if str(fpath) in existing_paths or not fpath.exists():
+            continue
+        track_id = str(uuid.uuid4())[:8]
+        tr = await asyncio.to_thread(
+            _analyze_and_build_track,
+            track_id=track_id,
+            file_path=fpath,
+            playlist_name=target_name,
+            auto_cues=payload.auto_cues,
+            quantize=payload.quantize,
+            fallback_title=fpath.stem,
+            fallback_artist=user.get("username") or "Producer",
+        )
+        data["tracks"].append(tr)
+        added.append(_serialize_track(tr))
+
+    if not added and failed_tracks:
+        reason = failed_tracks[0].get("reason") or "No se pudo descargar el enlace"
+        raise HTTPException(status_code=422, detail=f"Descarga fallida: {reason}")
+
+    data["export_ready"] = False
+    _save_manifest(jdir, data)
+    return {
+        "added": added,
+        "failed": failed_tracks,
+        "playlist_name": target_name,
+        "tracks": [_serialize_track(t) for t in data["tracks"]],
+    }
+
+
 @router.delete("/jobs/{job_id}/tracks/{track_id}")
 async def delete_track_from_job(
     job_id: str,
@@ -481,6 +598,48 @@ async def stream_track_audio(
         raise HTTPException(status_code=404, detail="Audio no encontrado")
     media_type, _ = mimetypes.guess_type(fpath.name)
     return FileResponse(fpath, media_type=media_type or "audio/mpeg", filename=fpath.name)
+
+
+@router.get("/jobs/{job_id}/tracks/{track_id}/cover")
+async def get_track_cover(
+    job_id: str,
+    track_id: str,
+    user: dict = Depends(get_current_user_for_stream),
+):
+    _, data = _load_manifest(user["sub"], job_id)
+    tr = _find_track(data, track_id)
+    fpath = Path(tr["path"])
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="Portada no disponible")
+
+    def _extract_cover() -> tuple[bytes, str] | None:
+        try:
+            from mutagen import File as MutagenFile
+
+            mf = MutagenFile(str(fpath))
+            if mf is None or not mf.tags:
+                return None
+            # MP3 / ID3 APIC
+            for k, v in mf.tags.items():
+                if str(k).startswith("APIC") and hasattr(v, "data"):
+                    return bytes(v.data), getattr(v, "mime", "image/jpeg") or "image/jpeg"
+            # FLAC / OGG pictures
+            if hasattr(mf, "pictures") and mf.pictures:
+                pic = mf.pictures[0]
+                return bytes(pic.data), getattr(pic, "mime", "image/jpeg") or "image/jpeg"
+            # MP4 / M4A covr
+            if "covr" in mf.tags and mf.tags["covr"]:
+                raw = bytes(mf.tags["covr"][0])
+                return raw, "image/jpeg"
+        except Exception:
+            return None
+        return None
+
+    res = await asyncio.to_thread(_extract_cover)
+    if not res:
+        raise HTTPException(status_code=404, detail="Sin portada embebida")
+    img_bytes, mime = res
+    return Response(content=img_bytes, media_type=mime)
 
 
 @router.post("/jobs/{job_id}/hotcues/save")
