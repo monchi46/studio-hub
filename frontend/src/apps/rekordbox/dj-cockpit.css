@@ -1,0 +1,834 @@
+.dj-cockpit {
+  --accent-rgb: 198 255 61;
+  --accent: rgb(var(--accent-rgb));
+  --bg: #07080b;
+  --surface: rgba(255, 255, 255, 0.028);
+  --surface-2: rgba(255, 255, 255, 0.05);
+  --surface-3: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --text: #e8e9ee;
+  --text-dim: #9a9ca8;
+  --text-faint: #5f616c;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --r-card: 26px;
+  --r-inner: 18px;
+  --shadow-card: 0 24px 60px -28px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  position: relative;
+  min-height: calc(100vh - 56px);
+  background: var(--bg);
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+.dj-cockpit-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(900px 600px at 8% -10%, rgb(var(--accent-rgb) / 0.07), transparent 60%),
+    radial-gradient(800px 700px at 105% 110%, rgba(56, 120, 255, 0.08), transparent 60%),
+    radial-gradient(600px 400px at 60% 40%, rgba(255, 255, 255, 0.015), transparent 70%),
+    var(--bg);
+}
+
+.dj-cockpit-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
+}
+
+.dj-cockpit .font-num {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.dj-cockpit .eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
+.dj-cockpit .scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+.dj-cockpit .scroll-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dj-cockpit .scroll-thin::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 99px;
+}
+.dj-cockpit .scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Sidebar flotante en píldora */
+.dj-cockpit .sidebar {
+  position: fixed;
+  left: 20px;
+  top: 56%;
+  transform: translateY(-50%);
+  z-index: 40;
+  width: 72px;
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: rgba(16, 17, 21, 0.82);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  backdrop-filter: blur(18px);
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+@media (max-width: 767px) {
+  .dj-cockpit .sidebar {
+    left: 50%;
+    top: auto;
+    bottom: 12px;
+    transform: translateX(-50%);
+    width: auto;
+    padding: 8px 12px;
+    flex-direction: row;
+  }
+  .dj-cockpit .sidebar-logo,
+  .dj-cockpit .sidebar-sep,
+  .dj-cockpit .nav-item .nav-tip {
+    display: none;
+  }
+}
+
+.dj-cockpit .sidebar-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 30% 30%, rgb(var(--accent-rgb)), rgb(var(--accent-rgb) / 0.55));
+  color: #0a0a0a;
+  margin-bottom: 6px;
+  box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.08), 0 10px 30px -8px rgb(var(--accent-rgb) / 0.55);
+}
+.dj-cockpit .sidebar-logo svg {
+  animation: dj-spin-slow 9s linear infinite;
+}
+.dj-cockpit .sidebar-sep {
+  width: 28px;
+  height: 1px;
+  background: var(--border);
+  margin: 6px 0;
+}
+
+.dj-cockpit .nav-item {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  transition: background 0.25s var(--ease), color 0.25s var(--ease), transform 0.2s var(--ease), box-shadow 0.25s;
+}
+.dj-cockpit .nav-item:hover {
+  background: var(--surface-3);
+  color: #fff;
+}
+.dj-cockpit .nav-item:active {
+  transform: scale(0.92);
+}
+.dj-cockpit .nav-item.is-active {
+  background: #fff;
+  color: #0a0a0b;
+  box-shadow: 0 8px 24px -6px rgba(255, 255, 255, 0.35);
+}
+.dj-cockpit .nav-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px #111216;
+}
+.dj-cockpit .nav-item .nav-tip {
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 50%;
+  transform: translate(-6px, -50%);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  background: #1b1c22;
+  border: 1px solid var(--border-strong);
+  padding: 6px 10px;
+  border-radius: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s, transform 0.18s var(--ease);
+}
+.dj-cockpit .nav-item:hover .nav-tip {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+
+/* Píldoras de telemetría */
+.dj-cockpit .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+  transition: border-color 0.2s, background 0.2s;
+}
+.dj-cockpit .pill:hover {
+  border-color: var(--border-strong);
+}
+.dj-cockpit .pill strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.dj-cockpit .pill-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dj-cockpit .icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  transition: all 0.2s var(--ease);
+}
+.dj-cockpit .icon-btn:hover {
+  color: #fff;
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.dj-cockpit .icon-btn:active {
+  transform: scale(0.93);
+}
+.dj-cockpit .icon-btn-sm {
+  width: 30px;
+  height: 30px;
+}
+
+/* Tarjetas */
+.dj-cockpit .card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.038), rgba(255, 255, 255, 0.014));
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(14px);
+}
+.dj-cockpit .card-inner {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+  border-radius: var(--r-inner);
+}
+.dj-cockpit .card-title {
+  font-weight: 600;
+  font-size: 17px;
+  color: #fff;
+  letter-spacing: -0.01em;
+}
+.dj-cockpit .card-sub {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.dj-cockpit .select-card {
+  position: relative;
+  text-align: left;
+  border-radius: var(--r-inner);
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid var(--border);
+  transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease), box-shadow 0.25s;
+}
+.dj-cockpit .select-card:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  transform: translateY(-2px);
+}
+.dj-cockpit .select-card.is-selected {
+  border-color: rgb(var(--accent-rgb) / 0.65);
+  background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.08), rgb(var(--accent-rgb) / 0.02));
+  box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.06);
+}
+.dj-cockpit .select-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dj-cockpit .cover {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.9);
+  background: linear-gradient(135deg, hsl(var(--h, 210) 80% 55%), hsl(calc(var(--h, 210) + 40) 70% 25%));
+}
+.dj-cockpit .cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 75% 20%, rgba(255, 255, 255, 0.25), transparent 50%);
+}
+
+/* Badges */
+.dj-cockpit .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--surface-3);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+}
+.dj-cockpit .badge-accent {
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.3);
+}
+.dj-cockpit .badge-ok {
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+.dj-cockpit .badge-warn {
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+.dj-cockpit .badge-err {
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--err);
+  border-color: rgba(248, 113, 113, 0.28);
+}
+.dj-cockpit .key-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 7px;
+  color: #0a0a0a;
+}
+
+/* Botones */
+.dj-cockpit .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: transform 0.18s var(--ease), background 0.2s, box-shadow 0.25s, opacity 0.2s, border-color 0.2s, color 0.2s;
+  white-space: nowrap;
+  user-select: none;
+}
+.dj-cockpit .btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.dj-cockpit .btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.dj-cockpit .btn-sm {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.dj-cockpit .btn-primary {
+  background: var(--accent);
+  color: #0a0a0a;
+  box-shadow: 0 10px 30px -12px rgb(var(--accent-rgb) / 0.7);
+}
+.dj-cockpit .btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 34px -10px rgb(var(--accent-rgb) / 0.85);
+  filter: brightness(1.05);
+}
+.dj-cockpit .btn-white {
+  background: #fff;
+  color: #0a0a0a;
+}
+.dj-cockpit .btn-white:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: #f1f1f4;
+}
+.dj-cockpit .btn-ghost {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.dj-cockpit .btn-ghost:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+/* Segmentados */
+.dj-cockpit .seg {
+  display: inline-flex;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+}
+.dj-cockpit .seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-dim);
+  transition: background 0.25s var(--ease), color 0.2s;
+}
+.dj-cockpit .seg button:hover {
+  color: #fff;
+}
+.dj-cockpit .seg button.is-active {
+  background: #fff;
+  color: #0a0a0b;
+  box-shadow: 0 4px 16px -6px rgba(255, 255, 255, 0.4);
+}
+.dj-cockpit .seg-sm button {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+/* Toggle */
+.dj-cockpit .toggle {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  transition: background 0.25s;
+}
+.dj-cockpit .toggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: #cfd0d6;
+  transition: transform 0.25s var(--ease), background 0.25s;
+}
+.dj-cockpit .toggle.is-on {
+  background: var(--accent);
+  border-color: transparent;
+}
+.dj-cockpit .toggle.is-on::after {
+  transform: translateX(18px);
+  background: #0a0a0a;
+}
+
+/* Inputs */
+.dj-cockpit .input {
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.dj-cockpit .input::placeholder {
+  color: var(--text-faint);
+}
+.dj-cockpit .input:focus {
+  border-color: rgb(var(--accent-rgb) / 0.6);
+  box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.08);
+}
+.dj-cockpit .input-sm {
+  height: 36px;
+  border-radius: 12px;
+  font-size: 13px;
+  padding: 0 12px;
+}
+.dj-cockpit .input.has-icon {
+  padding-left: 44px;
+}
+
+/* Stepper */
+.dj-cockpit .step-chip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 8px;
+  border-radius: 999px;
+  transition: background 0.25s var(--ease);
+  text-align: left;
+}
+.dj-cockpit .step-chip:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.dj-cockpit .step-num {
+  width: 36px;
+  height: 36px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  font-size: 13px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-dim);
+  transition: all 0.3s var(--ease);
+}
+.dj-cockpit .step-chip.is-active .step-num {
+  background: #fff;
+  color: #0a0a0a;
+  border-color: #fff;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.08);
+}
+.dj-cockpit .step-chip.is-done .step-num {
+  background: rgb(var(--accent-rgb) / 0.15);
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+.dj-cockpit .step-line {
+  flex: 1;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  min-width: 20px;
+}
+.dj-cockpit .step-line > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.6s var(--ease);
+}
+
+.dj-cockpit .tree {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--text-dim);
+}
+.dj-cockpit .tree .t-dir {
+  color: #fff;
+}
+.dj-cockpit .tree .t-branch {
+  color: var(--text-faint);
+}
+
+.dj-cockpit .bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.dj-cockpit .bar > div {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 0.3s var(--ease);
+}
+
+.dj-cockpit .gauge {
+  transform: rotate(-90deg);
+}
+.dj-cockpit .gauge .g-track {
+  stroke: rgba(255, 255, 255, 0.07);
+}
+.dj-cockpit .gauge .g-value {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s var(--ease);
+  filter: drop-shadow(0 0 6px rgb(var(--accent-rgb) / 0.45));
+}
+.dj-cockpit .gauge-ticks {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+/* Hot Cues */
+.dj-cockpit .track-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 16px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  transition: background 0.2s, border-color 0.2s;
+}
+.dj-cockpit .track-row:hover {
+  background: var(--surface-2);
+}
+.dj-cockpit .track-row.is-selected {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-strong);
+}
+.dj-cockpit .cue-dots {
+  display: flex;
+  gap: 3px;
+}
+.dj-cockpit .cue-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.dj-cockpit .pad {
+  position: relative;
+  height: 78px;
+  border-radius: 18px;
+  padding: 10px 12px;
+  text-align: left;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  transition: transform 0.15s var(--ease), background 0.2s, border-color 0.2s, box-shadow 0.25s;
+}
+.dj-cockpit .pad:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.dj-cockpit .pad:active {
+  transform: scale(0.95);
+}
+.dj-cockpit .pad.is-set {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--c) 55%, transparent);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 26%, transparent), color-mix(in srgb, var(--c) 6%, transparent));
+}
+.dj-cockpit .pad.is-set::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--c);
+}
+.dj-cockpit .pad-letter {
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
+}
+.dj-cockpit .pad.is-set .pad-letter {
+  color: var(--c);
+}
+.dj-cockpit .pad-del {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.dj-cockpit .pad:hover .pad-del {
+  opacity: 1;
+}
+
+.dj-cockpit .transport-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  transition: transform 0.15s var(--ease), background 0.2s, box-shadow 0.2s;
+}
+.dj-cockpit .transport-play {
+  background: #fff;
+  color: #0a0a0a;
+}
+.dj-cockpit .transport-play.is-playing {
+  background: var(--accent);
+  box-shadow: 0 0 0 6px rgb(var(--accent-rgb) / 0.12), 0 10px 30px -8px rgb(var(--accent-rgb) / 0.7);
+}
+.dj-cockpit .transport-cue {
+  background: transparent;
+  border: 1.5px solid var(--warn);
+  color: var(--warn);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.dj-cockpit kbd {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+
+.dj-cockpit .modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(3, 3, 5, 0.62);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.dj-cockpit .modal {
+  width: 100%;
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  background: linear-gradient(180deg, #15161b, #101115);
+  border: 1px solid var(--border-strong);
+  border-radius: 30px;
+  box-shadow: 0 40px 120px -30px rgba(0, 0, 0, 0.95);
+}
+.dj-cockpit .settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  color: var(--text-dim);
+  transition: background 0.2s, color 0.2s;
+}
+.dj-cockpit .settings-nav button:hover {
+  background: var(--surface-2);
+  color: #fff;
+}
+.dj-cockpit .settings-nav button.is-active {
+  background: #fff;
+  color: #0a0a0a;
+  font-weight: 600;
+}
+.dj-cockpit .setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dj-cockpit .setting-row:last-child {
+  border-bottom: 0;
+}
+
+.dj-cockpit .dropzone {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--r-inner);
+  transition: all 0.2s;
+}
+.dj-cockpit .dropzone.is-over {
+  border-color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.06);
+}
+
+.dj-cockpit .eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.dj-cockpit .eq span {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: bottom;
+  animation: dj-eq 0.9s ease-in-out infinite;
+}
+.dj-cockpit .eq span:nth-child(2) {
+  animation-delay: -0.3s;
+}
+.dj-cockpit .eq span:nth-child(3) {
+  animation-delay: -0.6s;
+}
+.dj-cockpit .eq span:nth-child(4) {
+  animation-delay: -0.15s;
+}
+
+.dj-cockpit .check-draw {
+  stroke-dasharray: 60;
+  stroke-dashoffset: 60;
+  animation: dj-draw-check 0.7s 0.25s var(--ease) forwards;
+}
+
+@keyframes dj-spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes dj-eq {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@keyframes dj-draw-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
