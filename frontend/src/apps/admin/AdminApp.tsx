@@ -77,6 +77,7 @@ const HUB_APP_CONTROLS = [
   { id: "radar", label: "Radar de Packs", desc: "Buscador en Reddit, AudioTools y Kits4Beats" },
   { id: "beats", label: "Beats & Masters", desc: "Proyectos, maquetas, versiones y /s/" },
   { id: "visuals", label: "Visuals 9:16 IG", desc: "Exportador de Reels MP4 en el navegador" },
+  { id: "rekordbox", label: "Pioneer USB Sync", desc: "Preparador de USB Rekordbox, Beatgrid y Hot Cues" },
   { id: "desktop", label: "App de Escritorio", desc: "Enlace de descarga de la app Tauri" },
 ];
 

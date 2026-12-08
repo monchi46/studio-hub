@@ -9,6 +9,20 @@ export interface ChangelogEntry {
 
 export const HUB_CHANGELOG: ChangelogEntry[] = [
   {
+    id: "v1.6",
+    version: "Nueva App",
+    date: "08 Dic 2026",
+    title: "Pioneer USB Sync integrado en la web (Rekordbox / CDJ / XDJ)",
+    features: [
+      "Nueva herramienta «Pioneer USB Sync» (/rekordbox) para preparar tu pendrive DJ desde la web.",
+      "Subida directa de temas (MP3, WAV, FLAC, AIFF, M4A) o importación directa desde tus proyectos de Beats.",
+      "Análisis automático de BPM, tonalidad Camelot, Beatgrid Zero-Drift y detección automática de Hot Cues (A, B, C).",
+      "Editor visual de Hot Cues en forma de onda estilo Rekordbox con zoom, desplazamiento, reproductor y atajos 1–4.",
+      "Exportación completa PIONEER/ + Contents/ + rekordbox.xml en .zip universal o copia directa al USB desde Chrome/Edge.",
+    ],
+    fixes: [],
+  },
+  {
     id: "v1.5",
     version: "Actualización",
     date: "07 Dic 2026",

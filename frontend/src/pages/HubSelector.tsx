@@ -87,6 +87,21 @@ const LAUNCHER_APPS: LauncherItem[] = [
     engine: "cron",
     requiresBackend: true,
   },
+  {
+    id: "rekordbox",
+    title: "Pioneer USB Sync",
+    devTitle: "Rekordbox USB Engine",
+    subtitle: "Prepara tu USB para CDJ / XDJ",
+    devSubtitle: "Beatgrid Zero-Drift + ANLZ",
+    description:
+      "Analiza BPM, tonalidad Camelot, añade Hot Cues visuales y exporta tu música en formato nativo Rekordbox (PIONEER/ + Contents/).",
+    devDescription:
+      "Pipeline rbox + librosa/scipy con detección de transientes <150Hz, editor Canvas de Hot Cues y exportación ZIP o directa a USB.",
+    to: "/rekordbox",
+    icon: HardDrive,
+    engine: "cloud",
+    requiresBackend: true,
+  },
 ];
 
 export function HubSelector({

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app.apps import admin_router, auth_router, beats_router, splice_router
+from app.apps import admin_router, auth_router, beats_router, rekordbox_router, splice_router
 from app.core.auth import ensure_default_admin
 from app.core.config import get_settings
 from app.core.db import (
@@ -78,4 +78,5 @@ async def health_check():
 app.include_router(auth_router.router)
 app.include_router(splice_router.router)
 app.include_router(beats_router.router)
+app.include_router(rekordbox_router.router)
 app.include_router(admin_router.router)

@@ -51,7 +51,7 @@ async def check_db_health() -> bool:
         return False
 
 
-VALID_HUB_APPS = ("splice", "radar", "beats", "visuals", "desktop")
+VALID_HUB_APPS = ("splice", "radar", "beats", "visuals", "rekordbox", "desktop")
 
 
 async def ensure_core_schema(pool: asyncpg.Pool) -> None:

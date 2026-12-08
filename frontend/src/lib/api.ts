@@ -612,3 +612,128 @@ export function getSharedVersionDownloadUrl(
   const base = `${API_BASE}/api/beats/share/${slug}/versions/${versionId}/download`;
   return qs ? `${base}?${qs}` : base;
 }
+
+export async function createOrGetRekordboxJob(jobId?: string | null): Promise<import("./types").RekordboxJobState> {
+  return apiFetch("/api/rekordbox/jobs", {
+    method: "POST",
+    body: JSON.stringify(jobId ? { job_id: jobId } : {}),
+  });
+}
+
+export async function uploadRekordboxTracks(
+  jobId: string,
+  files: File[],
+  playlistName: string,
+  autoCues = true,
+  quantize = true
+): Promise<{ added: import("./types").RekordboxTrack[]; skipped: string[]; tracks: import("./types").RekordboxTrack[] }> {
+  const form = new FormData();
+  for (const f of files) {
+    form.append("files", f);
+  }
+  form.append("playlist_name", playlistName || "Mi USB");
+  form.append("auto_cues", String(autoCues));
+  form.append("quantize", String(quantize));
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/upload`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function importBeatsToRekordbox(
+  jobId: string,
+  projectId: string,
+  autoCues = true,
+  quantize = true
+): Promise<{ added: import("./types").RekordboxTrack[]; tracks: import("./types").RekordboxTrack[] }> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/import-beats`, {
+    method: "POST",
+    body: JSON.stringify({ project_id: projectId, auto_cues: autoCues, quantize }),
+  });
+}
+
+export async function deleteRekordboxTrack(
+  jobId: string,
+  trackId: string
+): Promise<{ tracks: import("./types").RekordboxTrack[] }> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/tracks/${encodeURIComponent(trackId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function autoRekordboxHotCues(
+  jobId: string,
+  opts: { trackIds?: string[]; overwrite?: boolean; quantize?: boolean }
+): Promise<{ updated: number; protected: number; tracks: import("./types").RekordboxTrack[] }> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/hotcues/auto`, {
+    method: "POST",
+    body: JSON.stringify({
+      track_ids: opts.trackIds ?? null,
+      overwrite: Boolean(opts.overwrite),
+      quantize: opts.quantize ?? true,
+    }),
+  });
+}
+
+export async function fetchRekordboxWaveform(
+  jobId: string,
+  trackId: string
+): Promise<import("./types").RekordboxWaveformData> {
+  return apiFetch(
+    `/api/rekordbox/jobs/${encodeURIComponent(jobId)}/tracks/${encodeURIComponent(trackId)}/waveform`
+  );
+}
+
+export function getRekordboxAudioUrl(jobId: string, trackId: string): string {
+  const token = getToken();
+  const base = `${API_BASE}/api/rekordbox/jobs/${encodeURIComponent(jobId)}/tracks/${encodeURIComponent(trackId)}/audio`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+}
+
+export async function saveRekordboxHotCues(
+  jobId: string,
+  payload: {
+    track_id: string;
+    bpm?: number;
+    first_beat_ms?: number;
+    cues: import("./types").RekordboxHotCue[];
+  }
+): Promise<{ ok: boolean; track: import("./types").RekordboxTrack }> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/hotcues/save`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function exportRekordboxPioneer(
+  jobId: string,
+  export3band = true
+): Promise<{
+  ok: boolean;
+  export_summary: import("./types").RekordboxExportSummary;
+  staging_files: import("./types").RekordboxStagingFile[];
+}> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/export`, {
+    method: "POST",
+    body: JSON.stringify({ export_3band: export3band }),
+  });
+}
+
+export function getRekordboxZipDownloadUrl(jobId: string): string {
+  const token = getToken();
+  const base = `${API_BASE}/api/rekordbox/jobs/${encodeURIComponent(jobId)}/download-zip`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+}
+
+export async function fetchRekordboxStagingFile(jobId: string, relPath: string): Promise<ArrayBuffer> {
+  const token = getToken();
+  const res = await fetch(
+    `${API_BASE}/api/rekordbox/jobs/${encodeURIComponent(jobId)}/staging-file?path=${encodeURIComponent(relPath)}`,
+    {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.arrayBuffer();
+}
+

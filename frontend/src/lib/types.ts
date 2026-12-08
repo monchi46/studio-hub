@@ -228,3 +228,55 @@ export interface SharedProjectResponse {
   spotify_url?: string | null;
   tracks?: BeatTrack[];
 }
+
+export interface RekordboxHotCue {
+  slot: number;
+  time_ms: number;
+  label: string;
+}
+
+export interface RekordboxTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  playlist_name: string;
+  filename: string;
+  bpm: number;
+  key: string;
+  first_beat_ms: number;
+  duration_ms: number;
+  duration_sec: number;
+  size_bytes: number;
+  hot_cues: RekordboxHotCue[];
+}
+
+export interface RekordboxExportSummary {
+  exported_tracks: number;
+  playlists: string[];
+  zip_size_bytes: number;
+  file_count: number;
+}
+
+export interface RekordboxStagingFile {
+  path: string;
+  size_bytes: number;
+}
+
+export interface RekordboxJobState {
+  job_id: string;
+  tracks: RekordboxTrack[];
+  export_ready: boolean;
+  export_summary: RekordboxExportSummary | null;
+  staging_files: RekordboxStagingFile[];
+}
+
+export interface RekordboxWaveformData {
+  track: RekordboxTrack;
+  duration_ms: number;
+  bpm: number;
+  first_beat_ms: number;
+  peaks: number[];
+  cues: RekordboxHotCue[];
+}
+
