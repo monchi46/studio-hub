@@ -40,12 +40,16 @@ AnlzCue = _rbox.AnlzCue
 
 LOCAL_HOTCUES_FILE = DATA_DIR / "local_hotcues.json"
 
-# Paleta Pioneer DJ por slot (1=A .. 4=D)
+# Paleta Pioneer DJ por slot (1=A .. 8=H)
 HOTCUE_SLOT_COLORS: dict[int, tuple[str, str, int, tuple[int, int, int]]] = {
     1: ("A", "#10B981", 0x16, (40, 226, 20)),    # Verde (Cue A)
     2: ("B", "#F59E0B", 0x2D, (255, 140, 0)),    # Naranja (Cue B)
     3: ("C", "#EF4444", 0x01, (230, 30, 50)),    # Rojo (Cue C)
     4: ("D", "#38BDF8", 0x39, (48, 120, 255)),   # Azul (Cue D)
+    5: ("E", "#34D399", 0x1A, (52, 211, 153)),   # Esmeralda (Cue E)
+    6: ("F", "#EC4899", 0x3E, (236, 72, 153)),   # Rosa/Magenta (Cue F)
+    7: ("G", "#22D3EE", 0x25, (34, 211, 238)),   # Cian (Cue G)
+    8: ("H", "#A78BFA", 0x32, (167, 139, 250)),  # Violeta (Cue H)
 }
 
 

@@ -1173,7 +1173,7 @@ def export_playlists_to_local_folder(
     del ordenador usando copia atómica verificada, sin generar base Pioneer/Rekordbox.
     """
     from mutagen import File as MutagenFile
-    from src.core.metadata_cleaner import clean_artist_title, clean_file_tags, strip_spotdl_marker
+    from app.apps.rekordbox.metadata_cleaner import clean_artist_title, clean_file_tags, strip_spotdl_marker
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     copied_count = 0

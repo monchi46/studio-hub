@@ -18,4 +18,5 @@ Pillow>=10.0.0
 yt-dlp>=2024.10.0
 ytmusicapi>=1.8.0
 spotapi>=1.2.0
+spotipy>=2.24.0
 

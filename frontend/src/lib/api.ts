@@ -613,10 +613,86 @@ export function getSharedVersionDownloadUrl(
   return qs ? `${base}?${qs}` : base;
 }
 
+export async function fetchRekordboxConfig(): Promise<import("./types").RekordboxConfig> {
+  return apiFetch("/api/rekordbox/config");
+}
+
+export async function updateRekordboxConfig(payload: {
+  audio_format?: string;
+  mp3_bitrate?: string;
+  bpm_min?: number;
+  bpm_max?: number;
+  auto_backup?: boolean;
+  export_3band_waveforms?: boolean;
+  clean_metadata?: boolean;
+  duration_tolerance_sec?: number;
+  min_bitrate_kbps?: number;
+  only_verified_results?: boolean;
+  hotcue_quantize?: boolean;
+  spotify_client_id?: string;
+  spotify_client_secret?: string;
+  cookie_text?: string;
+}): Promise<import("./types").RekordboxConfig> {
+  return apiFetch("/api/rekordbox/config", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchRekordboxSpotifyStatus(): Promise<import("./types").RekordboxSpotifyStatus> {
+  return apiFetch("/api/rekordbox/spotify/status");
+}
+
+export async function getRekordboxSpotifyAuthUrl(): Promise<{ auth_url: string; redirect_uri: string }> {
+  return apiFetch("/api/rekordbox/spotify/auth-url", { method: "POST" });
+}
+
+export async function exchangeRekordboxSpotifyCode(
+  codeOrUrl: string
+): Promise<import("./types").RekordboxSpotifyStatus> {
+  return apiFetch("/api/rekordbox/spotify/exchange", {
+    method: "POST",
+    body: JSON.stringify({ code_or_url: codeOrUrl }),
+  });
+}
+
+export async function logoutRekordboxSpotify(): Promise<{ ok: boolean }> {
+  return apiFetch("/api/rekordbox/spotify/logout", { method: "POST" });
+}
+
+export async function parseRekordboxSources(urls: string[]): Promise<{
+  items: import("./types").RekordboxParsedSource[];
+  invalid: string[];
+}> {
+  return apiFetch("/api/rekordbox/sources/parse", {
+    method: "POST",
+    body: JSON.stringify({ urls }),
+  });
+}
+
 export async function createOrGetRekordboxJob(jobId?: string | null): Promise<import("./types").RekordboxJobState> {
   return apiFetch("/api/rekordbox/jobs", {
     method: "POST",
     body: JSON.stringify(jobId ? { job_id: jobId } : {}),
+  });
+}
+
+export async function uploadRekordboxFolderBatch(
+  jobId: string,
+  files: File[],
+  folderName: string
+): Promise<{
+  batch: import("./types").RekordboxUploadedBatch;
+  uploaded_batches: import("./types").RekordboxUploadedBatch[];
+}> {
+  const form = new FormData();
+  for (const f of files) {
+    form.append("files", f);
+  }
+  form.append("folder_name", folderName || "Carpeta local");
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/upload-folder`, {
+    method: "POST",
+    body: form,
   });
 }
 
@@ -637,6 +713,33 @@ export async function uploadRekordboxTracks(
   return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/upload`, {
     method: "POST",
     body: form,
+  });
+}
+
+export async function startRekordboxTransfer(
+  jobId: string,
+  payload: {
+    sources: { kind: string; value: string; title: string; target_name: string }[];
+    destination_mode: "usb" | "local";
+    keep_pioneer: boolean;
+    auto_cues?: boolean;
+  }
+): Promise<{ started: boolean }> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/transfer/start`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchRekordboxTransferStatus(
+  jobId: string
+): Promise<import("./types").RekordboxTransferStatus> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/transfer/status`);
+}
+
+export async function cancelRekordboxTransfer(jobId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/transfer/cancel`, {
+    method: "POST",
   });
 }
 
@@ -663,7 +766,7 @@ export async function deleteRekordboxTrack(
 
 export async function autoRekordboxHotCues(
   jobId: string,
-  opts: { trackIds?: string[]; overwrite?: boolean; quantize?: boolean }
+  opts: { trackIds?: string[]; overwrite?: boolean; quantize?: boolean; bpmMin?: number; bpmMax?: number }
 ): Promise<{ updated: number; protected: number; tracks: import("./types").RekordboxTrack[] }> {
   return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/hotcues/auto`, {
     method: "POST",
@@ -671,6 +774,8 @@ export async function autoRekordboxHotCues(
       track_ids: opts.trackIds ?? null,
       overwrite: Boolean(opts.overwrite),
       quantize: opts.quantize ?? true,
+      bpm_min: opts.bpmMin ?? 88.0,
+      bpm_max: opts.bpmMax ?? 175.0,
     }),
   });
 }
@@ -696,27 +801,6 @@ export function getRekordboxCoverUrl(jobId: string, trackId: string): string {
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
-export async function addUrlToRekordbox(
-  jobId: string,
-  payload: {
-    url: string;
-    playlist_name?: string;
-    auto_cues?: boolean;
-    quantize?: boolean;
-    cookie_text?: string;
-  }
-): Promise<{
-  added: import("./types").RekordboxTrack[];
-  failed: { artist?: string; title?: string; reason?: string }[];
-  playlist_name: string;
-  tracks: import("./types").RekordboxTrack[];
-}> {
-  return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/add-url`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
 export async function saveRekordboxHotCues(
   jobId: string,
   payload: {
@@ -739,6 +823,7 @@ export async function exportRekordboxPioneer(
   ok: boolean;
   export_summary: import("./types").RekordboxExportSummary;
   staging_files: import("./types").RekordboxStagingFile[];
+  tracks?: import("./types").RekordboxTrack[];
 }> {
   return apiFetch(`/api/rekordbox/jobs/${encodeURIComponent(jobId)}/export`, {
     method: "POST",
@@ -763,4 +848,5 @@ export async function fetchRekordboxStagingFile(jobId: string, relPath: string):
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.arrayBuffer();
 }
+
 

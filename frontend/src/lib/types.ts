@@ -240,6 +240,7 @@ export interface RekordboxTrack {
   title: string;
   artist: string;
   album: string;
+  genre?: string;
   playlist_name: string;
   filename: string;
   bpm: number;
@@ -248,14 +249,30 @@ export interface RekordboxTrack {
   duration_ms: number;
   duration_sec: number;
   size_bytes: number;
+  bitrate?: number;
+  exported_cdj?: boolean;
   hot_cues: RekordboxHotCue[];
+}
+
+export interface RekordboxFolderCount {
+  name: string;
+  count: number;
+}
+
+export interface RekordboxFailedTrack {
+  artist?: string;
+  title?: string;
+  name?: string;
+  reason?: string;
 }
 
 export interface RekordboxExportSummary {
   exported_tracks: number;
   playlists: string[];
+  folders?: RekordboxFolderCount[];
   zip_size_bytes: number;
   file_count: number;
+  failed_tracks?: RekordboxFailedTrack[];
 }
 
 export interface RekordboxStagingFile {
@@ -263,9 +280,18 @@ export interface RekordboxStagingFile {
   size_bytes: number;
 }
 
+export interface RekordboxUploadedBatch {
+  id: string;
+  name: string;
+  path: string;
+  track_count: number;
+  size_bytes: number;
+}
+
 export interface RekordboxJobState {
   job_id: string;
   tracks: RekordboxTrack[];
+  uploaded_batches?: RekordboxUploadedBatch[];
   export_ready: boolean;
   export_summary: RekordboxExportSummary | null;
   staging_files: RekordboxStagingFile[];
@@ -276,7 +302,93 @@ export interface RekordboxWaveformData {
   duration_ms: number;
   bpm: number;
   first_beat_ms: number;
+  low?: number[];
+  mid?: number[];
+  high?: number[];
   peaks: number[];
   cues: RekordboxHotCue[];
 }
+
+export interface RekordboxConfig {
+  audio_format: "mp3" | "aiff" | "wav" | "flac" | string;
+  mp3_bitrate: string;
+  bpm_min: number;
+  bpm_max: number;
+  auto_backup: boolean;
+  export_3band_waveforms: boolean;
+  clean_metadata: boolean;
+  duration_tolerance_sec: number;
+  min_bitrate_kbps: number;
+  only_verified_results: boolean;
+  hotcue_quantize: boolean;
+  spotify_client_id: string;
+  spotify_client_secret_set: boolean;
+  spotify_redirect_uri: string;
+  cookie_set: boolean;
+}
+
+export interface RekordboxSpotifyPlaylist {
+  id: string;
+  kind: string;
+  name: string;
+  url?: string;
+  track_count: number;
+}
+
+export interface RekordboxSpotifyStatus {
+  connected: boolean;
+  has_credentials: boolean;
+  redirect_uri: string;
+  user_name?: string;
+  user_id?: string;
+  product?: string;
+  playlists?: RekordboxSpotifyPlaylist[];
+}
+
+export interface RekordboxParsedSource {
+  platform: "spotify" | "soundcloud" | string;
+  kind: string;
+  value: string;
+  title: string;
+  track_count: number | null;
+}
+
+export interface RekordboxLiveTrack {
+  n: number;
+  artist: string;
+  title: string;
+  folder: string;
+  status: "done" | "skipped" | "error" | "active" | "queued";
+  reason?: string;
+  progress: number;
+  duration: number;
+  phase?: string;
+}
+
+export interface RekordboxLogEntry {
+  t: string;
+  msg: string;
+}
+
+export interface RekordboxTransferProgress {
+  fraction: number;
+  phase: string;
+  playlist: string;
+  song: string;
+  status: "idle" | "running" | "completed" | "error";
+  summary: RekordboxExportSummary | null;
+  error: string | null;
+  failed_tracks: RekordboxFailedTrack[];
+}
+
+export interface RekordboxTransferStatus {
+  busy: boolean;
+  progress: RekordboxTransferProgress;
+  logs: RekordboxLogEntry[];
+  tracks_live: RekordboxLiveTrack[];
+  tracks: RekordboxTrack[];
+  export_summary: RekordboxExportSummary | null;
+  staging_files: RekordboxStagingFile[];
+}
+
 
