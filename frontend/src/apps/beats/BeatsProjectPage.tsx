@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -7,17 +7,19 @@ import {
   Copy,
   ExternalLink,
   FileAudio,
-  Film,
   ImagePlus,
   Layers,
   Loader2,
   Lock,
   MessageSquare,
+  Moon,
+  MoreHorizontal,
   Pause,
   Pencil,
   Play,
   Plus,
   Share2,
+  Sun,
   Trash2,
   Upload,
   X,
@@ -36,11 +38,20 @@ import {
   uploadBeatTrackVersion,
 } from "../../lib/api";
 import type { BeatProjectDetail, BeatTrack, UserCover } from "../../lib/types";
+import {
+  CoverModal,
+  DEFAULT_DISC_URL,
+  FEATURED_COVERS,
+  ProjectCoverDisc,
+  TrackDetailsModal,
+  fallbackCoverForId,
+  type CoverVersion,
+  type ShaderPresetId,
+} from "../../untitled-ui-kit";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
-import { COVER_FINISHES, finishFor, projectInitials } from "./coverFinishes";
 import { useBeatsTheme } from "./theme";
 
 function formatDuration(ms: number): string {
@@ -55,9 +66,17 @@ export default function BeatsProjectPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [theme] = useBeatsTheme();
-  const { currentSample, beatMeta, isPlaying, isBuffering, playSample, togglePlayPause } =
-    useGlobalPlayer();
+  const [theme, setTheme] = useBeatsTheme();
+  const {
+    currentSample,
+    beatMeta,
+    queue,
+    isPlaying,
+    isBuffering,
+    setQueue,
+    playSample,
+    togglePlayPause,
+  } = useGlobalPlayer();
 
   const [project, setProject] = useState<BeatProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,13 +90,43 @@ export default function BeatsProjectPage() {
   const [trackFile, setTrackFile] = useState<File | null>(null);
   const [uploadingTrack, setUploadingTrack] = useState(false);
 
-  // Modal Nueva Versión
+  // Modal Nueva Versión ("Replace audio")
   const [versionTarget, setVersionTarget] = useState<BeatTrack | null>(null);
   const [versionNotes, setVersionNotes] = useState("");
   const [uploadingVersion, setUploadingVersion] = useState(false);
   const versionInputRef = useRef<HTMLInputElement>(null);
 
+  // Reproductor expandido con comentarios y versiones
   const [expandedTrack, setExpandedTrack] = useState<BeatTrack | null>(null);
+
+  // Modal [untitled] TrackDetailsModal (•••)
+  const [detailsTrack, setDetailsTrack] = useState<BeatTrack | null>(null);
+
+  // Modal [untitled] CoverModal + WebGLVisualStudio
+  const [coverModalOpen, setCoverModalOpen] = useState(false);
+  const [userCovers, setUserCovers] = useState<UserCover[]>([]);
+  const [capturedCovers, setCapturedCovers] = useState<CoverVersion[]>([]);
+  const [selectedCoverId, setSelectedCoverId] = useState<string>("current");
+  const [savingCover, setSavingCover] = useState(false);
+
+  // Modal Compartir
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [isPublic, setIsPublic] = useState(true);
+  const [allowDownloads, setAllowDownloads] = useState(false);
+  const [allowGuestComments, setAllowGuestComments] = useState(true);
+  const [sharePassword, setSharePassword] = useState("");
+  const [clearPassword, setClearPassword] = useState(false);
+  const [savingShare, setSavingShare] = useState(false);
+  const [copiedSlug, setCopiedSlug] = useState(false);
+
+  // Drag & Drop de audio
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const dragCounterRef = useRef(0);
+
+  // Edición de título
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
 
   useEffect(() => {
     if (!expandedTrack || !project || !currentSample?.id.startsWith("beat-")) return;
@@ -88,27 +137,6 @@ export default function BeatsProjectPage() {
       setExpandedTrack(playing);
     }
   }, [currentSample?.id, expandedTrack, project]);
-
-  const [coverModalOpen, setCoverModalOpen] = useState(false);
-  const [userCovers, setUserCovers] = useState<UserCover[]>([]);
-  const [uploadingCover, setUploadingCover] = useState(false);
-  const coverInputRef = useRef<HTMLInputElement>(null);
-
-  const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [isPublic, setIsPublic] = useState(true);
-  const [allowDownloads, setAllowDownloads] = useState(false);
-  const [allowGuestComments, setAllowGuestComments] = useState(true);
-  const [sharePassword, setSharePassword] = useState("");
-  const [clearPassword, setClearPassword] = useState(false);
-  const [savingShare, setSavingShare] = useState(false);
-  const [copiedSlug, setCopiedSlug] = useState(false);
-
-  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const dragCounterRef = useRef(0);
-
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [draftTitle, setDraftTitle] = useState("");
-  const [savingTitle, setSavingTitle] = useState(false);
 
   const loadDetail = useCallback(
     async (silent = false) => {
@@ -126,6 +154,9 @@ export default function BeatsProjectPage() {
           setAllowGuestComments(data.allow_guest_comments);
         }
         setExpandedTrack((prev) =>
+          prev ? data.tracks.find((t) => t.id === prev.id) ?? null : null
+        );
+        setDetailsTrack((prev) =>
           prev ? data.tracks.find((t) => t.id === prev.id) ?? null : null
         );
       } catch (err) {
@@ -154,7 +185,7 @@ export default function BeatsProjectPage() {
     setSearchParams({}, { replace: true });
   }, [project, searchParams, setSearchParams, currentSample?.id]);
 
-  // Sondeo ligero cada 2.5s mientras haya alguna versión procesándose en segundo plano
+  // Sondeo ligero cada 2.5s mientras haya alguna versión procesándose
   useEffect(() => {
     if (!project) return;
     const hasProcessing = project.tracks.some((t) =>
@@ -168,10 +199,136 @@ export default function BeatsProjectPage() {
     return () => clearInterval(timer);
   }, [project, loadDetail]);
 
+  const activeCoverUrl = useMemo(() => {
+    if (!project) return FEATURED_COVERS[0]?.url || "";
+    return project.cover_url || fallbackCoverForId(project.id);
+  }, [project]);
+
+  const isThisProjectPlaying = useMemo(() => {
+    if (!project || !isPlaying || !currentSample?.id.startsWith("beat-")) return false;
+    return project.tracks.some(
+      (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample.id
+    );
+  }, [project, isPlaying, currentSample?.id]);
+
+  // Lista combinada de portadas para CoverModal (capturas WebGL + actual + guardadas + 48 featured)
+  const modalCovers: CoverVersion[] = useMemo(() => {
+    const out: CoverVersion[] = [...capturedCovers];
+    if (project?.cover_url) {
+      out.push({ id: "current", url: project.cover_url, label: "Portada actual" });
+    }
+    for (const uc of userCovers) {
+      if (uc.cover_url && uc.cover_url !== project?.cover_url) {
+        out.push({ id: `user:${uc.id}`, url: uc.cover_url, label: "Tu portada" });
+      }
+    }
+    out.push(...FEATURED_COVERS);
+    return out;
+  }, [capturedCovers, project?.cover_url, userCovers]);
+
+  async function openCoverModal() {
+    setSelectedCoverId(project?.cover_url ? "current" : FEATURED_COVERS[0]?.id || "featured:gradient-6");
+    setCoverModalOpen(true);
+    try {
+      const res = await fetchUserCovers();
+      setUserCovers(res.items);
+    } catch {
+      setUserCovers([]);
+    }
+  }
+
+  async function handleCaptureNewCover(blob: Blob, dataUrl: string, shader: ShaderPresetId) {
+    if (!project) return;
+    const capId = `cap:${Date.now()}`;
+    setCapturedCovers((prev) => [{ id: capId, url: dataUrl, label: `Shader ${shader}` }, ...prev]);
+    setSelectedCoverId(capId);
+    setSavingCover(true);
+    try {
+      const file = new File([blob], `untitled-${shader}-${Date.now()}.jpg`, {
+        type: "image/jpeg",
+      });
+      await uploadBeatProjectCover(project.id, file);
+      await loadDetail(true);
+      setNotice(`Portada WebGL (${shader}) aplicada al proyecto.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar la captura WebGL");
+    } finally {
+      setSavingCover(false);
+    }
+  }
+
+  async function handleUploadCoverFile(file: File) {
+    if (!project) return;
+    const previewUrl = URL.createObjectURL(file);
+    const upId = `up:${Date.now()}`;
+    setCapturedCovers((prev) => [{ id: upId, url: previewUrl, label: file.name }, ...prev]);
+    setSelectedCoverId(upId);
+    setSavingCover(true);
+    try {
+      await uploadBeatProjectCover(project.id, file);
+      await loadDetail(true);
+      setNotice("Portada actualizada.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo subir la portada");
+    } finally {
+      setSavingCover(false);
+    }
+  }
+
+  async function handleCoverModalDone() {
+    if (!project) {
+      setCoverModalOpen(false);
+      return;
+    }
+    if (
+      selectedCoverId === "current" ||
+      selectedCoverId.startsWith("cap:") ||
+      selectedCoverId.startsWith("up:")
+    ) {
+      setCoverModalOpen(false);
+      return;
+    }
+
+    setSavingCover(true);
+    try {
+      if (selectedCoverId.startsWith("user:")) {
+        const covId = selectedCoverId.slice("user:".length);
+        await updateBeatProject(project.id, { cover_id: covId });
+        await loadDetail(true);
+      } else if (selectedCoverId.startsWith("featured:")) {
+        const target = FEATURED_COVERS.find((c) => c.id === selectedCoverId);
+        if (target) {
+          const resp = await fetch(target.url);
+          const blob = await resp.blob();
+          const file = new File([blob], `${selectedCoverId.replace(":", "-")}.png`, {
+            type: blob.type || "image/png",
+          });
+          await uploadBeatProjectCover(project.id, file);
+          await loadDetail(true);
+        }
+      }
+      setCoverModalOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo aplicar la portada");
+    } finally {
+      setSavingCover(false);
+    }
+  }
+
+  function handleExportCover(url: string) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(project?.title || "untitled").replace(/\s+/g, "_")}_cover.png`;
+    a.target = "_blank";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   async function handleDroppedAudioFiles(files: FileList | null) {
     if (!projectId || !files || files.length === 0) return;
-    const audioFiles = Array.from(files).filter((f) =>
-      f.type.startsWith("audio/") || /\.(wav|mp3|flac|aiff|aif|m4a|ogg|aac)$/i.test(f.name)
+    const audioFiles = Array.from(files).filter(
+      (f) => f.type.startsWith("audio/") || /\.(wav|mp3|flac|aiff|aif|m4a|ogg|aac)$/i.test(f.name)
     );
     if (audioFiles.length === 0) {
       setError("Arrastra archivos de audio válidos (.wav, .mp3, .flac, .aiff, .m4a).");
@@ -180,14 +337,16 @@ export default function BeatsProjectPage() {
 
     setUploadingTrack(true);
     setError(null);
-    setNotice(`Subiendo ${audioFiles.length} ${audioFiles.length === 1 ? "beat" : "beats"}...`);
+    setNotice(`Subiendo ${audioFiles.length} ${audioFiles.length === 1 ? "pista" : "pistas"}…`);
     try {
       for (const file of audioFiles) {
         const cleanTitle = file.name.replace(/\.[^.]+$/, "");
         await uploadBeatTrack(projectId, file, cleanTitle, "");
       }
       setNotice(
-        `${audioFiles.length} ${audioFiles.length === 1 ? "pista subida" : "pistas subidas"}. Optimizando audio y onda...`
+        `${audioFiles.length} ${
+          audioFiles.length === 1 ? "pista subida" : "pistas subidas"
+        }. Optimizando audio y forma de onda…`
       );
       await loadDetail(true);
     } catch (err) {
@@ -209,7 +368,7 @@ export default function BeatsProjectPage() {
       setTrackTitle("");
       setTrackNotes("");
       setUploadModalOpen(false);
-      setNotice("Archivo recibido. Optimizando audio y picos de onda en segundo plano...");
+      setNotice("Archivo recibido. Optimizando audio y picos de onda en segundo plano…");
       await loadDetail(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo subir la pista");
@@ -245,6 +404,7 @@ export default function BeatsProjectPage() {
     if (!window.confirm(`¿Eliminar "${track.title}" y todas sus versiones?`)) return;
     await deleteBeatTrack(track.id);
     if (expandedTrack?.id === track.id) setExpandedTrack(null);
+    if (detailsTrack?.id === track.id) setDetailsTrack(null);
     await loadDetail(true);
   }
 
@@ -252,46 +412,6 @@ export default function BeatsProjectPage() {
     if (!project || !window.confirm(`¿Eliminar el proyecto "${project.title}" completo?`)) return;
     await deleteBeatProject(project.id);
     navigate("/beats");
-  }
-
-  async function openCoverModal() {
-    setCoverModalOpen(true);
-    try {
-      const res = await fetchUserCovers();
-      setUserCovers(res.items);
-    } catch {
-      setUserCovers([]);
-    }
-  }
-
-  async function handleUploadCover(files: FileList | null) {
-    if (!project || !files || files.length === 0) return;
-    setUploadingCover(true);
-    setError(null);
-    try {
-      await uploadBeatProjectCover(project.id, files[0]);
-      setCoverModalOpen(false);
-      await loadDetail(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo subir la portada");
-    } finally {
-      setUploadingCover(false);
-      if (coverInputRef.current) coverInputRef.current.value = "";
-    }
-  }
-
-  async function handleSelectFinish(finishId: string) {
-    if (!project) return;
-    await updateBeatProject(project.id, { cover_id: "", cover_finish: finishId });
-    setCoverModalOpen(false);
-    await loadDetail(true);
-  }
-
-  async function handleSelectSavedCover(coverId: string) {
-    if (!project) return;
-    await updateBeatProject(project.id, { cover_id: coverId });
-    setCoverModalOpen(false);
-    await loadDetail(true);
   }
 
   async function handleSaveProjectTitle(e: React.FormEvent) {
@@ -349,29 +469,118 @@ export default function BeatsProjectPage() {
     if (currentSample?.id === sample.id) {
       togglePlayPause();
     } else {
-      const queue = project.tracks
+      const nextQueue = project.tracks
         .filter(
           (t) =>
             (t.active_version?.stream_url || t.active_version?.drive_file_id) &&
             t.active_version?.status !== "processing"
         )
         .map((t) => beatTrackToSampleItem(t, project.title));
-      void playSample(sample, queue, {
+      void playSample(sample, nextQueue, {
         projectId: project.id,
         projectTitle: project.title,
-        coverUrl: project.cover_url,
+        coverUrl: activeCoverUrl,
         coverFinish: project.cover_finish,
-        versionNumber: ver.version_number,
+        versionNumber: ver?.version_number,
       });
+    }
+  }
+
+  async function handleTrackDetailsAction(action: string) {
+    if (!project || !detailsTrack) return;
+    const target = detailsTrack;
+    const ver = target.active_version;
+
+    if (action === "share") {
+      setDetailsTrack(null);
+      setShareModalOpen(true);
+      return;
+    }
+    if (action === "Notes" || action === "Comments") {
+      setDetailsTrack(null);
+      setExpandedTrack(target);
+      return;
+    }
+    if (action === "Replace audio") {
+      setDetailsTrack(null);
+      setVersionTarget(target);
+      return;
+    }
+    if (action === "Split stems") {
+      setDetailsTrack(null);
+      navigate("/rekordbox");
+      return;
+    }
+    if (action === "Add to queue") {
+      const sample = beatTrackToSampleItem(target, project.title);
+      if (!queue.some((q) => q.id === sample.id)) {
+        setQueue([...queue, sample]);
+      }
+      setNotice(`"${target.title}" añadida a la cola de reproducción.`);
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Export" && ver) {
+      const url = ver.stream_url
+        ? getBeatVersionDownloadUrl(ver.id, "mp3")
+        : getBeatVersionDownloadUrl(ver.id, "original");
+      window.open(url, "_blank", "noopener,noreferrer");
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Export Original" && ver?.drive_file_id) {
+      const url = getBeatVersionDownloadUrl(ver.id, "original");
+      window.open(url, "_blank", "noopener,noreferrer");
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Move") {
+      const nextName = window.prompt("Nuevo título de la pista:", target.title);
+      if (nextName && nextName.trim() && nextName.trim() !== target.title) {
+        await updateBeatTrack(target.id, { title: nextName.trim() });
+        await loadDetail(true);
+      }
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Duplicate" && ver) {
+      setDetailsTrack(null);
+      navigate("/visuals", {
+        state: {
+          beatPreset: {
+            trackId: target.id,
+            projectId: project.id,
+            title: target.title,
+            audioUrl: ver.stream_url || getBeatVersionDownloadUrl(ver.id),
+            filename: ver.original_filename || `${target.title}.mp3`,
+            coverUrl: activeCoverUrl,
+          },
+        },
+      });
+      return;
+    }
+    if (action === "delete") {
+      setDetailsTrack(null);
+      await handleDeleteTrack(target);
     }
   }
 
   if (loading) {
     return (
-      <div className="beats-theme min-h-screen px-4 py-10" data-beats-theme={theme}>
+      <div
+        className="beats-theme min-h-screen px-4 py-10"
+        data-theme={theme}
+        data-beats-theme={theme}
+      >
         <div className="mx-auto max-w-4xl space-y-4">
-          <div className="h-8 w-40 animate-pulse rounded-full" style={{ backgroundColor: "var(--beats-control)" }} />
-          <div className="beats-card h-44 w-full animate-pulse" style={{ backgroundColor: "var(--beats-mist)" }} />
+          <div
+            className="h-8 w-40 animate-pulse rounded-full"
+            style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+          />
+          <div
+            className="h-52 w-full animate-pulse rounded-[16px]"
+            style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+          />
         </div>
       </div>
     );
@@ -379,20 +588,24 @@ export default function BeatsProjectPage() {
 
   if (!project) {
     return (
-      <div className="beats-theme min-h-screen px-4 py-10" data-beats-theme={theme}>
-        <div className="mx-auto max-w-2xl rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-700">
+      <div
+        className="beats-theme min-h-screen px-4 py-10"
+        data-theme={theme}
+        data-beats-theme={theme}
+      >
+        <div className="mx-auto max-w-2xl rounded-[14px] border border-red-500/30 bg-red-500/10 p-4 text-sm text-[var(--untitled-red)]">
           {error || "Proyecto no encontrado"}
         </div>
       </div>
     );
   }
 
-  const finish = finishFor(project.id, project.cover_finish);
   const shareUrl = `${window.location.origin}/s/${project.share_slug}`;
 
   return (
     <div
-      className="beats-theme relative min-h-screen pb-36"
+      className="beats-theme relative min-h-screen pb-40"
+      data-theme={theme}
       data-beats-theme={theme}
       onDragEnter={(e) => {
         if (!e.dataTransfer?.types?.includes("Files")) return;
@@ -420,45 +633,69 @@ export default function BeatsProjectPage() {
       }}
     >
       {isDraggingFiles && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
           <div
-            className="beats-card mx-4 flex max-w-md flex-col items-center gap-3 border-2 border-dashed border-[var(--beats-accent)] px-10 py-10 text-center shadow-2xl"
-            style={{ backgroundColor: "var(--beats-canvas)" }}
+            className="mx-4 flex max-w-md flex-col items-center gap-3 rounded-[20px] border-2 border-dashed border-[var(--untitled-yellow)] px-10 py-10 text-center shadow-2xl"
+            style={{ backgroundColor: "var(--untitled-bg-primary)" }}
           >
-            <Upload className="h-9 w-9 text-[var(--beats-accent)]" />
-            <p className="text-lg font-semibold text-[var(--beats-ink)]">
-              Suelta tus beats aquí
+            <Upload className="h-9 w-9 text-[var(--untitled-yellow)]" />
+            <p className="text-lg font-medium text-[var(--untitled-label-primary)]">
+              Drop audio files here
             </p>
-            <p className="text-xs text-[var(--beats-slate)]">
+            <p className="text-xs text-[var(--untitled-label-secondary)]">
               Se subirán directamente a “{project.title}” (.wav, .mp3, .flac, .aiff)
             </p>
           </div>
         </div>
       )}
 
+      {/* Barra superior */}
       <header
-        className="sticky top-[92px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px] md:top-[54px]"
-        style={{ backgroundColor: "var(--beats-frost)" }}
+        className="sticky top-[92px] z-20 border-b backdrop-blur-[20px] md:top-[54px]"
+        style={{
+          backgroundColor: "var(--beats-frost)",
+          borderColor: "var(--untitled-border-subtle)",
+        }}
       >
-        <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-4">
+        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between gap-3 px-4">
           <Link
             to="/beats"
-            className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--beats-slate)] hover:text-[var(--beats-ink)]"
+            className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--untitled-label-secondary)] hover:text-[var(--untitled-label-primary)]"
           >
             <ArrowLeft className="h-4 w-4" />
-            Biblioteca
+            Library
           </Link>
 
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setShareModalOpen(true)} className="beats-pill-outline">
+            <button
+              type="button"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              title={theme === "dark" ? "Modo claro" : "Modo oscuro"}
+              className="beats-pill-outline !px-2.5"
+            >
+              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void openCoverModal()}
+              className="beats-pill-outline"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Cover / Shaders</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="beats-pill-outline"
+            >
               <Share2 className="h-3.5 w-3.5" />
-              Compartir
+              Share
             </button>
             <button
               type="button"
               onClick={() => void handleDeleteProject()}
               aria-label="Eliminar proyecto"
-              className="rounded-full p-2 text-[var(--beats-slate)] hover:bg-[var(--beats-control)] hover:text-red-600"
+              className="rounded-[10px] p-2 text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-red)]"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -466,35 +703,24 @@ export default function BeatsProjectPage() {
         </div>
       </header>
 
-      <main>
-        {/* Cabecera del proyecto */}
-        <div className="mx-auto flex max-w-5xl flex-col items-center gap-5 px-4 pb-8 pt-6 text-center sm:flex-row sm:items-end sm:gap-6 sm:px-6 sm:pb-12 sm:pt-10 sm:text-left">
-          <button
-            type="button"
-            onClick={() => void openCoverModal()}
-            title="Cambiar portada"
-            className="beats-card group relative h-36 w-36 shrink-0 overflow-hidden sm:h-44 sm:w-44"
-            style={project.cover_url ? { backgroundColor: "var(--beats-control)" } : { backgroundColor: finish.bg }}
-          >
-            {project.cover_url ? (
-              <img src={project.cover_url} alt={project.title} className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center" style={{ color: finish.fg }}>
-                <span className="text-[42px] font-bold tracking-tight opacity-70">
-                  {projectInitials(project.title)}
-                </span>
-              </div>
-            )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
-              <ImagePlus className="h-6 w-6 text-white" />
-            </span>
-          </button>
+      <main className="mx-auto max-w-4xl px-4 pb-12 pt-8 sm:px-6 sm:pt-12">
+        {/* Cabecera estilo [untitled] con ProjectCoverDisc y CD animado */}
+        <div className="flex flex-col items-center gap-8 pb-10 text-center sm:flex-row sm:items-end sm:gap-14 sm:text-left">
+          <div className="shrink-0 pr-6 sm:pr-8" title="Haz clic para cambiar portada o abrir WebGL Shaders">
+            <ProjectCoverDisc
+              coverUrl={activeCoverUrl}
+              discUrl={DEFAULT_DISC_URL}
+              isPlaying={isThisProjectPlaying}
+              size={220}
+              onClick={() => void openCoverModal()}
+            />
+          </div>
 
           <div className="w-full min-w-0 flex-1">
             {editingTitle ? (
               <form
                 onSubmit={(e) => void handleSaveProjectTitle(e)}
-                className="flex flex-wrap items-center gap-2"
+                className="flex flex-wrap items-center justify-center gap-2 sm:justify-start"
               >
                 <input
                   type="text"
@@ -505,25 +731,29 @@ export default function BeatsProjectPage() {
                   onKeyDown={(e) => {
                     if (e.key === "Escape") setEditingTitle(false);
                   }}
-                  className="beats-input max-w-md text-xl font-bold"
-                  placeholder="Nombre del proyecto"
+                  style={{
+                    backgroundColor: "var(--untitled-bg-surface)",
+                    borderColor: "var(--untitled-border-subtle)",
+                    color: "var(--untitled-label-primary)",
+                  }}
+                  className="max-w-md rounded-[12px] border px-3.5 py-2 text-xl font-medium focus:outline-none"
+                  placeholder="Project title"
                 />
-                <button type="submit" disabled={savingTitle} className="beats-btn-blue">
-                  <Check className="h-4 w-4" />
-                  {savingTitle ? "Guardando..." : "Guardar"}
+                <button type="submit" disabled={savingTitle} className="beats-pill-blue">
+                  <Check className="h-3.5 w-3.5" />
+                  {savingTitle ? "Saving…" : "Save"}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingTitle(false)}
                   className="beats-pill-outline"
                 >
-                  <X className="h-3.5 w-3.5" />
-                  Cancelar
+                  Cancel
                 </button>
               </form>
             ) : (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="truncate text-[36px] font-bold leading-tight tracking-tight text-[var(--beats-ink)] sm:text-[44px]">
+              <div className="flex flex-wrap items-center justify-center gap-2.5 sm:justify-start">
+                <h1 className="truncate text-[32px] font-medium leading-tight tracking-[-0.02em] text-[var(--untitled-label-primary)] sm:text-[40px]">
                   {project.title}
                 </h1>
                 <button
@@ -533,244 +763,296 @@ export default function BeatsProjectPage() {
                     setEditingTitle(true);
                   }}
                   title="Editar nombre del proyecto"
-                  aria-label="Editar nombre del proyecto"
-                  className="rounded-full p-2 text-[var(--beats-slate)] transition-colors hover:bg-[var(--beats-control)] hover:text-[var(--beats-ink)]"
+                  className="rounded-full p-2 text-[var(--untitled-label-secondary)] transition-colors hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-label-primary)]"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
                 {project.has_password && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--beats-mist)] px-2.5 py-1 text-xs font-medium text-[var(--beats-slate)]">
-                    <Lock className="h-3 w-3" /> Protegido
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--untitled-label-secondary)]"
+                    style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                  >
+                    <Lock className="h-3 w-3" /> Private
                   </span>
                 )}
               </div>
             )}
+
+            <p
+              className="mt-1.5 text-[13px] text-[var(--untitled-label-secondary)]"
+              style={{ fontFamily: "var(--untitled-font-mono)" }}
+            >
+              {project.tracks.length} {project.tracks.length === 1 ? "track" : "tracks"} ·{" "}
+              {project.is_public ? "Link active" : "Private"}
+            </p>
+
             {project.description && (
-              <p className="mt-2 max-w-xl text-[16px] text-[var(--beats-slate)]">{project.description}</p>
+              <p className="mt-3 max-w-xl text-[14.5px] text-[var(--untitled-label-secondary)]">
+                {project.description}
+              </p>
             )}
 
-            <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 sm:justify-start">
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(true)}
                 className="beats-btn-blue"
               >
                 <Upload className="h-4 w-4" />
-                Subir pista
+                Add tracks
               </button>
 
               {project.is_public && (
-                <button type="button" onClick={handleCopyShareUrl} className="beats-pill-outline">
-                  {copiedSlug ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedSlug ? "Enlace copiado" : "Copiar /s/"}
+                <button type="button" onClick={handleCopyShareUrl} className="beats-btn-ghost">
+                  {copiedSlug ? (
+                    <Check className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                  {copiedSlug ? "Copied link" : "Copy link"}
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Banda gris con pistas */}
-        <section className="min-h-[45vh] py-10" style={{ backgroundColor: "var(--beats-mist)" }}>
-          <div className="mx-auto max-w-5xl px-4 sm:px-6">
-            <div className="mb-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-[var(--beats-ink)]">
-              <strong>En construcción:</strong> Por favor, sube archivos en formato{" "}
-              <strong>.mp3</strong> dentro de lo posible y no subas más de <strong>50 beats</strong>.
-            </div>
+        {/* Avisos */}
+        {notice && (
+          <div
+            className="mb-4 rounded-[12px] border px-4 py-3 text-xs font-medium"
+            style={{
+              backgroundColor: "var(--untitled-bg-surface)",
+              borderColor: "var(--untitled-border-subtle)",
+              color: "var(--untitled-label-primary)",
+            }}
+          >
+            {notice}
+          </div>
+        )}
+        {error && (
+          <div className="mb-4 rounded-[12px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-medium text-[var(--untitled-red)]">
+            {error}
+          </div>
+        )}
 
-            {notice && (
-              <div className="mb-4 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-700">
-                {notice}
-              </div>
-            )}
-            {error && (
-              <div className="mb-4 rounded-2xl bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
-                {error}
-              </div>
-            )}
+        {/* Lista de pistas estilo [untitled] */}
+        {project.tracks.length === 0 ? (
+          <div
+            className="rounded-[20px] border px-6 py-16 text-center"
+            style={{
+              backgroundColor: "var(--untitled-bg-surface)",
+              borderColor: "var(--untitled-border-subtle)",
+            }}
+          >
+            <p className="text-[19px] font-medium text-[var(--untitled-label-primary)]">
+              No tracks yet
+            </p>
+            <p className="mt-2 text-[14px] text-[var(--untitled-label-secondary)]">
+              Drag and drop .wav, .mp3, or .flac files anywhere on this page.
+            </p>
+            <button
+              type="button"
+              onClick={() => setUploadModalOpen(true)}
+              className="beats-btn-blue mt-6"
+            >
+              <Plus className="h-4 w-4" />
+              Add first track
+            </button>
+          </div>
+        ) : (
+          <div
+            className="overflow-hidden rounded-[16px] border"
+            style={{
+              backgroundColor: "var(--untitled-bg-surface)",
+              borderColor: "var(--untitled-border-subtle)",
+            }}
+          >
+            {project.tracks.map((track, index) => {
+              const ver = track.active_version;
+              const isProcessing = ver?.status === "processing";
+              const isError = ver?.status === "error";
+              const sampleId = `beat-${track.id}-${ver?.id || "none"}`;
+              const isCurrent = currentSample?.id === sampleId;
+              const rowPlaying = isCurrent && isPlaying;
+              const rowBuffering = isCurrent && isBuffering;
 
-            {project.tracks.length === 0 ? (
-              <div
-                className="beats-card px-6 py-16 text-center"
-                style={{ backgroundColor: "var(--beats-canvas)" }}
-              >
-                <p className="text-[20px] font-semibold text-[var(--beats-ink)]">
-                  Sin pistas todavía.
-                </p>
-                <p className="mt-2 text-[15px] text-[var(--beats-slate)]">
-                  Arrastra aquí tus archivos .wav, .mp3 o .flac, o súbelos manualmente.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setUploadModalOpen(true)}
-                  className="beats-btn-blue mt-6"
+              return (
+                <div
+                  key={track.id}
+                  onClick={() => {
+                    if (!isProcessing && !isError) handlePlayTrack(track);
+                  }}
+                  style={{
+                    borderBottom:
+                      index === project.tracks.length - 1
+                        ? "none"
+                        : "1px solid var(--untitled-border-subtle)",
+                  }}
+                  className={`group flex items-center justify-between gap-3 px-4 py-3.5 transition-colors sm:px-5 ${
+                    isProcessing || isError
+                      ? "cursor-default opacity-75"
+                      : "cursor-pointer hover:bg-[var(--untitled-bg-surface-hover)]"
+                  }`}
                 >
-                  <Plus className="h-4 w-4" />
-                  Subir primera pista
-                </button>
-              </div>
-            ) : (
-              <div
-                className="beats-card divide-y divide-[var(--beats-hairline)]/40 overflow-hidden"
-                style={{ backgroundColor: "var(--beats-canvas)" }}
-              >
-                {project.tracks.map((track, index) => {
-                  const ver = track.active_version;
-                  const isProcessing = ver?.status === "processing";
-                  const isError = ver?.status === "error";
-                  const sampleId = `beat-${track.id}-${ver?.id || "none"}`;
-                  const isCurrent = currentSample?.id === sampleId;
-                  const rowPlaying = isCurrent && isPlaying;
-                  const rowBuffering = isCurrent && isBuffering;
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+                      {isProcessing || rowBuffering ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-[var(--untitled-yellow)]" />
+                      ) : isError ? (
+                        <AlertCircle className="h-4 w-4 text-[var(--untitled-red)]" />
+                      ) : rowPlaying ? (
+                        <Pause className="h-4 w-4 fill-current text-[var(--untitled-yellow)]" />
+                      ) : (
+                        <>
+                          <span
+                            className={`text-xs tabular-nums group-hover:hidden ${
+                              isCurrent
+                                ? "font-semibold text-[var(--untitled-yellow)]"
+                                : "text-[var(--untitled-label-secondary)]"
+                            }`}
+                            style={{ fontFamily: "var(--untitled-font-mono)" }}
+                          >
+                            {index + 1}
+                          </span>
+                          <Play className="hidden h-4 w-4 translate-x-[1px] fill-current text-[var(--untitled-label-primary)] group-hover:block" />
+                        </>
+                      )}
+                    </div>
 
-                  return (
-                    <div
-                      key={track.id}
-                      onClick={() => {
-                        if (!isProcessing && !isError) handlePlayTrack(track);
-                      }}
-                      className={`flex flex-col gap-2.5 px-4 py-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-4 ${
-                        isProcessing || isError
-                          ? "cursor-default opacity-80"
-                          : "cursor-pointer hover:bg-[var(--beats-mist)]/60"
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
-                        <span className="hidden w-5 text-center text-xs font-medium text-[var(--beats-steel)] tabular-nums sm:inline-block">
-                          {index + 1}
-                        </span>
-                        <span
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors sm:h-9 sm:w-9 ${
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p
+                          className={`truncate text-[15px] font-medium ${
                             isCurrent
-                              ? "bg-[var(--beats-accent)] text-white"
-                              : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
+                              ? "text-[var(--untitled-yellow)]"
+                              : "text-[var(--untitled-label-primary)]"
                           }`}
                         >
-                          {isProcessing || rowBuffering ? (
-                            <Loader2 className="h-4 w-4 animate-spin text-[var(--beats-accent)]" />
-                          ) : isError ? (
-                            <AlertCircle className="h-4 w-4 text-red-500" />
-                          ) : rowPlaying ? (
-                            <Pause className="h-4 w-4" />
-                          ) : (
-                            <Play className="h-4 w-4 translate-x-[1px]" />
-                          )}
-                        </span>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p
-                              className={`truncate text-[15px] font-semibold ${
-                                isCurrent ? "text-[var(--beats-accent)]" : "text-[var(--beats-ink)]"
-                              }`}
-                            >
-                              {track.title}
-                            </p>
-                            {ver && (
-                              <span
-                                className="rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--beats-slate)]"
-                                style={{ backgroundColor: "var(--beats-mist)" }}
-                              >
-                                v{ver.version_number}
-                              </span>
-                            )}
-                            {isProcessing && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--beats-accent)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--beats-accent)]">
-                                Procesando audio...
-                              </span>
-                            )}
-                            {isError && (
-                              <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-medium text-red-700">
-                                Error
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 truncate text-xs text-[var(--beats-slate)] tabular-nums">
-                            {isError
-                              ? ver?.error_message || "No se pudo procesar el audio"
-                              : isProcessing
-                                ? "Preparando audio y forma de onda..."
-                                : `${formatDuration(ver?.duration_ms ?? 0)}${
-                                    track.bpm ? ` · ${track.bpm} BPM` : ""
-                                  }${track.musical_key ? ` · ${track.musical_key}` : ""}`}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div
-                        className="flex flex-wrap items-center justify-start gap-1.5 pl-13 sm:justify-end sm:gap-1 sm:pl-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {!isProcessing && !isError && (
-                          <button
-                            type="button"
-                            onClick={() => setExpandedTrack(track)}
-                            title="Abrir reproductor completo y notas"
-                            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
-                          >
-                            <MessageSquare className="h-3.5 w-3.5" />
-                            <span>{track.comment_count}</span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => setVersionTarget(track)}
-                          title="Subir nueva versión"
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
-                        >
-                          <Layers className="h-3.5 w-3.5" />
-                        </button>
-
-                        {ver && (!ver.status || ver.status === "ready") && (ver.stream_url || ver.drive_file_id) && (
-                          <Link
-                            to="/visuals"
-                            state={{
-                              beatPreset: {
-                                trackId: track.id,
-                                projectId: project.id,
-                                title: track.title,
-                                audioUrl: ver.stream_url || getBeatVersionDownloadUrl(ver.id),
-                                filename: ver.original_filename || `${track.title}.mp3`,
-                                coverUrl: project.cover_url,
-                              },
+                          {track.title}
+                        </p>
+                        {ver && ver.version_number > 1 && (
+                          <span
+                            className="rounded-md px-1.5 py-0.5 text-[10.5px] text-[var(--untitled-label-secondary)]"
+                            style={{
+                              backgroundColor: "var(--untitled-bg-primary)",
+                              fontFamily: "var(--untitled-font-mono)",
                             }}
-                            title="Crear visual 9:16"
-                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
                           >
-                            <Film className="h-3.5 w-3.5" />
-                          </Link>
+                            v{ver.version_number}
+                          </span>
                         )}
-
-                        {ver && (!ver.status || ver.status === "ready") && (ver.stream_url || ver.drive_file_id) && (
-                          <DownloadBeatMenu
-                            trackTitle={track.title}
-                            originalFilename={ver.original_filename}
-                            mp3Url={ver.stream_url ? getBeatVersionDownloadUrl(ver.id, "mp3") : null}
-                            originalUrl={
-                              ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id, "original") : null
-                            }
-                            variant="icon"
-                          />
+                        {isProcessing && (
+                          <span className="text-[11px] text-[var(--untitled-yellow)]">
+                            Processing…
+                          </span>
                         )}
-
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTrack(track)}
-                          title="Eliminar pista"
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-steel)] hover:bg-[var(--beats-mist)] hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
+                      <p
+                        className="mt-0.5 truncate text-[12px] text-[var(--untitled-label-secondary)] tabular-nums"
+                        style={{ fontFamily: "var(--untitled-font-mono)" }}
+                      >
+                        {isError
+                          ? ver?.error_message || "Audio processing error"
+                          : isProcessing
+                            ? "Generating waveform…"
+                            : `${formatDuration(ver?.duration_ms ?? 0)}${
+                                track.bpm ? ` · ${track.bpm} BPM` : ""
+                              }${track.musical_key ? ` · ${track.musical_key}` : ""}`}
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  </div>
+
+                  {/* Acciones derechas: comentarios, descarga rápida y menú ••• [untitled] */}
+                  <div
+                    className="flex shrink-0 items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {!isProcessing && !isError && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedTrack(track)}
+                        title="Comentarios y notas en la onda"
+                        className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-xs text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        {track.comment_count > 0 && <span>{track.comment_count}</span>}
+                      </button>
+                    )}
+
+                    {ver &&
+                      (!ver.status || ver.status === "ready") &&
+                      (ver.stream_url || ver.drive_file_id) && (
+                        <DownloadBeatMenu
+                          trackTitle={track.title}
+                          originalFilename={ver.original_filename}
+                          mp3Url={ver.stream_url ? getBeatVersionDownloadUrl(ver.id, "mp3") : null}
+                          originalUrl={
+                            ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id, "original") : null
+                          }
+                          variant="icon"
+                        />
+                      )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDetailsTrack(track)}
+                      title="Track details (•••)"
+                      aria-label="Detalles de pista"
+                      className="flex h-8 w-8 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </section>
+        )}
       </main>
 
+      {/* [untitled] CoverModal + WebGLVisualStudio (6 shaders GLSL + 48 featured covers) */}
+      <CoverModal
+        open={coverModalOpen}
+        covers={modalCovers}
+        selectedId={selectedCoverId}
+        saving={savingCover}
+        onSelect={setSelectedCoverId}
+        onCaptureNew={(blob, dataUrl, shader) => {
+          void handleCaptureNewCover(blob, dataUrl, shader);
+        }}
+        onUploadFile={(file) => {
+          void handleUploadCoverFile(file);
+        }}
+        onExport={handleExportCover}
+        onDone={() => {
+          void handleCoverModalDone();
+        }}
+        onClose={() => setCoverModalOpen(false)}
+      />
+
+      {/* [untitled] TrackDetailsModal (tarjetas agrupadas) */}
+      <TrackDetailsModal
+        open={Boolean(detailsTrack)}
+        title={detailsTrack?.title || ""}
+        durationLabel={formatDuration(detailsTrack?.active_version?.duration_ms ?? 0)}
+        bpmLabel={detailsTrack?.bpm ? `${detailsTrack.bpm} BPM` : undefined}
+        musicalKey={detailsTrack?.musical_key || undefined}
+        filename={
+          detailsTrack?.active_version?.original_filename ||
+          `${detailsTrack?.title || "track"}.mp3`
+        }
+        coverUrl={activeCoverUrl}
+        accessLabel={project.is_public ? (project.has_password ? "Password" : "Link active") : "Private"}
+        hasOriginalExport={Boolean(detailsTrack?.active_version?.drive_file_id)}
+        commentCount={detailsTrack?.comment_count}
+        versionNumber={detailsTrack?.active_version?.version_number}
+        onClose={() => setDetailsTrack(null)}
+        onAction={(act) => {
+          void handleTrackDetailsAction(act);
+        }}
+      />
+
+      {/* Reproductor expandido (comentarios con marca de tiempo + selector de versiones) */}
       <BeatExpandablePlayer
         open={Boolean(expandedTrack)}
         onClose={() => setExpandedTrack(null)}
@@ -779,7 +1061,7 @@ export default function BeatsProjectPage() {
         projectMeta={{
           projectId: project.id,
           projectTitle: project.title,
-          coverUrl: project.cover_url,
+          coverUrl: activeCoverUrl,
           coverFinish: project.cover_finish,
         }}
         allTracks={project.tracks}
@@ -790,7 +1072,7 @@ export default function BeatsProjectPage() {
             prev
               ? {
                   ...prev,
-                  tracks: prev.tracks.map((t) => (t.id === tid ? { ...t, comment_count: cnt } : t)),
+                  tracks: prev.tracks.map((t) => (t.id === tid ? { t, ...t, comment_count: cnt } : t)),
                 }
               : null
           );
@@ -799,29 +1081,45 @@ export default function BeatsProjectPage() {
 
       {/* Modal Subir Nueva Pista */}
       {uploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setUploadModalOpen(false);
+          }}
+        >
           <div
-            className="beats-card w-full max-w-md p-6 shadow-xl"
-            style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
+            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            style={{
+              backgroundColor: "var(--untitled-bg-primary)",
+              borderColor: "var(--untitled-border-subtle)",
+              color: "var(--untitled-label-primary)",
+            }}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-[20px] font-semibold">Subir pista</h2>
+              <h2 className="text-[19px] font-medium">Add track</h2>
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(false)}
-                className="rounded-full p-1.5 hover:bg-[var(--beats-control)]"
+                style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                className="rounded-full p-1.5"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <form onSubmit={(e) => void handleSubmitNewTrack(e)} className="mt-4 space-y-4">
-              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-6 text-center transition-colors hover:border-[var(--beats-accent)]">
-                <FileAudio className="h-7 w-7 text-[var(--beats-accent)]" />
-                <span className="text-sm font-medium text-[var(--beats-ink)]">
-                  {trackFile ? trackFile.name : "Seleccionar .wav, .mp3, .flac, .m4a"}
+              <label
+                className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed px-4 py-6 text-center transition-colors"
+                style={{
+                  backgroundColor: "var(--untitled-bg-surface)",
+                  borderColor: "var(--untitled-border-subtle)",
+                }}
+              >
+                <FileAudio className="h-7 w-7 text-[var(--untitled-yellow)]" />
+                <span className="text-sm font-medium">
+                  {trackFile ? trackFile.name : "Select .wav, .mp3, .flac, .m4a"}
                 </span>
-                <span className="text-xs text-[var(--beats-slate)]">
-                  Procesamiento instantáneo en segundo plano
+                <span className="text-xs text-[var(--untitled-label-secondary)]">
+                  Background streaming & waveform optimization
                 </span>
                 <input
                   type="file"
@@ -838,29 +1136,39 @@ export default function BeatsProjectPage() {
               </label>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--beats-slate)]">
-                  Título de la pista
+                <label className="mb-1 block text-xs font-medium text-[var(--untitled-label-secondary)]">
+                  Track title
                 </label>
                 <input
                   type="text"
                   required
                   value={trackTitle}
                   onChange={(e) => setTrackTitle(e.target.value)}
-                  placeholder="Ej: Midnight Bounce 142BPM"
-                  className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2.5 text-sm text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+                  placeholder="sample-track"
+                  style={{
+                    backgroundColor: "var(--untitled-bg-surface)",
+                    borderColor: "var(--untitled-border-subtle)",
+                    color: "var(--untitled-label-primary)",
+                  }}
+                  className="w-full rounded-[12px] border px-3.5 py-2.5 text-sm focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--beats-slate)]">
-                  Notas de versión v1 (opcional)
+                <label className="mb-1 block text-xs font-medium text-[var(--untitled-label-secondary)]">
+                  Version notes (optional)
                 </label>
                 <input
                   type="text"
                   value={trackNotes}
                   onChange={(e) => setTrackNotes(e.target.value)}
-                  placeholder="Ej: Primera mezcla, falta voz"
-                  className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2.5 text-sm text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+                  placeholder="First bounce / mix v1"
+                  style={{
+                    backgroundColor: "var(--untitled-bg-surface)",
+                    borderColor: "var(--untitled-border-subtle)",
+                    color: "var(--untitled-label-primary)",
+                  }}
+                  className="w-full rounded-[12px] border px-3.5 py-2.5 text-sm focus:outline-none"
                 />
               </div>
 
@@ -870,14 +1178,14 @@ export default function BeatsProjectPage() {
                   onClick={() => setUploadModalOpen(false)}
                   className="beats-pill-outline"
                 >
-                  Cancelar
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={!trackFile || uploadingTrack}
                   className="beats-pill-blue disabled:opacity-50"
                 >
-                  {uploadingTrack ? "Enviando..." : "Subir pista"}
+                  {uploadingTrack ? "Uploading…" : "Upload"}
                 </button>
               </div>
             </form>
@@ -885,19 +1193,32 @@ export default function BeatsProjectPage() {
         </div>
       )}
 
-      {/* Modal Nueva Versión */}
+      {/* Modal Replace Audio / Nueva Versión */}
       {versionTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setVersionTarget(null);
+          }}
+        >
           <div
-            className="beats-card w-full max-w-md p-6 shadow-xl"
-            style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
+            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            style={{
+              backgroundColor: "var(--untitled-bg-primary)",
+              borderColor: "var(--untitled-border-subtle)",
+              color: "var(--untitled-label-primary)",
+            }}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Nueva versión: {versionTarget.title}</h2>
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-[var(--untitled-yellow)]" />
+                <h2 className="text-[18px] font-medium">Replace audio · {versionTarget.title}</h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setVersionTarget(null)}
-                className="rounded-full p-1.5 hover:bg-[var(--beats-control)]"
+                style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                className="rounded-full p-1.5"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -907,8 +1228,13 @@ export default function BeatsProjectPage() {
                 type="text"
                 value={versionNotes}
                 onChange={(e) => setVersionNotes(e.target.value)}
-                placeholder="Notas (ej: Master final -9 LUFS)"
-                className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2.5 text-sm text-[var(--beats-ink)] focus:outline-none"
+                placeholder="Version notes (e.g. Final Master -9 LUFS)"
+                style={{
+                  backgroundColor: "var(--untitled-bg-surface)",
+                  borderColor: "var(--untitled-border-subtle)",
+                  color: "var(--untitled-label-primary)",
+                }}
+                className="w-full rounded-[12px] border px-3.5 py-2.5 text-sm focus:outline-none"
               />
               <input
                 ref={versionInputRef}
@@ -924,81 +1250,8 @@ export default function BeatsProjectPage() {
                 className="beats-btn-blue w-full"
               >
                 <Plus className="h-4 w-4" />
-                {uploadingVersion ? "Enviando archivo..." : "Seleccionar archivo de audio"}
+                {uploadingVersion ? "Uploading version…" : "Select new audio file"}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Portada */}
-      {coverModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div
-            className="beats-card w-full max-w-md p-6 shadow-xl"
-            style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Portada del proyecto</h2>
-              <button
-                type="button"
-                onClick={() => setCoverModalOpen(false)}
-                className="rounded-full p-1.5 hover:bg-[var(--beats-control)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 space-y-4">
-              <input
-                ref={coverInputRef}
-                type="file"
-                accept=".png,.jpg,.jpeg,.webp"
-                className="hidden"
-                onChange={(e) => void handleUploadCover(e.target.files)}
-              />
-              <button
-                type="button"
-                disabled={uploadingCover}
-                onClick={() => coverInputRef.current?.click()}
-                className="beats-btn-blue w-full"
-              >
-                <ImagePlus className="h-4 w-4" />
-                {uploadingCover ? "Optimizando..." : "Subir imagen (800×800 WebP)"}
-              </button>
-
-              {userCovers.length > 0 && (
-                <div>
-                  <p className="mb-2 text-xs font-medium text-[var(--beats-slate)]">Tus portadas</p>
-                  <div className="grid grid-cols-4 gap-2">
-                    {userCovers.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => void handleSelectSavedCover(c.id)}
-                        className="h-16 w-full overflow-hidden rounded-xl border border-[var(--beats-hairline)]"
-                      >
-                        {c.cover_url && <img src={c.cover_url} alt="" className="h-full w-full object-cover" />}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <p className="mb-2 text-xs font-medium text-[var(--beats-slate)]">Acabados</p>
-                <div className="flex flex-wrap gap-2">
-                  {COVER_FINISHES.map((fin) => (
-                    <button
-                      key={fin.id}
-                      type="button"
-                      onClick={() => void handleSelectFinish(fin.id)}
-                      className="h-8 w-8 rounded-full border border-[var(--beats-hairline)]"
-                      style={{ backgroundColor: fin.bg }}
-                      title={fin.id}
-                    />
-                  ))}
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -1006,76 +1259,115 @@ export default function BeatsProjectPage() {
 
       {/* Modal Compartir */}
       {shareModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShareModalOpen(false);
+          }}
+        >
           <div
-            className="beats-card w-full max-w-md p-6 shadow-xl"
-            style={{ backgroundColor: "var(--beats-canvas)", color: "var(--beats-ink)" }}
+            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            style={{
+              backgroundColor: "var(--untitled-bg-primary)",
+              borderColor: "var(--untitled-border-subtle)",
+              color: "var(--untitled-label-primary)",
+            }}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Compartir proyecto</h2>
+              <h2 className="text-[19px] font-medium">Share project</h2>
               <button
                 type="button"
                 onClick={() => setShareModalOpen(false)}
-                className="rounded-full p-1.5 hover:bg-[var(--beats-control)]"
+                style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                className="rounded-full p-1.5"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <form onSubmit={(e) => void handleSaveShareSettings(e)} className="mt-4 space-y-4">
               <div
-                className="flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs"
-                style={{ backgroundColor: "var(--beats-mist)" }}
+                className="flex items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5 text-xs"
+                style={{ backgroundColor: "var(--untitled-bg-surface)" }}
               >
-                <span className="truncate font-mono text-[var(--beats-link)]">{shareUrl}</span>
-                <a href={`/s/${project.share_slug}`} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <span
+                  className="truncate"
+                  style={{ fontFamily: "var(--untitled-font-mono)" }}
+                >
+                  {shareUrl}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyShareUrl}
+                    className="text-xs font-medium text-[var(--untitled-yellow)]"
+                  >
+                    {copiedSlug ? "Copied" : "Copy"}
+                  </button>
+                  <a href={`/s/${project.share_slug}`} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </div>
 
-              <label className="flex items-center justify-between text-sm">
-                <span>Enlace público activo</span>
-                <input
-                  type="checkbox"
-                  checked={isPublic}
-                  onChange={(e) => setIsPublic(e.target.checked)}
-                  className="accent-[var(--beats-accent)]"
-                />
-              </label>
-              <label className="flex items-center justify-between text-sm">
-                <span>Permitir descargas originales</span>
-                <input
-                  type="checkbox"
-                  checked={allowDownloads}
-                  onChange={(e) => setAllowDownloads(e.target.checked)}
-                  className="accent-[var(--beats-accent)]"
-                />
-              </label>
-              <label className="flex items-center justify-between text-sm">
-                <span>Permitir comentarios de invitados</span>
-                <input
-                  type="checkbox"
-                  checked={allowGuestComments}
-                  onChange={(e) => setAllowGuestComments(e.target.checked)}
-                  className="accent-[var(--beats-accent)]"
-                />
-              </label>
+              <div
+                className="divide-y rounded-[12px] px-3.5"
+                style={{
+                  backgroundColor: "var(--untitled-bg-surface)",
+                  borderColor: "var(--untitled-border-subtle)",
+                }}
+              >
+                <label className="flex items-center justify-between py-3 text-sm">
+                  <span>Link active (Public)</span>
+                  <input
+                    type="checkbox"
+                    checked={isPublic}
+                    onChange={(e) => setIsPublic(e.target.checked)}
+                    className="accent-[var(--untitled-yellow)]"
+                  />
+                </label>
+                <label className="flex items-center justify-between py-3 text-sm">
+                  <span>Allow audio exports / downloads</span>
+                  <input
+                    type="checkbox"
+                    checked={allowDownloads}
+                    onChange={(e) => setAllowDownloads(e.target.checked)}
+                    className="accent-[var(--untitled-yellow)]"
+                  />
+                </label>
+                <label className="flex items-center justify-between py-3 text-sm">
+                  <span>Allow guest comments</span>
+                  <input
+                    type="checkbox"
+                    checked={allowGuestComments}
+                    onChange={(e) => setAllowGuestComments(e.target.checked)}
+                    className="accent-[var(--untitled-yellow)]"
+                  />
+                </label>
+              </div>
 
               <div>
                 <input
                   type="password"
                   value={sharePassword}
                   onChange={(e) => setSharePassword(e.target.value)}
-                  placeholder={project.has_password ? "Nueva contraseña (opcional)" : "Contraseña opcional"}
-                  className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-mist)] px-4 py-2 text-sm text-[var(--beats-ink)] focus:outline-none"
+                  placeholder={
+                    project.has_password ? "New password (optional)" : "Password protection (optional)"
+                  }
+                  style={{
+                    backgroundColor: "var(--untitled-bg-surface)",
+                    borderColor: "var(--untitled-border-subtle)",
+                    color: "var(--untitled-label-primary)",
+                  }}
+                  className="w-full rounded-[12px] border px-3.5 py-2.5 text-sm focus:outline-none"
                 />
                 {project.has_password && (
-                  <label className="mt-2 flex items-center gap-2 text-xs text-[var(--beats-slate)]">
+                  <label className="mt-2 flex items-center gap-2 text-xs text-[var(--untitled-label-secondary)]">
                     <input
                       type="checkbox"
                       checked={clearPassword}
                       onChange={(e) => setClearPassword(e.target.checked)}
                     />
-                    Quitar contraseña
+                    Remove password
                   </label>
                 )}
               </div>
@@ -1086,10 +1378,10 @@ export default function BeatsProjectPage() {
                   onClick={() => setShareModalOpen(false)}
                   className="beats-pill-outline"
                 >
-                  Cancelar
+                  Cancel
                 </button>
                 <button type="submit" disabled={savingShare} className="beats-pill-blue">
-                  {savingShare ? "Guardando..." : "Guardar"}
+                  {savingShare ? "Saving…" : "Save"}
                 </button>
               </div>
             </form>
@@ -1097,6 +1389,7 @@ export default function BeatsProjectPage() {
         </div>
       )}
 
+      {/* [untitled] FloatingPlayer */}
       <BeatsMiniPlayer
         hasBottomNav
         onExpand={() => {

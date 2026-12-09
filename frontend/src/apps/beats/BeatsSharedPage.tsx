@@ -1,6 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Loader2, Lock, MessageSquare, Pause, Play } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Moon,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Sun,
+} from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import {
   fetchSharedProject,
@@ -8,16 +19,37 @@ import {
   unlockSharedProject,
 } from "../../lib/api";
 import type { BeatTrack, SharedProjectResponse } from "../../lib/types";
+import {
+  DEFAULT_DISC_URL,
+  ProjectCoverDisc,
+  TrackDetailsModal,
+  fallbackCoverForId,
+} from "../../untitled-ui-kit";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
-import { finishFor, projectInitials } from "./coverFinishes";
 import { useBeatsTheme } from "./theme";
+
+function formatDuration(ms?: number): string {
+  if (!ms) return "—";
+  const totalSec = Math.round(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 export default function BeatsSharedPage() {
   const { slug } = useParams<{ slug: string }>();
-  const [theme] = useBeatsTheme();
-  const { currentSample, isPlaying, isBuffering, playSample, togglePlayPause } = useGlobalPlayer();
+  const [theme, setTheme] = useBeatsTheme();
+  const {
+    currentSample,
+    queue,
+    isPlaying,
+    isBuffering,
+    setQueue,
+    playSample,
+    togglePlayPause,
+  } = useGlobalPlayer();
 
   const [shareToken, setShareToken] = useState<string | null>(() =>
     slug ? sessionStorage.getItem(`beats_share_${slug}`) : null
@@ -28,6 +60,8 @@ export default function BeatsSharedPage() {
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const [expandedTrack, setExpandedTrack] = useState<BeatTrack | null>(null);
+  const [detailsTrack, setDetailsTrack] = useState<BeatTrack | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     if (!expandedTrack || !data || !currentSample?.id.startsWith("beat-")) return;
@@ -77,6 +111,18 @@ export default function BeatsSharedPage() {
     }
   }
 
+  const sharedCoverUrl = useMemo(() => {
+    if (!data) return fallbackCoverForId(slug);
+    return data.cover_url || fallbackCoverForId(data.id || data.title || slug);
+  }, [data, slug]);
+
+  const isSharedProjectPlaying = useMemo(() => {
+    if (!data?.tracks || !isPlaying || !currentSample?.id.startsWith("beat-")) return false;
+    return data.tracks.some(
+      (t) => `beat-${t.id}-${t.active_version?.id || "none"}` === currentSample.id
+    );
+  }, [data?.tracks, isPlaying, currentSample?.id]);
+
   function handlePlayTrack(track: BeatTrack) {
     if (!data?.tracks) return;
     const ver = track.active_version;
@@ -85,24 +131,71 @@ export default function BeatsSharedPage() {
     if (currentSample?.id === sample.id) {
       togglePlayPause();
     } else {
-      const queue = data.tracks
+      const nextQueue = data.tracks
         .filter((t) => t.active_version?.stream_url && t.active_version?.status !== "processing")
         .map((t) => beatTrackToSampleItem(t, data.title));
-      void playSample(sample, queue, {
+      void playSample(sample, nextQueue, {
         projectId: data.id,
         projectTitle: data.title,
-        coverUrl: data.cover_url,
+        coverUrl: sharedCoverUrl,
         coverFinish: data.cover_finish,
         versionNumber: ver.version_number,
       });
     }
   }
 
+  function handleSharedTrackAction(action: string) {
+    if (!data || !detailsTrack) return;
+    const ver = detailsTrack.active_version;
+
+    if (action === "share") {
+      void navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Comments") {
+      const t = detailsTrack;
+      setDetailsTrack(null);
+      setExpandedTrack(t);
+      return;
+    }
+    if (action === "Add to queue") {
+      const sample = beatTrackToSampleItem(detailsTrack, data.title);
+      if (!queue.some((q) => q.id === sample.id)) {
+        setQueue([...queue, sample]);
+      }
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Export" && data.allow_downloads && slug && ver) {
+      const url = ver.stream_url
+        ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "mp3")
+        : getSharedVersionDownloadUrl(slug, ver.id, shareToken, "original");
+      window.open(url, "_blank", "noopener,noreferrer");
+      setDetailsTrack(null);
+      return;
+    }
+    if (action === "Export Original" && data.allow_downloads && slug && ver?.drive_file_id) {
+      const url = getSharedVersionDownloadUrl(slug, ver.id, shareToken, "original");
+      window.open(url, "_blank", "noopener,noreferrer");
+      setDetailsTrack(null);
+    }
+  }
+
   if (loading) {
     return (
-      <div className="beats-theme min-h-screen px-4 py-12" data-beats-theme={theme}>
+      <div
+        className="beats-theme min-h-screen px-4 py-12"
+        data-theme={theme}
+        data-beats-theme={theme}
+      >
         <div className="mx-auto max-w-3xl space-y-4">
-          <div className="beats-card h-40 w-full animate-pulse" style={{ backgroundColor: "var(--beats-mist)" }} />
+          <div
+            className="h-48 w-full animate-pulse rounded-[16px]"
+            style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+          />
         </div>
       </div>
     );
@@ -110,51 +203,69 @@ export default function BeatsSharedPage() {
 
   if (!data) {
     return (
-      <div className="beats-theme min-h-screen px-4 py-12" data-beats-theme={theme}>
-        <div className="mx-auto max-w-xl rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-700">
+      <div
+        className="beats-theme min-h-screen px-4 py-12"
+        data-theme={theme}
+        data-beats-theme={theme}
+      >
+        <div className="mx-auto max-w-xl rounded-[14px] border border-red-500/30 bg-red-500/10 p-4 text-sm text-[var(--untitled-red)]">
           {error || "Enlace compartido no disponible"}
         </div>
       </div>
     );
   }
 
-  const finish = finishFor(data.id || data.title, data.cover_finish);
-
   if (data.requires_password) {
     return (
-      <div className="beats-theme min-h-screen px-4 py-16" data-beats-theme={theme}>
+      <div
+        className="beats-theme flex min-h-screen items-center justify-center px-4 py-16"
+        data-theme={theme}
+        data-beats-theme={theme}
+      >
         <div
-          className="beats-card mx-auto max-w-md space-y-5 p-8 text-center shadow-sm"
-          style={{ backgroundColor: "var(--beats-mist)" }}
+          className="w-full max-w-md space-y-5 rounded-[20px] border p-8 text-center shadow-2xl"
+          style={{
+            backgroundColor: "var(--untitled-bg-surface)",
+            borderColor: "var(--untitled-border-subtle)",
+          }}
         >
-          <div
-            className="beats-card mx-auto flex h-24 w-24 items-center justify-center overflow-hidden"
-            style={data.cover_url ? undefined : { backgroundColor: finish.bg, color: finish.fg }}
-          >
+          <div className="mx-auto flex h-24 w-24 items-center justify-center overflow-hidden rounded-[16px]">
             {data.cover_url ? (
               <img src={data.cover_url} alt={data.title} className="h-full w-full object-cover" />
             ) : (
-              <Lock className="h-8 w-8" />
+              <div
+                className="flex h-full w-full items-center justify-center"
+                style={{ backgroundColor: "var(--untitled-bg-primary)" }}
+              >
+                <Lock className="h-8 w-8 text-[var(--untitled-label-secondary)]" />
+              </div>
             )}
           </div>
           <div>
-            <h1 className="text-[24px] font-bold text-[var(--beats-ink)]">{data.title}</h1>
-            <p className="mt-1 text-sm text-[var(--beats-slate)]">
-              Proyecto privado de {data.owner_username}. Introduce la contraseña.
+            <h1 className="text-[24px] font-medium text-[var(--untitled-label-primary)]">
+              {data.title}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--untitled-label-secondary)]">
+              Private project by {data.owner_username}. Enter password to listen.
             </p>
           </div>
-          {error && <p className="text-xs text-red-600">{error}</p>}
+          {error && <p className="text-xs text-[var(--untitled-red)]">{error}</p>}
           <form onSubmit={(e) => void handleUnlock(e)} className="space-y-3">
             <input
               type="password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Contraseña"
-              className="w-full rounded-full border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-center text-sm text-[var(--beats-ink)] focus:outline-none"
+              placeholder="Password"
+              style={{
+                backgroundColor: "var(--untitled-bg-primary)",
+                borderColor: "var(--untitled-border-subtle)",
+                color: "var(--untitled-label-primary)",
+              }}
+              className="w-full rounded-[12px] border px-4 py-2.5 text-center text-sm focus:outline-none"
             />
             <button type="submit" disabled={unlocking} className="beats-btn-blue w-full">
-              {unlocking ? "Comprobando..." : "Desbloquear"}
+              {unlocking ? "Unlocking…" : "Unlock"}
             </button>
           </form>
         </div>
@@ -165,118 +276,224 @@ export default function BeatsSharedPage() {
   const tracks = data.tracks ?? [];
 
   return (
-    <div className="beats-theme min-h-screen pb-28" data-beats-theme={theme}>
-      <main>
-        <div className="mx-auto flex max-w-4xl flex-col gap-6 px-4 pb-10 pt-12 sm:flex-row sm:items-end sm:px-6">
-          <div
-            className="beats-card h-40 w-40 shrink-0 overflow-hidden"
-            style={data.cover_url ? undefined : { backgroundColor: finish.bg, color: finish.fg }}
-          >
-            {data.cover_url ? (
-              <img src={data.cover_url} alt={data.title} className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center">
-                <span className="text-[36px] font-bold opacity-70">{projectInitials(data.title)}</span>
-              </div>
-            )}
+    <div
+      className="beats-theme min-h-screen pb-32"
+      data-theme={theme}
+      data-beats-theme={theme}
+    >
+      <header
+        className="border-b backdrop-blur-md"
+        style={{
+          backgroundColor: "var(--beats-frost)",
+          borderColor: "var(--untitled-border-subtle)",
+        }}
+      >
+        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-4 sm:px-6">
+          <span className="text-[15px] font-medium text-[var(--untitled-label-primary)]">
+            [untitled]
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard.writeText(window.location.href);
+                setCopiedLink(true);
+                setTimeout(() => setCopiedLink(false), 1800);
+              }}
+              className="beats-pill-outline"
+            >
+              {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedLink ? "Copied" : "Share"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              className="beats-pill-outline !px-2.5"
+              title="Cambiar tema"
+            >
+              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
           </div>
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--beats-accent)]">
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-4xl px-4 pb-12 pt-10 sm:px-6 sm:pt-12">
+        {/* Cabecera [untitled] con ProjectCoverDisc y CD giratorio */}
+        <div className="flex flex-col items-center gap-8 pb-10 text-center sm:flex-row sm:items-end sm:gap-14 sm:text-left">
+          <div className="shrink-0 pr-6 sm:pr-8">
+            <ProjectCoverDisc
+              coverUrl={sharedCoverUrl}
+              discUrl={DEFAULT_DISC_URL}
+              isPlaying={isSharedProjectPlaying}
+              size={210}
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <p
+              className="text-xs uppercase tracking-wider text-[var(--untitled-label-secondary)]"
+              style={{ fontFamily: "var(--untitled-font-mono)" }}
+            >
               {data.owner_username}
             </p>
-            <h1 className="mt-1 text-[36px] font-bold tracking-tight text-[var(--beats-ink)]">
+            <h1 className="mt-1 text-[34px] font-medium tracking-[-0.02em] text-[var(--untitled-label-primary)] sm:text-[42px]">
               {data.title}
             </h1>
+            <p
+              className="mt-1 text-[12.5px] text-[var(--untitled-label-secondary)]"
+              style={{ fontFamily: "var(--untitled-font-mono)" }}
+            >
+              {tracks.length} {tracks.length === 1 ? "track" : "tracks"}
+            </p>
             {data.description && (
-              <p className="mt-2 text-[15px] text-[var(--beats-slate)]">{data.description}</p>
+              <p className="mt-3 max-w-xl text-[14.5px] text-[var(--untitled-label-secondary)]">
+                {data.description}
+              </p>
             )}
           </div>
         </div>
 
-        <section className="min-h-[45vh] py-10" style={{ backgroundColor: "var(--beats-mist)" }}>
-          <div className="mx-auto max-w-4xl px-4 sm:px-6">
-            <div
-              className="beats-card divide-y divide-[var(--beats-hairline)]/40 overflow-hidden"
-              style={{ backgroundColor: "var(--beats-canvas)" }}
-            >
-              {tracks.map((track, idx) => {
-                const ver = track.active_version;
-                const sampleId = `beat-${track.id}-${ver?.id || "none"}`;
-                const isCurrent = currentSample?.id === sampleId;
-                const rowPlaying = isCurrent && isPlaying;
-                const rowBuffering = isCurrent && isBuffering;
+        {/* Lista de pistas [untitled] */}
+        <div
+          className="overflow-hidden rounded-[16px] border"
+          style={{
+            backgroundColor: "var(--untitled-bg-surface)",
+            borderColor: "var(--untitled-border-subtle)",
+          }}
+        >
+          {tracks.map((track, idx) => {
+            const ver = track.active_version;
+            const sampleId = `beat-${track.id}-${ver?.id || "none"}`;
+            const isCurrent = currentSample?.id === sampleId;
+            const rowPlaying = isCurrent && isPlaying;
+            const rowBuffering = isCurrent && isBuffering;
 
-                return (
-                  <div
-                    key={track.id}
-                    onClick={() => handlePlayTrack(track)}
-                    className="flex cursor-pointer items-center justify-between gap-3 px-5 py-4 hover:bg-[var(--beats-mist)]/60"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="w-5 text-center text-xs text-[var(--beats-steel)] tabular-nums">
-                        {idx + 1}
-                      </span>
-                      <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                          isCurrent
-                            ? "bg-[var(--beats-accent)] text-white"
-                            : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
-                        }`}
-                      >
-                        {rowBuffering ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : rowPlaying ? (
-                          <Pause className="h-4 w-4" />
-                        ) : (
-                          <Play className="h-4 w-4 translate-x-[1px]" />
-                        )}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-[15px] font-semibold text-[var(--beats-ink)]">
-                          {track.title}
-                        </p>
-                        <p className="text-xs text-[var(--beats-slate)]">
-                          {track.bpm ? `${track.bpm} BPM` : ""}
-                          {track.musical_key ? ` · ${track.musical_key}` : ""}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedTrack(track)}
-                        className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs text-[var(--beats-slate)] hover:bg-[var(--beats-mist)]"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        <span>{track.comment_count}</span>
-                      </button>
-                      {(data.allow_downloads && slug && ver && (!ver.status || ver.status === "ready") && (ver.stream_url || ver.drive_file_id)) && (
-                        <DownloadBeatMenu
-                          trackTitle={track.title}
-                          originalFilename={ver.original_filename}
-                          mp3Url={
-                            ver.stream_url
-                              ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "mp3")
-                              : null
-                          }
-                          originalUrl={
-                            ver.drive_file_id
-                              ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "original")
-                              : null
-                          }
-                          variant="icon"
-                        />
-                      )}
-                    </div>
+            return (
+              <div
+                key={track.id}
+                onClick={() => handlePlayTrack(track)}
+                style={{
+                  borderBottom:
+                    idx === tracks.length - 1
+                      ? "none"
+                      : "1px solid var(--untitled-border-subtle)",
+                }}
+                className="group flex cursor-pointer items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--untitled-bg-surface-hover)] sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+                    {rowBuffering ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-[var(--untitled-yellow)]" />
+                    ) : rowPlaying ? (
+                      <Pause className="h-4 w-4 fill-current text-[var(--untitled-yellow)]" />
+                    ) : (
+                      <>
+                        <span
+                          className={`text-xs tabular-nums group-hover:hidden ${
+                            isCurrent
+                              ? "font-semibold text-[var(--untitled-yellow)]"
+                              : "text-[var(--untitled-label-secondary)]"
+                          }`}
+                          style={{ fontFamily: "var(--untitled-font-mono)" }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <Play className="hidden h-4 w-4 translate-x-[1px] fill-current text-[var(--untitled-label-primary)] group-hover:block" />
+                      </>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+
+                  <div className="min-w-0">
+                    <p
+                      className={`truncate text-[15px] font-medium ${
+                        isCurrent
+                          ? "text-[var(--untitled-yellow)]"
+                          : "text-[var(--untitled-label-primary)]"
+                      }`}
+                    >
+                      {track.title}
+                    </p>
+                    <p
+                      className="mt-0.5 text-[12px] text-[var(--untitled-label-secondary)] tabular-nums"
+                      style={{ fontFamily: "var(--untitled-font-mono)" }}
+                    >
+                      {formatDuration(ver?.duration_ms)}
+                      {track.bpm ? ` · ${track.bpm} BPM` : ""}
+                      {track.musical_key ? ` · ${track.musical_key}` : ""}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedTrack(track)}
+                    className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-xs text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    {track.comment_count > 0 && <span>{track.comment_count}</span>}
+                  </button>
+
+                  {data.allow_downloads &&
+                    slug &&
+                    ver &&
+                    (!ver.status || ver.status === "ready") &&
+                    (ver.stream_url || ver.drive_file_id) && (
+                      <DownloadBeatMenu
+                        trackTitle={track.title}
+                        originalFilename={ver.original_filename}
+                        mp3Url={
+                          ver.stream_url
+                            ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "mp3")
+                            : null
+                        }
+                        originalUrl={
+                          ver.drive_file_id
+                            ? getSharedVersionDownloadUrl(slug, ver.id, shareToken, "original")
+                            : null
+                        }
+                        variant="icon"
+                      />
+                    )}
+
+                  <button
+                    type="button"
+                    onClick={() => setDetailsTrack(track)}
+                    title="Track details (•••)"
+                    className="flex h-8 w-8 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </main>
 
+      {/* [untitled] TrackDetailsModal (modo invitado / lectura) */}
+      <TrackDetailsModal
+        open={Boolean(detailsTrack)}
+        title={detailsTrack?.title || ""}
+        durationLabel={formatDuration(detailsTrack?.active_version?.duration_ms)}
+        bpmLabel={detailsTrack?.bpm ? `${detailsTrack.bpm} BPM` : undefined}
+        musicalKey={detailsTrack?.musical_key || undefined}
+        filename={
+          detailsTrack?.active_version?.original_filename ||
+          `${detailsTrack?.title || "track"}.mp3`
+        }
+        coverUrl={sharedCoverUrl}
+        accessLabel="Shared link"
+        readOnly
+        allowExport={Boolean(data.allow_downloads)}
+        hasOriginalExport={Boolean(detailsTrack?.active_version?.drive_file_id)}
+        commentCount={detailsTrack?.comment_count}
+        versionNumber={detailsTrack?.active_version?.version_number}
+        onClose={() => setDetailsTrack(null)}
+        onAction={handleSharedTrackAction}
+      />
+
+      {/* [untitled] FloatingPlayer */}
       <BeatsMiniPlayer
         hasBottomNav={false}
         onExpand={() => {
@@ -296,7 +513,7 @@ export default function BeatsSharedPage() {
           projectMeta={{
             projectId: data.id,
             projectTitle: data.title,
-            coverUrl: data.cover_url,
+            coverUrl: sharedCoverUrl,
             coverFinish: data.cover_finish,
           }}
           allTracks={tracks}

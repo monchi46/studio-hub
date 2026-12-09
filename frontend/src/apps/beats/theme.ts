@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 
 export type BeatsThemeMode = "light" | "dark";
 
-const THEME_KEY = "beats_theme";
+const THEME_KEY = "untitled_beats_theme";
 
 export function getBeatsTheme(): BeatsThemeMode {
   const saved = localStorage.getItem(THEME_KEY);
-  return saved === "dark" ? "dark" : "light";
+  return saved === "light" ? "light" : "dark";
 }
 
 export function applyBeatsTheme(mode: BeatsThemeMode): void {

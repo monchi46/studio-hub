@@ -9,6 +9,22 @@ export interface ChangelogEntry {
 
 export const HUB_CHANGELOG: ChangelogEntry[] = [
   {
+    id: "v1.7",
+    version: "Actualización",
+    date: "09 Dic 2026",
+    title: "[untitled] UI Kit & WebGL Visuals Studio en Beats + Motor completo Pioneer USB Sync",
+    features: [
+      "Nuevo diseño oficial estilo [untitled] en Beats (/beats) y enlaces compartidos (/s/:slug) con tipografía UntitledSans, modo oscuro #1a1a1a y superficies #262626.",
+      "Portada interactiva con CD giratorio real (ProjectCoverDisc) que se desliza y gira automáticamente al reproducir un proyecto.",
+      "Estudio de Portadas y Shaders WebGL (CoverModal + WebGLVisualStudio) con 6 shaders GLSL en tiempo real (Default, Kaleidoscope, Threshold 1-bit, Fisheye, Gradient Mix, Bars 32x4), modo Webcam o textura, captura con flash y galería de 48 portadas destacadas.",
+      "Nuevo reproductor flotante (FloatingPlayer) con forma de onda interactiva y cabezal amarillo (#f5c518), más modal de detalles agrupados (••• TrackDetailsModal).",
+      "Pioneer USB Sync (/rekordbox) completado al 100%: visor doble de onda 3-bandas, 8 Hot Cue Pads (A–H), metrónomo WebAudio, OAuth de Spotify, soporte de cookies.txt y transferencia asíncrona en tiempo real.",
+    ],
+    fixes: [
+      "Solucionados todos los errores de resolución y descarga de enlaces de Spotify y SoundCloud, extracción de ondas 3-bandas y exportación en Pioneer USB Sync.",
+    ],
+  },
+  {
     id: "v1.6",
     version: "Nueva App",
     date: "08 Dic 2026",

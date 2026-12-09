@@ -1,0 +1,88 @@
+@font-face {
+  font-family: "UntitledSans";
+  src: url("./assets/fonts/UntitledSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "UntitledSans";
+  src: url("./assets/fonts/UntitledSans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "UntitledSans";
+  src: url("./assets/fonts/UntitledSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./assets/fonts/IBMPlexMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+[data-theme="light"],
+[data-beats-theme="light"] {
+  --untitled-font-sans: "UntitledSans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --untitled-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --untitled-bg-primary: #ffffff;
+  --untitled-bg-elevated: #f5f5f5;
+  --untitled-bg-surface: #ebebeb;
+  --untitled-bg-surface-hover: #e2e2e2;
+  --untitled-label-primary: #111111;
+  --untitled-label-secondary: #737373;
+  --untitled-border-subtle: rgba(0, 0, 0, 0.08);
+  --untitled-yellow: #eab308;
+  --untitled-red: #e5484d;
+}
+
+[data-theme="dark"],
+[data-beats-theme="dark"] {
+  --untitled-bg-primary: #1a1a1a;
+  --untitled-bg-elevated: #202020;
+  --untitled-bg-surface: #262626;
+  --untitled-bg-surface-hover: #2e2e2e;
+  --untitled-label-primary: #ffffff;
+  --untitled-label-secondary: #8c8c8c;
+  --untitled-border-subtle: rgba(255, 255, 255, 0.08);
+  --untitled-yellow: #f5c518;
+  --untitled-red: #ff453a;
+}
+
+@keyframes untitledSpinDisc {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes untitledEqBar {
+  from {
+    transform: scaleY(0.35);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes untitledShutterFlash {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
