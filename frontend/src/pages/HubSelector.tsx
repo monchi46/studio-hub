@@ -121,7 +121,7 @@ export function HubSelector({
       {/* Encabezado limpio */}
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+          <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)] sm:text-3xl">
             {isDevView ? "Lanzador de Aplicaciones (Dev)" : "Tu Estudio"}
           </h1>
           <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
@@ -186,16 +186,16 @@ export function HubSelector({
               id={`hub-card-${app.id}`}
               key={app.id}
               to={app.to}
-              className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
+              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
                     <Icon className="h-5 w-5" />
                   </div>
                   <div className="flex items-center gap-1.5">
                     {isHiddenForUsers && (
-                      <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                      <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
                         Oculta a usuarios
                       </span>
                     )}
@@ -207,7 +207,7 @@ export function HubSelector({
                   <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                     {isDevView ? app.devSubtitle : app.subtitle}
                   </p>
-                  <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                  <h2 className="mt-1 flex items-center justify-between text-base font-medium tracking-tight text-[var(--text-primary)]">
                     <span>{isDevView ? app.devTitle : app.title}</span>
                     <ArrowUpRight className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--accent)]" />
                   </h2>
@@ -234,16 +234,16 @@ export function HubSelector({
             href={DESKTOP_APP_DOWNLOAD_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
+            className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
           >
             <div>
               <div className="flex items-center justify-between gap-2">
-                <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
                   <MonitorDown className="h-5 w-5" />
                 </div>
                 <div className="flex items-center gap-1.5">
                   {isAdmin && hiddenSet.has("desktop") && (
-                    <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                    <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
                       Oculta a usuarios
                     </span>
                   )}
@@ -255,7 +255,7 @@ export function HubSelector({
                 <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                   {isDevView ? "Tauri + Motor Local" : "Programa para Windows"}
                 </p>
-                <h2 className="mt-1 flex items-center justify-between text-base font-semibold tracking-tight text-[var(--text-primary)]">
+                <h2 className="mt-1 flex items-center justify-between text-base font-medium tracking-tight text-[var(--text-primary)]">
                   <span>App de Escritorio</span>
                   <Download className="h-4 w-4 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-[var(--accent)]" />
                 </h2>

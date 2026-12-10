@@ -66,7 +66,7 @@ const FONT_PRESETS: { id: FontPresetId; label: string; family: string }[] = [
 
 const ACCENT_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
-  { id: "amber", label: "Ámbar", hex: "#F59E0B" },
+  { id: "amber", label: "Amarillo", hex: "#f5c518" },
   { id: "sky", label: "Azul", hex: "#38BDF8" },
   { id: "rose", label: "Rosa", hex: "#F43F5E" },
   { id: "emerald", label: "Verde", hex: "#10B981" },
@@ -77,7 +77,7 @@ const BG_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
   { id: "light", label: "Galería", hex: "#F5F5F7" },
   { id: "obsidian", label: "Obsidian", hex: "#121215" },
-  { id: "void", label: "Negro", hex: "#09090B" },
+  { id: "void", label: "Negro", hex: "#1a1a1a" },
   { id: "navy", label: "Noche", hex: "#0B1120" },
 ];
 
@@ -1317,7 +1317,7 @@ export default function VisualsApp() {
       />
 
       {isMobile ? (
-        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[#09090b] pb-10 text-white">
+        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[var(--bg-canvas)] pb-10 text-white">
           {/* 1. Barra superior estilo [untitled] */}
           <header className="flex items-center justify-between px-4 py-3">
             <button
@@ -1332,7 +1332,7 @@ export default function VisualsApp() {
               <X className="h-5 w-5" />
             </button>
 
-            <h1 className="text-sm font-semibold tracking-tight text-white">Nuevo Visual</h1>
+            <h1 className="text-sm font-medium tracking-tight text-white">Nuevo Visual</h1>
 
             <div className="flex items-center gap-2">
               <button
@@ -1342,7 +1342,7 @@ export default function VisualsApp() {
                 aria-label={isPreviewing ? "Pausar audio" : "Previsualizar audio"}
                 className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
                   isPreviewing
-                    ? "border-amber-400/50 bg-amber-400/20 text-amber-300"
+                    ? "border-[var(--accent)]/50 bg-[var(--accent)]/20 text-[var(--accent)]"
                     : "border-white/15 bg-white/10 text-white"
                 }`}
               >
@@ -1386,7 +1386,7 @@ export default function VisualsApp() {
                   >
                     <div
                       className={`relative aspect-[9/16] w-full overflow-hidden rounded-2xl border ${
-                        isActive ? "border-white/40 shadow-2xl" : "border-white/10"
+                        isActive ? "border-[var(--accent)]" : "border-[var(--border-subtle)]"
                       }`}
                     >
                       {isActive ? (
@@ -1404,7 +1404,7 @@ export default function VisualsApp() {
                               : item.id === "aura-side"
                               ? "bg-[#070709] text-white"
                               : item.id === "minimal"
-                              ? "bg-[#09090b] text-white"
+                              ? "bg-[var(--bg-canvas)] text-white"
                               : "bg-[#0b0b0d] text-white"
                           }`}
                         >
@@ -1417,7 +1417,7 @@ export default function VisualsApp() {
 
                           {item.id === "aura-side" ? (
                             <div className="relative flex items-center justify-center">
-                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-amber-500/40 to-zinc-800 shadow-[0_0_32px_rgba(245,158,11,0.45)]" />
+                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-[var(--accent)]/40 to-zinc-800 shadow-[0_0_32px_rgba(245,197,24,0.45)]" />
                             </div>
                           ) : item.id === "untitled-player" ? (
                             <div className="flex w-full flex-col items-center gap-2.5">
@@ -1545,7 +1545,7 @@ export default function VisualsApp() {
               onPointerCancel={() => {
                 draggingWaveRef.current = false;
               }}
-              className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[#141416] px-1"
+              className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[var(--bg-surface)] px-1"
             >
               {/* Barras de waveform */}
               <div className="flex h-10 w-full items-center justify-between gap-[2px]">
@@ -1573,7 +1573,7 @@ export default function VisualsApp() {
                     style={{ width: `${Math.max(0, 100 - startPct - windowWidthPct)}%` }}
                   />
                   <div
-                    className="pointer-events-none absolute inset-y-0.5 rounded-lg border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.4)]"
+                    className="pointer-events-none absolute inset-y-0.5 rounded-[12px] border-2 border-white"
                     style={{
                       left: `${startPct}%`,
                       width: `${Math.max(6, windowWidthPct)}%`,
@@ -1609,7 +1609,7 @@ export default function VisualsApp() {
                   </div>
                   {/* Línea amarilla de reproducción */}
                   <div
-                    className="pointer-events-none absolute inset-y-1 z-10 w-[2px] rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.8)]"
+                    className="pointer-events-none absolute inset-y-1 z-10 w-[2px] rounded-full bg-[var(--accent)]"
                     style={{ left: `${playheadPct}%` }}
                   />
                 </>
@@ -1621,7 +1621,7 @@ export default function VisualsApp() {
           {(isExporting || exportNote) && (
             <div className="mt-3 px-4">
               {isExporting ? (
-                <div className="rounded-xl border border-white/10 bg-[#141416] px-3 py-2">
+                <div className="rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 py-2">
                   <div className="flex items-center justify-between text-[11px] text-white/80">
                     <span>{exportStage}</span>
                     <span className="font-mono">{Math.round(exportProgress)}%</span>
@@ -1645,14 +1645,14 @@ export default function VisualsApp() {
 
           {/* 4. Selector de Beat (Proyectos de Beats o Beat Externo) */}
           <section className="mt-4 space-y-2.5 px-4">
-            <div className="rounded-2xl border border-white/10 bg-[#141416] p-3.5">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <Disc3 className="h-4 w-4 text-amber-400" />
+                  <Disc3 className="h-4 w-4 text-[var(--accent)]" />
                   Elegir Beat de tus Proyectos
                 </span>
                 {loadingBeatSource && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-amber-400">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent)]">
                     <Loader2 className="h-3 w-3 animate-spin" />
                     Cargando...
                   </span>
@@ -1668,7 +1668,7 @@ export default function VisualsApp() {
                       setSelectedProjectId(nextId);
                       setSelectedTrackId("");
                     }}
-                    className="w-full rounded-xl border border-white/10 bg-[#09090b] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
                   >
                     <option value="">Selecciona carpeta / proyecto...</option>
                     {beatProjects.map((proj) => (
@@ -1700,7 +1700,7 @@ export default function VisualsApp() {
                       });
                     }}
                     disabled={!selectedProjectId || projectTracks.length === 0 || loadingBeatSource}
-                    className="w-full rounded-xl border border-white/10 bg-[#09090b] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none disabled:opacity-45"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none disabled:opacity-45"
                   >
                     <option value="">
                       {selectedProjectId
@@ -1723,7 +1723,7 @@ export default function VisualsApp() {
               )}
 
               {beatSourceError && (
-                <p className="mt-2 text-[11px] text-rose-400">{beatSourceError}</p>
+                <p className="mt-2 text-[11px] text-[var(--untitled-red)]">{beatSourceError}</p>
               )}
             </div>
 
@@ -1731,9 +1731,9 @@ export default function VisualsApp() {
             <div className="grid grid-cols-2 gap-2.5">
               <label
                 htmlFor="visuals-audio-input"
-                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[#141416] px-3 py-2.5 active:bg-white/5"
+                className="flex cursor-pointer items-center gap-2.5 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 active:bg-white/5"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-amber-400">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--accent)]">
                   <Music className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
@@ -1746,9 +1746,9 @@ export default function VisualsApp() {
 
               <label
                 htmlFor="visuals-cover-input"
-                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[#141416] px-3 py-2.5 active:bg-white/5"
+                className="flex cursor-pointer items-center gap-2.5 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 active:bg-white/5"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/75">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
                   <ImageIcon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
@@ -1761,7 +1761,7 @@ export default function VisualsApp() {
             </div>
 
             {/* Ajustes colapsables */}
-            <div className="rounded-2xl border border-white/10 bg-[#141416] p-3">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3">
               <button
                 type="button"
                 onClick={() => setMobileSettingsOpen((v) => !v)}
@@ -1785,7 +1785,7 @@ export default function VisualsApp() {
                         type="text"
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="w-full rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1794,7 +1794,7 @@ export default function VisualsApp() {
                         type="text"
                         value={handle}
                         onChange={(e) => setHandle(e.target.value)}
-                        className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="w-full rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1804,7 +1804,7 @@ export default function VisualsApp() {
                     <select
                       value={fontPreset}
                       onChange={(e) => setFontPreset(e.target.value as FontPresetId)}
-                      className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                      className="w-full rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
                     >
                       {FONT_PRESETS.map((fp) => (
                         <option key={fp.id} value={fp.id}>
@@ -1852,7 +1852,7 @@ export default function VisualsApp() {
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
           <header className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)]">
                 Visuales para Reels e Instagram
               </h1>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -1873,9 +1873,9 @@ export default function VisualsApp() {
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label
                     htmlFor="visuals-audio-input"
-                    className="oled-well flex cursor-pointer items-center gap-3 rounded-lg p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                    className="oled-well flex cursor-pointer items-center gap-3 rounded-[16px] p-3.5 transition-colors hover:border-[var(--border-strong)]"
                   >
-                    <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
+                    <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--accent)]">
                       <Music className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
@@ -1888,9 +1888,9 @@ export default function VisualsApp() {
 
                   <label
                     htmlFor="visuals-cover-input"
-                    className="oled-well flex cursor-pointer items-center gap-3 rounded-lg p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                    className="oled-well flex cursor-pointer items-center gap-3 rounded-[16px] p-3.5 transition-colors hover:border-[var(--border-strong)]"
                   >
-                    <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)]">
+                    <span className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)]">
                       <ImageIcon className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
@@ -1903,7 +1903,7 @@ export default function VisualsApp() {
                 </div>
 
                 {beatProjects.length > 0 && (
-              <div className="mt-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3">
+              <div className="mt-3 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
                     <Disc3 className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -1924,7 +1924,7 @@ export default function VisualsApp() {
                       setSelectedProjectId(e.target.value);
                       setSelectedTrackId("");
                     }}
-                    className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    className="h-9 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   >
                     {beatProjects.map((proj) => (
                       <option key={proj.id} value={proj.id}>
@@ -1955,7 +1955,7 @@ export default function VisualsApp() {
                         coverUrl: proj?.cover_url ?? null,
                       });
                     }}
-                    className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+                    className="h-9 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
                   >
                     <option value="">
                       {projectTracks.length === 0 ? "Sin pistas listas" : "Seleccionar beat..."}
@@ -1969,7 +1969,7 @@ export default function VisualsApp() {
                   </select>
                 </div>
                 {beatSourceError && (
-                  <p className="mt-2 text-[11px] text-red-400">{beatSourceError}</p>
+                  <p className="mt-2 text-[11px] text-[var(--untitled-red)]">{beatSourceError}</p>
                 )}
               </div>
             )}
@@ -1988,7 +1988,7 @@ export default function VisualsApp() {
                       key={fps}
                       type="button"
                       onClick={() => setExportFps(fps)}
-                      className={`h-7 rounded-md px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
+                      className={`h-7 rounded-full px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
                         exportFps === fps
                           ? "studio-control text-[var(--accent)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -2004,7 +2004,7 @@ export default function VisualsApp() {
                       key={sec}
                       type="button"
                       onClick={() => setClipDuration(sec)}
-                      className={`h-7 rounded-md px-3 font-mono text-xs font-medium tabular-nums transition-colors ${
+                      className={`h-7 rounded-full px-3 font-mono text-xs font-medium tabular-nums transition-colors ${
                         Math.round(clipDuration) === sec
                           ? "studio-control text-[var(--accent)]"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -2056,7 +2056,7 @@ export default function VisualsApp() {
                 onPointerCancel={() => {
                   draggingWaveRef.current = false;
                 }}
-                className={`relative flex h-16 items-center gap-[2px] overflow-hidden rounded-lg bg-black/35 px-1.5 select-none ${
+                className={`relative flex h-16 items-center gap-[2px] overflow-hidden rounded-[12px] bg-black/35 px-1.5 select-none ${
                   audioUrl ? "cursor-grab active:cursor-grabbing" : "opacity-45"
                 }`}
               >
@@ -2189,7 +2189,7 @@ export default function VisualsApp() {
                     key={tpl.id}
                     type="button"
                     onClick={() => setTemplate(tpl.id)}
-                    className={`h-8 rounded-md px-2 text-xs font-medium transition-colors ${
+                    className={`h-8 rounded-full px-2 text-xs font-medium transition-colors ${
                       template === tpl.id
                         ? "studio-control text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -2214,7 +2214,7 @@ export default function VisualsApp() {
                       type="button"
                       onClick={() => setFontPreset(fp.id)}
                       style={{ fontFamily: fp.family }}
-                      className={`h-7 rounded-md border px-2.5 text-xs transition-colors ${
+                      className={`h-7 rounded-full border px-2.5 text-xs transition-colors ${
                         fontPreset === fp.id
                           ? "border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--text-primary)]"
                           : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -2237,14 +2237,14 @@ export default function VisualsApp() {
                       type="button"
                       onClick={() => setCustomAccent(preset.hex)}
                       title={preset.label}
-                      className={`h-6 rounded-md border px-2 text-[10px] font-medium transition-colors ${
+                      className={`h-6 rounded-full border px-2 text-[10px] font-medium transition-colors ${
                         customAccent === preset.hex
                           ? "border-[var(--accent)] text-[var(--text-primary)]"
                           : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       }`}
                       style={
                         preset.hex
-                          ? { backgroundColor: preset.hex, color: "#09090B" }
+                          ? { backgroundColor: preset.hex, color: "#1a1a1a" }
                           : undefined
                       }
                     >
@@ -2254,7 +2254,7 @@ export default function VisualsApp() {
                   <input
                     type="color"
                     aria-label="Color de onda personalizado"
-                    value={customAccent || "#F59E0B"}
+                    value={customAccent || "#f5c518"}
                     onChange={(e) => setCustomAccent(e.target.value)}
                     className="h-6 w-7 cursor-pointer rounded border border-[var(--border-subtle)] bg-transparent p-0"
                   />
@@ -2272,7 +2272,7 @@ export default function VisualsApp() {
                       type="button"
                       onClick={() => setCustomBg(preset.hex)}
                       title={preset.label}
-                      className={`h-6 rounded-md border px-2 text-[10px] font-medium transition-colors ${
+                      className={`h-6 rounded-full border px-2 text-[10px] font-medium transition-colors ${
                         customBg === preset.hex
                           ? "border-[var(--accent)] text-[var(--text-primary)]"
                           : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -2306,7 +2306,7 @@ export default function VisualsApp() {
                   step={0.1}
                   value={intensity}
                   onChange={(e) => setIntensity(Number(e.target.value))}
-                  className="mt-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                  className="mt-1.5 w-full cursor-pointer accent-[#f5c518]"
                 />
               </div>
 
@@ -2324,7 +2324,7 @@ export default function VisualsApp() {
                   step={0.1}
                   value={strokeScale}
                   onChange={(e) => setStrokeScale(Number(e.target.value))}
-                  className="mt-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                  className="mt-1.5 w-full cursor-pointer accent-[#f5c518]"
                 />
               </div>
 
@@ -2334,7 +2334,7 @@ export default function VisualsApp() {
                   type="checkbox"
                   checked={showTimecode}
                   onChange={(e) => setShowTimecode(e.target.checked)}
-                  className="accent-[#F59E0B]"
+                  className="accent-[#f5c518]"
                 />
               </label>
 
@@ -2344,7 +2344,7 @@ export default function VisualsApp() {
                   type="checkbox"
                   checked={showWatermark}
                   onChange={(e) => setShowWatermark(e.target.checked)}
-                  className="accent-[#F59E0B]"
+                  className="accent-[#f5c518]"
                 />
               </label>
 
@@ -2355,7 +2355,7 @@ export default function VisualsApp() {
                     type="checkbox"
                     checked={showCoverInWave}
                     onChange={(e) => setShowCoverInWave(e.target.checked)}
-                    className="accent-[#F59E0B]"
+                    className="accent-[#f5c518]"
                   />
                 </label>
               )}
@@ -2422,7 +2422,7 @@ export default function VisualsApp() {
               ref={canvasRef}
               width={CANVAS_W}
               height={CANVAS_H}
-              className="h-full w-full rounded-lg object-contain"
+              className="h-full w-full rounded-[16px] object-contain"
             />
           </OledDisplay>
         </SurfaceCard>

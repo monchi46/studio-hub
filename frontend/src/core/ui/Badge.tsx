@@ -5,7 +5,7 @@ export function BpmBadge({ bpm }: { bpm: number | null | undefined }) {
     return <span className="font-mono text-xs text-[var(--text-muted)]">—</span>;
   }
   return (
-    <span className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-primary)]">
+    <span className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--text-primary)]">
       {bpm}
       <span className="ml-1 text-[10px] text-[var(--text-muted)]">BPM</span>
     </span>
@@ -19,10 +19,10 @@ export function KeyBadge({ musicalKey }: { musicalKey: string | null | undefined
   const isMinor = musicalKey.endsWith("m");
   return (
     <span
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold ${
         isMinor
-          ? "border-amber-500/25 bg-amber-500/10 text-amber-300"
-          : "border-sky-500/25 bg-sky-500/10 text-sky-300"
+          ? "border-[var(--accent)]/30 bg-[var(--accent)]/10 text-[var(--accent)]"
+          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
       }`}
     >
       {musicalKey}
@@ -39,14 +39,14 @@ export function TagBadge({
 }) {
   const styles = {
     neutral: "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]",
-    accent: "border-amber-500/30 bg-amber-500/12 text-amber-300",
-    emerald: "border-emerald-500/30 bg-emerald-500/12 text-emerald-300",
-    sky: "border-sky-500/30 bg-sky-500/12 text-sky-300",
+    accent: "border-[var(--accent)]/30 bg-[var(--accent)]/12 text-[var(--accent)]",
+    emerald: "border-[var(--status-online)]/30 bg-[var(--status-online)]/12 text-[var(--status-online)]",
+    sky: "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]",
   }[tone];
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium tracking-tight ${styles}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium tracking-tight ${styles}`}
     >
       {children}
     </span>
@@ -58,22 +58,22 @@ export function EngineBadge({ mode }: { mode: "local" | "cloud" | "cron" }) {
     local: {
       dot: "led-dot led-online",
       label: "Local • Frontend",
-      cls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
+      cls: "border-[var(--status-online)]/25 bg-[var(--status-online)]/10 text-[var(--status-online)]",
     },
     cloud: {
-      dot: "led-dot bg-amber-400",
+      dot: "led-dot bg-[var(--accent)]",
       label: "Cloud • HF + Drive",
       cls: "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)]",
     },
     cron: {
-      dot: "led-dot bg-sky-400",
+      dot: "led-dot bg-[var(--text-muted)]",
       label: "Cron 6h • Neon",
       cls: "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)]",
     },
   }[mode];
 
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] ${cfg.cls}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11px] ${cfg.cls}`}>
       <span className={cfg.dot} />
       <span>{cfg.label}</span>
     </span>
@@ -82,7 +82,7 @@ export function EngineBadge({ mode }: { mode: "local" | "cloud" | "cron" }) {
 
 export function KbdShortcut({ keys }: { keys: string }) {
   return (
-    <kbd className="inline-flex h-5 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-1.5 font-mono text-[10px] font-medium text-[var(--text-secondary)]">
+    <kbd className="inline-flex h-5 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 font-mono text-[10px] font-medium text-[var(--text-secondary)]">
       {keys}
     </kbd>
   );

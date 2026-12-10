@@ -412,7 +412,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)]">
             Radar de Descubrimiento
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -485,7 +485,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                   <span className="font-mono text-[10px] uppercase text-[var(--accent)]">
                     {item.source} • {item.category}
                   </span>
-                  <p className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)] group-hover:text-white">
+                  <p className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)] group-hover:text-[var(--text-primary)]">
                     {item.title}
                   </p>
                 </div>
@@ -520,7 +520,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                 key={cat.id}
                 type="button"
                 onClick={() => setCategory(cat.id)}
-                className={`h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   category === cat.id
                     ? "studio-control text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -537,7 +537,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             <button
               type="button"
               onClick={() => setSource("all")}
-              className={`h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                 source === "all"
                   ? "studio-control text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -550,7 +550,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                 key={src.source}
                 type="button"
                 onClick={() => setSource(src.source)}
-                className={`h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   source === src.source
                     ? "studio-control text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -569,7 +569,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       </SurfaceCard>
 
       {error && !demoMode && (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3.5 py-2.5 text-xs text-[var(--accent)]">
           <span>
             {error}. Pulsa &ldquo;Sincronizar ahora&rdquo; o carga el feed de muestra.
           </span>
@@ -637,7 +637,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           {items.map((item) => (
             <div
               key={item.id}
-              className={`studio-panel group flex flex-col justify-between overflow-hidden rounded-xl transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820] ${
+              className={`studio-panel group flex flex-col justify-between overflow-hidden rounded-xl transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] ${
                 item.is_dismissed ? "opacity-60" : ""
               }`}
             >
@@ -646,7 +646,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block h-32 w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[#090B0E]"
+                  className="block h-32 w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                 >
                   <img
                     src={item.thumbnail_url}
@@ -677,7 +677,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                     rel="noopener noreferrer"
                     className="mt-3.5 block"
                   >
-                    <h2 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)] group-hover:text-white">
+                    <h2 className="line-clamp-2 text-sm font-medium leading-snug text-[var(--text-primary)] group-hover:text-[var(--text-primary)]">
                       {item.title}
                     </h2>
                   </a>
@@ -700,10 +700,10 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       onClick={() => void handleToggleSave(item)}
                       title={item.is_saved ? "Quitar de guardados" : "Guardar para después"}
                       aria-label={item.is_saved ? "Quitar de guardados" : "Guardar"}
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                         item.is_saved
-                          ? "bg-amber-500/15 text-[var(--accent)]"
-                          : "text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                          ? "bg-[var(--accent)]/15 text-[var(--accent)]"
+                          : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       <Bookmark className={`h-3.5 w-3.5 ${item.is_saved ? "fill-current" : ""}`} />
@@ -714,7 +714,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       onClick={() => void handleToggleDismiss(item)}
                       title={item.is_dismissed ? "Restaurar publicación" : "Descartar publicación"}
                       aria-label={item.is_dismissed ? "Restaurar" : "Descartar"}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       {item.is_dismissed ? (
                         <ArchiveRestore className="h-3.5 w-3.5" />

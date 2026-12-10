@@ -67,7 +67,7 @@ export function StudioAuthForm({
             setError(null);
             setSuccessMsg(null);
           }}
-          className={`h-8 rounded-md text-xs font-medium transition-colors ${
+          className={`h-8 rounded-full text-xs font-medium transition-colors ${
             mode === "login"
               ? "studio-control text-[var(--text-primary)]"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -82,7 +82,7 @@ export function StudioAuthForm({
             setError(null);
             setSuccessMsg(null);
           }}
-          className={`h-8 rounded-md text-xs font-medium transition-colors ${
+          className={`h-8 rounded-full text-xs font-medium transition-colors ${
             mode === "request"
               ? "studio-control text-[var(--text-primary)]"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -180,12 +180,12 @@ export function LoginView({
     <main className="mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
       <SurfaceCard padding="lg">
         <div className="mb-5 flex items-center gap-3">
-          <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
             <Disc3 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-              Acceso a Studio Hub
+            <h1 className="text-base font-medium tracking-tight text-[var(--text-primary)]">
+              Acceso a MonchiHub
             </h1>
             <p className="text-xs text-[var(--text-secondary)]">
               {contextLabel || "Sesión JWT única para Splice Vault, Favoritos y Radar"}
@@ -219,7 +219,7 @@ export function AuthModal({
       open={open}
       onClose={onClose}
       title="Identificación de Productor"
-      subtitle="Sesión JWT compartida entre todos los módulos de Studio Hub."
+      subtitle="Sesión JWT compartida entre todos los módulos de MonchiHub."
     >
       <StudioAuthForm
         backendStatus={backendStatus}

@@ -5,7 +5,7 @@ export function Skeleton({ className = "" }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-lg bg-white/[0.04] border border-white/[0.03] ${className}`}
+      className={`animate-pulse rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] ${className}`}
     />
   );
 }
@@ -21,11 +21,11 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
       {icon && (
-        <div className="oled-well mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl text-[var(--accent)]">
+        <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
           {icon}
         </div>
       )}
-      <h3 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h3>
+      <h3 className="text-sm font-medium text-[var(--text-primary)]">{title}</h3>
       <p className="mt-1.5 max-w-[46ch] text-xs leading-relaxed text-[var(--text-secondary)]">
         {description}
       </p>
@@ -43,27 +43,27 @@ export function AlertBanner({
 }) {
   const cfg = {
     info: {
-      cls: "border-sky-500/30 bg-sky-500/10 text-sky-200",
-      icon: <Info className="h-4 w-4 shrink-0 text-sky-400" />,
+      cls: "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]",
+      icon: <Info className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />,
     },
     success: {
-      cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200",
-      icon: <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />,
+      cls: "border-[var(--status-online)]/30 bg-[var(--status-online)]/10 text-[var(--status-online)]",
+      icon: <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--status-online)]" />,
     },
     warning: {
-      cls: "border-amber-500/30 bg-amber-500/10 text-amber-200",
-      icon: <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />,
+      cls: "border-[var(--accent)]/30 bg-[var(--accent)]/10 text-[var(--accent)]",
+      icon: <AlertCircle className="h-4 w-4 shrink-0 text-[var(--accent)]" />,
     },
     error: {
-      cls: "border-red-500/30 bg-red-500/10 text-red-200",
-      icon: <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />,
+      cls: "border-[var(--untitled-red)]/30 bg-[var(--untitled-red)]/10 text-[var(--untitled-red)]",
+      icon: <AlertCircle className="h-4 w-4 shrink-0 text-[var(--untitled-red)]" />,
     },
   }[tone];
 
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
-      className={`flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${cfg.cls}`}
+      className={`flex items-start gap-2.5 rounded-[12px] border px-3.5 py-2.5 text-xs leading-relaxed ${cfg.cls}`}
     >
       {cfg.icon}
       <div className="min-w-0 flex-1">{children}</div>

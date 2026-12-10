@@ -1,73 +1,59 @@
 @import "tailwindcss";
 
 /* ============================================================================
- * Studio Hub Design System Tokens
- * Fusión: Webapp UI Designer (60/30/10, 4px/8px rhythm, WCAG AA)
- *       + Neumorphism Dark Hardware (315deg rim light, recessed OLED, LEDs)
+ * MonchiHub — Sistema de diseño global
+ * Estética [untitled], SOLO modo oscuro, superficies planas, sin neumorfismo.
+ *
+ * Los tokens de untitled viven en src/untitled-ui-kit/tokens.css, que ya se
+ * importa ANTES que este archivo en src/main.tsx. Aquí se mapean a las
+ * variables del hub (--bg-canvas, --text-primary, --accent, ...) para que
+ * todo el código existente las herede sin tocar su lógica.
+ *
+ * Cambios frente al index.css anterior:
+ *  - Fondo y superficies anteriores -> #1a1a1a / #262626 / #202020.
+ *  - Acento ámbar anterior -> amarillo #f5c518.
+ *  - Inter / JetBrains Mono -> UntitledSans / IBM Plex Mono.
+ *  - Eliminado el bloque de modo claro de :root: no hay modo claro.
+ *  - Sombras neumórficas (extruded / control / oled-inset) -> none.
+ *  - .studio-panel, .studio-control y .oled-well se conservan como alias
+ *    PLANOS para que los archivos que aún los usan (Splice, Visuals,
+ *    Admin, Rekordbox NO se toca) hereden el nuevo aspecto sin editarlos.
  * ============================================================================ */
 
 :root {
   color-scheme: dark;
 
-  /* Superficies (60%) — pasos sutiles de luminancia */
-  --bg-canvas: #09090b;
-  --bg-surface: #111318;
-  --bg-elevated: #171a21;
-  --bg-control: #1e222b;
-  --bg-oled: #060709;
+  /* Superficies planas (mapeo de los tokens untitled) */
+  --bg-canvas: #1a1a1a; /* --untitled-bg-primary */
+  --bg-surface: #262626; /* --untitled-bg-surface */
+  --bg-elevated: #202020; /* --untitled-bg-elevated */
+  --bg-surface-hover: #2e2e2e; /* --untitled-bg-surface-hover */
+  --bg-control: #262626;
+  --bg-oled: #202020; /* compat: antes era el pozo OLED oscuro */
 
-  /* Bordes y Texto (30%) */
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --text-primary: #f4f4f6;
-  --text-secondary: #a0a6b2;
-  --text-muted: #68707e;
+  /* Bordes y texto */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #ffffff; /* --untitled-label-primary */
+  --text-secondary: #8c8c8c; /* --untitled-label-secondary */
+  --text-muted: #737373;
 
-  /* Acento único de estudio (10%) y estados semánticos */
-  --accent: #f59e0b;
-  --accent-hover: #fbbf24;
-  --accent-soft: rgba(245, 158, 11, 0.12);
+  /* Acento único y estados semánticos */
+  --accent: #f5c518; /* --untitled-yellow */
+  --accent-hover: #ffd83d;
+  --accent-soft: rgba(245, 197, 24, 0.12);
   --status-online: #10b981;
-  --status-warning: #f59e0b;
-  --status-danger: #ef4444;
+  --status-warning: #f5c518;
+  --status-danger: #ff453a; /* --untitled-red */
 
-  /* Relieves táctiles (fuente de luz única superior-izquierda 315deg, GPU-friendly) */
-  --shadow-extruded: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 16px rgba(0, 0, 0, 0.48);
-  --shadow-control: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.45);
-  --shadow-oled-inset: inset 0 2px 6px rgba(0, 0, 0, 0.85), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  /* Sombras desactivadas: el diseño untitled es plano */
+  --shadow-extruded: none;
+  --shadow-control: none;
+  --shadow-oled-inset: none;
 
-  /* Tipografía (máx. 2 familias) */
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-:root[data-hub-theme="light"] {
-  color-scheme: light;
-
-  --bg-canvas: #f5f5f7;
-  --bg-surface: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-control: #ececef;
-  --bg-oled: #ededf0;
-
-  --border-subtle: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.16);
-  --text-primary: #1d1d1f;
-  --text-secondary: #52525b;
-  --text-muted: #71717a;
-
-  --accent: #d97706;
-  --accent-hover: #b45309;
-  --accent-soft: rgba(217, 119, 6, 0.12);
-
-  --shadow-extruded: 0 2px 10px rgba(0, 0, 0, 0.06);
-  --shadow-control: 0 1px 3px rgba(0, 0, 0, 0.08);
-  --shadow-oled-inset: inset 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-:root[data-hub-theme="light"] .oled-well {
-  background-image: none;
-  border-color: rgba(0, 0, 0, 0.1);
+  /* Tipografía (las @font-face están en untitled-ui-kit/tokens.css) */
+  --font-sans: "UntitledSans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @layer base {
@@ -99,24 +85,36 @@
   }
 }
 
-/* Superficies reutilizables del sistema de diseño */
+/* Superficies reutilizables del sistema de diseño (planas, sin sombra) */
 .studio-panel {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-extruded);
 }
 
 .studio-control {
   background-color: var(--bg-control);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-control);
 }
 
 .oled-well {
-  background-color: var(--bg-oled);
-  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, transparent 42%);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: var(--shadow-oled-inset);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Alias nuevos con nombre neutro (mismo aspecto plano) */
+.hub-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.hub-chip {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.hub-input {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .led-dot {
@@ -128,12 +126,10 @@
 
 .led-online {
   background-color: var(--status-online);
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.65);
 }
 
 .led-waking {
   background-color: var(--status-warning);
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.65);
 }
 
 .led-offline {
@@ -153,21 +149,23 @@
 }
 
 /* ============================================================================
- * Beats Studio — [untitled] Design System (Dark #1a1a1a por defecto / Light opcional)
+ * Beats — [untitled] Design System, SOLO oscuro.
+ * Antes este bloque tenía una variante clara por defecto y una oscura con
+ * [data-beats-theme="dark"]; ahora la base YA es la oscura y no hay clara.
  * ============================================================================ */
 .beats-theme {
-  --beats-canvas: var(--untitled-bg-primary, #ffffff);
-  --beats-mist: var(--untitled-bg-elevated, #f5f5f5);
-  --beats-frost: rgba(255, 255, 255, 0.86);
-  --beats-hairline: rgba(0, 0, 0, 0.1);
-  --beats-control: var(--untitled-bg-surface, #ebebeb);
-  --beats-deep: #474747;
-  --beats-ink: var(--untitled-label-primary, #111111);
-  --beats-slate: var(--untitled-label-secondary, #737373);
+  --beats-canvas: var(--untitled-bg-primary, #1a1a1a);
+  --beats-mist: var(--untitled-bg-elevated, #202020);
+  --beats-frost: rgba(26, 26, 26, 0.88);
+  --beats-hairline: rgba(255, 255, 255, 0.09);
+  --beats-control: var(--untitled-bg-surface, #262626);
+  --beats-deep: #c7c7cc;
+  --beats-ink: var(--untitled-label-primary, #ffffff);
+  --beats-slate: var(--untitled-label-secondary, #8c8c8c);
   --beats-steel: #8c8c8c;
-  --beats-accent: #eab308;
-  --beats-link: #111111;
-  color-scheme: light;
+  --beats-accent: var(--untitled-yellow, #f5c518);
+  --beats-link: #ffffff;
+  color-scheme: dark;
   background-color: var(--beats-canvas);
   color: var(--beats-ink);
   font-family: var(--untitled-font-sans, "UntitledSans", -apple-system, BlinkMacSystemFont, sans-serif);
@@ -193,7 +191,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  border-radius: 10px;
+  border-radius: 9999px;
   background-color: var(--untitled-label-primary, #ffffff);
   padding: 0.42rem 0.9rem;
   font-size: 13px;
@@ -213,7 +211,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  border-radius: 10px;
+  border-radius: 9999px;
   border: 1px solid var(--untitled-border-subtle);
   background-color: var(--untitled-bg-surface);
   padding: 0.42rem 0.85rem;
@@ -232,7 +230,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border-radius: 12px;
+  border-radius: 9999px;
   background-color: var(--untitled-label-primary);
   padding: 10px 18px;
   font-size: 14px;
@@ -255,7 +253,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border-radius: 12px;
+  border-radius: 9999px;
   border: 1px solid var(--untitled-border-subtle);
   background-color: var(--untitled-bg-surface);
   padding: 9px 16px;
@@ -272,7 +270,7 @@
   border-radius: 16px;
 }
 
-/* Scrollbars discretas de estudio */
+/* Scrollbars discretas */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -283,10 +281,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #262a34;
+  background: #2e2e2e;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #363c4a;
+  background: #3a3a3a;
 }

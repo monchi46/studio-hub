@@ -6,11 +6,9 @@ import {
   Loader2,
   Lock,
   MessageSquare,
-  Moon,
   MoreHorizontal,
   Pause,
   Play,
-  Sun,
 } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import {
@@ -28,7 +26,6 @@ import {
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
-import { useBeatsTheme } from "./theme";
 
 function formatDuration(ms?: number): string {
   if (!ms) return "—";
@@ -40,7 +37,6 @@ function formatDuration(ms?: number): string {
 
 export default function BeatsSharedPage() {
   const { slug } = useParams<{ slug: string }>();
-  const [theme, setTheme] = useBeatsTheme();
   const {
     currentSample,
     queue,
@@ -188,8 +184,8 @@ export default function BeatsSharedPage() {
     return (
       <div
         className="beats-theme min-h-screen px-4 py-12"
-        data-theme={theme}
-        data-beats-theme={theme}
+        data-theme="dark"
+        data-beats-theme="dark"
       >
         <div className="mx-auto max-w-3xl space-y-4">
           <div
@@ -205,8 +201,8 @@ export default function BeatsSharedPage() {
     return (
       <div
         className="beats-theme min-h-screen px-4 py-12"
-        data-theme={theme}
-        data-beats-theme={theme}
+        data-theme="dark"
+        data-beats-theme="dark"
       >
         <div className="mx-auto max-w-xl rounded-[14px] border border-red-500/30 bg-red-500/10 p-4 text-sm text-[var(--untitled-red)]">
           {error || "Enlace compartido no disponible"}
@@ -219,8 +215,8 @@ export default function BeatsSharedPage() {
     return (
       <div
         className="beats-theme flex min-h-screen items-center justify-center px-4 py-16"
-        data-theme={theme}
-        data-beats-theme={theme}
+        data-theme="dark"
+        data-beats-theme="dark"
       >
         <div
           className="w-full max-w-md space-y-5 rounded-[20px] border p-8 text-center shadow-2xl"
@@ -278,8 +274,8 @@ export default function BeatsSharedPage() {
   return (
     <div
       className="beats-theme min-h-screen pb-32"
-      data-theme={theme}
-      data-beats-theme={theme}
+      data-theme="dark"
+      data-beats-theme="dark"
     >
       <header
         className="border-b backdrop-blur-md"
@@ -304,14 +300,6 @@ export default function BeatsSharedPage() {
             >
               {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               {copiedLink ? "Copied" : "Share"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              className="beats-pill-outline !px-2.5"
-              title="Cambiar tema"
-            >
-              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>

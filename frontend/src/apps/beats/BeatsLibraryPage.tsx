@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Disc3, Moon, Plus, Search, Smartphone, Sun, Trash2, X } from "lucide-react";
+import { Disc3, Plus, Search, Smartphone, Trash2, X } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import {
   createBeatProject,
@@ -16,12 +16,10 @@ import {
 } from "../../untitled-ui-kit";
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
-import { useBeatsTheme } from "./theme";
 
 export default function BeatsLibraryPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [theme, setTheme] = useBeatsTheme();
   const { beatMeta, isPlaying } = useGlobalPlayer();
 
   const [projects, setProjects] = useState<BeatProject[]>([]);
@@ -121,8 +119,8 @@ export default function BeatsLibraryPage() {
   return (
     <div
       className="beats-theme min-h-screen pb-36"
-      data-theme={theme}
-      data-beats-theme={theme}
+      data-theme="dark"
+      data-beats-theme="dark"
     >
       {/* Barra superior estilo [untitled] */}
       <header
@@ -137,14 +135,6 @@ export default function BeatsLibraryPage() {
             [untitled] · Beats
           </span>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              title={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
-              className="beats-pill-outline !px-2.5"
-            >
-              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
             <button
               type="button"
               onClick={() => setShowMobileGuide(true)}
@@ -466,7 +456,7 @@ export default function BeatsLibraryPage() {
               </button>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-[var(--untitled-label-secondary)]">
-              Instala Studio Hub en tu pantalla de inicio para abrir tus proyectos a pantalla
+              Instala MonchiHub en tu pantalla de inicio para abrir tus proyectos a pantalla
               completa como una app nativa.
             </p>
 

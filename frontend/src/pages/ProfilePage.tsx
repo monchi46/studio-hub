@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Check, Moon, Sun } from "lucide-react";
+import { Check } from "lucide-react";
 import { BeatsBottomNav } from "../apps/beats/BeatsBottomNav";
-import { useBeatsTheme } from "../apps/beats/theme";
 import { changeUserPassword, updateUserProfile } from "../lib/api";
 import type { User } from "../lib/types";
 
@@ -19,7 +18,6 @@ export function ProfilePage({
   user: User;
   onUserUpdated: (u: User) => void;
 }) {
-  const [theme, setTheme] = useBeatsTheme();
   const [instagram, setInstagram] = useState(user.instagram_handle || "");
   const [tiktok, setTiktok] = useState(user.tiktok_handle || "");
   const [soundcloud, setSoundcloud] = useState(user.soundcloud_url || "");
@@ -79,57 +77,25 @@ export function ProfilePage({
   }
 
   return (
-    <div className="beats-theme min-h-screen pb-28" data-beats-theme={theme}>
+    <div className="beats-theme min-h-screen pb-28" data-beats-theme="dark">
       <header
         className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
         style={{ backgroundColor: "var(--beats-frost)" }}
       >
         <div className="mx-auto flex h-12 max-w-5xl items-center justify-between px-4">
-          <span className="text-[19px] font-semibold text-[var(--beats-ink)]">Perfil</span>
+          <span className="text-[19px] font-medium text-[var(--beats-ink)]">Perfil</span>
           <span className="text-[13px] text-[var(--beats-slate)]">@{user.username}</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-        <h1 className="text-[40px] font-bold tracking-tight text-[var(--beats-ink)]">
+        <h1 className="text-[40px] font-medium tracking-tight text-[var(--beats-ink)]">
           Tu perfil.
         </h1>
         <p className="mt-2 text-[17px] text-[var(--beats-slate)]">
           Misma cuenta del Hub · Rol: {user.role || "producer"}
         </p>
 
-        {/* Apariencia Beats */}
-        <section
-          className="beats-card mt-8 p-6"
-          style={{ backgroundColor: "var(--beats-mist)" }}
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Apariencia</h2>
-              <p className="mt-0.5 text-[13px] text-[var(--beats-slate)]">
-                Tema visual para Beats &amp; Masters
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setTheme("light")}
-                className={theme === "light" ? "beats-pill-blue" : "beats-pill-outline"}
-              >
-                <Sun className="h-3.5 w-3.5" />
-                Claro
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme("dark")}
-                className={theme === "dark" ? "beats-pill-blue" : "beats-pill-outline"}
-              >
-                <Moon className="h-3.5 w-3.5" />
-                Oscuro
-              </button>
-            </div>
-          </div>
-        </section>
 
         {/* Almacenamiento */}
         <section
@@ -137,7 +103,7 @@ export function ProfilePage({
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Almacenamiento</h2>
+            <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Almacenamiento</h2>
             <span className="text-[14px] text-[var(--beats-slate)] tabular-nums">
               {formatBytes(used)} / {formatBytes(quota)} ({pct}%)
             </span>
@@ -154,7 +120,7 @@ export function ProfilePage({
         </section>
 
         {error && (
-          <div className="mt-5 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="mt-5 rounded-2xl border border-[var(--untitled-red)]/40 bg-[var(--untitled-red)]/10 px-4 py-3 text-sm text-[var(--untitled-red)]">
             {error}
           </div>
         )}
@@ -165,7 +131,7 @@ export function ProfilePage({
           className="beats-card mt-5 space-y-4 p-6"
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
-          <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Redes y enlaces</h2>
+          <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Redes y enlaces</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             <input
               type="text"
@@ -205,7 +171,7 @@ export function ProfilePage({
           />
           <div className="flex items-center justify-end gap-3">
             {savedOk && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--status-online)]">
                 <Check className="h-3.5 w-3.5" /> Guardado
               </span>
             )}
@@ -221,9 +187,9 @@ export function ProfilePage({
           className="beats-card mt-5 space-y-4 p-6"
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
-          <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Cambiar contraseña</h2>
+          <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Cambiar contraseña</h2>
           {pwMsg && (
-            <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-700">{pwMsg}</p>
+            <p className="rounded-xl bg-[var(--status-online)]/10 px-3 py-2 text-xs text-[var(--status-online)]">{pwMsg}</p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <input

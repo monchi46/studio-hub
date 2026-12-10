@@ -39,10 +39,10 @@ export function Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`studio-panel w-full ${maxWidthClass} rounded-xl p-6`}>
+      <div className={`w-full ${maxWidthClass} rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-6`}>
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 id="studio-modal-title" className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+            <h2 id="studio-modal-title" className="text-base font-medium tracking-tight text-[var(--text-primary)]">
               {title}
             </h2>
             {subtitle && <p className="mt-1 text-xs text-[var(--text-secondary)]">{subtitle}</p>}
@@ -51,7 +51,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Cerrar ventana"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>

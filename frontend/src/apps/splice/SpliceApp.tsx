@@ -88,7 +88,7 @@ function MiniWaveformBars({ hash, active }: { hash: string; active: boolean }) {
           key={i}
           style={{ height: `${pct}%` }}
           className={`w-[2px] rounded-full transition-colors ${
-            active ? "bg-[var(--accent)]" : "bg-[#2E3442]"
+            active ? "bg-[var(--accent)]" : "bg-[var(--bg-surface-hover)]"
           }`}
         />
       ))}
@@ -462,7 +462,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
       {/* Cabecera */}
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)]">
             Splice Vault
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -504,7 +504,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
       )}
 
       {error && !demoMode && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3.5 py-2.5 text-xs text-[var(--accent)]">
           <span>{error}</span>
           <Button
             id="splice-enable-demo-btn"
@@ -540,7 +540,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
               onChange={(e) => setBpmMin(e.target.value)}
               placeholder="BPM mín"
               aria-label="BPM mínimo"
-              className="h-[38px] w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2 font-mono text-xs tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="h-[38px] w-20 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2 font-mono text-xs tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
             />
             <span className="text-xs text-[var(--text-muted)]">–</span>
             <input
@@ -552,7 +552,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
               onChange={(e) => setBpmMax(e.target.value)}
               placeholder="BPM máx"
               aria-label="BPM máximo"
-              className="h-[38px] w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2 font-mono text-xs tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="h-[38px] w-20 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2 font-mono text-xs tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
@@ -562,7 +562,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
             aria-label="Filtrar por tonalidad"
             value={musicalKey}
             onChange={(e) => setMusicalKey(e.target.value)}
-            className="h-[38px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            className="h-[38px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           >
             <option value="">Key: Todas</option>
             {(facets?.keys ?? []).map((k) => (
@@ -578,7 +578,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
             aria-label="Ordenar samples"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
-            className="h-[38px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            className="h-[38px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           >
             {SORT_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -593,7 +593,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
             size="md"
             leftIcon={
               <Heart
-                className={`h-3.5 w-3.5 ${favoritesOnly ? "fill-current" : "text-amber-400"}`}
+                className={`h-3.5 w-3.5 ${favoritesOnly ? "fill-current" : "text-[var(--accent)]"}`}
               />
             }
             onClick={() => setFavoritesOnly((v) => !v)}
@@ -614,7 +614,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                     setCategory(cat.id);
                     if (cat.id !== "preset" && cat.id !== "all") setSynthName("");
                   }}
-                  className={`h-7 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                     category === cat.id
                       ? "studio-control text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -630,7 +630,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                 aria-label="Filtrar por sintetizador"
                 value={synthName}
                 onChange={(e) => setSynthName(e.target.value)}
-                className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                className="h-9 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               >
                 <option value="">Sinte: Todos</option>
                 {facets?.synths.map((s) => (
@@ -672,9 +672,9 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                   key={item.tag}
                   type="button"
                   onClick={() => setSelectedTag(active ? "" : item.tag)}
-                  className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                     active
-                      ? "border-[var(--accent)] bg-amber-500/15 text-[var(--accent)]"
+                      ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]"
                       : "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -688,7 +688,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
 
       {/* Tabla virtualizada de alta densidad */}
       <SurfaceCard padding="none" className="mt-4 overflow-hidden">
-        <div className="grid grid-cols-[32px_minmax(0,1fr)_52px_104px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[#14171F] px-3 py-2.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] sm:grid-cols-[36px_minmax(0,1fr)_76px_64px_56px_116px] sm:px-4 md:grid-cols-[36px_minmax(0,1fr)_110px_84px_68px_64px_124px]">
+        <div className="grid grid-cols-[32px_minmax(0,1fr)_52px_104px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] sm:grid-cols-[36px_minmax(0,1fr)_76px_64px_56px_116px] sm:px-4 md:grid-cols-[36px_minmax(0,1fr)_110px_84px_68px_64px_124px]">
           <span />
           <span>Sample / Pack</span>
           <span className="hidden md:inline">Onda</span>
@@ -768,16 +768,16 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                     }}
                     className={`grid cursor-pointer grid-cols-[32px_minmax(0,1fr)_52px_104px] items-center gap-2 border-b border-[var(--border-subtle)] px-3 text-xs transition-colors duration-100 sm:grid-cols-[36px_minmax(0,1fr)_76px_64px_56px_116px] sm:px-4 md:grid-cols-[36px_minmax(0,1fr)_110px_84px_68px_64px_124px] ${
                       isFocused
-                        ? "bg-amber-500/[0.09] shadow-[inset_2px_0_0_#F59E0B]"
-                        : "hover:bg-white/[0.03]"
+                        ? "bg-[var(--accent)]/[0.09] shadow-[inset_2px_0_0_#f5c518]"
+                        : "hover:bg-[var(--bg-surface-hover)]"
                     }`}
                   >
                     {/* Botón Play de fila */}
                     <div className="flex items-center justify-center">
                       <span
-                        className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+                        className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors ${
                           isCurrent
-                            ? "border-amber-500/40 bg-amber-500/15 text-[var(--accent)]"
+                            ? "border-[var(--accent)]/40 bg-[var(--accent)]/15 text-[var(--accent)]"
                             : "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)]"
                         }`}
                       >
@@ -846,10 +846,10 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                         onClick={() => toggleKitItem(sample.id)}
                         title={inKit ? "Quitar del Kit Builder" : "Añadir al Kit Builder"}
                         aria-label={inKit ? "Quitar del kit" : "Añadir al kit"}
-                        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                        className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                           inKit
-                            ? "bg-amber-500/20 text-[var(--accent)]"
-                            : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                            ? "bg-[var(--accent)]/20 text-[var(--accent)]"
+                            : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                         }`}
                       >
                         {inKit ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
@@ -861,7 +861,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                           onClick={() => void handleFindSimilar(sample)}
                           title="Buscar samples similares (pgvector)"
                           aria-label={`Buscar similares a ${sample.filename}`}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--accent)]"
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
                         >
                           <Wand2 className="h-3.5 w-3.5" />
                         </button>
@@ -871,11 +871,11 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                         type="button"
                         onClick={() => void handleToggleFavorite(sample)}
                         aria-label={sample.is_favorite ? "Quitar favorito" : "Marcar favorito"}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                       >
                         <Heart
                           className={`h-3.5 w-3.5 ${
-                            sample.is_favorite ? "fill-amber-400 text-amber-400" : ""
+                            sample.is_favorite ? "fill-[var(--accent)] text-[var(--accent)]" : ""
                           }`}
                         />
                       </button>
@@ -886,7 +886,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                           download={sample.filename}
                           title="Descargar WAV original desde Google Drive"
                           aria-label={`Descargar ${sample.filename}`}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--accent)]"
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </a>
@@ -896,7 +896,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                           download={sample.filename}
                           title="Descargar audio"
                           aria-label={`Descargar ${sample.filename}`}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-white/[0.06] hover:text-[var(--accent)]"
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </a>
@@ -915,10 +915,10 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
         <div className="fixed bottom-24 left-1/2 z-30 w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2">
           <SurfaceCard
             padding="sm"
-            className="flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-[#12151D]/95 shadow-2xl backdrop-blur"
+            className="flex flex-wrap items-center justify-between gap-3 border-[var(--accent)]/40 bg-[var(--bg-elevated)]/95 backdrop-blur"
           >
             <div className="flex items-center gap-2.5">
-              <span className="oled-well flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)]">
+              <span className="oled-well flex h-8 w-8 items-center justify-center rounded-full text-[var(--accent)]">
                 <PackagePlus className="h-4 w-4" />
               </span>
               <div>
@@ -938,7 +938,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                 onChange={(e) => setKitName(e.target.value)}
                 placeholder="Nombre del kit"
                 aria-label="Nombre del kit"
-                className="h-8 w-36 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                className="h-8 w-36 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-oled)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
               <Button
                 variant="secondary"
@@ -991,10 +991,10 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                 <div
                   key={item.id}
                   onClick={() => handleRowTrigger(item)}
-                  className="oled-well flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:border-[var(--border-strong)]"
+                  className="oled-well flex cursor-pointer items-center justify-between gap-3 rounded-[16px] px-3 py-2 transition-colors hover:border-[var(--border-strong)]"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[#14171F] text-[var(--accent)]">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--accent)]">
                       {active && isPlaying ? (
                         <Pause className="h-3.5 w-3.5" />
                       ) : (
@@ -1018,7 +1018,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                     onClick={(e) => e.stopPropagation()}
                   >
                     {pct !== null && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                      <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
                         {pct}%
                       </span>
                     )}
@@ -1026,10 +1026,10 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                       type="button"
                       onClick={() => toggleKitItem(item.id)}
                       title={inKit ? "Quitar del Kit" : "Añadir al Kit"}
-                      className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                      className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                         inKit
-                          ? "bg-amber-500/20 text-[var(--accent)]"
-                          : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                          ? "bg-[var(--accent)]/20 text-[var(--accent)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       {inKit ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
