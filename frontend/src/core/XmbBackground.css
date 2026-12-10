@@ -1,0 +1,35 @@
+/* MonchiHub — Fondo XMB gris (estilo PS3, adaptado).
+ *
+ * Solo transform/opacity: las ondas se desplazan en horizontal con
+ * translateX, sin blur, sin gradientes y sin brillo. El bucle es
+ * perfecto porque cada SVG mide el doble de ancho que su contenedor
+ * y contiene dos ciclos de onda idénticos.
+ *
+ * Con prefers-reduced-motion la animación se detiene por completo.
+ */
+
+.xmb-bg-wave {
+  position: absolute;
+  left: 0;
+  width: 200%;
+  height: 42%;
+  animation-name: xmb-drift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@keyframes xmb-drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmb-bg-wave {
+    animation: none;
+  }
+}
