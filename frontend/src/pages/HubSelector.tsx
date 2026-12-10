@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowUpRight, Disc, Download, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Disc, Download, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
 import { useDevView } from "../core/DevViewContext";
 import { EngineBadge, OledDisplay } from "../core/ui";
 import { XmbBackground } from "../core/XmbBackground";
@@ -150,6 +150,27 @@ export function HubSelector({
   const [selected, setSelected] = useState(0);
   const [rowFocus, setRowFocus] = useState(0);
 
+  // Pista de scroll en móvil: la fila XMB cabe ~3 módulos en pantalla
+  // estrecha y el resto solo se descubre deslizando. La pista solo se
+  // muestra en móvil (sm:hidden) y solo mientras quede contenido por
+  // descubrir a la derecha; desaparece al llegar al final.
+  const rowRef = useRef<HTMLUListElement>(null);
+  const [canScrollMore, setCanScrollMore] = useState(false);
+  const updateScrollHint = () => {
+    const el = rowRef.current;
+    if (!el) return;
+    setCanScrollMore(
+      el.scrollWidth > el.clientWidth + 4 &&
+        el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    );
+  };
+  useEffect(() => {
+    updateScrollHint();
+    window.addEventListener("resize", updateScrollHint);
+    return () => window.removeEventListener("resize", updateScrollHint);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length]);
+
   // Si cambia la lista visible (p. ej. el admin oculta un módulo),
   // la selección nunca puede quedar fuera de rango.
   useEffect(() => {
@@ -269,6 +290,8 @@ export function HubSelector({
           <ul
             role="tablist"
             aria-label="Módulos de MonchiHub"
+            ref={rowRef}
+            onScroll={updateScrollHint}
             className="flex items-start gap-3 overflow-x-auto pb-2 sm:gap-5"
           >
             {items.map((app, index) => {
@@ -315,6 +338,18 @@ export function HubSelector({
               );
             })}
           </ul>
+
+          {/* Pista de scroll, solo móvil y solo mientras haya más módulos */}
+          {canScrollMore && (
+            <p
+              aria-hidden="true"
+              className="mt-1 flex items-center justify-end gap-1 font-mono text-[11px] text-[var(--text-muted)] sm:hidden"
+            >
+              Desliza para ver más módulos
+              <ChevronRight className="h-3.5 w-3.5 animate-pulse text-[var(--accent)]" />
+              <ChevronRight className="-ml-2.5 h-3.5 w-3.5 animate-pulse text-[var(--accent)]" />
+            </p>
+          )}
 
           {/* XMB: columna vertical del módulo seleccionado */}
           <div className="mt-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
