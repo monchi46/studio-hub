@@ -88,7 +88,7 @@ function MiniWaveformBars({ hash, active }: { hash: string; active: boolean }) {
           key={i}
           style={{ height: `${pct}%` }}
           className={`w-[2px] rounded-full transition-colors ${
-            active ? "bg-[var(--accent)]" : "bg-[#2E3442]"
+            active ? "bg-[var(--accent)]" : "bg-[var(--bg-surface-hover)]"
           }`}
         />
       ))}
@@ -504,7 +504,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
       )}
 
       {error && !demoMode && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3.5 py-2.5 text-xs text-amber-200">
           <span>{error}</span>
           <Button
             id="splice-enable-demo-btn"
@@ -674,7 +674,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                   onClick={() => setSelectedTag(active ? "" : item.tag)}
                   className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
                     active
-                      ? "border-[var(--accent)] bg-amber-500/15 text-[var(--accent)]"
+                      ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]"
                       : "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -688,7 +688,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
 
       {/* Tabla virtualizada de alta densidad */}
       <SurfaceCard padding="none" className="mt-4 overflow-hidden">
-        <div className="grid grid-cols-[32px_minmax(0,1fr)_52px_104px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[#14171F] px-3 py-2.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] sm:grid-cols-[36px_minmax(0,1fr)_76px_64px_56px_116px] sm:px-4 md:grid-cols-[36px_minmax(0,1fr)_110px_84px_68px_64px_124px]">
+        <div className="grid grid-cols-[32px_minmax(0,1fr)_52px_104px] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] sm:grid-cols-[36px_minmax(0,1fr)_76px_64px_56px_116px] sm:px-4 md:grid-cols-[36px_minmax(0,1fr)_110px_84px_68px_64px_124px]">
           <span />
           <span>Sample / Pack</span>
           <span className="hidden md:inline">Onda</span>
@@ -768,7 +768,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                     }}
                     className={`grid cursor-pointer grid-cols-[32px_minmax(0,1fr)_52px_104px] items-center gap-2 border-b border-[var(--border-subtle)] px-3 text-xs transition-colors duration-100 sm:grid-cols-[36px_minmax(0,1fr)_76px_64px_56px_116px] sm:px-4 md:grid-cols-[36px_minmax(0,1fr)_110px_84px_68px_64px_124px] ${
                       isFocused
-                        ? "bg-amber-500/[0.09] shadow-[inset_2px_0_0_#F59E0B]"
+                        ? "bg-[var(--accent)]/[0.09] shadow-[inset_2px_0_0_#f5c518]"
                         : "hover:bg-white/[0.03]"
                     }`}
                   >
@@ -777,7 +777,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                       <span
                         className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                           isCurrent
-                            ? "border-amber-500/40 bg-amber-500/15 text-[var(--accent)]"
+                            ? "border-[var(--accent)]/40 bg-[var(--accent)]/15 text-[var(--accent)]"
                             : "border-[var(--border-subtle)] bg-[var(--bg-oled)] text-[var(--text-secondary)]"
                         }`}
                       >
@@ -848,7 +848,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                         aria-label={inKit ? "Quitar del kit" : "Añadir al kit"}
                         className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
                           inKit
-                            ? "bg-amber-500/20 text-[var(--accent)]"
+                            ? "bg-[var(--accent)]/20 text-[var(--accent)]"
                             : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
                         }`}
                       >
@@ -915,7 +915,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
         <div className="fixed bottom-24 left-1/2 z-30 w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2">
           <SurfaceCard
             padding="sm"
-            className="flex flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-[#12151D]/95 shadow-2xl backdrop-blur"
+            className="flex flex-wrap items-center justify-between gap-3 border-[var(--accent)]/40 bg-[var(--bg-elevated)]/95 shadow-2xl backdrop-blur"
           >
             <div className="flex items-center gap-2.5">
               <span className="oled-well flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)]">
@@ -994,7 +994,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                   className="oled-well flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:border-[var(--border-strong)]"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[#14171F] text-[var(--accent)]">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--accent)]">
                       {active && isPlaying ? (
                         <Pause className="h-3.5 w-3.5" />
                       ) : (
@@ -1018,7 +1018,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                     onClick={(e) => e.stopPropagation()}
                   >
                     {pct !== null && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                      <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
                         {pct}%
                       </span>
                     )}
@@ -1028,7 +1028,7 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
                       title={inKit ? "Quitar del Kit" : "Añadir al Kit"}
                       className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
                         inKit
-                          ? "bg-amber-500/20 text-[var(--accent)]"
+                          ? "bg-[var(--accent)]/20 text-[var(--accent)]"
                           : "text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
                       }`}
                     >

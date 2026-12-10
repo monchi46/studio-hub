@@ -569,7 +569,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       </SurfaceCard>
 
       {error && !demoMode && (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-3.5 py-2.5 text-xs text-amber-200">
           <span>
             {error}. Pulsa &ldquo;Sincronizar ahora&rdquo; o carga el feed de muestra.
           </span>
@@ -637,7 +637,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           {items.map((item) => (
             <div
               key={item.id}
-              className={`studio-panel group flex flex-col justify-between overflow-hidden rounded-xl transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820] ${
+              className={`studio-panel group flex flex-col justify-between overflow-hidden rounded-xl transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] ${
                 item.is_dismissed ? "opacity-60" : ""
               }`}
             >
@@ -646,7 +646,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block h-32 w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[#090B0E]"
+                  className="block h-32 w-full overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                 >
                   <img
                     src={item.thumbnail_url}
@@ -702,7 +702,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       aria-label={item.is_saved ? "Quitar de guardados" : "Guardar"}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
                         item.is_saved
-                          ? "bg-amber-500/15 text-[var(--accent)]"
+                          ? "bg-[var(--accent)]/15 text-[var(--accent)]"
                           : "text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
                       }`}
                     >

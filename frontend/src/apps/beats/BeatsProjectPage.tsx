@@ -12,14 +12,12 @@ import {
   Loader2,
   Lock,
   MessageSquare,
-  Moon,
   MoreHorizontal,
   Pause,
   Pencil,
   Play,
   Plus,
   Share2,
-  Sun,
   Trash2,
   Upload,
   X,
@@ -52,7 +50,6 @@ import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePla
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
-import { useBeatsTheme } from "./theme";
 
 function formatDuration(ms: number): string {
   if (!ms) return "—";
@@ -66,7 +63,6 @@ export default function BeatsProjectPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [theme, setTheme] = useBeatsTheme();
   const {
     currentSample,
     beatMeta,
@@ -569,8 +565,8 @@ export default function BeatsProjectPage() {
     return (
       <div
         className="beats-theme min-h-screen px-4 py-10"
-        data-theme={theme}
-        data-beats-theme={theme}
+        data-theme="dark"
+        data-beats-theme="dark"
       >
         <div className="mx-auto max-w-4xl space-y-4">
           <div
@@ -590,8 +586,8 @@ export default function BeatsProjectPage() {
     return (
       <div
         className="beats-theme min-h-screen px-4 py-10"
-        data-theme={theme}
-        data-beats-theme={theme}
+        data-theme="dark"
+        data-beats-theme="dark"
       >
         <div className="mx-auto max-w-2xl rounded-[14px] border border-red-500/30 bg-red-500/10 p-4 text-sm text-[var(--untitled-red)]">
           {error || "Proyecto no encontrado"}
@@ -605,8 +601,8 @@ export default function BeatsProjectPage() {
   return (
     <div
       className="beats-theme relative min-h-screen pb-40"
-      data-theme={theme}
-      data-beats-theme={theme}
+      data-theme="dark"
+      data-beats-theme="dark"
       onDragEnter={(e) => {
         if (!e.dataTransfer?.types?.includes("Files")) return;
         e.preventDefault();
@@ -667,14 +663,6 @@ export default function BeatsProjectPage() {
           </Link>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              title={theme === "dark" ? "Modo claro" : "Modo oscuro"}
-              className="beats-pill-outline !px-2.5"
-            >
-              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
             <button
               type="button"
               onClick={() => void openCoverModal()}

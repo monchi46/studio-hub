@@ -66,7 +66,7 @@ const FONT_PRESETS: { id: FontPresetId; label: string; family: string }[] = [
 
 const ACCENT_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
-  { id: "amber", label: "Ámbar", hex: "#F59E0B" },
+  { id: "amber", label: "Amarillo", hex: "#f5c518" },
   { id: "sky", label: "Azul", hex: "#38BDF8" },
   { id: "rose", label: "Rosa", hex: "#F43F5E" },
   { id: "emerald", label: "Verde", hex: "#10B981" },
@@ -77,7 +77,7 @@ const BG_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
   { id: "light", label: "Galería", hex: "#F5F5F7" },
   { id: "obsidian", label: "Obsidian", hex: "#121215" },
-  { id: "void", label: "Negro", hex: "#09090B" },
+  { id: "void", label: "Negro", hex: "#1a1a1a" },
   { id: "navy", label: "Noche", hex: "#0B1120" },
 ];
 
@@ -1317,7 +1317,7 @@ export default function VisualsApp() {
       />
 
       {isMobile ? (
-        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[#09090b] pb-10 text-white">
+        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[var(--bg-canvas)] pb-10 text-white">
           {/* 1. Barra superior estilo [untitled] */}
           <header className="flex items-center justify-between px-4 py-3">
             <button
@@ -1342,7 +1342,7 @@ export default function VisualsApp() {
                 aria-label={isPreviewing ? "Pausar audio" : "Previsualizar audio"}
                 className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
                   isPreviewing
-                    ? "border-amber-400/50 bg-amber-400/20 text-amber-300"
+                    ? "border-[var(--accent)]/50 bg-[var(--accent)]/20 text-[var(--accent)]"
                     : "border-white/15 bg-white/10 text-white"
                 }`}
               >
@@ -1404,7 +1404,7 @@ export default function VisualsApp() {
                               : item.id === "aura-side"
                               ? "bg-[#070709] text-white"
                               : item.id === "minimal"
-                              ? "bg-[#09090b] text-white"
+                              ? "bg-[var(--bg-canvas)] text-white"
                               : "bg-[#0b0b0d] text-white"
                           }`}
                         >
@@ -1417,7 +1417,7 @@ export default function VisualsApp() {
 
                           {item.id === "aura-side" ? (
                             <div className="relative flex items-center justify-center">
-                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-amber-500/40 to-zinc-800 shadow-[0_0_32px_rgba(245,158,11,0.45)]" />
+                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-[var(--accent)]/40 to-zinc-800 shadow-[0_0_32px_rgba(245,197,24,0.45)]" />
                             </div>
                           ) : item.id === "untitled-player" ? (
                             <div className="flex w-full flex-col items-center gap-2.5">
@@ -1545,7 +1545,7 @@ export default function VisualsApp() {
               onPointerCancel={() => {
                 draggingWaveRef.current = false;
               }}
-              className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[#141416] px-1"
+              className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[var(--bg-surface)] px-1"
             >
               {/* Barras de waveform */}
               <div className="flex h-10 w-full items-center justify-between gap-[2px]">
@@ -1621,7 +1621,7 @@ export default function VisualsApp() {
           {(isExporting || exportNote) && (
             <div className="mt-3 px-4">
               {isExporting ? (
-                <div className="rounded-xl border border-white/10 bg-[#141416] px-3 py-2">
+                <div className="rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 py-2">
                   <div className="flex items-center justify-between text-[11px] text-white/80">
                     <span>{exportStage}</span>
                     <span className="font-mono">{Math.round(exportProgress)}%</span>
@@ -1645,14 +1645,14 @@ export default function VisualsApp() {
 
           {/* 4. Selector de Beat (Proyectos de Beats o Beat Externo) */}
           <section className="mt-4 space-y-2.5 px-4">
-            <div className="rounded-2xl border border-white/10 bg-[#141416] p-3.5">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <Disc3 className="h-4 w-4 text-amber-400" />
+                  <Disc3 className="h-4 w-4 text-[var(--accent)]" />
                   Elegir Beat de tus Proyectos
                 </span>
                 {loadingBeatSource && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-amber-400">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent)]">
                     <Loader2 className="h-3 w-3 animate-spin" />
                     Cargando...
                   </span>
@@ -1668,7 +1668,7 @@ export default function VisualsApp() {
                       setSelectedProjectId(nextId);
                       setSelectedTrackId("");
                     }}
-                    className="w-full rounded-xl border border-white/10 bg-[#09090b] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
                   >
                     <option value="">Selecciona carpeta / proyecto...</option>
                     {beatProjects.map((proj) => (
@@ -1700,7 +1700,7 @@ export default function VisualsApp() {
                       });
                     }}
                     disabled={!selectedProjectId || projectTracks.length === 0 || loadingBeatSource}
-                    className="w-full rounded-xl border border-white/10 bg-[#09090b] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none disabled:opacity-45"
+                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none disabled:opacity-45"
                   >
                     <option value="">
                       {selectedProjectId
@@ -1731,9 +1731,9 @@ export default function VisualsApp() {
             <div className="grid grid-cols-2 gap-2.5">
               <label
                 htmlFor="visuals-audio-input"
-                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[#141416] px-3 py-2.5 active:bg-white/5"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 py-2.5 active:bg-white/5"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-amber-400">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[var(--accent)]">
                   <Music className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
@@ -1746,7 +1746,7 @@ export default function VisualsApp() {
 
               <label
                 htmlFor="visuals-cover-input"
-                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[#141416] px-3 py-2.5 active:bg-white/5"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 py-2.5 active:bg-white/5"
               >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-white/75">
                   <ImageIcon className="h-4 w-4" />
@@ -1761,7 +1761,7 @@ export default function VisualsApp() {
             </div>
 
             {/* Ajustes colapsables */}
-            <div className="rounded-2xl border border-white/10 bg-[#141416] p-3">
+            <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3">
               <button
                 type="button"
                 onClick={() => setMobileSettingsOpen((v) => !v)}
@@ -1785,7 +1785,7 @@ export default function VisualsApp() {
                         type="text"
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="w-full rounded-lg border border-white/10 bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-white focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1794,7 +1794,7 @@ export default function VisualsApp() {
                         type="text"
                         value={handle}
                         onChange={(e) => setHandle(e.target.value)}
-                        className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="w-full rounded-lg border border-white/10 bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-white focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1804,7 +1804,7 @@ export default function VisualsApp() {
                     <select
                       value={fontPreset}
                       onChange={(e) => setFontPreset(e.target.value as FontPresetId)}
-                      className="w-full rounded-lg border border-white/10 bg-[#09090b] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                      className="w-full rounded-lg border border-white/10 bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-white focus:outline-none"
                     >
                       {FONT_PRESETS.map((fp) => (
                         <option key={fp.id} value={fp.id}>
@@ -2244,7 +2244,7 @@ export default function VisualsApp() {
                       }`}
                       style={
                         preset.hex
-                          ? { backgroundColor: preset.hex, color: "#09090B" }
+                          ? { backgroundColor: preset.hex, color: "#1a1a1a" }
                           : undefined
                       }
                     >
@@ -2254,7 +2254,7 @@ export default function VisualsApp() {
                   <input
                     type="color"
                     aria-label="Color de onda personalizado"
-                    value={customAccent || "#F59E0B"}
+                    value={customAccent || "#f5c518"}
                     onChange={(e) => setCustomAccent(e.target.value)}
                     className="h-6 w-7 cursor-pointer rounded border border-[var(--border-subtle)] bg-transparent p-0"
                   />
@@ -2306,7 +2306,7 @@ export default function VisualsApp() {
                   step={0.1}
                   value={intensity}
                   onChange={(e) => setIntensity(Number(e.target.value))}
-                  className="mt-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                  className="mt-1.5 w-full cursor-pointer accent-[#f5c518]"
                 />
               </div>
 
@@ -2324,7 +2324,7 @@ export default function VisualsApp() {
                   step={0.1}
                   value={strokeScale}
                   onChange={(e) => setStrokeScale(Number(e.target.value))}
-                  className="mt-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                  className="mt-1.5 w-full cursor-pointer accent-[#f5c518]"
                 />
               </div>
 
@@ -2334,7 +2334,7 @@ export default function VisualsApp() {
                   type="checkbox"
                   checked={showTimecode}
                   onChange={(e) => setShowTimecode(e.target.checked)}
-                  className="accent-[#F59E0B]"
+                  className="accent-[#f5c518]"
                 />
               </label>
 
@@ -2344,7 +2344,7 @@ export default function VisualsApp() {
                   type="checkbox"
                   checked={showWatermark}
                   onChange={(e) => setShowWatermark(e.target.checked)}
-                  className="accent-[#F59E0B]"
+                  className="accent-[#f5c518]"
                 />
               </label>
 
@@ -2355,7 +2355,7 @@ export default function VisualsApp() {
                     type="checkbox"
                     checked={showCoverInWave}
                     onChange={(e) => setShowCoverInWave(e.target.checked)}
-                    className="accent-[#F59E0B]"
+                    className="accent-[#f5c518]"
                   />
                 </label>
               )}

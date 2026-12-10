@@ -351,7 +351,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 Consola de Administración
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                Acceso privado restringido al administrador de Studio Hub.
+                Acceso privado restringido al administrador de MonchiHub.
               </p>
             </div>
           </div>
@@ -620,7 +620,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                   onClick={() => void handleToggleAppVisibility(app.id)}
                   className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
                     isHidden
-                      ? "border-amber-500/40 bg-amber-500/10"
+                      ? "border-[var(--accent)]/40 bg-[var(--accent)]/10"
                       : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 hover:border-[var(--border-strong)]"
                   }`}
                 >
@@ -629,7 +629,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                       {app.label}
                     </span>
                     {isHidden ? (
-                      <EyeOff className="h-4 w-4 shrink-0 text-amber-400" />
+                      <EyeOff className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                     ) : (
                       <Eye className="h-4 w-4 shrink-0 text-emerald-400" />
                     )}
@@ -640,7 +640,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                   <span
                     className={`mt-3 inline-flex w-fit rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ${
                       isHidden
-                        ? "bg-amber-500/20 text-amber-300"
+                        ? "bg-[var(--accent)]/20 text-[var(--accent)]"
                         : "bg-emerald-500/15 text-emerald-300"
                     }`}
                   >
