@@ -303,6 +303,7 @@ export function App() {
                 healthData={healthData}
                 isAdmin={isAdmin}
                 hiddenApps={hiddenApps}
+                user={user}
               />
             )}
           />

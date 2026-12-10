@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ArrowUpRight, ChevronRight, Disc, Download, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Bell, ChevronRight, Disc, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
 import { useDevView } from "../core/DevViewContext";
-import { EngineBadge, OledDisplay } from "../core/ui";
+import { OledDisplay } from "../core/ui";
 import { XmbBackground } from "../core/XmbBackground";
 import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
-import type { BackendStatus, HealthResponse } from "../lib/types";
+import type { BackendStatus, HealthResponse, User } from "../lib/types";
 
 interface HubSelectorProps {
   backendStatus: BackendStatus;
   healthData: HealthResponse | null;
   isAdmin?: boolean;
   hiddenApps?: string[];
+  user?: User | null;
 }
 
 interface LauncherItem {
@@ -127,15 +128,29 @@ const DESKTOP_ITEM: XmbItem = {
   external: true,
 };
 
-// Filas verticales del panel del módulo seleccionado (estilo XMB).
-// Solo la fila "Abrir" navega; las demás son información del módulo.
-const XMB_ROWS = ["open", "status", "engine"] as const;
+// Número de notificaciones de ejemplo: no hay sistema de
+// notificaciones real, es solo el cuadro de usuario del mockup.
+const EXAMPLE_NOTIFICATIONS = 4;
+
+function formatMadridDateTime(now: Date): string {
+  const parts = new Intl.DateTimeFormat("es-ES", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Europe/Madrid",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("day")}/${get("month")} ${get("hour")}:${get("minute")}`;
+}
 
 export function HubSelector({
   backendStatus,
   healthData,
   isAdmin = false,
   hiddenApps = [],
+  user = null,
 }: HubSelectorProps) {
   const { isDevView } = useDevView();
   const navigate = useNavigate();
@@ -148,7 +163,14 @@ export function HubSelector({
   const items: XmbItem[] = showDesktop ? [...visibleApps, DESKTOP_ITEM] : visibleApps;
 
   const [selected, setSelected] = useState(0);
-  const [rowFocus, setRowFocus] = useState(0);
+
+  // Reloj del cuadro de usuario: fecha y hora en español
+  // (Europe/Madrid), actualizado cada 30 segundos.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Pista de scroll en móvil: la fila XMB cabe ~3 módulos en pantalla
   // estrecha y el resto solo se descubre deslizando. La pista solo se
@@ -175,29 +197,11 @@ export function HubSelector({
   // la selección nunca puede quedar fuera de rango.
   useEffect(() => {
     setSelected((prev) => Math.min(prev, Math.max(items.length - 1, 0)));
-    setRowFocus(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items.length]);
 
   const active = items[selected] ?? items[0];
   if (!active) return null;
-
-  const statusText = (app: XmbItem) =>
-    !app.requiresBackend
-      ? isDevView
-        ? "Ejecución inmediata en navegador"
-        : "Funciona directo en tu navegador"
-      : backendStatus === "online"
-        ? isDevView
-          ? "Conectado a Neon + B2 + Drive"
-          : "Conectado a tu nube"
-        : backendStatus === "waking"
-          ? isDevView
-            ? "Activando contenedor..."
-            : "Conectando..."
-          : isDevView
-            ? "Modo demo local disponible"
-            : "Modo sin conexión";
 
   const openItem = (app: XmbItem) => {
     if (app.external) {
@@ -207,88 +211,80 @@ export function HubSelector({
     }
   };
 
-  // Navegación XMB por teclado: ←/→ cambia de categoría, ↑/↓ mueve el
-  // foco por las filas verticales, Enter abre la fila enfocada (o el
-  // módulo si la fila es informativa).
+  // Navegación XMB por teclado: ←/→ cambia de categoría, Enter abre.
   const onXmbKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       setSelected((prev) => (prev - 1 + items.length) % items.length);
-      setRowFocus(0);
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
       setSelected((prev) => (prev + 1) % items.length);
-      setRowFocus(0);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setRowFocus((prev) => (prev - 1 + XMB_ROWS.length) % XMB_ROWS.length);
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setRowFocus((prev) => (prev + 1) % XMB_ROWS.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
       openItem(active);
     }
   };
 
-  const isHiddenForUsers = (app: XmbItem) => isAdmin && hiddenSet.has(app.id);
+  const username = user?.username ?? "monchi";
+  const studioStatus =
+    backendStatus === "online"
+      ? "LISTO"
+      : backendStatus === "waking"
+        ? "CONECTANDO..."
+        : "SIN CONEXIÓN";
 
   return (
-    <main className="relative mx-auto min-h-[78vh] w-full max-w-7xl px-4 py-8 text-white sm:px-6 sm:py-10">
+    <main className="relative flex min-h-dvh w-full flex-col text-white">
       <XmbBackground />
 
-      <div className="relative z-10">
-        {/* Encabezado limpio */}
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-white/20 pb-6">
-          <div>
-            <h1 className="xmb-glow text-2xl font-medium tracking-tight text-white sm:text-3xl">
-              {isDevView ? "Lanzador de Aplicaciones (Dev)" : "Tu Estudio"}
-            </h1>
-            <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-white/70 sm:text-sm">
-              {isDevView
-                ? "Vista de desarrollador: herramientas locales en 0 ms y motor cloud en segundo plano."
-                : "Elige dónde quieres trabajar hoy. Todos tus sonidos, beats y visuales reunidos en un solo lugar."}
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-8 sm:px-6 sm:py-10">
+        {/* Encabezado: título y cuadro de usuario, solo en el hub */}
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <h1 className="xmb-glow text-3xl font-medium tracking-tight text-white sm:text-4xl">
+            {isDevView ? "Lanzador de Aplicaciones (Dev)" : "Tu Estudio"}
+          </h1>
+
+          <div
+            aria-label="Usuario y estado del estudio"
+            className="rounded-xl border border-white/25 bg-black/30 px-4 py-3 text-right shadow-lg"
+          >
+            <div className="flex items-center justify-end gap-3">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-sm font-semibold uppercase text-white">
+                {username.charAt(0)}
+              </span>
+              <span className="flex items-center gap-1.5 font-mono text-xs text-white/90">
+                <Bell className="h-3.5 w-3.5" />
+                {EXAMPLE_NOTIFICATIONS}
+              </span>
+              <span className="font-mono text-sm font-medium text-white">
+                {formatMadridDateTime(now)}
+              </span>
+            </div>
+            <p className="mt-1.5 text-sm text-white/90">
+              {username} <span className="text-white/60">•</span>{" "}
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`led-dot ${backendStatus === "online" ? "led-online" : backendStatus === "waking" ? "led-waking animate-pulse" : "led-offline"}`}
+                />
+                Online
+              </span>
+            </p>
+            <p className="mt-0.5 font-mono text-xs text-white/80">
+              Tu Estudio:{" "}
+              <span className="font-semibold text-[var(--accent)]">{studioStatus}</span>
             </p>
           </div>
-
-          <OledDisplay className="flex items-center gap-3 px-3.5 py-2 font-mono text-[11px]">
-            <span
-              className={`led-dot ${
-                backendStatus === "online"
-                  ? "led-online"
-                  : backendStatus === "waking"
-                    ? "led-waking animate-pulse"
-                    : "led-offline"
-              }`}
-            />
-            <span className="text-[var(--text-secondary)]">
-              {isDevView ? "SERVIDOR:" : "ESTUDIO:"}
-            </span>
-            <span className="font-semibold uppercase text-[var(--text-primary)]">
-              {backendStatus === "online"
-                ? isDevView
-                  ? "ONLINE"
-                  : "LISTO"
-                : backendStatus === "waking"
-                  ? isDevView
-                    ? "ACTIVANDO..."
-                    : "CONECTANDO..."
-                  : isDevView
-                    ? "REPOSO"
-                    : "SIN CONEXIÓN"}
-            </span>
-          </OledDisplay>
         </header>
 
-        {/* XMB: fila horizontal de categorías */}
+        {/* XMB: fila horizontal de categorías. Un solo clic abre. */}
         <section
           aria-label="Herramientas disponibles"
-          className="mt-7 outline-none"
+          className="mt-10 flex flex-1 flex-col justify-center outline-none sm:mt-14"
           tabIndex={0}
           onKeyDown={onXmbKeyDown}
         >
           <ul
-            role="tablist"
+            role="list"
             aria-label="Módulos de MonchiHub"
             ref={rowRef}
             onScroll={updateScrollHint}
@@ -301,14 +297,10 @@ export function HubSelector({
                 <li key={app.id} className="shrink-0">
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={isSelected}
                     aria-label={isDevView ? app.devTitle : app.title}
-                    onClick={() => {
-                      setSelected(index);
-                      setRowFocus(0);
-                    }}
-                    onDoubleClick={() => openItem(app)}
+                    onMouseEnter={() => setSelected(index)}
+                    onFocus={() => setSelected(index)}
+                    onClick={() => openItem(app)}
                     className="flex w-28 flex-col items-center gap-2 rounded-2xl px-1 py-2 outline-none transition-all duration-300 sm:w-36"
                   >
                     <span
@@ -352,91 +344,10 @@ export function HubSelector({
               <ChevronRight className="-ml-2.5 h-3.5 w-3.5 animate-pulse text-white" />
             </p>
           )}
-
-          {/* XMB: columna vertical del módulo seleccionado */}
-          <div className="mt-4 rounded-2xl border border-white/20 bg-black/30 p-5 sm:p-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-white/60">
-                {isDevView ? active.devSubtitle : active.subtitle}
-              </p>
-              {isHiddenForUsers(active) && (
-                <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
-                  Oculta a usuarios
-                </span>
-              )}
-              {isDevView && <EngineBadge mode={active.engine} />}
-            </div>
-
-            <h2 className="xmb-glow mt-2 text-2xl font-medium tracking-tight text-white sm:text-3xl">
-              {isDevView ? active.devTitle : active.title}
-            </h2>
-            <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-white/80 sm:text-base">
-              {isDevView ? active.devDescription : active.description}
-            </p>
-
-            <ul className="mt-5 space-y-1 border-t border-white/15 pt-3">
-              <li>
-                {active.external ? (
-                  <a
-                    id={`hub-card-${active.id}`}
-                    href={active.to}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`flex w-full items-center justify-between rounded-[12px] px-3 py-2.5 text-sm font-medium transition-colors ${
-                      rowFocus === 0
-                        ? "bg-white/25 text-white shadow-[inset_3px_0_0_#ffffff]"
-                        : "text-white/90"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Download className="h-4 w-4" />
-                      Descargar app
-                    </span>
-                    <ArrowUpRight className="h-4 w-4" />
-                  </a>
-                ) : (
-                  <Link
-                    id={`hub-card-${active.id}`}
-                    to={active.to}
-                    className={`flex w-full items-center justify-between rounded-[12px] px-3 py-3 text-base font-semibold transition-colors ${
-                      rowFocus === 0
-                        ? "bg-white/25 text-white shadow-[inset_3px_0_0_#ffffff]"
-                        : "text-white"
-                    }`}
-                  >
-                    <span>{isDevView ? "Abrir módulo" : "Abrir"}</span>
-                    <ArrowUpRight className="h-5 w-5" />
-                  </Link>
-                )}
-              </li>
-              <li
-                className={`flex items-center justify-between rounded-[12px] px-3 py-2.5 text-sm ${
-                  rowFocus === 1 ? "bg-white/20 shadow-[inset_3px_0_0_#ffffff]" : ""
-                }`}
-              >
-                <span className="text-white/60">Estado</span>
-                <span className="text-white">{statusText(active)}</span>
-              </li>
-              <li
-                className={`flex items-center justify-between rounded-[12px] px-3 py-2.5 text-sm ${
-                  rowFocus === 2 ? "bg-white/20 shadow-[inset_3px_0_0_#ffffff]" : ""
-                }`}
-              >
-                <span className="text-white/60">Motor</span>
-                <span className="font-mono text-white">
-                  {active.engine === "local"
-                    ? "local"
-                    : active.engine === "cron"
-                      ? "cron · cada 6 h"
-                      : "cloud"}
-                </span>
-              </li>
-            </ul>
-          </div>
         </section>
 
-        {/* Estado de tu nube */}
-        <section aria-label="Estado de tu nube" className="mt-8">
+        {/* Estado de tu nube, pegado al final de la pantalla */}
+        <section aria-label="Estado de tu nube" className="mt-auto pt-8">
           <OledDisplay className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
             <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
               <HardDrive className="h-4 w-4 text-[var(--accent)]" />
