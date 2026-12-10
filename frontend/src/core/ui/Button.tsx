@@ -13,22 +13,22 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[#F59E0B] text-[#09090B] font-semibold border border-[#FBBF24]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_2px_8px_rgba(245,158,11,0.22)] hover:bg-[#FBBF24] active:scale-[0.98]",
+    "bg-[var(--untitled-label-primary)] text-[var(--untitled-bg-primary)] font-medium border border-transparent hover:opacity-90 active:scale-[0.98]",
   secondary:
-    "studio-control text-[var(--text-primary)] font-medium hover:bg-[#252A35] hover:border-[var(--border-strong)] active:scale-[0.98]",
+    "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-hover)] active:scale-[0.98]",
   ghost:
     "bg-transparent text-[var(--text-secondary)] font-medium border border-transparent hover:bg-white/[0.05] hover:text-[var(--text-primary)] active:scale-[0.98]",
   danger:
-    "bg-red-500/12 text-red-300 font-medium border border-red-500/30 hover:bg-red-500/20 hover:text-red-200 active:scale-[0.98]",
+    "bg-[var(--untitled-red)]/10 text-[var(--untitled-red)] font-medium border border-[var(--untitled-red)]/40 hover:bg-[var(--untitled-red)]/20 active:scale-[0.98]",
   oled:
-    "oled-well text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:scale-[0.98]",
+    "bg-[var(--bg-elevated)] text-[var(--text-secondary)] font-medium border border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:scale-[0.98]",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "min-h-[34px] px-3 text-xs gap-1.5 rounded-lg",
-  md: "min-h-[38px] px-3.5 text-xs gap-2 rounded-lg",
-  lg: "min-h-[42px] px-4 text-sm gap-2 rounded-lg",
-  icon: "h-9 w-9 p-0 rounded-lg justify-center",
+  sm: "min-h-[34px] px-3 text-xs gap-1.5 rounded-full",
+  md: "min-h-[38px] px-3.5 text-xs gap-2 rounded-full",
+  lg: "min-h-[42px] px-4 text-sm gap-2 rounded-full",
+  icon: "h-9 w-9 p-0 rounded-full justify-center",
 };
 
 export function Button({

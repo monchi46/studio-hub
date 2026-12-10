@@ -5,7 +5,7 @@ export function Skeleton({ className = "" }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-lg bg-white/[0.04] border border-white/[0.03] ${className}`}
+      className={`animate-pulse rounded-xl bg-white/[0.05] border border-[var(--border-subtle)] ${className}`}
     />
   );
 }
@@ -21,7 +21,7 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
       {icon && (
-        <div className="oled-well mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl text-[var(--accent)]">
+        <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
           {icon}
         </div>
       )}
@@ -51,12 +51,12 @@ export function AlertBanner({
       icon: <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />,
     },
     warning: {
-      cls: "border-amber-500/30 bg-amber-500/10 text-amber-200",
-      icon: <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />,
+      cls: "border-[var(--accent)]/30 bg-[var(--accent)]/10 text-amber-200",
+      icon: <AlertCircle className="h-4 w-4 shrink-0 text-[var(--accent)]" />,
     },
     error: {
       cls: "border-red-500/30 bg-red-500/10 text-red-200",
-      icon: <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />,
+      icon: <AlertCircle className="h-4 w-4 shrink-0 text-[var(--untitled-red)]" />,
     },
   }[tone];
 

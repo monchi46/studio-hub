@@ -10,18 +10,15 @@ import {
   LogOut,
   MessageSquarePlus,
   MonitorDown,
-  Moon,
   RefreshCw,
   Send,
   Sparkles,
-  Sun,
   Wrench,
 } from "lucide-react";
 import { DESKTOP_APP_DOWNLOAD_URL, submitFeedback } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 import { HUB_CHANGELOG } from "./changelog";
 import { useDevView } from "./DevViewContext";
-import { useHubTheme } from "./ThemeContext";
 import { AlertBanner, Button, Modal } from "./ui";
 
 interface ShellLayoutProps {
@@ -54,7 +51,6 @@ export function ShellLayout({
 }: ShellLayoutProps) {
   const location = useLocation();
   const { isDevView, canToggleDevView, toggleDevView } = useDevView();
-  const { theme, toggleTheme } = useHubTheme();
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackKind, setFeedbackKind] = useState<"suggestion" | "bug">("suggestion");
@@ -120,10 +116,10 @@ export function ShellLayout({
               to="/"
               className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight text-[var(--text-primary)]"
             >
-              <span className="oled-well flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)]">
+              <span className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)]">
                 <Disc3 className="h-4 w-4" />
               </span>
-              <span className="hidden xs:inline sm:inline">Studio Hub</span>
+              <span className="hidden xs:inline sm:inline">MonchiHub</span>
             </Link>
 
             {/* Navegación Desktop */}
@@ -143,7 +139,7 @@ export function ShellLayout({
                     to={item.to}
                     className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
                       isActive
-                        ? "studio-control text-[var(--text-primary)]"
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -156,7 +152,7 @@ export function ShellLayout({
                   to="/admin"
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
                     location.pathname === "/admin"
-                      ? "studio-control text-[var(--accent)]"
+                      ? "bg-[var(--bg-surface)] text-[var(--accent)]"
                       : "text-[var(--text-secondary)] hover:bg-white/[0.04] hover:text-[var(--accent)]"
                   }`}
                 >
@@ -172,22 +168,12 @@ export function ShellLayout({
               type="button"
               onClick={() => setChangelogOpen(true)}
               title="Ver novedades y correcciones"
-              className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
+              className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
             >
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span className="hidden lg:inline">Novedades</span>
             </button>
 
-            <button
-              id="nav-theme-toggle"
-              type="button"
-              onClick={toggleTheme}
-              title={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
-              aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
-              className="oled-well inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
-            >
-              {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
 
             {canToggleDevView && (
               <button
@@ -195,9 +181,9 @@ export function ShellLayout({
                 type="button"
                 onClick={toggleDevView}
                 title={isDevView ? "Cambiar a Vista Usuario normal" : "Cambiar a Vista Desarrollador"}
-                className={`oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2 font-mono text-[11px] font-medium transition-colors sm:px-2.5 ${
+                className={`border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex h-8 items-center gap-1.5 rounded-lg px-2 font-mono text-[11px] font-medium transition-colors sm:px-2.5 ${
                   isDevView
-                    ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                    ? "border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent)]"
                     : "text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -216,7 +202,7 @@ export function ShellLayout({
                   setFeedbackOpen(true);
                 }}
                 title="Enviar sugerencia o reportar un bug"
-                className="oled-well inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
+                className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span className="hidden sm:inline">Feedback</span>
@@ -230,7 +216,7 @@ export function ShellLayout({
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Descargar App de Escritorio"
-                className="oled-well hidden h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] md:inline-flex"
+                className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] md:inline-flex"
               >
                 <MonitorDown className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span className="hidden lg:inline">App Escritorio</span>
@@ -242,7 +228,7 @@ export function ShellLayout({
               type="button"
               onClick={onRetryHealth}
               title="Estado del servidor (clic para comprobar)"
-              className="oled-well hidden h-8 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
+              className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center gap-2 rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
             >
               <span className={statusMeta.led} />
               <span className="hidden md:inline">{statusMeta.label}</span>
@@ -254,7 +240,7 @@ export function ShellLayout({
                 <Link
                   to="/profile"
                   title="Ver perfil y cuota"
-                  className="oled-well hidden h-8 items-center rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] lg:inline-flex"
+                  className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center rounded-lg px-2.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] lg:inline-flex"
                 >
                   {user.username}
                 </Link>
@@ -299,7 +285,7 @@ export function ShellLayout({
                 to={item.to}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   isActive
-                    ? "studio-control text-[var(--text-primary)]"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -312,7 +298,7 @@ export function ShellLayout({
               to="/admin"
               className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 location.pathname === "/admin"
-                  ? "studio-control text-[var(--accent)]"
+                  ? "bg-[var(--bg-surface)] text-[var(--accent)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--accent)]"
               }`}
             >
@@ -382,7 +368,7 @@ export function ShellLayout({
                   ? "Ej. Al subir un WAV desde Safari..."
                   : "Ej. Estaría genial poder..."
               }
-              className="oled-well w-full rounded-lg p-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] w-full rounded-xl p-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
@@ -416,7 +402,7 @@ export function ShellLayout({
           {HUB_CHANGELOG.map((entry) => (
             <div
               key={entry.id}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-4"
+              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">

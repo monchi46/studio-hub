@@ -186,16 +186,16 @@ export function HubSelector({
               id={`hub-card-${app.id}`}
               key={app.id}
               to={app.to}
-              className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
+              className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
                     <Icon className="h-5 w-5" />
                   </div>
                   <div className="flex items-center gap-1.5">
                     {isHiddenForUsers && (
-                      <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                      <span className="rounded-md border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
                         Oculta a usuarios
                       </span>
                     )}
@@ -234,16 +234,16 @@ export function HubSelector({
             href={DESKTOP_APP_DOWNLOAD_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="studio-panel group flex flex-col justify-between rounded-xl p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[#151820]"
+            className="group flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
           >
             <div>
               <div className="flex items-center justify-between gap-2">
-                <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
                   <MonitorDown className="h-5 w-5" />
                 </div>
                 <div className="flex items-center gap-1.5">
                   {isAdmin && hiddenSet.has("desktop") && (
-                    <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+                    <span className="rounded-md border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
                       Oculta a usuarios
                     </span>
                   )}

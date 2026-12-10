@@ -96,13 +96,13 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
   return (
     <div className="flex min-h-screen flex-col justify-between bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Cabecera minimalista de bienvenida */}
-      <header className="border-b border-[var(--border-subtle)] bg-[#0C0E12]">
+      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
-            <span className="oled-well flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
               <Disc3 className="h-4 w-4" />
             </span>
-            <span>Studio Hub</span>
+            <span>MonchiHub</span>
           </div>
 
           <button
@@ -128,7 +128,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
           </div>
 
           <h1 className="mt-4 text-3xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
-            Bienvenido a Studio Hub.
+            Bienvenido a MonchiHub.
           </h1>
           <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
             Tu espacio centralizado de producción musical: librería privada de samples, maquetas con
@@ -145,7 +145,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className="oled-well flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
                       <Icon className="h-4 w-4" />
                     </span>
                     <h2 className="text-sm font-semibold text-[var(--text-primary)]">{mod.title}</h2>
@@ -270,7 +270,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
       {/* Pie discreto */}
       <footer className="border-t border-[var(--border-subtle)] py-4">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-[var(--text-muted)] sm:px-6">
-          <span>Studio Hub · Acceso privado con cuenta única</span>
+          <span>MonchiHub · Acceso privado con cuenta única</span>
           <Link
             to="/admin"
             className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]"

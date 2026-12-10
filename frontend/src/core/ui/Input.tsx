@@ -33,17 +33,17 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           ref={ref}
           id={id}
           aria-invalid={Boolean(error)}
-          className={`min-h-[38px] w-full rounded-lg border bg-[var(--bg-oled)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] shadow-[inset_0_1px_3px_rgba(0,0,0,0.65)] transition-colors duration-150 ease-out focus:border-[var(--accent)] focus:outline-none disabled:opacity-50 ${
+          className={`min-h-[38px] w-full rounded-xl border bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors duration-150 ease-out focus:border-[var(--accent)] focus:outline-none disabled:opacity-50 ${
             leftIcon ? "pl-9" : ""
           } ${rightSlot ? "pr-9" : ""} ${
-            error ? "border-red-500/60" : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+            error ? "border-[var(--untitled-red)]/60" : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
           } ${className}`}
           {...rest}
         />
         {rightSlot && <span className="absolute right-2.5 flex items-center">{rightSlot}</span>}
       </div>
       {error ? (
-        <p role="alert" className="mt-1.5 text-xs text-red-300">
+        <p role="alert" className="mt-1.5 text-xs text-[var(--untitled-red)]">
           {error}
         </p>
       ) : hint ? (
@@ -72,7 +72,7 @@ export function SearchInput({ value, onChange, placeholder = "Buscar...", ...res
             type="button"
             onClick={() => onChange("")}
             aria-label="Limpiar búsqueda"
-            className="rounded p-1 text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            className="rounded-full p-1 text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
           >
             <X className="h-3 w-3" />
           </button>
