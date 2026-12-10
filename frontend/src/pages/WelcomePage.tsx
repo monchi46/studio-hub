@@ -98,7 +98,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
       {/* Cabecera minimalista de bienvenida */}
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
+          <div className="flex items-center gap-2.5 text-sm font-medium tracking-tight">
             <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
               <Disc3 className="h-4 w-4" />
             </span>
@@ -109,7 +109,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
             type="button"
             onClick={onRetryHealth}
             title="Estado del servidor cloud (clic para reintentar)"
-            className="oled-well inline-flex h-8 items-center gap-2 rounded-lg px-3 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="oled-well inline-flex h-8 items-center gap-2 rounded-full px-3 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <span className={statusMeta.led} />
             <span>{statusMeta.label}</span>
@@ -127,7 +127,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
             Estudio Privado Cloud
           </div>
 
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
+          <h1 className="mt-4 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
             Bienvenido a MonchiHub.
           </h1>
           <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
@@ -148,7 +148,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
                       <Icon className="h-4 w-4" />
                     </span>
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">{mod.title}</h2>
+                    <h2 className="text-sm font-medium text-[var(--text-primary)]">{mod.title}</h2>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
                     {mod.desc}
@@ -163,7 +163,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
         <section className="lg:col-span-5">
           <SurfaceCard padding="lg">
             <div className="mb-5">
-              <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+              <h2 className="text-lg font-medium tracking-tight text-[var(--text-primary)]">
                 {mode === "login" ? "Entrar con tu usuario" : "Solicitar acceso al Hub"}
               </h2>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
@@ -183,7 +183,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                   setError(null);
                   setSuccessMsg(null);
                 }}
-                className={`h-9 rounded-md text-xs font-medium transition-colors ${
+                className={`h-9 rounded-full text-xs font-medium transition-colors ${
                   mode === "login"
                     ? "studio-control text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -199,7 +199,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                   setError(null);
                   setSuccessMsg(null);
                 }}
-                className={`h-9 rounded-md text-xs font-medium transition-colors ${
+                className={`h-9 rounded-full text-xs font-medium transition-colors ${
                   mode === "request"
                     ? "studio-control text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

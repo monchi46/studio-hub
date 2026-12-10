@@ -83,13 +83,13 @@ export function ProfilePage({
         style={{ backgroundColor: "var(--beats-frost)" }}
       >
         <div className="mx-auto flex h-12 max-w-5xl items-center justify-between px-4">
-          <span className="text-[19px] font-semibold text-[var(--beats-ink)]">Perfil</span>
+          <span className="text-[19px] font-medium text-[var(--beats-ink)]">Perfil</span>
           <span className="text-[13px] text-[var(--beats-slate)]">@{user.username}</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-        <h1 className="text-[40px] font-bold tracking-tight text-[var(--beats-ink)]">
+        <h1 className="text-[40px] font-medium tracking-tight text-[var(--beats-ink)]">
           Tu perfil.
         </h1>
         <p className="mt-2 text-[17px] text-[var(--beats-slate)]">
@@ -103,7 +103,7 @@ export function ProfilePage({
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Almacenamiento</h2>
+            <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Almacenamiento</h2>
             <span className="text-[14px] text-[var(--beats-slate)] tabular-nums">
               {formatBytes(used)} / {formatBytes(quota)} ({pct}%)
             </span>
@@ -131,7 +131,7 @@ export function ProfilePage({
           className="beats-card mt-5 space-y-4 p-6"
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
-          <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Redes y enlaces</h2>
+          <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Redes y enlaces</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             <input
               type="text"
@@ -171,7 +171,7 @@ export function ProfilePage({
           />
           <div className="flex items-center justify-end gap-3">
             {savedOk && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--status-online)]">
                 <Check className="h-3.5 w-3.5" /> Guardado
               </span>
             )}
@@ -187,9 +187,9 @@ export function ProfilePage({
           className="beats-card mt-5 space-y-4 p-6"
           style={{ backgroundColor: "var(--beats-mist)" }}
         >
-          <h2 className="text-[17px] font-semibold text-[var(--beats-ink)]">Cambiar contraseña</h2>
+          <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Cambiar contraseña</h2>
           {pwMsg && (
-            <p className="rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">{pwMsg}</p>
+            <p className="rounded-xl bg-[var(--status-online)]/10 px-3 py-2 text-xs text-[var(--status-online)]">{pwMsg}</p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <input

@@ -67,7 +67,7 @@ export function StudioAuthForm({
             setError(null);
             setSuccessMsg(null);
           }}
-          className={`h-8 rounded-md text-xs font-medium transition-colors ${
+          className={`h-8 rounded-full text-xs font-medium transition-colors ${
             mode === "login"
               ? "studio-control text-[var(--text-primary)]"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -82,7 +82,7 @@ export function StudioAuthForm({
             setError(null);
             setSuccessMsg(null);
           }}
-          className={`h-8 rounded-md text-xs font-medium transition-colors ${
+          className={`h-8 rounded-full text-xs font-medium transition-colors ${
             mode === "request"
               ? "studio-control text-[var(--text-primary)]"
               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -184,7 +184,7 @@ export function LoginView({
             <Disc3 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+            <h1 className="text-base font-medium tracking-tight text-[var(--text-primary)]">
               Acceso a MonchiHub
             </h1>
             <p className="text-xs text-[var(--text-secondary)]">
