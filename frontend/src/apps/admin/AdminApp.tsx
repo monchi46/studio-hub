@@ -343,11 +343,11 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
       <main className="mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
         <SurfaceCard padding="lg">
           <div className="mb-5 flex items-center gap-3">
-            <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+            <div className="oled-well flex h-10 w-10 items-center justify-center rounded-full text-[var(--accent)]">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="text-base font-medium tracking-tight text-[var(--text-primary)]">
                 Consola de Administración
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
@@ -411,11 +411,11 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
     <main className="mx-auto max-w-7xl space-y-6 overflow-x-hidden px-4 py-6 sm:px-6 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="oled-well flex h-10 w-10 items-center justify-center rounded-lg text-[var(--accent)]">
+          <div className="oled-well flex h-10 w-10 items-center justify-center rounded-full text-[var(--accent)]">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+            <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
               Panel de Administración
             </h1>
             <p className="text-xs text-[var(--text-secondary)]">
@@ -449,7 +449,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
           <div className="mt-3 space-y-1.5 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">API Backend</span>
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-400">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--status-online)]">
                 <Activity className="h-3 w-3" />
                 {overview?.server ? formatUptime(overview.server.uptime_seconds) : "..."}
               </span>
@@ -494,7 +494,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             return (
               <>
                 <OledDisplay className="mt-3 flex items-baseline justify-between px-3 py-2 font-mono tabular-nums">
-                  <span className="text-lg font-semibold text-[var(--text-primary)]">
+                  <span className="text-lg font-medium text-[var(--text-primary)]">
                     {formatBytes(used)}
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">
@@ -504,20 +504,20 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
                   <div className="flex h-full w-full">
                     <div className="bg-[var(--accent)]" style={{ width: `${Math.max(splicePct > 0 ? 1 : 0, splicePct)}%` }} />
-                    <div className="bg-sky-400" style={{ width: `${Math.max(beatsPct > 0 ? 1 : 0, beatsPct)}%` }} />
+                    <div className="bg-white" style={{ width: `${Math.max(beatsPct > 0 ? 1 : 0, beatsPct)}%` }} />
                   </div>
                 </div>
                 <div className="mt-2 space-y-1 font-mono text-[11px] tabular-nums">
                   <div className="flex items-center justify-between">
-                    <span className="font-sans text-emerald-400">Disponible libre</span>
-                    <span className="text-emerald-300">{formatBytes(free)}</span>
+                    <span className="font-sans text-[var(--status-online)]">Disponible libre</span>
+                    <span className="text-[var(--status-online)]">{formatBytes(free)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="font-sans text-[var(--text-secondary)]">● Splice</span>
                     <span>{formatBytes(overview?.storage?.splice_bytes ?? 0)}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="font-sans text-sky-400">● Beats</span>
+                    <span className="font-sans text-white">● Beats</span>
                     <span>{formatBytes(overview?.storage?.beats_bytes ?? 0)}</span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -540,7 +540,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             </span>
             <Mail className="h-4 w-4 text-[var(--accent)]" />
           </div>
-          <OledDisplay className="mt-3 px-3 py-2 font-mono text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+          <OledDisplay className="mt-3 px-3 py-2 font-mono text-2xl font-medium tabular-nums text-[var(--text-primary)]">
             {pendingCount}
           </OledDisplay>
           <div className="mt-2 space-y-1 text-[11px] text-[var(--text-muted)]">
@@ -598,7 +598,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
         <SurfaceCard padding="lg">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              <h2 className="text-sm font-medium text-[var(--text-primary)]">
                 Visibilidad de Apps (No Admin)
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
@@ -631,17 +631,17 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     {isHidden ? (
                       <EyeOff className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                     ) : (
-                      <Eye className="h-4 w-4 shrink-0 text-emerald-400" />
+                      <Eye className="h-4 w-4 shrink-0 text-[var(--status-online)]" />
                     )}
                   </div>
                   <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
                     {app.desc}
                   </p>
                   <span
-                    className={`mt-3 inline-flex w-fit rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ${
+                    className={`mt-3 inline-flex w-fit rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
                       isHidden
                         ? "bg-[var(--accent)]/20 text-[var(--accent)]"
-                        : "bg-emerald-500/15 text-emerald-300"
+                        : "bg-[var(--status-online)]/15 text-[var(--status-online)]"
                     }`}
                   >
                     {busy ? "Guardando..." : isHidden ? "Oculta a no admin" : "Visible"}
@@ -659,7 +659,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
           <SurfaceCard padding="lg">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                <h2 className="text-sm font-medium text-[var(--text-primary)]">
                   Solicitudes de Acceso
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
@@ -685,7 +685,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     key={tab.id}
                     type="button"
                     onClick={() => setRequestFilter(tab.id)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
                       requestFilter === tab.id
                         ? "studio-control text-[var(--text-primary)]"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -703,7 +703,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                   value={requestSearch}
                   onChange={(e) => setRequestSearch(e.target.value)}
                   placeholder="Buscar usuario..."
-                  className="oled-well h-8 w-full rounded-lg pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                  className="oled-well h-8 w-full rounded-[12px] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                 />
               </div>
             </div>
@@ -723,7 +723,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 {filteredRequests.map((req) => (
                   <div
                     key={req.id}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3.5"
+                    className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3.5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
@@ -766,7 +766,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                                   [req.id]: e.target.value as "producer" | "admin",
                                 }))
                               }
-                              className="oled-well h-8 rounded-lg px-2.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                              className="oled-well h-8 rounded-[12px] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none"
                             >
                               <option value="producer">Rol: Productor</option>
                               <option value="admin">Rol: Admin</option>
@@ -804,7 +804,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                         onClick={() => void handleDeleteRequest(req)}
                         title="Eliminar del historial"
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--untitled-red)]" />
                       </Button>
                     </div>
                   </div>
@@ -819,7 +819,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
           <SurfaceCard padding="lg">
             <div className="mb-4 flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-[var(--accent)]" />
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              <h2 className="text-sm font-medium text-[var(--text-primary)]">
                 Crear Cuenta Manualmente
               </h2>
             </div>
@@ -853,7 +853,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as "producer" | "admin")}
-                  className="oled-well h-9 w-full rounded-lg px-3 text-xs text-[var(--text-primary)] focus:outline-none"
+                  className="oled-well h-9 w-full rounded-[12px] px-3 text-xs text-[var(--text-primary)] focus:outline-none"
                 >
                   <option value="producer">Productor (acceso normal)</option>
                   <option value="admin">Administrador</option>
@@ -877,7 +877,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-[var(--accent)]" />
                 <div>
-                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  <h2 className="text-sm font-medium text-[var(--text-primary)]">
                     Cuentas & Almacenamiento por Usuario
                   </h2>
                   <p className="text-[11px] text-[var(--text-muted)]">
@@ -886,7 +886,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                       {formatBytes(overview?.storage?.media_quota_bytes ?? 10 * 1024 ** 3)}
                     </span>{" "}
                     · Libre:{" "}
-                    <span className="font-mono text-emerald-400">
+                    <span className="font-mono text-[var(--status-online)]">
                       {formatBytes(
                         Math.max(
                           0,
@@ -908,7 +908,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="Filtrar por usuario o rol..."
-                className="oled-well h-8 w-full rounded-lg pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                className="oled-well h-8 w-full rounded-[12px] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
               />
             </div>
 
@@ -932,7 +932,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 return (
                   <div
                     key={u.id}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3.5 py-3"
+                    className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3.5 py-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -949,7 +949,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
                       <div className="flex items-center gap-2">
                         <div className="text-right">
-                          <div className="font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                          <div className="font-mono text-sm font-medium tabular-nums text-[var(--text-primary)]">
                             {formatBytes(totalBytes)}
                           </div>
                           <div className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
@@ -963,7 +963,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                             title="Eliminar usuario"
                             onClick={() => void handleDeleteUser(u)}
                           >
-                            <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                            <Trash2 className="h-3.5 w-3.5 text-[var(--untitled-red)]" />
                           </Button>
                         )}
                       </div>
@@ -972,7 +972,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                       <div className="flex h-full w-full">
                         <div className="bg-[var(--accent)]" style={{ width: `${splicePct}%` }} />
-                        <div className="bg-sky-400" style={{ width: `${beatsPct}%` }} />
+                        <div className="bg-white" style={{ width: `${beatsPct}%` }} />
                       </div>
                     </div>
 
@@ -1000,7 +1000,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-[var(--accent)]" />
               <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                <h2 className="text-sm font-medium text-[var(--text-primary)]">
                   Sugerencias y Bugs
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
@@ -1027,7 +1027,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 return (
                   <div
                     key={fb.id}
-                    className={`rounded-lg border p-3.5 transition-opacity ${
+                    className={`rounded-[16px] border p-3.5 transition-opacity ${
                       isResolved
                         ? "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/35 opacity-65"
                         : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70"
@@ -1036,10 +1036,10 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
                             isBug
-                              ? "bg-rose-500/15 text-rose-300"
-                              : "bg-sky-500/15 text-sky-300"
+                              ? "bg-[var(--untitled-red)]/15 text-[var(--untitled-red)]"
+                              : "bg-white/[0.06] text-[var(--text-secondary)]"
                           }`}
                         >
                           {isBug ? <Bug className="h-3 w-3" /> : <Lightbulb className="h-3 w-3" />}
@@ -1049,7 +1049,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                           @{fb.username}
                         </span>
                         {fb.page_path && (
-                          <span className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                          <span className="rounded-full bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                             {fb.page_path}
                           </span>
                         )}
@@ -1085,7 +1085,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                         onClick={() => void handleDeleteFeedback(fb)}
                         title="Eliminar feedback"
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--untitled-red)]" />
                       </Button>
                     </div>
                   </div>
