@@ -1,15 +1,27 @@
-/* MonchiHub — Fondo XMB gris (estilo PS3, adaptado).
+/* MonchiHub — Fondo XMB rojo (estilo PS3, adaptado).
  *
- * Solo transform/opacity: las ondas se desplazan en horizontal con
- * translateX, sin blur, sin gradientes y sin brillo. El bucle es
- * perfecto porque cada SVG mide el doble de ancho que su contenedor
- * y contiene dos ciclos de onda idénticos.
+ * Base roja profunda a pantalla completa y ondas de seda rojas que
+ * se desplazan en horizontal con translateX. Solo transform/opacity:
+ * el bucle es perfecto porque cada SVG mide el doble de ancho que su
+ * contenedor y contiene dos ciclos de onda idénticos.
  *
- * Las ondas miden el 55% de alto (antes 42%) para que sean más
- * visibles, también en móvil.
+ * Las ondas miden el 55% de alto y cubren toda la pantalla (tops del
+ * 6% al 74%), no solo la parte baja.
  *
  * Con prefers-reduced-motion la animación se detiene por completo.
  */
+
+.xmb-bg-base {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    155deg,
+    #c81e1e 0%,
+    #a31318 38%,
+    #8e0d13 62%,
+    #6d080d 100%
+  );
+}
 
 .xmb-bg-wave {
   position: absolute;
@@ -22,6 +34,10 @@
   will-change: transform;
 }
 
+.xmb-bg-wave--reverse {
+  animation-name: xmb-drift-reverse;
+}
+
 @keyframes xmb-drift {
   from {
     transform: translateX(0);
@@ -31,8 +47,53 @@
   }
 }
 
+@keyframes xmb-drift-reverse {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.xmb-bg-sparkle {
+  position: absolute;
+  border-radius: 9999px;
+  background: #ffffff;
+  opacity: 0.15;
+  box-shadow: 0 0 8px 2px rgba(255, 255, 255, 0.55);
+  animation-name: xmb-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+@keyframes xmb-twinkle {
+  from {
+    opacity: 0.1;
+  }
+  to {
+    opacity: 0.85;
+  }
+}
+
+/* Brillo blanco estilo PS3 para el título y la categoría
+ * seleccionada (texto e icono). Solo text-shadow / drop-shadow,
+ * sin capas ni blur extra. */
+.xmb-glow {
+  text-shadow:
+    0 0 18px rgba(255, 255, 255, 0.55),
+    0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.xmb-icon-glow {
+  filter: drop-shadow(0 0 16px rgba(255, 255, 255, 0.75))
+    drop-shadow(0 0 4px rgba(255, 255, 255, 0.5));
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .xmb-bg-wave {
+  .xmb-bg-wave,
+  .xmb-bg-sparkle {
     animation: none;
   }
 }

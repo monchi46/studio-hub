@@ -213,17 +213,17 @@ export function HubSelector({
   const isHiddenForUsers = (app: XmbItem) => isAdmin && hiddenSet.has(app.id);
 
   return (
-    <main className="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+    <main className="relative mx-auto min-h-[78vh] w-full max-w-7xl px-4 py-8 text-white sm:px-6 sm:py-10">
       <XmbBackground />
 
       <div className="relative z-10">
         {/* Encabezado limpio */}
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-white/20 pb-6">
           <div>
-            <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)] sm:text-3xl">
+            <h1 className="xmb-glow text-2xl font-medium tracking-tight text-white sm:text-3xl">
               {isDevView ? "Lanzador de Aplicaciones (Dev)" : "Tu Estudio"}
             </h1>
-            <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
+            <p className="mt-1.5 max-w-[64ch] text-xs leading-relaxed text-white/70 sm:text-sm">
               {isDevView
                 ? "Vista de desarrollador: herramientas locales en 0 ms y motor cloud en segundo plano."
                 : "Elige dónde quieres trabajar hoy. Todos tus sonidos, beats y visuales reunidos en un solo lugar."}
@@ -286,28 +286,30 @@ export function HubSelector({
                       setRowFocus(0);
                     }}
                     onDoubleClick={() => openItem(app)}
-                    className="flex w-24 flex-col items-center gap-2 rounded-2xl px-1 py-2 outline-none sm:w-28"
+                    className="flex w-28 flex-col items-center gap-2 rounded-2xl px-1 py-2 outline-none transition-all duration-300 sm:w-36"
                   >
                     <span
-                      className={`flex h-16 w-16 items-center justify-center rounded-full border transition-colors duration-150 sm:h-[72px] sm:w-[72px] ${
+                      className={`flex items-center justify-center rounded-full border transition-all duration-300 ${
                         isSelected
-                          ? "border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          ? "xmb-icon-glow h-24 w-24 border-white bg-white/15 text-white ring-2 ring-white/70 sm:h-32 sm:w-32"
+                          : "h-16 w-16 border-white/25 bg-white/5 text-white/60 hover:text-white sm:h-20 sm:w-20"
                       }`}
                     >
-                      <Icon className="h-7 w-7" />
+                      <Icon className={isSelected ? "h-11 w-11 sm:h-14 sm:w-14" : "h-7 w-7 sm:h-8 sm:w-8"} />
                     </span>
                     <span
-                      className={`text-center text-xs font-medium leading-tight ${
-                        isSelected ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+                      className={`text-center leading-tight ${
+                        isSelected
+                          ? "xmb-glow text-sm font-semibold text-white sm:text-base"
+                          : "text-xs font-medium text-white/60"
                       }`}
                     >
                       {isDevView ? app.devTitle : app.title}
                     </span>
                     <span
                       aria-hidden="true"
-                      className={`h-0.5 w-10 rounded-full ${
-                        isSelected ? "bg-[var(--accent)]" : "bg-transparent"
+                      className={`h-1 w-12 rounded-full ${
+                        isSelected ? "bg-white shadow-[0_0_10px_rgba(255,255,255,0.9)]" : "bg-transparent"
                       }`}
                     />
                   </button>
@@ -317,9 +319,9 @@ export function HubSelector({
           </ul>
 
           {/* XMB: columna vertical del módulo seleccionado */}
-          <div className="mt-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div className="mt-4 rounded-2xl border border-white/20 bg-black/30 p-5 sm:p-6">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-white/60">
                 {isDevView ? active.devSubtitle : active.subtitle}
               </p>
               {isHiddenForUsers(active) && (
@@ -330,14 +332,14 @@ export function HubSelector({
               {isDevView && <EngineBadge mode={active.engine} />}
             </div>
 
-            <h2 className="mt-2 text-xl font-medium tracking-tight text-[var(--text-primary)]">
+            <h2 className="xmb-glow mt-2 text-2xl font-medium tracking-tight text-white sm:text-3xl">
               {isDevView ? active.devTitle : active.title}
             </h2>
-            <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-[var(--text-secondary)]">
+            <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-white/80 sm:text-base">
               {isDevView ? active.devDescription : active.description}
             </p>
 
-            <ul className="mt-5 space-y-1 border-t border-[var(--border-subtle)] pt-3">
+            <ul className="mt-5 space-y-1 border-t border-white/15 pt-3">
               <li>
                 {active.external ? (
                   <a
@@ -347,8 +349,8 @@ export function HubSelector({
                     rel="noopener noreferrer"
                     className={`flex w-full items-center justify-between rounded-[12px] px-3 py-2.5 text-sm font-medium transition-colors ${
                       rowFocus === 0
-                        ? "bg-[var(--bg-surface-hover)] text-[var(--accent)]"
-                        : "text-[var(--text-primary)]"
+                        ? "bg-white/25 text-white shadow-[inset_3px_0_0_#ffffff]"
+                        : "text-white/90"
                     }`}
                   >
                     <span className="flex items-center gap-2">
@@ -361,32 +363,32 @@ export function HubSelector({
                   <Link
                     id={`hub-card-${active.id}`}
                     to={active.to}
-                    className={`flex w-full items-center justify-between rounded-[12px] px-3 py-2.5 text-sm font-medium transition-colors ${
+                    className={`flex w-full items-center justify-between rounded-[12px] px-3 py-3 text-base font-semibold transition-colors ${
                       rowFocus === 0
-                        ? "bg-[var(--bg-surface-hover)] text-[var(--accent)]"
-                        : "text-[var(--text-primary)]"
+                        ? "bg-white/25 text-white shadow-[inset_3px_0_0_#ffffff]"
+                        : "text-white"
                     }`}
                   >
                     <span>{isDevView ? "Abrir módulo" : "Abrir"}</span>
-                    <ArrowUpRight className="h-4 w-4" />
+                    <ArrowUpRight className="h-5 w-5" />
                   </Link>
                 )}
               </li>
               <li
-                className={`flex items-center justify-between rounded-[12px] px-3 py-2 text-xs ${
-                  rowFocus === 1 ? "bg-[var(--bg-surface-hover)]" : ""
+                className={`flex items-center justify-between rounded-[12px] px-3 py-2.5 text-sm ${
+                  rowFocus === 1 ? "bg-white/20 shadow-[inset_3px_0_0_#ffffff]" : ""
                 }`}
               >
-                <span className="text-[var(--text-muted)]">Estado</span>
-                <span className="text-[var(--text-secondary)]">{statusText(active)}</span>
+                <span className="text-white/60">Estado</span>
+                <span className="text-white">{statusText(active)}</span>
               </li>
               <li
-                className={`flex items-center justify-between rounded-[12px] px-3 py-2 text-xs ${
-                  rowFocus === 2 ? "bg-[var(--bg-surface-hover)]" : ""
+                className={`flex items-center justify-between rounded-[12px] px-3 py-2.5 text-sm ${
+                  rowFocus === 2 ? "bg-white/20 shadow-[inset_3px_0_0_#ffffff]" : ""
                 }`}
               >
-                <span className="text-[var(--text-muted)]">Motor</span>
-                <span className="font-mono text-[var(--text-secondary)]">
+                <span className="text-white/60">Motor</span>
+                <span className="font-mono text-white">
                   {active.engine === "local"
                     ? "local"
                     : active.engine === "cron"
