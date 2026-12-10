@@ -5,6 +5,9 @@
  * perfecto porque cada SVG mide el doble de ancho que su contenedor
  * y contiene dos ciclos de onda idénticos.
  *
+ * Las ondas miden el 55% de alto (antes 42%) para que sean más
+ * visibles, también en móvil.
+ *
  * Con prefers-reduced-motion la animación se detiene por completo.
  */
 
@@ -12,7 +15,7 @@
   position: absolute;
   left: 0;
   width: 200%;
-  height: 42%;
+  height: 55%;
   animation-name: xmb-drift;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
