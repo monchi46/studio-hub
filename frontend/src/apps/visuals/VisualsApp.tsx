@@ -6,6 +6,7 @@ import {
   Download,
   Image as ImageIcon,
   Loader2,
+  Move,
   Music,
   Play,
   RotateCcw,
@@ -41,7 +42,7 @@ interface BeatPresetPayload {
 }
 
 type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player" | "preview-movil";
-type FontPresetId = "jetbrains" | "inter" | "space" | "plex" | "serif";
+type FontPresetId = "untitled" | "jetbrains" | "inter" | "space" | "plex" | "serif" | "system";
 type ClipDuration = number;
 type ExportFps = 30 | 60;
 
@@ -57,12 +58,86 @@ const WAVE_PEAK_COUNT = 140;
 const AURA_SIDE_BARS = 18;
 
 const FONT_PRESETS: { id: FontPresetId; label: string; family: string }[] = [
+  // UntitledSans es la fuente principal del hub (kit untitled, ya vendada
+  // en frontend/src/untitled-ui-kit/): primera y recomendada.
+  { id: "untitled", label: "UntitledSans ★ Hub", family: "'UntitledSans', -apple-system, sans-serif" },
   { id: "jetbrains", label: "Mono (Onda)", family: "'JetBrains Mono', monospace" },
   { id: "inter", label: "Inter", family: "'Inter', -apple-system, sans-serif" },
   { id: "space", label: "Space Grotesk", family: "'Space Grotesk', sans-serif" },
   { id: "plex", label: "IBM Plex", family: "'IBM Plex Mono', monospace" },
   { id: "serif", label: "Editorial Serif", family: "'Instrument Serif', Georgia, serif" },
+  { id: "system", label: "Sans del sistema", family: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" },
 ];
+
+/** Elementos del lienzo 9:16 que el usuario puede mover. */
+type LayoutElementId = "title" | "handle" | "cover" | "wave" | "timecode" | "pill" | "controls";
+interface ElementOffset {
+  x: number;
+  y: number;
+}
+type LayoutMap = Partial<Record<LayoutElementId, ElementOffset>>;
+
+const LAYOUT_STORAGE_KEY = "monchihub-visuals-layout-v1";
+
+const LAYOUT_ELEMENTS: { id: LayoutElementId; label: string }[] = [
+  { id: "title", label: "Título" },
+  { id: "handle", label: "@handle" },
+  { id: "cover", label: "Portada" },
+  { id: "wave", label: "Onda / barras" },
+  { id: "timecode", label: "Minutero" },
+  { id: "pill", label: "Píldora" },
+  { id: "controls", label: "Controles" },
+];
+
+/** Posición base (en px del lienzo 1080×1920) de cada elemento movible, por plantilla. */
+const LAYOUT_ANCHORS: Record<
+  TemplateId,
+  Partial<Record<LayoutElementId, { x: number; y: number }>>
+> = {
+  "untitled-light": {
+    handle: { x: 992, y: 138 },
+    cover: { x: 540, y: 330 },
+    title: { x: 540, y: 510 },
+    timecode: { x: 540, y: 574 },
+    wave: { x: 540, y: 685 },
+  },
+  "untitled-dark": {
+    handle: { x: 992, y: 138 },
+    cover: { x: 540, y: 330 },
+    title: { x: 540, y: 510 },
+    timecode: { x: 540, y: 574 },
+    wave: { x: 540, y: 685 },
+  },
+  minimal: {
+    cover: { x: 540, y: 700 },
+    title: { x: 540, y: 1410 },
+    handle: { x: 540, y: 1470 },
+    wave: { x: 540, y: 1230 },
+    timecode: { x: 540, y: 1530 },
+  },
+  "aura-side": {
+    handle: { x: 1012, y: 114 },
+    cover: { x: 540, y: 912 },
+    wave: { x: 540, y: 912 },
+    title: { x: 540, y: 1290 },
+    timecode: { x: 306, y: 1220 },
+  },
+  "untitled-player": {
+    cover: { x: 540, y: 600 },
+    title: { x: 220, y: 1025 },
+    handle: { x: 220, y: 1071 },
+    wave: { x: 540, y: 1175 },
+    timecode: { x: 220, y: 1277 },
+    controls: { x: 540, y: 1407 },
+  },
+  "preview-movil": {
+    title: { x: 540, y: 180 },
+    handle: { x: 540, y: 232 },
+    wave: { x: 540, y: 960 },
+    timecode: { x: 540, y: 1180 },
+    pill: { x: 540, y: 1732 },
+  },
+};
 
 const ACCENT_PRESETS = [
   { id: "auto", label: "Auto", hex: "" },
@@ -282,7 +357,7 @@ export default function VisualsApp() {
   const [showTimecode, setShowTimecode] = useState<boolean>(true);
   const [showCoverInWave, setShowCoverInWave] = useState<boolean>(false);
   const [showWatermark, setShowWatermark] = useState<boolean>(true);
-  const [fontPreset, setFontPreset] = useState<FontPresetId>("jetbrains");
+  const [fontPreset, setFontPreset] = useState<FontPresetId>("untitled");
 
   const activeFont =
     FONT_PRESETS.find((f) => f.id === fontPreset)?.family || "'JetBrains Mono', monospace";
@@ -320,6 +395,70 @@ export default function VisualsApp() {
   const [exportNote, setExportNote] = useState<{ tone: "success" | "error"; text: string } | null>(
     null
   );
+
+  // Posiciones personalizadas de los elementos del lienzo 9:16.
+  // Se guardan por plantilla y por beat/proyecto en localStorage.
+  const [layoutByKey, setLayoutByKey] = useState<Record<string, LayoutMap>>(() => {
+    try {
+      return JSON.parse(
+        window.localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}"
+      ) as Record<string, LayoutMap>;
+    } catch {
+      return {};
+    }
+  });
+  const layoutKey = `${template}::${selectedTrackId || selectedProjectId || "libre"}`;
+  const layout: LayoutMap = layoutByKey[layoutKey] || {};
+  const layoutOff = (el: LayoutElementId): ElementOffset => layout[el] || { x: 0, y: 0 };
+  const [moveMode, setMoveMode] = useState(false);
+  const [selectedLayoutEl, setSelectedLayoutEl] = useState<LayoutElementId>("title");
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layoutByKey));
+    } catch {
+      /* almacenamiento no disponible: las posiciones solo viven en la sesión */
+    }
+  }, [layoutByKey]);
+
+  // Precarga de UntitledSans (fuente principal del hub) para que el canvas la use.
+  useEffect(() => {
+    if (typeof document !== "undefined" && document.fonts) {
+      void document.fonts.load("700 46px UntitledSans");
+      void document.fonts.load("500 32px UntitledSans");
+      void document.fonts.load("400 32px UntitledSans");
+    }
+  }, []);
+
+  const updateLayoutEl = useCallback(
+    (el: LayoutElementId, patch: Partial<ElementOffset>) => {
+      setLayoutByKey((prev) => {
+        const current = prev[layoutKey]?.[el] || { x: 0, y: 0 };
+        const next: ElementOffset = {
+          x: Math.max(-500, Math.min(500, patch.x ?? current.x)),
+          y: Math.max(-800, Math.min(800, patch.y ?? current.y)),
+        };
+        return { ...prev, [layoutKey]: { ...(prev[layoutKey] || {}), [el]: next } };
+      });
+    },
+    [layoutKey]
+  );
+
+  const nudgeLayoutEl = useCallback(
+    (el: LayoutElementId, dx: number, dy: number) => {
+      const current = layout[el] || { x: 0, y: 0 };
+      updateLayoutEl(el, { x: current.x + dx, y: current.y + dy });
+    },
+    [layout, updateLayoutEl]
+  );
+
+  const resetLayout = useCallback(() => {
+    setLayoutByKey((prev) => {
+      const next = { ...prev };
+      delete next[layoutKey];
+      return next;
+    });
+  }, [layoutKey]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const bgCacheCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -511,7 +650,7 @@ export default function VisualsApp() {
 
   /** Pre-renderiza la capa estática de cada plantilla para evitar draw calls repetidos por frame. */
   const getStaticBackground = useCallback((): HTMLCanvasElement => {
-    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showWatermark}|${activeFont}`;
+    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showWatermark}|${activeFont}|${JSON.stringify(layout)}`;
     if (bgCacheCanvasRef.current && bgCacheKeyRef.current === cacheKey) {
       return bgCacheCanvasRef.current;
     }
@@ -552,13 +691,13 @@ export default function VisualsApp() {
         bctx.textAlign = "right";
         bctx.fillStyle = isDarkCard ? "#F5F5F7" : "#1D1D1F";
         bctx.font = `700 46px ${activeFont}`;
-        bctx.fillText(tagLabel, CANVAS_W - 88, 138);
+        bctx.fillText(tagLabel, CANVAS_W - 88 + layoutOff("handle").x, 138 + layoutOff("handle").y);
       }
 
       if (showCoverInWave && coverImg) {
         const cs = 220;
-        const cx = (CANVAS_W - cs) / 2;
-        const cy = 220;
+        const cx = (CANVAS_W - cs) / 2 + layoutOff("cover").x;
+        const cy = 220 + layoutOff("cover").y;
         bctx.save();
         bctx.beginPath();
         bctx.roundRect(cx, cy, cs, cs, 28);
@@ -570,14 +709,18 @@ export default function VisualsApp() {
       bctx.textAlign = "center";
       bctx.fillStyle = isDarkCard ? "#8E8E93" : "#AEAEB2";
       bctx.font = `500 32px ${activeFont}`;
-      bctx.fillText(title.slice(0, 32), CANVAS_W / 2, showCoverInWave && coverImg ? 520 : 510);
+      bctx.fillText(
+        title.slice(0, 32),
+        CANVAS_W / 2 + layoutOff("title").x,
+        (showCoverInWave && coverImg ? 520 : 510) + layoutOff("title").y
+      );
     } else if (template === "minimal") {
       bctx.fillStyle = customBg || "#09090b";
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
       const coverSize = 560;
-      const cx = (CANVAS_W - coverSize) / 2;
-      const cy = 420;
+      const cx = (CANVAS_W - coverSize) / 2 + layoutOff("cover").x;
+      const cy = 420 + layoutOff("cover").y;
       bctx.save();
       bctx.beginPath();
       bctx.roundRect(cx, cy, coverSize, coverSize, 12);
@@ -596,12 +739,12 @@ export default function VisualsApp() {
       bctx.textAlign = "center";
       bctx.fillStyle = "#f4f4f6";
       bctx.font = `700 54px ${activeFont}`;
-      bctx.fillText(title.slice(0, 26), CANVAS_W / 2, 1410);
+      bctx.fillText(title.slice(0, 26), CANVAS_W / 2 + layoutOff("title").x, 1410 + layoutOff("title").y);
 
       if (showWatermark) {
         bctx.fillStyle = "#a0a6b2";
         bctx.font = `500 32px ${activeFont}`;
-        bctx.fillText(handle, CANVAS_W / 2, 1470);
+        bctx.fillText(handle, CANVAS_W / 2 + layoutOff("handle").x, 1470 + layoutOff("handle").y);
       }
     } else if (template === "aura-side") {
       bctx.fillStyle = customBg || "#0A0A0B";
@@ -655,14 +798,14 @@ export default function VisualsApp() {
         bctx.textAlign = "right";
         bctx.fillStyle = "rgba(255, 255, 255, 0.7)";
         bctx.font = `500 28px ${activeFont}`;
-        bctx.fillText(tagLabel, CANVAS_W - 68, 114);
+        bctx.fillText(tagLabel, CANVAS_W - 68 + layoutOff("handle").x, 114 + layoutOff("handle").y);
       }
     }
 
     bgCacheCanvasRef.current = bg;
     bgCacheKeyRef.current = cacheKey;
     return bg;
-  }, [activeFont, coverImg, customAccent, customBg, handle, showCoverInWave, showWatermark, template, title]);
+  }, [activeFont, coverImg, customAccent, customBg, handle, layout, showCoverInWave, showWatermark, template, title]);
 
   // Renderizado optimizado en Canvas 1080x1920
   const drawFrame = useCallback(
@@ -700,8 +843,8 @@ export default function VisualsApp() {
           ctx.font = `500 30px ${activeFont}`;
           ctx.fillText(
             `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
-            CANVAS_W / 2,
-            showCoverInWave && coverImg ? 584 : 574
+            CANVAS_W / 2 + layoutOff("timecode").x,
+            (showCoverInWave && coverImg ? 584 : 574) + layoutOff("timecode").y
           );
         }
 
@@ -715,7 +858,7 @@ export default function VisualsApp() {
           isLight && !customAccent ? undefined : `rgba(${haloRgb}, 0.14)`,
           intensity,
           strokeScale,
-          showCoverInWave && coverImg ? 690 : 670,
+          (showCoverInWave && coverImg ? 690 : 670) + layoutOff("wave").y,
           showCoverInWave && coverImg ? 670 : 700
         );
         return;
@@ -741,8 +884,8 @@ export default function VisualsApp() {
         const smoothBass = smoothBassRef.current;
 
         const coverSize = 468;
-        const cx = (CANVAS_W - coverSize) / 2;
-        const cy = (CANVAS_H - coverSize) / 2 - 48;
+        const cx = (CANVAS_W - coverSize) / 2 + layoutOff("cover").x;
+        const cy = (CANVAS_H - coverSize) / 2 - 48 + layoutOff("cover").y;
         const centerY = cy + coverSize / 2;
 
         // B. Aura de fondo difusa y reactiva al grave
@@ -785,9 +928,9 @@ export default function VisualsApp() {
           const alpha = Math.max(0.14, (1 - t * 0.8) * 0.9);
 
           ctx.fillStyle = `rgba(${glowRgb}, ${alpha.toFixed(3)})`;
-          const rightX = cx + coverSize + sideMargin + i * (barW + barGap);
-          const leftX = cx - sideMargin - barW - i * (barW + barGap);
-          const barY = centerY - barH / 2;
+          const rightX = cx + coverSize + sideMargin + i * (barW + barGap) + layoutOff("wave").x;
+          const leftX = cx - sideMargin - barW - i * (barW + barGap) - layoutOff("wave").x;
+          const barY = centerY - barH / 2 + layoutOff("wave").y;
 
           ctx.beginPath();
           ctx.roundRect(rightX, barY, barW, barH, barW / 2);
@@ -845,8 +988,8 @@ export default function VisualsApp() {
           ctx.font = `500 24px ${activeFont}`;
           ctx.fillText(
             `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
-            cx,
-            barY + 38
+            cx + layoutOff("timecode").x,
+            barY + 38 + layoutOff("timecode").y
           );
         }
 
@@ -857,7 +1000,7 @@ export default function VisualsApp() {
         if ("letterSpacing" in ctx) {
           (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "6px";
         }
-        ctx.fillText(title.slice(0, 26), CANVAS_W / 2, barY + 108);
+        ctx.fillText(title.slice(0, 26), CANVAS_W / 2 + layoutOff("title").x, barY + 108 + layoutOff("title").y);
         ctx.restore();
         return;
       }
@@ -874,8 +1017,8 @@ export default function VisualsApp() {
         const smoothBass = smoothBassRef.current;
 
         const coverSize = 640;
-        const cx = (CANVAS_W - coverSize) / 2;
-        const cy = 280;
+        const cx = (CANVAS_W - coverSize) / 2 + layoutOff("cover").x;
+        const cy = 280 + layoutOff("cover").y;
         const centerY = cy + coverSize / 2;
 
         // Aura suave detrás de la portada
@@ -930,14 +1073,14 @@ export default function VisualsApp() {
         ctx.textAlign = "left";
         ctx.fillStyle = "#ffffff";
         ctx.font = `600 44px ${activeFont}`;
-        ctx.fillText(title.slice(0, 26), cx, textY);
+        ctx.fillText(title.slice(0, 26), cx + layoutOff("title").x, textY + layoutOff("title").y);
 
         ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
         ctx.font = `400 26px ${activeFont}`;
-        ctx.fillText(handle.slice(0, 32), cx, textY + 46);
+        ctx.fillText(handle.slice(0, 32), cx + layoutOff("handle").x, textY + 46 + layoutOff("handle").y);
 
         // Onda interactiva animada estilo [untitled]
-        const waveY = textY + 150;
+        const waveY = textY + 150 + layoutOff("wave").y;
         const barCount = 64;
         const barGap = 5;
         const barW = (coverSize - (barCount - 1) * barGap) / barCount;
@@ -958,7 +1101,7 @@ export default function VisualsApp() {
               : 0.25 + 0.55 * Math.abs(Math.sin(i * 0.42 + 0.8));
           const liveBoost = ((bins[i % bins.length] || 0) / 255) * 0.28 * intensity;
           const barH = Math.max(14, Math.min(130, (baseAmp + liveBoost) * 115));
-          const bx = cx + i * (barW + barGap);
+          const bx = cx + i * (barW + barGap) + layoutOff("wave").x;
           const isPlayed = (i + 0.5) / barCount <= progress;
 
           ctx.fillStyle = isPlayed ? accentColor : "rgba(255, 255, 255, 0.22)";
@@ -972,14 +1115,14 @@ export default function VisualsApp() {
           ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
           ctx.font = `500 22px ${activeFont}`;
           ctx.textAlign = "left";
-          ctx.fillText(formatTimecodeShort(currentTotalSec), cx, waveY + 102);
+          ctx.fillText(formatTimecodeShort(currentTotalSec), cx + layoutOff("timecode").x, waveY + 102 + layoutOff("timecode").y);
           ctx.textAlign = "right";
-          ctx.fillText(formatTimecodeShort(totalDurationSec), cx + coverSize, waveY + 102);
+          ctx.fillText(formatTimecodeShort(totalDurationSec), cx + coverSize + layoutOff("timecode").x, waveY + 102 + layoutOff("timecode").y);
         }
 
         // Controles de reproductor centrados abajo
-        const ctrlY = waveY + 230;
-        const centerX = CANVAS_W / 2;
+        const ctrlY = waveY + 230 + layoutOff("controls").y;
+        const centerX = CANVAS_W / 2 + layoutOff("controls").x;
 
         // Botón central Play/Pause (círculo blanco con barras de pausa)
         ctx.fillStyle = "#ffffff";
@@ -1033,12 +1176,12 @@ export default function VisualsApp() {
         ctx.textAlign = "center";
         ctx.fillStyle = "#ffffff";
         ctx.font = `700 46px ${activeFont}`;
-        ctx.fillText(title.slice(0, 32), CANVAS_W / 2, 180);
+        ctx.fillText(title.slice(0, 32), CANVAS_W / 2 + layoutOff("title").x, 180 + layoutOff("title").y);
 
         if (showWatermark) {
           ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
           ctx.font = `500 32px ${activeFont}`;
-          ctx.fillText(handle.slice(0, 32) || "@monchihub", CANVAS_W / 2, 232);
+          ctx.fillText(handle.slice(0, 32) || "@monchihub", CANVAS_W / 2 + layoutOff("handle").x, 232 + layoutOff("handle").y);
         }
 
         // Mismo perfil de alturas que la miniatura: 14 + |sin(i * 0.65)| * 34
@@ -1046,8 +1189,8 @@ export default function VisualsApp() {
         const barW = Math.max(6, Math.round(12 * strokeScale));
         const gap = 14;
         const totalW = barCount * (barW + gap) - gap;
-        const startX = (CANVAS_W - totalW) / 2;
-        const centerY = 960;
+        const startX = (CANVAS_W - totalW) / 2 + layoutOff("wave").x;
+        const centerY = 960 + layoutOff("wave").y;
         for (let i = 0; i < barCount; i++) {
           const profile = (14 + Math.abs(Math.sin(i * 0.65)) * 34) / 48;
           const liveBoost = ((bins[i % bins.length] || 0) / 255) * 0.25 * intensity;
@@ -1066,8 +1209,8 @@ export default function VisualsApp() {
           ctx.font = `500 26px ${activeFont}`;
           ctx.fillText(
             `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
-            CANVAS_W / 2,
-            1180
+            CANVAS_W / 2 + layoutOff("timecode").x,
+            1180 + layoutOff("timecode").y
           );
         }
 
@@ -1076,8 +1219,8 @@ export default function VisualsApp() {
         ctx.font = `500 28px ${activeFont}`;
         const pillW = ctx.measureText(pillLabel).width + 72;
         const pillH = 64;
-        const pillX = (CANVAS_W - pillW) / 2;
-        const pillY = 1700;
+        const pillX = (CANVAS_W - pillW) / 2 + layoutOff("pill").x;
+        const pillY = 1700 + layoutOff("pill").y;
         ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -1085,7 +1228,7 @@ export default function VisualsApp() {
         ctx.stroke();
         ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
         ctx.textAlign = "center";
-        ctx.fillText(pillLabel, CANVAS_W / 2, pillY + 42);
+        ctx.fillText(pillLabel, CANVAS_W / 2 + layoutOff("pill").x, pillY + 42);
         return;
       }
 
@@ -1095,8 +1238,8 @@ export default function VisualsApp() {
       const barWidth = Math.max(6, Math.round(12 * strokeScale));
       const gap = 8;
       const totalW = barCount * (barWidth + gap) - gap;
-      const startX = (CANVAS_W - totalW) / 2;
-      const baseY = 1230;
+      const startX = (CANVAS_W - totalW) / 2 + layoutOff("wave").x;
+      const baseY = 1230 + layoutOff("wave").y;
 
       for (let i = 0; i < barCount; i++) {
         const val = (bins[i % bins.length] || 22) / 255;
@@ -1115,8 +1258,8 @@ export default function VisualsApp() {
         ctx.font = `500 26px ${activeFont}`;
         ctx.fillText(
           `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
-          CANVAS_W / 2,
-          1530
+          CANVAS_W / 2 + layoutOff("timecode").x,
+          1530 + layoutOff("timecode").y
         );
       }
     },
@@ -1133,6 +1276,7 @@ export default function VisualsApp() {
       showCoverInWave,
       showTimecode,
       startOffset,
+      layout,
       strokeScale,
       template,
       title,
@@ -1364,6 +1508,187 @@ export default function VisualsApp() {
         )
       : 0;
 
+  // --- Mover elementos: etiquetas arrastrables sobre el lienzo 9:16 ---
+  const layoutAnchors = LAYOUT_ANCHORS[template];
+  const layoutHandles = moveMode ? (
+    <div className="pointer-events-none absolute inset-0 z-20">
+      {(Object.keys(layoutAnchors) as LayoutElementId[]).map((elId) => {
+        const anchor = layoutAnchors[elId];
+        if (!anchor) return null;
+        if (elId === "handle" && !showWatermark && template !== "untitled-player") return null;
+        if (elId === "timecode" && !showTimecode) return null;
+        if (
+          elId === "cover" &&
+          (template === "untitled-light" || template === "untitled-dark") &&
+          !(showCoverInWave && coverImg)
+        )
+          return null;
+        const off = layoutOff(elId);
+        const label = LAYOUT_ELEMENTS.find((e) => e.id === elId)?.label || elId;
+        return (
+          <button
+            key={elId}
+            type="button"
+            aria-label={`Mover ${label}`}
+            onClick={() => setSelectedLayoutEl(elId)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setSelectedLayoutEl(elId);
+              const container = e.currentTarget.parentElement as HTMLElement | null;
+              if (!container) return;
+              const rect = container.getBoundingClientRect();
+              const scale = CANVAS_W / Math.max(1, rect.width);
+              const startX = e.clientX;
+              const startY = e.clientY;
+              const orig = layoutOff(elId);
+              const onMove = (ev: PointerEvent) => {
+                updateLayoutEl(elId, {
+                  x: orig.x + (ev.clientX - startX) * scale,
+                  y: orig.y + (ev.clientY - startY) * scale,
+                });
+              };
+              const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+              };
+              window.addEventListener("pointermove", onMove);
+              window.addEventListener("pointerup", onUp);
+            }}
+            className={`pointer-events-auto absolute flex h-7 -translate-x-1/2 -translate-y-1/2 touch-none items-center rounded-full border px-2 text-[10px] font-semibold whitespace-nowrap ${
+              selectedLayoutEl === elId
+                ? "border-[#f5c518] bg-[#f5c518] text-black"
+                : "border-white/60 bg-black/60 text-white"
+            }`}
+            style={{
+              left: `${(((anchor.x + off.x) / CANVAS_W) * 100).toFixed(2)}%`,
+              top: `${(((anchor.y + off.y) / CANVAS_H) * 100).toFixed(2)}%`,
+            }}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  const layoutPanel = (
+    <div className="mt-3 space-y-2.5 rounded-xl border border-white/10 bg-[var(--bg-canvas)]/55 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+          <Move className="h-3.5 w-3.5 text-[var(--accent)]" />
+          Mover elementos del lienzo
+        </span>
+        <button
+          type="button"
+          onClick={() => setMoveMode((v) => !v)}
+          className={`h-7 rounded-full px-3 text-[11px] font-semibold transition-colors ${
+            moveMode
+              ? "bg-[#f5c518] text-black"
+              : "border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+          }`}
+        >
+          {moveMode ? "Terminar" : "Mover"}
+        </button>
+      </div>
+      {moveMode && (
+        <>
+          <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+            Arrastra las etiquetas sobre el lienzo con el ratón o con el dedo. Las posiciones se
+            guardan por plantilla y beat, y se respetan al exportar el MP4.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {(Object.keys(layoutAnchors) as LayoutElementId[]).map((elId) => {
+              const label = LAYOUT_ELEMENTS.find((e) => e.id === elId)?.label || elId;
+              return (
+                <button
+                  key={elId}
+                  type="button"
+                  onClick={() => setSelectedLayoutEl(elId)}
+                  className={`h-7 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                    selectedLayoutEl === elId
+                      ? "border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--text-primary)]"
+                      : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+            <label className="inline-flex items-center gap-1">
+              X
+              <input
+                type="number"
+                aria-label="Posición horizontal del elemento seleccionado"
+                value={Math.round(layoutOff(selectedLayoutEl).x)}
+                onChange={(e) =>
+                  updateLayoutEl(selectedLayoutEl, { x: Number(e.target.value) || 0 })
+                }
+                className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1">
+              Y
+              <input
+                type="number"
+                aria-label="Posición vertical del elemento seleccionado"
+                value={Math.round(layoutOff(selectedLayoutEl).y)}
+                onChange={(e) =>
+                  updateLayoutEl(selectedLayoutEl, { y: Number(e.target.value) || 0 })
+                }
+                className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+              />
+            </label>
+            <span className="inline-flex items-center gap-1" aria-label="Flechas para mover">
+              <button
+                type="button"
+                aria-label="Mover arriba"
+                onClick={() => nudgeLayoutEl(selectedLayoutEl, 0, -10)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                aria-label="Mover abajo"
+                onClick={() => nudgeLayoutEl(selectedLayoutEl, 0, 10)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                aria-label="Mover a la izquierda"
+                onClick={() => nudgeLayoutEl(selectedLayoutEl, -10, 0)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                aria-label="Mover a la derecha"
+                onClick={() => nudgeLayoutEl(selectedLayoutEl, 10, 0)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+              >
+                →
+              </button>
+            </span>
+            <button
+              type="button"
+              onClick={resetLayout}
+              className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Restablecer posiciones
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <>
       <audio
@@ -1461,12 +1786,15 @@ export default function VisualsApp() {
                       }`}
                     >
                       {isActive ? (
-                        <canvas
-                          ref={canvasRef}
-                          width={CANVAS_W}
-                          height={CANVAS_H}
-                          className="h-full w-full object-cover"
-                        />
+                        <>
+                          <canvas
+                            ref={canvasRef}
+                            width={CANVAS_W}
+                            height={CANVAS_H}
+                            className="h-full w-full object-cover"
+                          />
+                          {layoutHandles}
+                        </>
                       ) : (
                         <div
                           className={`flex h-full w-full flex-col items-center justify-between p-4 select-none ${
@@ -1885,6 +2213,8 @@ export default function VisualsApp() {
                     </select>
                   </div>
 
+                  {layoutPanel}
+
                   <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-white/75">
                     <label className="inline-flex items-center gap-1.5">
                       <input
@@ -2298,6 +2628,8 @@ export default function VisualsApp() {
                 </div>
               </div>
 
+              <div className="sm:col-span-2">{layoutPanel}</div>
+
               <div>
                 <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
                   Color de onda / acento
@@ -2484,8 +2816,18 @@ export default function VisualsApp() {
 
         {/* Visor de previsualización 9:16 empotrado en chasis OLED */}
         <SurfaceCard padding="md" className="flex flex-col items-center">
-          <div className="mb-3 flex w-full items-center justify-between font-mono text-[11px] text-[var(--text-muted)]">
+          <div className="mb-3 flex w-full items-center justify-between gap-2 font-mono text-[11px] text-[var(--text-muted)]">
             <span>MONITOR 9:16</span>
+            <button
+              type="button"
+              onClick={() => setMoveMode((v) => !v)}
+              className={`inline-flex h-6 items-center gap-1 rounded-full px-2 font-sans text-[10px] font-semibold ${
+                moveMode ? "bg-[#f5c518] text-black" : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              <Move className="h-3 w-3" />
+              Mover
+            </button>
             <span>1080×1920 • {exportFps} FPS</span>
           </div>
 
@@ -2496,6 +2838,7 @@ export default function VisualsApp() {
               height={CANVAS_H}
               className="h-full w-full rounded-[16px] object-contain"
             />
+            {layoutHandles}
           </OledDisplay>
         </SurfaceCard>
       </div>
