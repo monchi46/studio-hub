@@ -40,7 +40,7 @@ interface BeatPresetPayload {
   coverUrl?: string | null;
 }
 
-type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player";
+type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player" | "preview-movil";
 type FontPresetId = "jetbrains" | "inter" | "space" | "plex" | "serif";
 type ClipDuration = number;
 type ExportFps = 30 | 60;
@@ -1019,6 +1019,76 @@ export default function VisualsApp() {
         return;
       }
 
+      if (template === "preview-movil") {
+        // Aspecto de la preview NO seleccionada del carrusel móvil: la
+        // miniatura estática (título + @handle arriba, 24 barras con perfil
+        // senoidal en el centro y píldora con el nombre abajo, sin portada).
+        // Aquí reproducido como tipo real en canvas 1080x1920, con las
+        // barras reactivas al audio pero conservando ese mismo perfil.
+        ctx.fillStyle = customBg || "#0b0b0d";
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        const accentColor = customAccent || "#e4e4e7";
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 46px ${activeFont}`;
+        ctx.fillText(title.slice(0, 32), CANVAS_W / 2, 180);
+
+        if (showWatermark) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.font = `500 32px ${activeFont}`;
+          ctx.fillText(handle.slice(0, 32) || "@monchihub", CANVAS_W / 2, 232);
+        }
+
+        // Mismo perfil de alturas que la miniatura: 14 + |sin(i * 0.65)| * 34
+        const barCount = 24;
+        const barW = Math.max(6, Math.round(12 * strokeScale));
+        const gap = 14;
+        const totalW = barCount * (barW + gap) - gap;
+        const startX = (CANVAS_W - totalW) / 2;
+        const centerY = 960;
+        for (let i = 0; i < barCount; i++) {
+          const profile = (14 + Math.abs(Math.sin(i * 0.65)) * 34) / 48;
+          const liveBoost = ((bins[i % bins.length] || 0) / 255) * 0.25 * intensity;
+          const barH = Math.max(56, Math.min(300, (profile + liveBoost) * 220 * intensity));
+          ctx.fillStyle = accentColor;
+          ctx.beginPath();
+          ctx.roundRect(startX + i * (barW + gap), centerY - barH / 2, barW, barH, barW / 2);
+          ctx.fill();
+        }
+
+        if (showTimecode) {
+          const currentTotalSec = startOffset + Math.max(0, timeSec);
+          const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+          ctx.textAlign = "center";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.font = `500 26px ${activeFont}`;
+          ctx.fillText(
+            `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+            CANVAS_W / 2,
+            1180
+          );
+        }
+
+        // Píldora con el nombre del tipo, como en la miniatura
+        const pillLabel = "Preview Móvil";
+        ctx.font = `500 28px ${activeFont}`;
+        const pillW = ctx.measureText(pillLabel).width + 72;
+        const pillH = 64;
+        const pillX = (CANVAS_W - pillW) / 2;
+        const pillY = 1700;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+        ctx.textAlign = "center";
+        ctx.fillText(pillLabel, CANVAS_W / 2, pillY + 42);
+        return;
+      }
+
       ctx.drawImage(getStaticBackground(), 0, 0);
 
       const barCount = 48;
@@ -1247,6 +1317,7 @@ export default function VisualsApp() {
     { id: "untitled-player", label: "Desplegable Beat" },
     { id: "aura-side", label: "Aura & Ondas" },
     { id: "minimal", label: "Minimalista" },
+    { id: "preview-movil", label: "Preview Móvil" },
   ];
 
   const selectMobileTemplate = (id: TemplateId) => {
@@ -2175,7 +2246,7 @@ export default function VisualsApp() {
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Plantilla visual
               </span>
-              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-5">
+              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-6">
                 {(
                   [
                     { id: "untitled-light", label: "Onda Claro" },
@@ -2183,6 +2254,7 @@ export default function VisualsApp() {
                     { id: "untitled-player", label: "Desplegable" },
                     { id: "aura-side", label: "Aura & Ondas" },
                     { id: "minimal", label: "Minimalista" },
+                    { id: "preview-movil", label: "Preview Móvil" },
                   ] as const
                 ).map((tpl) => (
                   <button
