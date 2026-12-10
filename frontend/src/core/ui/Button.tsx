@@ -17,7 +17,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   secondary:
     "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-hover)] active:scale-[0.98]",
   ghost:
-    "bg-transparent text-[var(--text-secondary)] font-medium border border-transparent hover:bg-white/[0.05] hover:text-[var(--text-primary)] active:scale-[0.98]",
+    "bg-transparent text-[var(--text-secondary)] font-medium border border-transparent hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] active:scale-[0.98]",
   danger:
     "bg-[var(--untitled-red)]/10 text-[var(--untitled-red)] font-medium border border-[var(--untitled-red)]/40 hover:bg-[var(--untitled-red)]/20 active:scale-[0.98]",
   oled:

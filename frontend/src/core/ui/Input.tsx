@@ -72,7 +72,7 @@ export function SearchInput({ value, onChange, placeholder = "Buscar...", ...res
             type="button"
             onClick={() => onChange("")}
             aria-label="Limpiar búsqueda"
-            className="rounded-full p-1 text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3 w-3" />
           </button>
