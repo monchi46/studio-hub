@@ -6,8 +6,12 @@ import "./XmbBackground.css";
  *
  * Ondas de seda en grises planos sobre el lienzo #1a1a1a. Solo CSS/SVG:
  * sin WebGL, sin vídeo, sin librerías nuevas, sin blur ni brillo.
- * Las tres capas son rellenos planos (#262626 / #2e2e2e / #3a3a3a) con
- * opacidad baja; se mueven solo con transform (translateX), que es lo
+ * Las tres capas grises son rellenos planos (#333333 / #404040 /
+ * #4d4d4d) con opacidad alta (0,65-0,75) y duraciones de 25-30 s, para
+ * que la animación se vea claramente también en móvil, donde antes
+ * (opacidad 0,35-0,55, 55-90 s) casi no se notaba. Una cuarta onda
+ * fina en amarillo #f5c518 (opacidad 0,25, solo trazo) marca el acento
+ * sin dominar. Se mueven solo con transform (translateX), que es lo
  * más barato que puede animar el navegador.
  *
  * Protecciones de rendimiento:
@@ -19,17 +23,24 @@ import "./XmbBackground.css";
  */
 
 const WAVES = [
-  { fill: "#262626", opacity: 0.55, duration: "90s", top: "38%" },
-  { fill: "#2e2e2e", opacity: 0.45, duration: "70s", top: "52%" },
-  { fill: "#3a3a3a", opacity: 0.35, duration: "55s", top: "66%" },
+  { fill: "#333333", opacity: 0.75, duration: "30s", top: "30%" },
+  { fill: "#404040", opacity: 0.7, duration: "27s", top: "48%" },
+  { fill: "#4d4d4d", opacity: 0.65, duration: "25s", top: "66%" },
 ];
 
 // Dos ciclos de onda idénticos (0-1200 y 1200-2400) para que el
 // translateX del -50% sea un bucle perfecto, sin salto visible.
+// Amplitud mayor que antes (crestas en y=40, valles en y=260) para
+// que las ondas sean más altas y visibles.
 const WAVE_PATH =
-  "M0,150 C200,80 400,220 600,150 C800,80 1000,220 1200,150 " +
-  "C1400,80 1600,220 1800,150 C2000,80 2200,220 2400,150 " +
+  "M0,150 C200,40 400,260 600,150 C800,40 1000,260 1200,150 " +
+  "C1400,40 1600,260 1800,150 C2000,40 2200,260 2400,150 " +
   "L2400,300 L0,300 Z";
+
+// Solo la cresta de la onda, como trazo fino amarillo.
+const WAVE_LINE =
+  "M0,150 C200,40 400,260 600,150 C800,40 1000,260 1200,150 " +
+  "C1400,40 1600,260 1800,150 C2000,40 2200,260 2400,150";
 
 export function XmbBackground() {
   const [paused, setPaused] = useState(false);
@@ -57,6 +68,24 @@ export function XmbBackground() {
           <path d={WAVE_PATH} fill={wave.fill} fillOpacity={wave.opacity} />
         </svg>
       ))}
+      <svg
+        className="xmb-bg-wave"
+        style={{
+          top: "58%",
+          animationDuration: "28s",
+          animationPlayState: paused ? "paused" : "running",
+        }}
+        viewBox="0 0 2400 300"
+        preserveAspectRatio="none"
+      >
+        <path
+          d={WAVE_LINE}
+          fill="none"
+          stroke="#f5c518"
+          strokeOpacity={0.25}
+          strokeWidth={4}
+        />
+      </svg>
     </div>
   );
 }
