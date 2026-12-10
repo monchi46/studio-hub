@@ -1,15 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Bell, ChevronRight, Disc, Film, HardDrive, MonitorDown, Music2, Radar } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { Bell, ChevronRight, Disc, Film, HardDrive, Music2, Radar } from "lucide-react";
 import { useDevView } from "../core/DevViewContext";
-import { OledDisplay } from "../core/ui";
 import { XmbBackground } from "../core/XmbBackground";
-import { DESKTOP_APP_DOWNLOAD_URL } from "../lib/api";
-import type { BackendStatus, HealthResponse, User } from "../lib/types";
+import type { User } from "../lib/types";
 
 interface HubSelectorProps {
-  backendStatus: BackendStatus;
-  healthData: HealthResponse | null;
   isAdmin?: boolean;
   hiddenApps?: string[];
   user?: User | null;
@@ -107,27 +103,6 @@ const LAUNCHER_APPS: LauncherItem[] = [
   },
 ];
 
-interface XmbItem extends LauncherItem {
-  external?: boolean;
-}
-
-const DESKTOP_ITEM: XmbItem = {
-  id: "desktop",
-  title: "App de Escritorio",
-  devTitle: "App de Escritorio",
-  subtitle: "Programa para Windows",
-  devSubtitle: "Tauri + Motor Local",
-  description:
-    "Programa para tu ordenador con arrastrar y soltar directo a tu DAW, escucha instantánea de tus carpetas y búsqueda rápida sin internet.",
-  devDescription:
-    "Versión standalone para Windows con Drag & Drop al DAW, Watch Folder / Cuarentena, renderizado VST local y búsqueda CLAP offline.",
-  to: DESKTOP_APP_DOWNLOAD_URL,
-  icon: MonitorDown,
-  engine: "local",
-  requiresBackend: false,
-  external: true,
-};
-
 // Número de notificaciones de ejemplo: no hay sistema de
 // notificaciones real, es solo el cuadro de usuario del mockup.
 const EXAMPLE_NOTIFICATIONS = 4;
@@ -146,8 +121,6 @@ function formatMadridDateTime(now: Date): string {
 }
 
 export function HubSelector({
-  backendStatus,
-  healthData,
   isAdmin = false,
   hiddenApps = [],
   user = null,
@@ -157,10 +130,10 @@ export function HubSelector({
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
   const visibleApps = LAUNCHER_APPS.filter((app) => showAllInUi || !hiddenSet.has(app.id));
-  const showDesktop = showAllInUi || !hiddenSet.has("desktop");
 
-  // Categorías XMB: los módulos visibles más la app de escritorio.
-  const items: XmbItem[] = showDesktop ? [...visibleApps, DESKTOP_ITEM] : visibleApps;
+  // Categorías XMB: solo los módulos visibles. La App de Escritorio
+  // ya no sale en la fila del hub.
+  const items: LauncherItem[] = visibleApps;
 
   const [selected, setSelected] = useState(0);
 
@@ -203,12 +176,8 @@ export function HubSelector({
   const active = items[selected] ?? items[0];
   if (!active) return null;
 
-  const openItem = (app: XmbItem) => {
-    if (app.external) {
-      window.open(app.to, "_blank", "noopener,noreferrer");
-    } else {
-      void navigate(app.to);
-    }
+  const openItem = (app: LauncherItem) => {
+    void navigate(app.to);
   };
 
   // Navegación XMB por teclado: ←/→ cambia de categoría, Enter abre.
@@ -226,26 +195,21 @@ export function HubSelector({
   };
 
   const username = user?.username ?? "monchi";
-  const studioStatus =
-    backendStatus === "online"
-      ? "LISTO"
-      : backendStatus === "waking"
-        ? "CONECTANDO..."
-        : "SIN CONEXIÓN";
 
   return (
     <main className="relative flex min-h-dvh w-full flex-col text-white">
       <XmbBackground />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-8 sm:px-6 sm:py-10">
-        {/* Encabezado: título y cuadro de usuario, solo en el hub */}
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pb-8 pt-20 sm:px-6 sm:pb-10 sm:pt-24">
+        {/* Encabezado: título y cuadro de usuario, solo en el hub.
+            Sin estado del estudio en ningún sitio del hub. */}
         <header className="flex flex-wrap items-start justify-between gap-4">
           <h1 className="xmb-glow text-3xl font-medium tracking-tight text-white sm:text-4xl">
             {isDevView ? "Lanzador de Aplicaciones (Dev)" : "Tu Estudio"}
           </h1>
 
           <div
-            aria-label="Usuario y estado del estudio"
+            aria-label="Usuario"
             className="rounded-xl border border-white/25 bg-black/30 px-4 py-3 text-right shadow-lg"
           >
             <div className="flex items-center justify-end gap-3">
@@ -260,19 +224,12 @@ export function HubSelector({
                 {formatMadridDateTime(now)}
               </span>
             </div>
-            <p className="mt-1.5 text-sm text-white/90">
-              {username} <span className="text-white/60">•</span>{" "}
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  className={`led-dot ${backendStatus === "online" ? "led-online" : backendStatus === "waking" ? "led-waking animate-pulse" : "led-offline"}`}
-                />
-                Online
-              </span>
-            </p>
-            <p className="mt-0.5 font-mono text-xs text-white/80">
-              Tu Estudio:{" "}
-              <span className="font-semibold text-[var(--accent)]">{studioStatus}</span>
-            </p>
+            <Link
+              to="/profile"
+              className="mt-1.5 block text-sm text-white/90 hover:text-white hover:underline"
+            >
+              {username}
+            </Link>
           </div>
         </header>
 
@@ -301,22 +258,22 @@ export function HubSelector({
                     onMouseEnter={() => setSelected(index)}
                     onFocus={() => setSelected(index)}
                     onClick={() => openItem(app)}
-                    className="flex w-28 flex-col items-center gap-2 rounded-2xl px-1 py-2 outline-none transition-all duration-300 sm:w-36"
+                    className="flex w-28 flex-col items-center gap-2 rounded-2xl px-1 py-2 outline-none sm:w-36"
                   >
                     <span
-                      className={`flex items-center justify-center rounded-full border transition-all duration-300 ${
+                      className={`flex h-24 w-24 items-center justify-center rounded-full border transition-transform duration-300 sm:h-32 sm:w-32 ${
                         isSelected
-                          ? "xmb-icon-glow h-24 w-24 border-white bg-white/15 text-white ring-2 ring-white/70 sm:h-32 sm:w-32"
-                          : "h-16 w-16 border-white/25 bg-white/5 text-white/60 hover:text-white sm:h-20 sm:w-20"
+                          ? "xmb-icon-glow scale-110 border-white bg-white/15 text-white ring-2 ring-white/70"
+                          : "border-white/25 bg-white/5 text-white/60 hover:text-white"
                       }`}
                     >
-                      <Icon className={isSelected ? "h-11 w-11 sm:h-14 sm:w-14" : "h-7 w-7 sm:h-8 sm:w-8"} />
+                      <Icon className="h-11 w-11 sm:h-14 sm:w-14" />
                     </span>
                     <span
-                      className={`text-center leading-tight ${
+                      className={`text-center text-sm leading-tight sm:text-base ${
                         isSelected
-                          ? "xmb-glow text-sm font-semibold text-white sm:text-base"
-                          : "text-xs font-medium text-white/60"
+                          ? "xmb-glow font-semibold text-white"
+                          : "font-medium text-white/60"
                       }`}
                     >
                       {isDevView ? app.devTitle : app.title}
@@ -345,55 +302,7 @@ export function HubSelector({
             </p>
           )}
         </section>
-
-        {/* Estado de tu nube, pegado al final de la pantalla */}
-        <section aria-label="Estado de tu nube" className="mt-auto pt-8">
-          <OledDisplay className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-              <HardDrive className="h-4 w-4 text-[var(--accent)]" />
-              <span>{isDevView ? "Infraestructura Zero-Cost Compartida" : "Conexión del Estudio"}</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 font-mono text-[11px]">
-              <TelemetryNode
-                name={isDevView ? "NEON PGVECTOR" : "BASE DE DATOS"}
-                state={healthData?.services.neon_db ?? (backendStatus === "waking" ? "waking" : "standby")}
-                isDevView={isDevView}
-              />
-              <TelemetryNode
-                name={isDevView ? "BACKBLAZE B2" : "AUDIO EN LA NUBE"}
-                state={healthData?.services.backblaze_b2 ?? (backendStatus === "waking" ? "waking" : "standby")}
-                isDevView={isDevView}
-              />
-              <TelemetryNode
-                name={isDevView ? "DRIVE OAUTH" : "COPIA EN DRIVE"}
-                state={healthData?.services.google_drive_oauth ?? (backendStatus === "waking" ? "waking" : "standby")}
-                isDevView={isDevView}
-              />
-            </div>
-          </OledDisplay>
-        </section>
       </div>
     </main>
-  );
-}
-
-function TelemetryNode({
-  name,
-  state,
-  isDevView,
-}: {
-  name: string;
-  state: string;
-  isDevView: boolean;
-}) {
-  const ok = state === "connected" || state === "configured";
-  const label = isDevView ? state : ok ? "activo" : state === "waking" ? "conectando" : "en espera";
-  return (
-    <div className="flex items-center gap-2">
-      <span className={`led-dot ${ok ? "led-online" : "led-offline"}`} />
-      <span className="text-[var(--text-muted)]">{name}:</span>
-      <span className="text-[var(--text-primary)]">{label}</span>
-    </div>
   );
 }

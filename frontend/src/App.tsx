@@ -8,7 +8,7 @@ import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, Skeleton } from "./core/ui";
 import { fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
-import type { BackendStatus, HealthResponse, User } from "./lib/types";
+import type { BackendStatus, User } from "./lib/types";
 import { HubSelector } from "./pages/HubSelector";
 import { WelcomePage } from "./pages/WelcomePage";
 
@@ -101,7 +101,6 @@ function RouteAudioGuard() {
 
 export function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("waking");
-  const [healthData, setHealthData] = useState<HealthResponse | null>(null);
   const [user, setUser] = useState<User | null>(() => {
     try {
       const savedDemo = sessionStorage.getItem(DEMO_USER_STORAGE_KEY);
@@ -116,8 +115,7 @@ export function App() {
   const checkHealth = useCallback(async (): Promise<boolean> => {
     setBackendStatus((prev) => (prev === "online" ? "online" : "waking"));
     try {
-      const data = await pingBackendHealth();
-      setHealthData(data);
+      await pingBackendHealth();
       setBackendStatus("online");
       return true;
     } catch {
@@ -193,7 +191,7 @@ export function App() {
   const isDemoSession = user?.id === "demo-producer";
   const isAdmin = user?.role === "admin";
 
-  const withShell = (node: ReactNode) => (
+  const withShell = (node: ReactNode, hubMode = false) => (
     <ShellLayout
       backendStatus={backendStatus}
       onRetryHealth={() => void checkHealth()}
@@ -201,6 +199,7 @@ export function App() {
       hiddenApps={hiddenApps}
       onOpenAuth={() => setAuthModalOpen(true)}
       onLogout={handleLogout}
+      hubMode={hubMode}
     >
       <RouteErrorBoundary>{node}</RouteErrorBoundary>
       <AuthModal
@@ -212,7 +211,7 @@ export function App() {
     </ShellLayout>
   );
 
-  const renderProtected = (node: ReactNode, appId?: string) => {
+  const renderProtected = (node: ReactNode, appId?: string, hubMode = false) => {
     if (authChecking) return <BootLoadingScreen />;
     if (!user) {
       return (
@@ -232,7 +231,7 @@ export function App() {
         </main>
       );
     }
-    return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>);
+    return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>, hubMode);
   };
 
   return (
@@ -299,12 +298,12 @@ export function App() {
             path="/"
             element={renderProtected(
               <HubSelector
-                backendStatus={backendStatus}
-                healthData={healthData}
                 isAdmin={isAdmin}
                 hiddenApps={hiddenApps}
                 user={user}
-              />
+              />,
+              undefined,
+              true,
             )}
           />
           <Route

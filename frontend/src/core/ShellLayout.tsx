@@ -29,6 +29,10 @@ interface ShellLayoutProps {
   onOpenAuth: () => void;
   onLogout: () => void;
   children: ReactNode;
+  // Solo en la ruta "/" (hub): la barra superior pasa a ser parte del
+  // menú PS3 (transparente sobre el fondo rojo, botones blancos) y no
+  // se muestra el estado del servidor en ningún sitio.
+  hubMode?: boolean;
 }
 
 const NAV_LINKS = [
@@ -48,6 +52,7 @@ export function ShellLayout({
   onOpenAuth,
   onLogout,
   children,
+  hubMode = false,
 }: ShellLayoutProps) {
   const location = useLocation();
   const { isDevView, canToggleDevView, toggleDevView } = useDevView();
@@ -105,18 +110,46 @@ export function ShellLayout({
     },
   }[backendStatus];
 
+  // Estilos de la barra en modo hub (PS3): botones blancos
+  // translúcidos sobre el fondo rojo, en vez de las superficies
+  // oscuras del resto de módulos.
+  const hubBtn =
+    "border-white/25 bg-white/10 text-white/85 hover:border-white/50 hover:text-white";
+  const hubNavActive = "bg-white/25 text-white";
+  const hubNavIdle = "text-white/70 hover:bg-white/10 hover:text-white";
+
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Barra superior compartida */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur">
+    <div
+      className={
+        hubMode
+          ? "min-h-screen overflow-x-hidden text-white"
+          : "min-h-screen overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      }
+    >
+      {/* Barra superior compartida (en el hub, parte del menú PS3) */}
+      <header
+        className={
+          hubMode
+            ? "fixed inset-x-0 top-0 z-30"
+            : "sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur"
+        }
+      >
         <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
           <div className="flex items-center gap-6">
             <Link
               id="nav-brand-link"
               to="/"
-              className="flex shrink-0 items-center gap-2 text-sm font-medium tracking-tight text-[var(--text-primary)]"
+              className={`flex shrink-0 items-center gap-2 text-sm font-medium tracking-tight ${
+                hubMode ? "xmb-glow text-white" : "text-[var(--text-primary)]"
+              }`}
             >
-              <span className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex h-8 w-8 items-center justify-center rounded-full text-[var(--accent)]">
+              <span
+                className={`flex h-8 w-8 items-center justify-center rounded-full border ${
+                  hubMode
+                    ? "border-white/30 bg-white/10 text-white"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]"
+                }`}
+              >
                 <Disc3 className="h-4 w-4" />
               </span>
               <span className="hidden xs:inline sm:inline">MonchiHub</span>
@@ -138,9 +171,13 @@ export function ShellLayout({
                     key={item.to}
                     to={item.to}
                     className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                      isActive
-                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                      hubMode
+                        ? isActive
+                          ? hubNavActive
+                          : hubNavIdle
+                        : isActive
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {isDevView ? item.devLabel : item.label}
@@ -151,9 +188,13 @@ export function ShellLayout({
                 <Link
                   to="/admin"
                   className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                    location.pathname === "/admin"
-                      ? "bg-[var(--bg-surface)] text-[var(--accent)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
+                    hubMode
+                      ? location.pathname === "/admin"
+                        ? hubNavActive
+                        : hubNavIdle
+                      : location.pathname === "/admin"
+                        ? "bg-[var(--bg-surface)] text-[var(--accent)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
                   }`}
                 >
                   Admin
@@ -168,9 +209,13 @@ export function ShellLayout({
               type="button"
               onClick={() => setChangelogOpen(true)}
               title="Ver novedades y correcciones"
-              className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors sm:px-2.5 ${
+                hubMode
+                  ? hubBtn
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+              }`}
             >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <Sparkles className={`h-3.5 w-3.5 ${hubMode ? "text-white" : "text-[var(--accent)]"}`} />
               <span className="hidden lg:inline">Novedades</span>
             </button>
 
@@ -181,10 +226,14 @@ export function ShellLayout({
                 type="button"
                 onClick={toggleDevView}
                 title={isDevView ? "Cambiar a Vista Usuario normal" : "Cambiar a Vista Desarrollador"}
-                className={`border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex h-8 items-center gap-1.5 rounded-full px-2 font-mono text-[11px] font-medium transition-colors sm:px-2.5 ${
-                  isDevView
-                    ? "border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent)]"
-                    : "text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2 font-mono text-[11px] font-medium transition-colors sm:px-2.5 ${
+                  hubMode
+                    ? isDevView
+                      ? "border-white bg-white/25 text-white"
+                      : hubBtn
+                    : isDevView
+                      ? "border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <Code2 className="h-3.5 w-3.5" />
@@ -202,9 +251,13 @@ export function ShellLayout({
                   setFeedbackOpen(true);
                 }}
                 title="Enviar sugerencia o reportar un bug"
-                className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] sm:px-2.5"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors sm:px-2.5 ${
+                  hubMode
+                    ? hubBtn
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+                }`}
               >
-                <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <MessageSquarePlus className={`h-3.5 w-3.5 ${hubMode ? "text-white" : "text-[var(--accent)]"}`} />
                 <span className="hidden sm:inline">Feedback</span>
               </button>
             )}
@@ -216,43 +269,65 @@ export function ShellLayout({
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Descargar App de Escritorio"
-                className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)] md:inline-flex"
+                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors md:inline-flex ${
+                  hubMode
+                    ? hubBtn
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+                }`}
               >
-                <MonitorDown className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <MonitorDown className={`h-3.5 w-3.5 ${hubMode ? "text-white" : "text-[var(--accent)]"}`} />
                 <span className="hidden lg:inline">App Escritorio</span>
               </a>
             )}
 
-            <button
-              id="hf-health-pill"
-              type="button"
-              onClick={onRetryHealth}
-              title="Estado del servidor (clic para comprobar)"
-              className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center gap-2 rounded-full px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
-            >
-              <span className={statusMeta.led} />
-              <span className="hidden md:inline">{statusMeta.label}</span>
-              {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
-            </button>
+            {/* Sin píldora de estado en el hub: al usuario no le interesa. */}
+            {!hubMode && (
+              <button
+                id="hf-health-pill"
+                type="button"
+                onClick={onRetryHealth}
+                title="Estado del servidor (clic para comprobar)"
+                className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center gap-2 rounded-full px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
+              >
+                <span className={statusMeta.led} />
+                <span className="hidden md:inline">{statusMeta.label}</span>
+                {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
+              </button>
+            )}
 
             {user ? (
               <div className="flex items-center gap-2">
-                <Link
-                  to="/profile"
-                  title="Ver perfil y cuota"
-                  className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center rounded-full px-2.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] lg:inline-flex"
-                >
-                  {user.username}
-                </Link>
-                <Button
-                  id="nav-logout-btn"
-                  variant="secondary"
-                  size="sm"
-                  onClick={onLogout}
-                  leftIcon={<LogOut className="h-3.5 w-3.5" />}
-                >
-                  Salir
-                </Button>
+                {!hubMode && (
+                  <Link
+                    to="/profile"
+                    title="Ver perfil y cuota"
+                    className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center rounded-full px-2.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] lg:inline-flex"
+                  >
+                    {user.username}
+                  </Link>
+                )}
+                {hubMode ? (
+                  <button
+                    id="nav-logout-btn"
+                    type="button"
+                    onClick={onLogout}
+                    title="Cerrar sesión"
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${hubBtn}`}
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Salir</span>
+                  </button>
+                ) : (
+                  <Button
+                    id="nav-logout-btn"
+                    variant="secondary"
+                    size="sm"
+                    onClick={onLogout}
+                    leftIcon={<LogOut className="h-3.5 w-3.5" />}
+                  >
+                    Salir
+                  </Button>
+                )}
               </div>
             ) : (
               <Button
@@ -268,44 +343,46 @@ export function ShellLayout({
           </div>
         </div>
 
-        {/* Barra de pestañas Mobile (< md) */}
-        <nav
-          aria-label="Módulos móvil"
-          className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 whitespace-nowrap md:hidden"
-        >
-          {visibleLinks.map((item) => {
-            const isActive =
-              item.to === "/"
-                ? location.pathname === "/"
-                : location.pathname === item.to ||
-                  (item.to === "/beats" && location.pathname.startsWith("/beats/"));
-            return (
+        {/* Barra de pestañas Mobile (< md): no en el hub, la fila XMB ya es la navegación */}
+        {!hubMode && (
+          <nav
+            aria-label="Módulos móvil"
+            className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 whitespace-nowrap md:hidden"
+          >
+            {visibleLinks.map((item) => {
+              const isActive =
+                item.to === "/"
+                  ? location.pathname === "/"
+                  : location.pathname === item.to ||
+                    (item.to === "/beats" && location.pathname.startsWith("/beats/"));
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                    isActive
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {isDevView ? item.devLabel : item.label}
+                </Link>
+              );
+            })}
+            {isAdmin && (
               <Link
-                key={item.to}
-                to={item.to}
+                to="/admin"
                 className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                  isActive
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  location.pathname === "/admin"
+                    ? "bg-[var(--bg-surface)] text-[var(--accent)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--accent)]"
                 }`}
               >
-                {isDevView ? item.devLabel : item.label}
+                Admin
               </Link>
-            );
-          })}
-          {isAdmin && (
-            <Link
-              to="/admin"
-              className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                location.pathname === "/admin"
-                  ? "bg-[var(--bg-surface)] text-[var(--accent)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--accent)]"
-              }`}
-            >
-              Admin
-            </Link>
-          )}
-        </nav>
+            )}
+          </nav>
+        )}
       </header>
 
       {/* Contenido de la vista activa */}
