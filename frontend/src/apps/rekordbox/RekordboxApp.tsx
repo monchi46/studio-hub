@@ -2152,10 +2152,13 @@ export function RekordboxApp() {
                         <div className="pt-3 border-t border-white/5 flex flex-col gap-2">
                           <p className="text-[12px] text-zinc-400">
                             <strong className="text-white">SoundCloud / Cookies:</strong>{" "}
-                            si las descargas fallan porque YouTube pide iniciar sesión (error 403 o
-                            &quot;confirma que no eres un bot&quot;), sube aquí tu{" "}
-                            <span className="font-num text-zinc-300">cookies.txt</span> para desbloquearlas.
-                            También sirve para sets privados o pistas con restricción de edad:
+                            la descarga prueba primero varias vías sin cookies. Solo si YouTube
+                            bloquea (error 403 o &quot;confirma que no eres un bot&quot;) hace falta
+                            el archivo <span className="font-num text-zinc-300">cookies.txt</span>:
+                            es una llave que se saca de tu navegador con la extensión gratuita
+                            &quot;Get cookies.txt LOCALLY&quot; mientras tienes YouTube abierto, y
+                            se sube aquí. También sirve para sets privados o pistas con
+                            restricción de edad:
                           </p>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="badge">
@@ -4405,9 +4408,11 @@ export function RekordboxApp() {
                             <span className="badge badge-ok">Enlace directo</span>
                           </p>
                           <p className="card-sub">
-                            Si YouTube bloquea las descargas (403 / &quot;confirma que no eres un
-                            bot&quot;), sube aquí tu <span className="font-num">cookies.txt</span>{" "}
-                            para desbloquearlas. También vale para sets privados o restringidos.
+                            La descarga prueba primero sin cookies. Solo si YouTube bloquea
+                            (403 / &quot;confirma que no eres un bot&quot;), sube aquí tu{" "}
+                            <span className="font-num">cookies.txt</span>: se saca de tu navegador
+                            con la extensión gratuita &quot;Get cookies.txt LOCALLY&quot; mientras
+                            tienes YouTube abierto. También vale para sets privados o restringidos.
                           </p>
                         </div>
                         <button
