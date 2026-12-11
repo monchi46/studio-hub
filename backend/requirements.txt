@@ -15,8 +15,26 @@ scipy>=1.11.0
 soundfile>=0.12.1
 librosa>=0.10.2
 Pillow>=10.0.0
-yt-dlp>=2024.10.0
-ytmusicapi>=1.8.0
+yt-dlp>=2025.07.21,<2026
+ytmusicapi>=1.11.0,<2
 spotapi>=1.2.0
 spotipy>=2.24.0
 
+
+# Dependencias de ejecución de spotDL 4.4.1 (descarga de Spotify).
+# spotdl NO se pone aquí: spotdl 4.4.1 fija fastapi<0.104 y uvicorn<0.24,
+# incompatibles con fastapi==0.115.6 / uvicorn==0.34.0 y pip fallaría al
+# resolver requirements.txt. Se instala sin dependencias con
+# `pip install --no-deps spotdl==4.4.1` en backend/Dockerfile, y el backend
+# se auto-instala solo si falta (downloader._ensure_spotdl). Sus deps de
+# ejecución van aquí fijadas para que `python -m spotdl` funcione.
+beautifulsoup4>=4.12.3,<5
+pykakasi>=2.3.0,<3
+python-slugify>=8.0.4,<9
+rapidfuzz>=3.10.1,<4
+rich>=13.9.4,<14
+soundcloud-v2>=1.6.0,<2
+syncedlyrics>=1.0.1,<2
+pytube>=15.0.0,<16
+platformdirs>=4.3.6,<5
+requests>=2.32.3,<3

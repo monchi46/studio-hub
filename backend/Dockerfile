@@ -32,7 +32,13 @@ WORKDIR /app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+    pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir --no-deps "spotdl==4.4.1"
+# spotDL va con --no-deps: spotdl 4.4.1 fija fastapi<0.104 y uvicorn<0.24,
+# incompatibles con fastapi==0.115.6 / uvicorn==0.34.0 del backend y pip
+# fallaría al resolver requirements.txt si fuera ahí. Sus dependencias de
+# ejecución ya están en requirements.txt, y `python -m spotdl` solo necesita
+# fastapi importable (no su interfaz web) para descargar.
 
 COPY --chown=user:user . .
 
