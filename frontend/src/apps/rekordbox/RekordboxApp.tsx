@@ -2151,9 +2151,11 @@ export function RekordboxApp() {
 
                         <div className="pt-3 border-t border-white/5 flex flex-col gap-2">
                           <p className="text-[12px] text-zinc-400">
-                            <strong className="text-white">SoundCloud / Cookies opcionales:</strong>{" "}
-                            para sets privados o pistas con restricción de edad, sube tu{" "}
-                            <span className="font-num text-zinc-300">cookies.txt</span>:
+                            <strong className="text-white">SoundCloud / Cookies:</strong>{" "}
+                            si las descargas fallan porque YouTube pide iniciar sesión (error 403 o
+                            &quot;confirma que no eres un bot&quot;), sube aquí tu{" "}
+                            <span className="font-num text-zinc-300">cookies.txt</span> para desbloquearlas.
+                            También sirve para sets privados o pistas con restricción de edad:
                           </p>
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="badge">
@@ -4403,8 +4405,9 @@ export function RekordboxApp() {
                             <span className="badge badge-ok">Enlace directo</span>
                           </p>
                           <p className="card-sub">
-                            Opcional: archivo <span className="font-num">cookies.txt</span> para
-                            sets privados o restringidos.
+                            Si YouTube bloquea las descargas (403 / &quot;confirma que no eres un
+                            bot&quot;), sube aquí tu <span className="font-num">cookies.txt</span>{" "}
+                            para desbloquearlas. También vale para sets privados o restringidos.
                           </p>
                         </div>
                         <button

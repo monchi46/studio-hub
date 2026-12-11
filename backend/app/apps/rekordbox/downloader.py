@@ -126,6 +126,77 @@ def _spotdl_cmd_prefix() -> list[str]:
     return [sys.executable, "-m", "spotdl"]
 
 
+SPOTDL_VERSION = "4.4.1"
+_SPOTDL_INSTALL_ATTEMPTED = False
+
+
+def _spotdl_available() -> bool:
+    """True si el módulo spotdl se puede importar en este proceso."""
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec("spotdl") is not None
+    except Exception:
+        return False
+
+
+def _ensure_spotdl(log_callback: Callable[[str], None] | None = None) -> bool:
+    """Garantiza que `python -m spotdl` funcione en el servidor.
+
+    spotDL NO puede ir en requirements.txt: spotdl 4.4.1 fija fastapi<0.104 y
+    uvicorn<0.24, incompatibles con fastapi==0.115.6 / uvicorn==0.34.0 del
+    backend (pip fallaría al resolver). Por eso se instala sin dependencias
+    (`pip install --no-deps spotdl==4.4.1`): sus dependencias de ejecución
+    (yt-dlp, ytmusicapi, spotipy, mutagen, ...) ya están en requirements.txt
+    y fastapi/uvicorn solo los usa spotDL para su interfaz web, no para
+    descargar. En Docker se instala en la imagen (Dockerfile); si el
+    despliegue es Python nativo (Render) y falta, se auto-instala aquí una
+    sola vez por proceso.
+    """
+    global _SPOTDL_INSTALL_ATTEMPTED
+    if _spotdl_available():
+        return True
+    if _SPOTDL_INSTALL_ATTEMPTED:
+        return False
+    _SPOTDL_INSTALL_ATTEMPTED = True
+    cb = log_callback or (lambda m: None)
+    try:
+        _safe_log(cb, "  spotDL no está instalado en el servidor. Instalando spotDL (una vez)...")
+        res = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-deps", f"spotdl=={SPOTDL_VERSION}"],
+            capture_output=True, text=True, timeout=300,
+        )
+        if _spotdl_available():
+            _safe_log(cb, f"  ✓ spotDL {SPOTDL_VERSION} instalado en el servidor.")
+            return True
+        _safe_log(cb, f"  ERROR: no se pudo instalar spotDL ({(res.stderr or res.stdout or '').strip()[:160]}).")
+    except Exception as exc:
+        _safe_log(cb, f"  ERROR: no se pudo instalar spotDL ({exc}).")
+    return False
+
+
+def _classify_download_error(text: str) -> str:
+    """Traduce un error técnico de descarga a un mensaje claro para el usuario."""
+    low = (text or "").lower()
+    if "spotdl no está instalado" in low or "no module named" in low and "spotdl" in low:
+        return "spotDL no está instalado en el servidor. Reintenta en unos minutos; si persiste, avisa al admin."
+    if any(t in low for t in ("sign in to confirm", "not a bot", "confirm you're not a bot", "confirm you are not a bot", "http error 403", "403 forbidden", "forbidden")):
+        return "YouTube bloquea la descarga (403 / 'confirma que no eres un bot'). Sube un cookies.txt válido en Rekordbox (Configuración → cookies.txt) y reintenta."
+    if "429" in low or "too many requests" in low:
+        return "YouTube/SoundCloud limitó las peticiones (429). Espera unos minutos y reintenta."
+    if "timeout" in low or "timed out" in low:
+        return "La descarga tardó demasiado (timeout). Reintenta; si es una playlist grande, prueba con menos pistas."
+    if any(t in low for t in ("no results", "no se encontraron", "not found", "404")):
+        return "No se encontraron resultados de audio para esta pista. Prueba con otro enlace o título."
+    if "30s" in low or "30 s" in low:
+        return "Solo se obtuvo un adelanto de 30 s (SoundCloud Go+ / restricción regional)."
+    if "ssl" in low or "certificate" in low:
+        return "Error de certificado SSL al contactar con YouTube. Reintenta en unos minutos."
+    if "cancel" in low:
+        return "Cancelado por el usuario."
+    return (text or "No se pudo descargar tras los reintentos").strip()[:200]
+
+
 def ensure_ffmpeg(log_callback: Callable[[str], None] = print) -> bool:
     """Garantiza que ffmpeg esté disponible en PATH para spotdl y librosa."""
     if shutil.which("ffmpeg"):
@@ -634,6 +705,8 @@ def _run_spotdl(
     only_verified_results: bool = True,
     timeout_sec: int = TRACK_DOWNLOAD_TIMEOUT_SEC,
 ) -> tuple[int, str]:
+    if not _ensure_spotdl(log_callback):
+        return -1, "spotDL no está instalado en el servidor"
     cmd = [
         *_spotdl_cmd_prefix(), "download", *queries,
         "--output", str(out_dir / SPOTDL_OUTPUT_TEMPLATE),
@@ -673,7 +746,7 @@ def _run_spotdl(
             creationflags=creationflags,
         )
     except OSError as exc:
-        msg = f"no se pudo lanzar spotDL ({exc})"
+        msg = _classify_download_error(f"no se pudo lanzar spotDL ({exc})")
         log_callback(f"  ERROR: {msg}.")
         return -1, msg
 
@@ -701,7 +774,7 @@ def _run_spotdl(
                 log_callback(f"  {clean_line}")
                 low = clean_line.lower()
                 if any(tok in low for tok in ("error", "429", "not a bot", "timeout", "unavailable", "no results")):
-                    last_err = clean_line[:140]
+                    last_err = _classify_download_error(clean_line[:200])
                 if line_callback and any(
                     tok in low for tok in ("downloaded", "skipping", "found", "processing")
                 ):
@@ -711,7 +784,7 @@ def _run_spotdl(
         timer.cancel()
 
     if timed_out.is_set():
-        return -2, f"timeout tras {timeout_sec}s"
+        return -2, _classify_download_error(f"timeout tras {timeout_sec}s")
     return rc, last_err
 
 
@@ -992,7 +1065,7 @@ def _run_ytdlp_fallback(
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([chosen_url])
     except Exception as exc:
-        return None, f"fallback yt-dlp falló ({str(exc)[:100]})"
+        return None, _classify_download_error(f"respaldo yt-dlp falló: {exc}")
 
     candidates = _find_track_files(target_dir, tid) if tid else [
         p for p in _audio_files_in(target_dir) if p.stem.startswith(base_stem[:25])
@@ -1105,7 +1178,7 @@ def _download_single_entry_with_fallback(
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([cand_url])
         except Exception as exc:
-            last_reason = str(exc)[:120]
+            last_reason = _classify_download_error(str(exc))
             continue
 
         cands = _find_track_files(target_dir, tid) if tid else [
@@ -1521,7 +1594,8 @@ def download_soundcloud_source(
                     "duration_sec": float(info.get("duration") or 0) or None,
                 })
     except Exception as exc:
-        log_callback(f"  ERROR leyendo enlace de SoundCloud: {exc}")
+        sc_reason = _classify_download_error(str(exc))
+        log_callback(f"  ERROR leyendo enlace de SoundCloud: {sc_reason}")
         if failed_tracks_out is not None:
             failed_tracks_out.append({
                 "playlist": target_name,
@@ -1529,7 +1603,7 @@ def download_soundcloud_source(
                 "artist": "SoundCloud",
                 "title": url,
                 "url": url,
-                "reason": str(exc)[:120],
+                "reason": sc_reason,
             })
         return []
 
@@ -1608,7 +1682,7 @@ def download_soundcloud_source(
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     ydl.download([entry["url"]])
             except Exception as exc:
-                last_err = str(exc)[:120]
+                last_err = _classify_download_error(str(exc))
                 if attempt < 2:
                     time.sleep([1.5, 3.5][attempt])
                 continue
@@ -1726,6 +1800,7 @@ def prepare_grouped_sources(
     has_spotify = any(item.get("kind", "").startswith(("spotify", "soundcloud")) for item in grouped_sources)
     if has_spotify:
         ensure_ffmpeg(log_callback)
+        _ensure_spotdl(log_callback)
 
     raw_groups: dict[str, list[Path]] = {}
     total_items = max(1, len(grouped_sources))
@@ -1806,8 +1881,19 @@ def prepare_grouped_sources(
             log_callback(f"  -> {len(tracks)}/{len(entries)} canción(es) obtenidas para '{target_name}'.")
             raw_groups[target_name].extend(tracks)
         elif kind.startswith("spotify"):
-            _report(base_frac, target_name, f"Extrayendo pistas de Spotify: {title}")
+            _report(base_frac, target_name, f"Descargando de Spotify con spotDL: {title}")
             log_callback(f"[{idx + 1}/{total_items}] Spotify ({title}) -> Destino '{target_name}'")
+            # Vía principal: spotDL (resuelve el enlace y descarga desde
+            # YouTube Music). Si no obtiene nada, respaldo en proceso.
+            tracks = _download_spotify_queries(
+                [value], value, staging_dir, fmt, mp3_bitrate,
+                log_callback, line_cb, cancel_event, quality,
+            )
+            if tracks:
+                log_callback(f"  -> {len(tracks)} canción(es) obtenidas con spotDL para '{target_name}'.")
+                raw_groups[target_name].extend(tracks)
+                continue
+            log_callback("  spotDL no obtuvo pistas; usando el respaldo en proceso (YouTube Music)...")
             pub_entries = resolve_public_spotify_entries(value, log_callback=log_callback)
             if pub_entries:
                 log_callback(f"  {len(pub_entries)} pista(s) detectadas en '{title}'. Descargando...")
