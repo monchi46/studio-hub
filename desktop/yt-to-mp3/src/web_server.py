@@ -15,16 +15,16 @@ from typing import Any
 
 from src.audio.downloader import (
     DownloadQuality,
+    fetch_spotify_metadata,
     prepare_grouped_sources,
     sanitize_filename_stem,
+    strip_track_markers,
 )
-from src.core.metadata_cleaner import clean_file_tags, strip_spotdl_marker
 from src.core.url_parser import (
     fetch_soundcloud_metadata,
     fetch_youtube_metadata,
     parse_media_url,
 )
-from src.audio.downloader import fetch_spotify_metadata
 
 
 def _resource_root() -> Path:
@@ -137,15 +137,15 @@ def _copy_to_destination(
                 break
             if not src.exists():
                 continue
-            clean_stem = sanitize_filename_stem(strip_spotdl_marker(src.stem), max_len=96)
+            clean_stem = sanitize_filename_stem(strip_track_markers(src.stem), max_len=96)
             dest_file = target_folder / f"{clean_stem}{src.suffix.lower()}"
-            idx = 2
-            while dest_file.exists() and dest_file.stat().st_size != src.stat().st_size:
-                dest_file = target_folder / f"{clean_stem} ({idx}){src.suffix.lower()}"
-                idx += 1
+            if src.resolve() == dest_file.resolve():
+                copied += 1
+                total_bytes += dest_file.stat().st_size
+                folder_counts[folder_key] = folder_counts.get(folder_key, 0) + 1
+                continue
             if not dest_file.exists():
                 shutil.copy2(src, dest_file)
-                clean_file_tags(dest_file, log_callback)
             copied += 1
             total_bytes += dest_file.stat().st_size
             folder_counts[folder_key] = folder_counts.get(folder_key, 0) + 1
@@ -191,7 +191,7 @@ def _run_download_worker(
             failed_tracks_out=failed_tracks,
             fallback_tracks_out=fallback_tracks,
             dest_root=dest_root,
-            dest_mode="local",
+            org_mode=org_mode,
         )
 
         if RUNTIME.cancel_event.is_set():
