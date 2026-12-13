@@ -201,12 +201,103 @@ def parse_soundcloud_url(raw_url: str, resolve_redirects: bool = True) -> dict[s
     }
 
 
+def parse_youtube_url(raw_url: str) -> dict[str, str] | None:
+    """Analiza un enlace de YouTube o YouTube Music (video, shorts o playlist)."""
+    text = (raw_url or "").strip()
+    if not text:
+        return None
+    if not text.startswith(("http://", "https://")):
+        if text.startswith(("youtube.com/", "www.youtube.com/", "m.youtube.com/", "music.youtube.com/", "youtu.be/")):
+            text = "https://" + text
+        else:
+            return None
+
+    parsed = urlparse(text)
+    host = parsed.netloc.lower()
+    if not any(h in host for h in ("youtube.com", "youtu.be")):
+        return None
+
+    from urllib.parse import parse_qs
+    qs = parse_qs(parsed.query)
+    parts = [p for p in parsed.path.split("/") if p]
+
+    vid = ""
+    if "youtu.be" in host and parts:
+        vid = parts[0]
+    elif parts and parts[0] in ("shorts", "embed", "live") and len(parts) >= 2:
+        vid = parts[1]
+    elif qs.get("v"):
+        vid = qs["v"][0]
+
+    list_id = (qs.get("list") or [""])[0]
+    if list_id and not vid:
+        return {
+            "platform": "youtube",
+            "kind": "playlist",
+            "id": list_id,
+            "url": f"https://www.youtube.com/playlist?list={list_id}",
+            "fallback_title": f"Playlist YouTube ({list_id[:8]})",
+        }
+    if vid:
+        return {
+            "platform": "youtube",
+            "kind": "track",
+            "id": vid,
+            "url": f"https://www.youtube.com/watch?v={vid}",
+            "fallback_title": f"YouTube ({vid})",
+        }
+    return None
+
+
 def parse_media_url(raw_url: str, resolve_redirects: bool = True) -> dict[str, str] | None:
-    """Detecta automáticamente si un enlace pertenece a Spotify o SoundCloud."""
+    """Detecta automáticamente si un enlace pertenece a Spotify, SoundCloud o YouTube."""
     sp = parse_spotify_url(raw_url, resolve_redirects=resolve_redirects)
     if sp is not None:
         return sp
-    return parse_soundcloud_url(raw_url, resolve_redirects=resolve_redirects)
+    sc = parse_soundcloud_url(raw_url, resolve_redirects=resolve_redirects)
+    if sc is not None:
+        return sc
+    return parse_youtube_url(raw_url)
+
+
+def fetch_youtube_metadata(url: str) -> dict[str, Any]:
+    """Obtiene título (y número de pistas si es playlist) de una URL de YouTube vía oEmbed/yt-dlp."""
+    info_out: dict[str, Any] = {"title": None, "track_count": None, "kind": None}
+    try:
+        endpoint = f"https://www.youtube.com/oembed?format=json&url={quote(url, safe='')}"
+        req = urllib.request.Request(
+            endpoint,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) YTtoMP3/2.0"},
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                t = str(payload.get("title") or "").strip()
+                author = str(payload.get("author_name") or "").strip()
+                if t:
+                    info_out["title"] = f"{author} - {t}" if author and author.lower() not in t.lower() else t
+                    info_out["kind"] = "track"
+                    info_out["track_count"] = 1
+                    return info_out
+    except Exception:
+        pass
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True, "socket_timeout": 10}) as ydl:
+            data = ydl.extract_info(url, download=False)
+        if isinstance(data, dict):
+            if data.get("_type") == "playlist" or "entries" in data:
+                entries = [e for e in (data.get("entries") or []) if e]
+                info_out["kind"] = "playlist"
+                info_out["title"] = str(data.get("title") or "").strip() or None
+                info_out["track_count"] = len(entries)
+            else:
+                info_out["kind"] = "track"
+                info_out["title"] = str(data.get("title") or "").strip() or None
+                info_out["track_count"] = 1
+    except Exception:
+        pass
+    return info_out
 
 
 def fetch_soundcloud_metadata(url: str) -> dict[str, Any]:

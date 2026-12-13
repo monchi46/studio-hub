@@ -34,7 +34,7 @@ import "./dj-cockpit.css";
 
 interface QueueItem {
   uid: string;
-  provider: "spotify" | "soundcloud";
+  provider: "spotify" | "soundcloud" | "youtube";
   kind: string;
   value: string;
   name: string;
@@ -247,7 +247,12 @@ export function RekordboxApp() {
         toast("Enlace no reconocido. Usa un link de Spotify o SoundCloud.", "warn");
         return;
       }
-      const provider: "spotify" | "soundcloud" = parsed.platform === "soundcloud" ? "soundcloud" : "spotify";
+      const provider: "spotify" | "soundcloud" | "youtube" =
+        parsed.platform === "soundcloud"
+          ? "soundcloud"
+          : parsed.platform === "youtube"
+          ? "youtube"
+          : "spotify";
       const normalizedUrl = parsed.value || raw;
       if (queue.some((q) => q.value === normalizedUrl)) {
         toast("Ese enlace ya está en la lista", "info");
@@ -615,6 +620,8 @@ export function RekordboxApp() {
                               className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold uppercase tracking-wide shrink-0 ${
                                 q.provider === "spotify"
                                   ? "bg-emerald-500/15 text-emerald-300"
+                                  : q.provider === "youtube"
+                                  ? "bg-red-500/15 text-red-300"
                                   : "bg-orange-500/15 text-orange-300"
                               }`}
                             >

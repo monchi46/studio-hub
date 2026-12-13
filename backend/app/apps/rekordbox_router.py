@@ -42,7 +42,7 @@ from app.apps.rekordbox.spotify_account import (
     resolve_account_source_entries,
     resolve_credentials,
 )
-from app.apps.rekordbox.url_parser import fetch_soundcloud_metadata, parse_media_url
+from app.apps.rekordbox.url_parser import fetch_soundcloud_metadata, fetch_youtube_metadata, parse_media_url
 from app.core.auth import get_current_user, get_current_user_for_stream
 from app.core.db import get_db_pool
 from app.core.storage_b2 import b2_storage
@@ -596,11 +596,12 @@ async def parse_sources_urls(
             continue
         platform = parsed.get("platform", "spotify")
         kind_raw = parsed["kind"]
-        kind = (
-            soundcloud_kind_map.get(kind_raw, "soundcloud_track")
-            if platform == "soundcloud"
-            else spotify_kind_map.get(kind_raw, "spotify_playlist")
-        )
+        if platform == "soundcloud":
+            kind = soundcloud_kind_map.get(kind_raw, "soundcloud_track")
+        elif platform == "youtube":
+            kind = "youtube_playlist" if kind_raw == "playlist" else "youtube_track"
+        else:
+            kind = spotify_kind_map.get(kind_raw, "spotify_playlist")
         parsed_items.append({
             "platform": platform,
             "kind": kind,
@@ -620,6 +621,16 @@ async def parse_sources_urls(
                         item["kind"] = "soundcloud_playlist"
                     elif meta.get("kind") == "track":
                         item["kind"] = "soundcloud_track"
+                    if meta.get("track_count") is not None:
+                        item["track_count"] = meta["track_count"]
+                elif item["platform"] == "youtube":
+                    meta = fetch_youtube_metadata(item["value"])
+                    if meta.get("title"):
+                        item["title"] = meta["title"]
+                    if meta.get("kind") == "playlist":
+                        item["kind"] = "youtube_playlist"
+                    elif meta.get("kind") == "track":
+                        item["kind"] = "youtube_track"
                     if meta.get("track_count") is not None:
                         item["track_count"] = meta["track_count"]
                 else:

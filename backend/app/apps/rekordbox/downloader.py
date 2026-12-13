@@ -176,35 +176,44 @@ def _ensure_spotdl(log_callback: Callable[[str], None] | None = None) -> bool:
 
 
 def _classify_download_error(text: str) -> str:
-    """Traduce un error técnico de descarga a un mensaje claro para el usuario."""
+    """Traduce un error técnico de descarga a un mensaje claro en español sencillo."""
     low = (text or "").lower()
-    if "spotdl no está instalado" in low or "no module named" in low and "spotdl" in low:
-        return "spotDL no está instalado en el servidor. Reintenta en unos minutos; si persiste, avisa al admin."
-    if any(t in low for t in ("sign in to confirm", "not a bot", "confirm you're not a bot", "confirm you are not a bot", "http error 403", "403 forbidden", "forbidden")):
-        return NO_COOKIES_FINAL_MESSAGE
-    if "429" in low or "too many requests" in low:
-        return "YouTube/SoundCloud limitó las peticiones (429). Espera unos minutos y reintenta."
-    if "timeout" in low or "timed out" in low:
-        return "La descarga tardó demasiado (timeout). Reintenta; si es una playlist grande, prueba con menos pistas."
-    if any(t in low for t in ("no results", "no se encontraron", "not found", "404")):
-        return "No se encontraron resultados de audio para esta pista. Prueba con otro enlace o título."
-    if "30s" in low or "30 s" in low:
-        return "Solo se obtuvo un adelanto de 30 s (SoundCloud Go+ / restricción regional)."
-    if "ssl" in low or "certificate" in low:
-        return "Error de certificado SSL al contactar con YouTube. Reintenta en unos minutos."
     if "cancel" in low:
         return "Cancelado por el usuario."
-    return (text or "No se pudo descargar tras los reintentos").strip()[:200]
+    if "spotdl no está instalado" in low or ("no module named" in low and "spotdl" in low):
+        return "Falta un componente de descarga en el servidor. Reintenta en unos minutos."
+    if any(t in low for t in ("sign in to confirm", "not a bot", "confirm you're not a bot", "confirm you are not a bot", "http error 403", "403 forbidden", "forbidden")):
+        return NO_COOKIES_FINAL_MESSAGE
+    if "drm protected" in low or "drm" in low:
+        return "La pista tiene protección DRM en SoundCloud y no se puede descargar."
+    if "429" in low or "too many requests" in low:
+        return "Demasiadas peticiones seguidas. Espera un par de minutos y vuelve a intentarlo."
+    if "timeout" in low or "timed out" in low:
+        return "La descarga tardó demasiado en responder. Vuelve a intentarlo."
+    if any(t in low for t in ("video unavailable", "this video is not available", "private video")):
+        return "El vídeo o pista no está disponible o es privado."
+    if any(t in low for t in ("no results", "no se encontraron", "not found", "404")):
+        return "No se encontró el audio de esta canción. Prueba con otro enlace."
+    if "30s" in low or "30 s" in low:
+        return "Solo había un adelanto de 30 segundos en SoundCloud (Go+)."
+    if "ssl" in low or "certificate" in low:
+        return "Error temporal de conexión segura. Reintenta en unos minutos."
+    return (text or "No se pudo descargar esta canción tras probar todas las vías.").strip()[:200]
 
 
-def _ytdlp_opts_for_client(base_opts: dict[str, Any], client: str) -> dict[str, Any]:
-    """Copia de las opciones de yt-dlp usando un cliente de YouTube concreto.
+class _DownloadCancelled(Exception):
+    """Excepción interna para detener yt-dlp al instante al cancelar."""
 
-    yt-dlp acepta ``extractor_args`` con ``player_client``; el cliente
-    android/ios no necesita cookies y YouTube lo bloquea mucho menos que el
-    cliente web. Si ya hay cookies configuradas, no se toca nada.
+
+def _ytdlp_opts_for_client(base_opts: dict[str, Any], client: str, strip_cookies: bool = False) -> dict[str, Any]:
+    """Copia de las opciones de yt-dlp usando un cliente concreto de YouTube.
+
+    En yt-dlp 2026, clientes como visionos, ios_producer, tv_downgraded y
+    tv_samsung no exigen PO Token (GVS_PO_TOKEN_POLICY.required=False).
     """
     opts = dict(base_opts)
+    if strip_cookies:
+        opts.pop("cookiefile", None)
     if opts.get("cookiefile"):
         return opts
     opts["extractor_args"] = {"youtube": {"player_client": [client]}}
@@ -212,13 +221,86 @@ def _ytdlp_opts_for_client(base_opts: dict[str, Any], client: str) -> dict[str, 
 
 
 def _is_bot_block_error(text: str) -> bool:
-    """True si el texto es el bloqueo 403 / 'no eres un bot' de YouTube."""
+    """True si el error indica bloqueo 403 / bot / formato no disponible del cliente actual."""
     low = (text or "").lower()
     return any(
         t in low
-        for t in ("not a bot", "confirm you're not a bot", "confirm you are not a bot",
-                  "sign in to confirm", "http error 403", "403 forbidden")
+        for t in (
+            "not a bot",
+            "confirm you're not a bot",
+            "confirm you are not a bot",
+            "sign in to confirm",
+            "http error 403",
+            "403 forbidden",
+            "requested format is not available",
+            "no player url available",
+            "page needs to be reloaded",
+            "new_player_ytcfg",
+        )
     )
+
+
+def _ytdlp_download_with_clients(
+    url: str,
+    base_opts: dict[str, Any],
+    log_callback: Callable[[str], None],
+    cancel_event: threading.Event | None = None,
+) -> tuple[bool, str]:
+    """Descarga con yt-dlp probando cookies (1 vez si hay) y luego clientes sin PO Token.
+
+    Responde al instante a cancel_event mediante progress_hooks y no entra en bucle
+    cuando YouTube bloquea un cliente (pasa al siguiente en segundos).
+    """
+    import yt_dlp
+
+    def _with_cancel(opts_in: dict[str, Any]) -> dict[str, Any]:
+        o = dict(opts_in)
+        o.setdefault("socket_timeout", 15)
+        o.setdefault("retries", 1)
+        if cancel_event is not None:
+            def _hook(_d: dict[str, Any]) -> None:
+                if cancel_event.is_set():
+                    raise _DownloadCancelled("Cancelado por el usuario.")
+            hooks = list(o.get("progress_hooks") or [])
+            hooks.append(_hook)
+            o["progress_hooks"] = hooks
+        return o
+
+    if cancel_event and cancel_event.is_set():
+        return False, "Cancelado por el usuario."
+
+    last_err = ""
+    # 1) Si hay cookies configuradas, probar UNA sola vez con ellas (sin repetirlas 4 veces).
+    if base_opts.get("cookiefile"):
+        try:
+            with yt_dlp.YoutubeDL(_with_cancel(base_opts)) as ydl:
+                ydl.download([url])
+            return True, ""
+        except _DownloadCancelled:
+            return False, "Cancelado por el usuario."
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)
+            if not _is_bot_block_error(last_err):
+                return False, last_err
+            log_callback("  YouTube rechazó la sesión con cookies; probando clientes sin cookies...")
+
+    # 2) Clientes sin cookies y sin requisito de PO Token en yt-dlp 2026.
+    for client in YTDLP_NO_COOKIE_CLIENTS:
+        if cancel_event and cancel_event.is_set():
+            return False, "Cancelado por el usuario."
+        try:
+            c_opts = _with_cancel(_ytdlp_opts_for_client(base_opts, client, strip_cookies=True))
+            with yt_dlp.YoutubeDL(c_opts) as ydl:
+                ydl.download([url])
+            return True, ""
+        except _DownloadCancelled:
+            return False, "Cancelado por el usuario."
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)
+            if not _is_bot_block_error(last_err):
+                break
+            log_callback(f"  YouTube bloqueó el cliente {client}; probando el siguiente...")
+    return False, last_err
 
 
 def ensure_ffmpeg(log_callback: Callable[[str], None] = print) -> bool:
@@ -296,20 +378,16 @@ def _deduplicate_paths(paths: list[Path]) -> tuple[list[Path], int]:
 SPOTDL_OUTPUT_TEMPLATE = "{artists} - {title} [sp-{track-id}-{duration}].{output-ext}"
 PRIMARY_AUDIO_PROVIDERS = ["youtube-music"]
 FALLBACK_AUDIO_PROVIDERS = ["youtube-music", "youtube", "soundcloud", "bandcamp"]
-# Clientes de yt-dlp que se prueban SIN cookies, en este orden, cuando YouTube
-# bloquea con 403 / "confirma que no eres un bot". El cliente web es el que
-# YouTube bloquea primero; android/ios suelen pasar sin iniciar sesión.
-YTDLP_NO_COOKIE_CLIENTS = ["android_vr", "android", "ios", "web"]
-# Mensaje final, en lenguaje sencillo, solo cuando TODAS las vías sin cookies
-# han fallado. Explica qué es un cookies.txt sin tecnicismos.
+# Clientes de yt-dlp 2026 que NO exigen PO Token (GVS_PO_TOKEN_POLICY.required=False)
+# ni cookies: visionos, ios_producer, tv_downgraded, tv_samsung, más web_safari (HLS)
+# y android_vr como respaldo final.
+YTDLP_NO_COOKIE_CLIENTS = ["visionos", "ios_producer", "tv_downgraded", "tv_samsung", "web_safari", "android_vr"]
+# Mensaje final claro, en español sencillo y sin tecnicismos, si YouTube bloquea
+# la IP del servidor en todas las vías disponibles.
 NO_COOKIES_FINAL_MESSAGE = (
-    "YouTube no dejó descargar esta canción sin iniciar sesión "
-    "(error 403, 'confirma que no eres un bot'). Probamos varias vías sin "
-    "cookies y todas fallaron. Último paso, solo si quieres: el archivo "
-    "cookies.txt es una llave que se saca de tu propio navegador mientras "
-    "tienes YouTube abierto, con la extensión gratuita 'Get cookies.txt "
-    "LOCALLY'; luego se sube en Rekordbox > Configuración > cookies.txt y "
-    "YouTube ya deja descargar. Sin ese archivo, YouTube bloquea al servidor."
+    "YouTube bloqueó la descarga desde el servidor para esta canción y las alternativas "
+    "(SoundCloud sin DRM) tampoco tenían la pista completa disponible. "
+    "Puedes intentarlo de nuevo en unos minutos o probar con otro enlace."
 )
 LOSSY_FORMATS = {"mp3", "m4a"}
 SPOTDL_ALLOWED_BITRATES = [128, 160, 192, 224, 256, 320]
@@ -1057,6 +1135,7 @@ def _run_ytdlp_fallback(
     mp3_bitrate: str,
     cookie_file: str,
     log_callback: Callable[[str], None],
+    cancel_event: threading.Event | None = None,
 ) -> tuple[Path | None, str]:
     """Respaldo directo con yt-dlp buscando entre los 5 primeros resultados por duración coherente."""
     _ensure_ssl_ca_env()
@@ -1142,23 +1221,11 @@ def _run_ytdlp_fallback(
     if cookie_file and Path(cookie_file).is_file():
         ydl_opts["cookiefile"] = cookie_file
 
-    # Sin cookies: probar los clientes en orden (android, ios, web). Solo se
-    # reintenta con el siguiente cliente si el error es el bloqueo de YouTube.
-    download_ok = False
-    last_exc: Exception | None = None
-    for _client in YTDLP_NO_COOKIE_CLIENTS:
-        try:
-            with yt_dlp.YoutubeDL(_ytdlp_opts_for_client(ydl_opts, _client)) as ydl:
-                ydl.download([chosen_url])
-            download_ok = True
-            break
-        except Exception as exc:  # noqa: BLE001 - se clasifica y se reintenta
-            last_exc = exc
-            if not _is_bot_block_error(str(exc)):
-                break
-            log_callback(f"  YouTube bloqueó el cliente {_client} (403); probando con el siguiente...")
+    download_ok, last_err = _ytdlp_download_with_clients(
+        chosen_url, ydl_opts, log_callback, cancel_event=cancel_event
+    )
     if not download_ok:
-        return None, _classify_download_error(f"respaldo yt-dlp falló: {last_exc}")
+        return None, _classify_download_error(last_err or "respaldo YouTube falló")
 
     candidates = _find_track_files(target_dir, tid) if tid else [
         p for p in _audio_files_in(target_dir) if p.stem.startswith(base_stem[:25])
@@ -1181,6 +1248,7 @@ def _run_soundcloud_search_fallback(
     mp3_bitrate: str,
     cookie_file: str,
     log_callback: Callable[[str], None],
+    cancel_event: threading.Event | None = None,
 ) -> tuple[Path | None, str]:
     """Busca la pista en SoundCloud (scsearch) y la descarga con yt-dlp.
 
@@ -1265,10 +1333,21 @@ def _run_soundcloud_search_fallback(
         sc_urls = [f"scsearch1:{artist} - {title}"]
 
     last_err = "SoundCloud no devolvió audio válido"
+    if cancel_event is not None:
+        def _sc_cancel_hook(_d: dict[str, Any]) -> None:
+            if cancel_event.is_set():
+                raise _DownloadCancelled("Cancelado por el usuario.")
+        opts["progress_hooks"] = [_sc_cancel_hook]
+    opts["socket_timeout"] = 15
+    opts["retries"] = 1
     for sc_url in sc_urls:
+        if cancel_event and cancel_event.is_set():
+            return None, "Cancelado por el usuario."
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([sc_url])
+        except _DownloadCancelled:
+            return None, "Cancelado por el usuario."
         except Exception as exc:  # noqa: BLE001 - se clasifica y se prueba el siguiente
             err_txt = str(exc)
             last_err = _classify_download_error(f"SoundCloud no encontró la pista: {err_txt}")
@@ -1392,23 +1471,15 @@ def _download_single_entry_with_fallback(
 
     for cand_url, provider_lbl in ytm_candidates:
         if cancel_event and cancel_event.is_set():
-            return None, "cancelado por el usuario"
-        time.sleep(random.uniform(0.08, 0.25))
-        # Sin cookies: probar clientes android -> ios -> web; solo se cambia
-        # de cliente si YouTube bloquea (403 / bot), no con otros errores.
-        _downloaded = False
-        for _client in YTDLP_NO_COOKIE_CLIENTS:
-            try:
-                with yt_dlp.YoutubeDL(_ytdlp_opts_for_client(ydl_opts, _client)) as ydl:
-                    ydl.download([cand_url])
-                _downloaded = True
-                break
-            except Exception as exc:  # noqa: BLE001 - se clasifica y se reintenta
-                last_reason = _classify_download_error(str(exc))
-                if not _is_bot_block_error(str(exc)):
-                    break
-                log_callback(f"  YouTube bloqueó el cliente {_client} (403); probando con el siguiente...")
+            return None, "Cancelado por el usuario."
+        time.sleep(random.uniform(0.05, 0.18))
+        _downloaded, _dl_err = _ytdlp_download_with_clients(
+            cand_url, ydl_opts, log_callback, cancel_event=cancel_event
+        )
         if not _downloaded:
+            last_reason = _classify_download_error(_dl_err) if _dl_err else last_reason
+            if cancel_event and cancel_event.is_set():
+                return None, "Cancelado por el usuario."
             continue
 
         cands = _find_track_files(target_dir, tid) if tid else [
@@ -1441,7 +1512,9 @@ def _download_single_entry_with_fallback(
     # Nivel 3: SoundCloud (no depende de YouTube, no pide cookies) antes de
     # volver a YouTube con búsqueda directa.
     if not (cancel_event and cancel_event.is_set()):
-        sc_path, sc_err = _run_soundcloud_search_fallback(entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback)
+        sc_path, sc_err = _run_soundcloud_search_fallback(
+            entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback, cancel_event=cancel_event
+        )
         if sc_path is not None:
             if source_out is not None:
                 source_out["source"] = "soundcloud"
@@ -1451,7 +1524,9 @@ def _download_single_entry_with_fallback(
 
     # Nivel 4: Último recurso con búsqueda directa ytsearch5 en yt-dlp
     if not (cancel_event and cancel_event.is_set()):
-        fb_path, fb_err = _run_ytdlp_fallback(entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback)
+        fb_path, fb_err = _run_ytdlp_fallback(
+            entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback, cancel_event=cancel_event
+        )
         if fb_path is not None:
             if source_out is not None:
                 source_out["source"] = "youtube-search"
@@ -2051,6 +2126,156 @@ def download_soundcloud_source(
     return sorted(set(accepted))
 
 
+def download_youtube_source(
+    url: str,
+    target_name: str,
+    staging_dir: Path,
+    fmt: str,
+    mp3_bitrate: str,
+    log_callback: Callable[[str], None],
+    progress_cb: Callable[[int, int, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    quality: DownloadQuality | None = None,
+    failed_tracks_out: list[dict[str, Any]] | None = None,
+    fallback_tracks_out: list[dict[str, Any]] | None = None,
+) -> list[Path]:
+    """Descarga un enlace directo de YouTube/YouTube Music (vídeo o playlist) con respaldo SoundCloud."""
+    _ensure_ssl_ca_env()
+    raw_cb = log_callback
+    log_callback = lambda m: _safe_log(raw_cb, m)
+    quality = quality or DownloadQuality()
+    yt_cache_root = staging_dir / "youtube_cache"
+    yt_cache_root.mkdir(parents=True, exist_ok=True)
+    key_hash = hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
+    target_dir = yt_cache_root / f"yt_{key_hash}_{fmt}"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    ffmpeg_bin = shutil.which("ffmpeg") or (str(_find_spotdl_ffmpeg()) if _find_spotdl_ffmpeg() else None)
+    postprocessors: list[dict[str, Any]] = []
+    if fmt == "m4a":
+        postprocessors.append({"key": "FFmpegExtractAudio", "preferredcodec": "m4a"})
+    elif fmt in ("mp3", "flac", "wav"):
+        br_num = str(mp3_bitrate or "320k").lower().rstrip("k")
+        postprocessors.append({
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": fmt,
+            **({"preferredquality": br_num} if fmt == "mp3" else {}),
+        })
+    if fmt in ("mp3", "m4a", "flac"):
+        postprocessors.append({"key": "EmbedThumbnail"})
+
+    # Resolver entradas si es playlist; si es vídeo individual, descargar directo
+    entries: list[dict[str, Any]] = []
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True, "socket_timeout": 15}) as ydl:
+            info = ydl.extract_info(url, download=False)
+        if isinstance(info, dict) and (info.get("_type") == "playlist" or "entries" in info):
+            for e in (info.get("entries") or []):
+                if not isinstance(e, dict):
+                    continue
+                vid = str(e.get("id") or "").strip()
+                e_url = f"https://www.youtube.com/watch?v={vid}" if vid else str(e.get("url") or "").strip()
+                if e_url:
+                    entries.append({
+                        "id": vid or hashlib.sha1(e_url.encode()).hexdigest()[:10],
+                        "url": e_url,
+                        "artist": str(e.get("uploader") or e.get("channel") or "YouTube"),
+                        "title": str(e.get("title") or vid or "Track"),
+                        "duration_sec": e.get("duration"),
+                    })
+        elif isinstance(info, dict):
+            vid = str(info.get("id") or key_hash)
+            entries.append({
+                "id": vid,
+                "url": str(info.get("webpage_url") or url),
+                "artist": str(info.get("uploader") or info.get("channel") or "YouTube"),
+                "title": str(info.get("title") or target_name or vid),
+                "duration_sec": info.get("duration"),
+            })
+    except Exception:
+        entries.append({"id": key_hash, "url": url, "artist": "YouTube", "title": target_name or "YouTube", "duration_sec": None})
+
+    accepted: list[Path] = []
+    total = max(1, len(entries))
+    for idx, entry in enumerate(entries, start=1):
+        if cancel_event and cancel_event.is_set():
+            break
+        vid = str(entry["id"])
+        artist = str(entry["artist"])
+        title = str(entry["title"])
+        base_stem = sanitize_filename_stem(f"{artist} - {title}", max_len=58)
+        out_tmpl = str(target_dir / f"{base_stem} [yt-{vid}].%(ext)s")
+        ydl_opts: dict[str, Any] = {
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "outtmpl": out_tmpl,
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "writethumbnail": fmt in ("mp3", "m4a", "flac"),
+            "socket_timeout": 15,
+            "retries": 1,
+            "keepvideo": False,
+            "postprocessors": postprocessors,
+        }
+        if ffmpeg_bin:
+            ydl_opts["ffmpeg_location"] = str(Path(ffmpeg_bin).parent)
+        if quality.cookie_file and Path(quality.cookie_file).is_file():
+            ydl_opts["cookiefile"] = quality.cookie_file
+
+        ok_dl, err_dl = _ytdlp_download_with_clients(entry["url"], ydl_opts, log_callback, cancel_event=cancel_event)
+        found: Path | None = None
+        if ok_dl:
+            for cand in _audio_files_in(target_dir):
+                if f"[yt-{vid}]" in cand.stem:
+                    if cand.stat().st_size >= MIN_VALID_AUDIO_BYTES:
+                        if fmt == "mp3" and cand.suffix.lower() == ".m4a":
+                            cand = _ensure_mp3_and_cleanup_m4a(cand, mp3_bitrate, log_callback)
+                        found = cand
+                        break
+                    cand.unlink(missing_ok=True)
+                    err_dl = "archivo incompleto (<100 KB)"
+
+        # Respaldo SoundCloud sin DRM si YouTube bloqueó
+        if found is None and not (cancel_event and cancel_event.is_set()):
+            sc_path, sc_err = _run_soundcloud_search_fallback(
+                entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback, cancel_event=cancel_event
+            )
+            if sc_path is not None:
+                found = sc_path
+                if fallback_tracks_out is not None:
+                    fallback_tracks_out.append({
+                        "playlist": target_name,
+                        "artist": artist,
+                        "title": title,
+                        "url": entry["url"],
+                        "source": "soundcloud",
+                        "reason": "Descargada desde SoundCloud (YouTube bloqueó el enlace directo)",
+                    })
+            elif sc_err:
+                err_dl = f"{_classify_download_error(err_dl)}; {sc_err}" if err_dl else sc_err
+
+        if found is not None:
+            if quality.clean_metadata:
+                clean_file_tags(found, log_callback)
+            accepted.append(found)
+            log_callback(f"  ✓ YouTube listo -> {artist} - {title}")
+        else:
+            reason = _classify_download_error(err_dl) if err_dl else NO_COOKIES_FINAL_MESSAGE
+            log_callback(f"  ✗ Falló '{title}': {reason}")
+            if failed_tracks_out is not None:
+                failed_tracks_out.append({
+                    "playlist": target_name,
+                    "artist": artist,
+                    "title": title,
+                    "url": entry["url"],
+                    "reason": reason,
+                })
+        if progress_cb:
+            progress_cb(idx, total, f"({idx}/{total}) {title}")
+    return sorted(set(accepted))
+
+
 def prepare_grouped_sources(
     grouped_sources: list[dict[str, Any]],
     staging_dir: Path,
@@ -2084,7 +2309,7 @@ def prepare_grouped_sources(
         fmt = "mp3"
     quality = quality or DownloadQuality()
 
-    has_spotify = any(item.get("kind", "").startswith(("spotify", "soundcloud")) for item in grouped_sources)
+    has_spotify = any(item.get("kind", "").startswith(("spotify", "soundcloud", "youtube")) for item in grouped_sources)
     if has_spotify:
         ensure_ffmpeg(log_callback)
 
@@ -2218,6 +2443,28 @@ def prepare_grouped_sources(
                 dest_folder=item_dest_folder,
             )
             log_callback(f"  -> {len(tracks)} canción(es) obtenidas de SoundCloud para '{target_name}'.")
+            raw_groups[target_name].extend(tracks)
+        elif kind.startswith("youtube"):
+            _report(base_frac, target_name, f"Descargando de YouTube: {title}")
+            log_callback(f"[{idx + 1}/{total_items}] YouTube ({title}) -> Destino '{target_name}'")
+
+            def _yt_prog(done: int, tot: int, lbl: str, tn: str = target_name, bf: float = base_frac) -> None:
+                _report(bf + (done / max(1, tot)) / total_items, tn, lbl)
+
+            tracks = download_youtube_source(
+                url=value,
+                target_name=target_name,
+                staging_dir=staging_dir,
+                fmt=fmt,
+                mp3_bitrate=mp3_bitrate,
+                log_callback=log_callback,
+                progress_cb=_yt_prog,
+                cancel_event=cancel_event,
+                quality=quality,
+                failed_tracks_out=failed_tracks_out,
+                fallback_tracks_out=fallback_tracks_out,
+            )
+            log_callback(f"  -> {len(tracks)} canción(es) obtenidas de YouTube para '{target_name}'.")
             raw_groups[target_name].extend(tracks)
         else:
             folder_path = Path(value)
