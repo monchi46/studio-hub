@@ -1,9 +1,9 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "date": "2026-12-13",
   "changes": [
-    "Pre-escucha de audio integrada (20 s) dentro de la propia app para comprobar candidatos de SoundCloud o enlaces manuales antes de descargarlos.",
-    "Botón «Reintentar fallidas» en el resumen final para volver a intentar solo las canciones que fallaron sin repetir toda la playlist.",
-    "Limpieza general del código y eliminación de restos heredados."
+    "Rediseño completo de la interfaz (estilo Liquid Glass oscuro, más limpio y sobrio).",
+    "Navegación en cápsula renovada, nuevos controles de formato, carpeta y respaldo de SoundCloud.",
+    "Conserva todas las mejoras de pre-escucha integrada, enlace manual y reintento de fallidas."
   ]
 }

@@ -43,7 +43,7 @@ def main() -> None:
             width=980,
             height=760,
             min_size=(760, 620),
-            background_color="#090a0d",
+            background_color="#000000",
         )
         RUNTIME._webview_window = win
         webview.start()
