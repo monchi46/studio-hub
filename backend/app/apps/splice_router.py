@@ -866,14 +866,26 @@ async def search_radar_sources_live(
 
         tokens = clean_q.split()[:5]
         first_token_idx = 0
+        token_conditions: list[str] = []
         for tok in tokens:
             params.append(f"%{tok}%")
             p_idx = len(params)
             if first_token_idx == 0:
                 first_token_idx = p_idx
-            conditions.append(
+            token_conditions.append(
                 f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx} OR r.source ILIKE ${p_idx})"
             )
+        token_sql = " AND ".join(token_conditions) if token_conditions else "1=1"
+        live_urls = [it["url"].strip() for it in live_items if (it.get("url") or "").strip()]
+        if live_urls and not saved_only:
+            # Los resultados en vivo ya vienen filtrados por relevancia en la
+            # fuente; no los descartes porque el término no aparezca en el
+            # título/resumen guardado (era la causa de buscar "Serum" y no
+            # ver casi nada aunque AudioTools sí devolvía resultados).
+            params.append(live_urls)
+            conditions.append(f"(r.url = ANY(${len(params)}::text[]) OR ({token_sql}))")
+        else:
+            conditions.append(f"({token_sql})")
 
         where_sql = " AND ".join(conditions)
         params.append(limit)

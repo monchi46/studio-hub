@@ -316,27 +316,46 @@ async def _search_single_subreddit(
     encoded_q = quote_plus(query)
     tokens = [t.lower() for t in query.split() if t.strip()]
 
-    # 1. Búsqueda directa por título reciente en Arctic Shift (rápida en partición 2026)
+    # 1. Búsqueda directa por título en Arctic Shift. Sin filtro de fecha:
+    #    limitar a 2026 dejaba fuera casi todo el histórico útil, y esta
+    #    consulta tarda de forma habitual 5-10 s, así que el timeout corto
+    #    anterior (4 s) la hacía fallar casi siempre.
     as_search_url = (
         f"https://arctic-shift.photon-reddit.com/api/posts/search"
-        f"?subreddit={subreddit}&title={encoded_q}&after=2026-01-01&limit={limit}&sort=desc"
+        f"?subreddit={subreddit}&title={encoded_q}&limit={limit}&sort=desc"
     )
-    try:
-        resp = await client.get(as_search_url, timeout=4.0)
-        if resp.status_code == 200:
-            data = resp.json().get("data") or []
-            if isinstance(data, list) and data:
-                return _parse_reddit_posts(data, subreddit, category)
-    except Exception:
-        pass
+    for attempt in range(2):
+        try:
+            resp = await client.get(as_search_url, timeout=12.0)
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                if isinstance(data, list) and data:
+                    parsed = _parse_reddit_posts(data, subreddit, category)
+                    matched = [
+                        it
+                        for it in parsed
+                        if all(
+                            tok in f"{it['title']} {it.get('summary') or ''}".lower()
+                            for tok in tokens
+                        )
+                    ]
+                    if matched:
+                        return matched[:limit]
+                break
+            if resp.status_code in (422, 429, 502, 503, 504) and attempt == 0:
+                await asyncio.sleep(2.0)
+                continue
+            break
+        except Exception:
+            break
 
-    # 2. Fallback por índice primario (últimos 60 posts del subreddit, <0.5s) y filtrado local
+    # 2. Fallback por índice primario (últimos 60 posts del subreddit) y filtrado local
     as_recent_url = (
         f"https://arctic-shift.photon-reddit.com/api/posts/search"
         f"?subreddit={subreddit}&limit=60&sort=desc"
     )
     try:
-        resp = await client.get(as_recent_url, timeout=3.5)
+        resp = await client.get(as_recent_url, timeout=6.0)
         if resp.status_code == 200:
             data = resp.json().get("data") or []
             if isinstance(data, list) and data:
@@ -357,16 +376,18 @@ async def _search_wordpress(
 ) -> list[dict[str, Any]]:
     base = feed_url.split("/feed")[0].rstrip("/")
     encoded_q = quote_plus(query)
+    tokens = [t.lower() for t in query.split() if t.strip()]
 
-    rss_search_url = f"{base}/?s={encoded_q}&feed=rss2"
-    items = await _fetch_rss_single_page(client, source_name, rss_search_url, category)
-    if items:
-        return items[:limit]
-
-    wp_url = f"{base}/wp-json/wp/v2/posts?search={encoded_q}&per_page={limit}&_embed=1"
+    # 1. WP REST con orden por relevancia: el RSS de búsqueda devuelve por
+    #    fecha y enterraba el resultado bueno (p. ej. "Serum 2" quedaba fuera
+    #    de los primeros y luego el filtro de Neon lo descartaba).
+    wp_url = (
+        f"{base}/wp-json/wp/v2/posts?search={encoded_q}"
+        f"&per_page={limit}&orderby=relevance&_embed=1"
+    )
     wp_items: list[dict[str, Any]] = []
     try:
-        resp = await client.get(wp_url, timeout=4.0)
+        resp = await client.get(wp_url, timeout=8.0)
         if resp.status_code == 200:
             posts = resp.json()
             if isinstance(posts, list):
@@ -377,6 +398,16 @@ async def _search_wordpress(
                     raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
                     title_clean = html.unescape(_TAG_RE.sub("", raw_title)).replace("\x00", "")[:300]
                     raw_excerpt = (post.get("excerpt") or {}).get("rendered") or ""
+                    # Resumen con el término buscado dentro, para que el
+                    # resultado se entienda y no se pierda al filtrar en Neon.
+                    raw_content = (post.get("content") or {}).get("rendered") or ""
+                    plain = clean_html_summary(raw_content, max_len=4000) or ""
+                    summary = clean_html_summary(raw_excerpt)
+                    if tokens and not any(tok in (summary or "").lower() for tok in tokens):
+                        pos = plain.lower().find(tokens[0])
+                        if pos >= 0:
+                            start = max(0, pos - 80)
+                            summary = clean_html_summary(plain[start : pos + 240])
                     thumb = None
                     embedded = post.get("_embedded") or {}
                     media = embedded.get("wp:featuredmedia") or []
@@ -392,7 +423,7 @@ async def _search_wordpress(
                             "url": link.strip(),
                             "author": source_name,
                             "thumbnail_url": thumb,
-                            "summary": clean_html_summary(raw_excerpt),
+                            "summary": summary,
                             "published_at": _parse_rss_date(post.get("date_gmt") or post.get("date")),
                         }
                     )
@@ -400,11 +431,22 @@ async def _search_wordpress(
         pass
 
     if wp_items:
+        wp_items.sort(
+            key=lambda it: 0
+            if all(tok in it["title"].lower() for tok in tokens)
+            else 1
+        )
         return wp_items[:limit]
 
-    # Fallback: escanear páginas recientes del feed RSS y filtrar por tokens
+    # 2. RSS de búsqueda de WordPress (Kits4Beats suele bloquear al servidor
+    #    con Cloudflare; en ese caso el navegador del usuario lo intenta).
+    rss_search_url = f"{base}/?s={encoded_q}&feed=rss2"
+    items = await _fetch_rss_single_page(client, source_name, rss_search_url, category)
+    if items:
+        return items[:limit]
+
+    # 3. Fallback: escanear páginas recientes del feed RSS y filtrar por tokens
     feed_items = await _fetch_rss_multi_page(client, source_name, feed_url, category, pages=4)
-    tokens = [t.lower() for t in query.split() if t.strip()]
     matched = [
         it
         for it in feed_items
@@ -437,24 +479,34 @@ async def search_all_radar_sources(
 
     collected_reddit: list[dict[str, Any]] = []
 
-    async def _paced_reddit_search(client: httpx.AsyncClient) -> None:
-        for idx, src in enumerate(reddit_targets):
-            if idx > 0:
-                await asyncio.sleep(0.45)
-            hits = await _search_single_subreddit(
-                client, src["subreddit"], src["category"], clean_q, limit=limit_per_source
-            )
-            collected_reddit.extend(hits)
+    async def _parallel_reddit_search(client: httpx.AsyncClient) -> None:
+        # En paralelo con límite de concurrencia: en serie, con consultas de
+        # 5-10 s por subreddit, el presupuesto total se agotaba en el primero
+        # o el segundo y el resto de fuentes ni se llegaban a buscar.
+        semaphore = asyncio.Semaphore(2)
+
+        async def _one(idx: int, src: dict[str, Any]) -> None:
+            await asyncio.sleep(0.4 * idx)
+            async with semaphore:
+                hits = await _search_single_subreddit(
+                    client, src["subreddit"], src["category"], clean_q, limit=limit_per_source
+                )
+                collected_reddit.extend(hits)
+
+        await asyncio.gather(
+            *(_one(idx, src) for idx, src in enumerate(reddit_targets)),
+            return_exceptions=True,
+        )
 
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
         rss_tasks = [
             asyncio.wait_for(
                 _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source),
-                timeout=7.0,
+                timeout=14.0,
             )
             for src in rss_targets
         ]
-        reddit_bounded = asyncio.wait_for(_paced_reddit_search(client), timeout=8.5)
+        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=22.0)
         results = await asyncio.gather(reddit_bounded, *rss_tasks, return_exceptions=True)
 
     all_items: list[dict[str, Any]] = list(collected_reddit)
@@ -468,5 +520,9 @@ async def search_all_radar_sources(
         if item["url"] not in seen_urls:
             seen_urls.add(item["url"])
             deduped.append(item)
+    tokens = [t.lower() for t in clean_q.split() if t.strip()]
     deduped.sort(key=lambda x: x["published_at"], reverse=True)
+    deduped.sort(
+        key=lambda x: 0 if all(tok in x["title"].lower() for tok in tokens) else 1
+    )
     return deduped

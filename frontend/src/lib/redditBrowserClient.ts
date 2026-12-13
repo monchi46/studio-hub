@@ -155,3 +155,88 @@ export async function searchRedditFromBrowser(
     clearTimeout(timer);
   }
 }
+
+const WORDPRESS_SOURCES: Record<string, { base: string; category: string }> = {
+  AudioTools: { base: "https://audiotools.me", category: "plugin" },
+  Kits4Beats: { base: "https://kits4beats.com", category: "pack" },
+};
+
+function stripHtml(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Busca en las fuentes WordPress (AudioTools y Kits4Beats) desde el navegador
+ * del usuario. Kits4Beats bloquea al servidor con Cloudflare (403), pero desde
+ * la IP residencial del usuario la API de WordPress suele responder; si no,
+ * devuelve [] y el resto de fuentes sigue funcionando.
+ */
+export async function searchWordPressFromBrowser(
+  query: string,
+  targetSource = "all"
+): Promise<BrowserRadarCandidate[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  const names =
+    targetSource === "all"
+      ? Object.keys(WORDPRESS_SOURCES)
+      : WORDPRESS_SOURCES[targetSource]
+        ? [targetSource]
+        : [];
+  if (names.length === 0) return [];
+
+  const perSource = await Promise.all(
+    names.map(async (name): Promise<BrowserRadarCandidate[]> => {
+      const meta = WORDPRESS_SOURCES[name];
+      const url =
+        `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(cleanQ)}` +
+        `&per_page=25&orderby=relevance&_embed=1`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9000);
+      try {
+        const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
+        if (!resp.ok) return [];
+        const posts = (await resp.json()) as Array<Record<string, unknown>>;
+        if (!Array.isArray(posts)) return [];
+        const out: BrowserRadarCandidate[] = [];
+        for (const post of posts) {
+          const title = stripHtml(
+            String((post.title as { rendered?: string } | undefined)?.rendered || "")
+          ).slice(0, 300);
+          const link = String(post.link || "");
+          if (!title || !link.startsWith("http")) continue;
+          const excerpt = stripHtml(
+            String((post.excerpt as { rendered?: string } | undefined)?.rendered || "")
+          );
+          const embedded = post._embedded as
+            | { "wp:featuredmedia"?: Array<{ source_url?: string }> }
+            | undefined;
+          const thumb = embedded?.["wp:featuredmedia"]?.[0]?.source_url;
+          const dateRaw = String(post.date_gmt || post.date || "");
+          const created = dateRaw ? Math.floor(new Date(`${dateRaw}Z`).getTime() / 1000) : null;
+          out.push({
+            title,
+            source: name,
+            category: classifyCategory(title, meta.category),
+            url: link,
+            author: name,
+            thumbnail_url: thumb?.startsWith("http") ? thumb : null,
+            summary: excerpt.slice(0, 320) || null,
+            created_utc: created && Number.isFinite(created) ? created : null,
+          });
+        }
+        return out;
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+  return perSource.flat();
+}
