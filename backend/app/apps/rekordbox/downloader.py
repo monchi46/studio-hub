@@ -270,19 +270,30 @@ def _ytdlp_download_with_clients(
         return False, "Cancelado por el usuario."
 
     last_err = ""
-    # 1) Si hay cookies configuradas, probar UNA sola vez con ellas (sin repetirlas 4 veces).
-    if base_opts.get("cookiefile"):
+    # 1) Si hay cookies configuradas, copiar a un archivo temporal aislado por llamada
+    # (yt-dlp reescribe cookiefile al cerrar; con 4 hilos paralelos corrompería el compartido).
+    if base_opts.get("cookiefile") and Path(str(base_opts["cookiefile"])).is_file():
+        import tempfile
+        tmp_cookie: Path | None = None
         try:
-            with yt_dlp.YoutubeDL(_with_cancel(base_opts)) as ydl:
+            with tempfile.NamedTemporaryFile(mode="wb", suffix=".txt", delete=False) as tf:
+                tf.write(Path(str(base_opts["cookiefile"])).read_bytes())
+                tmp_cookie = Path(tf.name)
+            cookie_opts = dict(base_opts)
+            cookie_opts["cookiefile"] = str(tmp_cookie)
+            with yt_dlp.YoutubeDL(_with_cancel(cookie_opts)) as ydl:
                 ydl.download([url])
             return True, ""
         except _DownloadCancelled:
             return False, "Cancelado por el usuario."
         except Exception as exc:  # noqa: BLE001
             last_err = str(exc)
-            if not _is_bot_block_error(last_err):
+            if not _is_bot_block_error(last_err) and "netscape" not in last_err.lower():
                 return False, last_err
             log_callback("  YouTube rechazó la sesión con cookies; probando clientes sin cookies...")
+        finally:
+            if tmp_cookie is not None:
+                tmp_cookie.unlink(missing_ok=True)
 
     # 2) Clientes sin cookies y sin requisito de PO Token en yt-dlp 2026.
     for client in YTDLP_NO_COOKIE_CLIENTS:
@@ -1166,8 +1177,6 @@ def _run_ytdlp_fallback(
             "extract_flat": True,
             "socket_timeout": 15,
         }
-        if cookie_file and Path(cookie_file).is_file():
-            probe_opts["cookiefile"] = cookie_file
         with yt_dlp.YoutubeDL(probe_opts) as ydl_p:
             s_info = ydl_p.extract_info(search_query, download=False)
         s_entries = [e for e in ((s_info or {}).get("entries") or []) if isinstance(e, dict)]
@@ -1291,8 +1300,6 @@ def _run_soundcloud_search_fallback(
     }
     if ffmpeg_bin:
         opts["ffmpeg_location"] = str(Path(ffmpeg_bin).parent)
-    if cookie_file and Path(cookie_file).is_file():
-        opts["cookiefile"] = cookie_file
     expected = float(entry.get("duration_sec") or 0) or None
     sc_urls: list[str] = []
     try:
@@ -1303,8 +1310,6 @@ def _run_soundcloud_search_fallback(
             "extract_flat": True,
             "socket_timeout": 15,
         }
-        if cookie_file and Path(cookie_file).is_file():
-            probe_opts["cookiefile"] = cookie_file
         with yt_dlp.YoutubeDL(probe_opts) as ydl_p:
             s_info = ydl_p.extract_info(f"scsearch10:{artist} - {title}", download=False)
         raw_hits = [e for e in ((s_info or {}).get("entries") or []) if isinstance(e, dict)]
