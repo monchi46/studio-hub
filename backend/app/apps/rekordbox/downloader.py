@@ -706,6 +706,10 @@ def _ensure_ssl_ca_env() -> None:
         os.environ.setdefault("CURL_CA_BUNDLE", ca)
         os.environ.setdefault("SSL_CERT_FILE", ca)
         os.environ.setdefault("REQUESTS_CA_BUNDLE", ca)
+    py_bin = str(Path(sys.executable).parent)
+    cur_path = os.environ.get("PATH", "")
+    if py_bin and py_bin not in cur_path.split(os.pathsep):
+        os.environ["PATH"] = f"{py_bin}{os.pathsep}{cur_path}" if cur_path else py_bin
     _SSL_ENV_READY = True
 
 

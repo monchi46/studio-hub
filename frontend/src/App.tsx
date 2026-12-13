@@ -77,7 +77,7 @@ function getAppSection(pathname: string): string {
   if (pathname.startsWith("/splice/radar")) return "radar";
   if (pathname.startsWith("/splice")) return "splice";
   if (pathname.startsWith("/visuals")) return "visuals";
-  if (pathname.startsWith("/rekordbox")) return "rekordbox";
+  if (pathname.startsWith("/rekordbox") || pathname.startsWith("/yt-to-mp3")) return "rekordbox";
   if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/s/")) return "share";
   return "hub";
@@ -332,6 +332,7 @@ export function App() {
           />
           <Route path="/visuals" element={renderProtected(<VisualsApp />, "visuals")} />
           <Route path="/rekordbox" element={renderProtected(<RekordboxApp />, "rekordbox")} />
+          <Route path="/yt-to-mp3" element={renderProtected(<RekordboxApp />, "rekordbox")} />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
           <Route
             path="/beats/:projectId"

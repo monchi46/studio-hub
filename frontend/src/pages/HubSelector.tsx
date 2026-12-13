@@ -88,14 +88,14 @@ const LAUNCHER_APPS: LauncherItem[] = [
   },
   {
     id: "rekordbox",
-    title: "Pioneer USB Sync",
-    devTitle: "Rekordbox USB Engine",
-    subtitle: "Prepara tu USB para CDJ / XDJ",
-    devSubtitle: "Beatgrid Zero-Drift + ANLZ",
+    title: "YT to MP3",
+    devTitle: "YT to MP3",
+    subtitle: "Spotify / SoundCloud a MP3",
+    devSubtitle: "yt-dlp + EJS + SoundCloud",
     description:
-      "Analiza BPM, tonalidad Camelot, añade Hot Cues visuales y exporta tu música en formato nativo Rekordbox (PIONEER/ + Contents/).",
+      "Descarga playlists, álbumes y canciones de Spotify y SoundCloud en MP3 o FLAC organizadas en un .ZIP.",
     devDescription:
-      "Pipeline rbox + librosa/scipy con detección de transientes <150Hz, editor Canvas de Hot Cues y exportación ZIP o directa a USB.",
+      "Resolución pública de Spotify/SoundCloud + descarga yt-dlp (deno/EJS) empaquetada en .ZIP.",
     to: "/rekordbox",
     icon: HardDrive,
     engine: "cloud",

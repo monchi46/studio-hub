@@ -1045,9 +1045,11 @@ def _run_job_transfer_worker(
             for p in v:
                 rt.emit_log(f"✓ Beats listo -> {username} - {p.stem}")
 
+        simple_zip_mode = not keep_pioneer and not auto_cues
         if non_beats_sources:
             def _on_dl_prog(frac: float, grp_name: str, detail: str) -> None:
-                rt.emit_progress(0.04 + frac * 0.44, "download", grp_name, detail)
+                span = 0.84 if simple_zip_mode else 0.44
+                rt.emit_progress(0.04 + frac * span, "download", grp_name, detail)
 
             mp3_br = f"{int(cfg.get('mp3_bitrate') or 320)}k"
             dl_map = prepare_grouped_sources(
@@ -1074,33 +1076,35 @@ def _run_job_transfer_worker(
             reason = str(failed_tracks[0].get("reason") or "sin resultados") if failed_tracks else "sin pistas válidas"
             raise RuntimeError(f"No se pudo obtener ninguna pista ({reason}).")
 
-        # Fase 2: Análisis DSP paralelo + Hot Cues
+        # Fase 2: Análisis DSP paralelo + Hot Cues (solo en modo Pioneer)
         bpm_min = float(cfg.get("bpm_min") or 88.0)
         bpm_max = float(cfg.get("bpm_max") or 175.0)
         quantize = bool(cfg.get("hotcue_quantize", True))
         clean_meta = bool(cfg.get("clean_metadata", True))
 
         unique_paths = list(dict.fromkeys(p for paths in grouped_files.values() for p in paths if p.exists()))
-        rt.emit_progress(0.50, "analyze", "Análisis DSP", f"Analizando {len(unique_paths)} pista(s)...")
+        analyzed_by_path: dict[Path, dict[str, Any]] = {}
+        if not simple_zip_mode:
+            rt.emit_progress(0.50, "analyze", "Análisis DSP", f"Analizando {len(unique_paths)} pista(s)...")
 
-        def _on_an_prog(done_n: int, tot_n: int, _p_done: Path, info_done: dict[str, Any]) -> None:
-            frac = 0.50 + (done_n / max(1, tot_n)) * 0.26
-            rt.emit_progress(
-                frac,
-                "analyze",
-                "Beatgrid Zero-Drift",
-                f"({done_n}/{tot_n}) {info_done.get('artist', '')} - {info_done.get('title', '')}",
+            def _on_an_prog(done_n: int, tot_n: int, _p_done: Path, info_done: dict[str, Any]) -> None:
+                frac = 0.50 + (done_n / max(1, tot_n)) * 0.26
+                rt.emit_progress(
+                    frac,
+                    "analyze",
+                    "Beatgrid Zero-Drift",
+                    f"({done_n}/{tot_n}) {info_done.get('artist', '')} - {info_done.get('title', '')}",
+                )
+
+            analyzed_by_path = analyze_tracks_parallel(
+                paths=unique_paths,
+                bpm_min=bpm_min,
+                bpm_max=bpm_max,
+                include_waveforms=True,
+                clean_metadata=clean_meta,
+                progress_callback=_on_an_prog,
+                cancel_event=rt.cancel_event,
             )
-
-        analyzed_by_path = analyze_tracks_parallel(
-            paths=unique_paths,
-            bpm_min=bpm_min,
-            bpm_max=bpm_max,
-            include_waveforms=True,
-            clean_metadata=clean_meta,
-            progress_callback=_on_an_prog,
-            cancel_event=rt.cancel_event,
-        )
 
         # Actualizar tracks en el manifest de la sesión
         existing_by_path = {t["path"]: t for t in data.get("tracks", [])}
@@ -1111,6 +1115,19 @@ def _run_job_transfer_worker(
             for fpath in paths:
                 if not fpath.exists():
                     continue
+                if simple_zip_mode:
+                    tr_entry = {
+                        "id": str(uuid.uuid4())[:8],
+                        "path": str(fpath),
+                        "playlist_name": pl_name,
+                        "title": fpath.stem,
+                        "artist": "",
+                        "exported_cdj": False,
+                    }
+                    new_manifest_tracks.append(tr_entry)
+                    playlists_for_pioneer.setdefault(pl_name, []).append({"path": fpath})
+                    continue
+
                 an_info = analyzed_by_path.get(fpath)
                 prev = existing_by_path.get(str(fpath))
                 if prev:
@@ -1154,7 +1171,10 @@ def _run_job_transfer_worker(
             shutil.rmtree(export_root, ignore_errors=True)
         export_root.mkdir(parents=True, exist_ok=True)
 
-        rt.emit_progress(0.78, "export", "Base de datos Pioneer", "Generando export.pdb + ANLZ...")
+        if simple_zip_mode:
+            rt.emit_progress(0.90, "export", "Empaquetando .ZIP", f"Preparando {len(new_manifest_tracks)} pista(s)...")
+        else:
+            rt.emit_progress(0.78, "export", "Base de datos Pioneer", "Generando export.pdb + ANLZ...")
 
         if dest_mode == "usb" or keep_pioneer:
             export_playlists_to_pioneer_usb(
