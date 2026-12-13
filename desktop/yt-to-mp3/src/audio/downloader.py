@@ -19,8 +19,8 @@ import urllib.request
 
 from mutagen import File as MutagenFile
 
-from app.apps.rekordbox.metadata_cleaner import clean_artist_title, clean_file_tags, parse_spotdl_marker, strip_spotdl_marker
-from app.apps.rekordbox.url_parser import parse_media_url, parse_soundcloud_url, parse_spotify_url
+from src.core.metadata_cleaner import clean_artist_title, clean_file_tags, parse_spotdl_marker, strip_spotdl_marker
+from src.core.url_parser import parse_media_url, parse_soundcloud_url, parse_spotify_url
 
 
 SUPPORTED_EXTENSIONS = {".mp3", ".wav", ".aiff", ".aif", ".flac", ".m4a"}
@@ -1551,7 +1551,7 @@ def _find_existing_in_dest_folder(
     """Comprueba si la misma canción ya existe en la carpeta destino (evita re-descargar)."""
     if dest_folder is None or not dest_folder.exists() or not dest_folder.is_dir():
         return None
-    from app.apps.rekordbox.metadata_cleaner import clean_artist_title
+    from src.core.metadata_cleaner import clean_artist_title
     a_clean, t_clean = clean_artist_title(artist, title)
     cand_stems = {
         sanitize_filename_stem(f"{artist} - {title}", max_len=96).lower(),

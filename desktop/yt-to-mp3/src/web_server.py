@@ -1,0 +1,459 @@
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any
+
+from src.audio.downloader import (
+    DownloadQuality,
+    prepare_grouped_sources,
+    sanitize_filename_stem,
+)
+from src.core.metadata_cleaner import clean_file_tags, strip_spotdl_marker
+from src.core.url_parser import (
+    fetch_soundcloud_metadata,
+    fetch_youtube_metadata,
+    parse_media_url,
+)
+from src.audio.downloader import fetch_spotify_metadata
+
+
+def _resource_root() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parent.parent
+
+
+def _config_path() -> Path:
+    base = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "YTtoMP3"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "config.json"
+
+
+def _default_output_dir() -> str:
+    music = Path.home() / "Music"
+    if music.exists():
+        return str(music / "YT to MP3")
+    return str(Path.home() / "Downloads" / "YT to MP3")
+
+
+def _load_config() -> dict[str, Any]:
+    defaults = {
+        "output_dir": _default_output_dir(),
+        "audio_format": "mp3",
+        "mp3_bitrate": "320",
+        "org_mode": "playlist",
+    }
+    p = _config_path()
+    if p.exists():
+        try:
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                defaults.update({k: v for k, v in saved.items() if v is not None})
+        except Exception:
+            pass
+    return defaults
+
+
+def _save_config(cfg: dict[str, Any]) -> None:
+    try:
+        _config_path().write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+class DownloadRuntime:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.busy = False
+        self.cancel_event = threading.Event()
+        self.logs: list[dict[str, Any]] = []
+        self.progress: dict[str, Any] = {
+            "fraction": 0.0,
+            "phase": "idle",
+            "playlist": "",
+            "song": "",
+            "status": "idle",
+            "error": None,
+            "summary": None,
+            "failed_tracks": [],
+            "fallback_tracks": [],
+        }
+        self._webview_window: Any = None
+
+    def emit_log(self, msg: str) -> None:
+        text = str(msg or "").strip()
+        if not text:
+            return
+        with self.lock:
+            self.logs.append({"n": len(self.logs) + 1, "msg": text})
+            if len(self.logs) > 400:
+                self.logs = self.logs[-400:]
+
+    def emit_progress(self, fraction: float, phase: str, playlist: str, song: str) -> None:
+        with self.lock:
+            self.progress["fraction"] = max(0.0, min(1.0, float(fraction)))
+            self.progress["phase"] = phase
+            self.progress["playlist"] = playlist
+            self.progress["song"] = song
+
+
+RUNTIME = DownloadRuntime()
+
+
+def _copy_to_destination(
+    grouped_files: dict[str, list[Path]],
+    dest_root: Path,
+    org_mode: str,
+    log_callback: Any,
+    cancel_event: threading.Event,
+) -> tuple[int, list[dict[str, Any]], int]:
+    dest_root.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    total_bytes = 0
+    folder_counts: dict[str, int] = {}
+
+    for raw_pl, paths in grouped_files.items():
+        if cancel_event.is_set():
+            break
+        if not paths:
+            continue
+        pl_clean = sanitize_filename_stem(raw_pl or "Canciones", max_len=72)
+        target_folder = dest_root if org_mode == "single" else (dest_root / pl_clean)
+        target_folder.mkdir(parents=True, exist_ok=True)
+        folder_key = dest_root.name if org_mode == "single" else pl_clean
+
+        for src in paths:
+            if cancel_event.is_set():
+                break
+            if not src.exists():
+                continue
+            clean_stem = sanitize_filename_stem(strip_spotdl_marker(src.stem), max_len=96)
+            dest_file = target_folder / f"{clean_stem}{src.suffix.lower()}"
+            idx = 2
+            while dest_file.exists() and dest_file.stat().st_size != src.stat().st_size:
+                dest_file = target_folder / f"{clean_stem} ({idx}){src.suffix.lower()}"
+                idx += 1
+            if not dest_file.exists():
+                shutil.copy2(src, dest_file)
+                clean_file_tags(dest_file, log_callback)
+            copied += 1
+            total_bytes += dest_file.stat().st_size
+            folder_counts[folder_key] = folder_counts.get(folder_key, 0) + 1
+
+    folders = [{"name": k, "count": v} for k, v in folder_counts.items()]
+    return copied, folders, total_bytes
+
+
+def _run_download_worker(
+    sources: list[dict[str, Any]],
+    output_dir: str,
+    org_mode: str,
+    audio_format: str,
+    mp3_bitrate: str,
+) -> None:
+    failed_tracks: list[dict[str, Any]] = []
+    fallback_tracks: list[dict[str, Any]] = []
+    started_at = time.time()
+    staging_dir = Path(tempfile.mkdtemp(prefix="yt_to_mp3_"))
+    try:
+        dest_root = Path(output_dir).expanduser()
+        dest_root.mkdir(parents=True, exist_ok=True)
+
+        def _on_prog(frac: float, grp_name: str, detail: str) -> None:
+            RUNTIME.emit_progress(0.04 + frac * 0.86, "download", grp_name, detail)
+
+        quality = DownloadQuality(
+            duration_tolerance_sec=15.0,
+            min_bitrate_kbps=192,
+            clean_metadata=True,
+            cookie_file="",
+            only_verified_results=True,
+        )
+        grouped = prepare_grouped_sources(
+            grouped_sources=sources,
+            staging_dir=staging_dir,
+            audio_format=audio_format,
+            mp3_bitrate=f"{mp3_bitrate}k",
+            log_callback=RUNTIME.emit_log,
+            progress_callback=_on_prog,
+            cancel_event=RUNTIME.cancel_event,
+            quality=quality,
+            failed_tracks_out=failed_tracks,
+            fallback_tracks_out=fallback_tracks,
+            dest_root=dest_root,
+            dest_mode="local",
+        )
+
+        if RUNTIME.cancel_event.is_set():
+            raise RuntimeError("Descarga cancelada por el usuario.")
+
+        total_found = sum(len(v) for v in grouped.values())
+        if total_found == 0:
+            reason = str(failed_tracks[0].get("reason") or "sin resultados") if failed_tracks else "sin pistas válidas"
+            raise RuntimeError(f"No se pudo descargar ninguna canción ({reason}).")
+
+        RUNTIME.emit_progress(0.92, "copy", "Guardando archivos", f"Copiando {total_found} canción(es) a {dest_root}...")
+        copied, folders, total_bytes = _copy_to_destination(
+            grouped, dest_root, org_mode, RUNTIME.emit_log, RUNTIME.cancel_event
+        )
+        if RUNTIME.cancel_event.is_set():
+            raise RuntimeError("Descarga cancelada por el usuario.")
+
+        summary = {
+            "exported_tracks": copied,
+            "folders": folders,
+            "size_bytes": total_bytes,
+            "output_dir": str(dest_root),
+            "elapsed_sec": max(1, int(round(time.time() - started_at))),
+            "failed_tracks": failed_tracks,
+            "fallback_tracks": fallback_tracks,
+        }
+        with RUNTIME.lock:
+            RUNTIME.progress["status"] = "completed"
+            RUNTIME.progress["summary"] = summary
+            RUNTIME.progress["failed_tracks"] = failed_tracks
+            RUNTIME.progress["fallback_tracks"] = fallback_tracks
+        RUNTIME.emit_progress(1.0, "done", "Completado", f"{copied} canción(es) guardadas en {dest_root}")
+        RUNTIME.emit_log(f"✓ ¡Listo! {copied} canción(es) guardadas en: {dest_root}")
+    except Exception as exc:  # noqa: BLE001
+        RUNTIME.emit_log(f"ERROR: {exc}")
+        with RUNTIME.lock:
+            RUNTIME.progress["status"] = "error"
+            RUNTIME.progress["error"] = str(exc)
+            RUNTIME.progress["failed_tracks"] = failed_tracks
+            RUNTIME.progress["fallback_tracks"] = fallback_tracks
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        with RUNTIME.lock:
+            RUNTIME.busy = False
+
+
+def _pick_folder_dialog(initial_dir: str) -> str | None:
+    win = RUNTIME._webview_window
+    if win is not None:
+        try:
+            import webview
+            res = win.create_file_dialog(webview.FOLDER_DIALOG, directory=initial_dir if Path(initial_dir).exists() else str(Path.home()))
+            if res and len(res) > 0:
+                return str(res[0])
+        except Exception:
+            pass
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        selected = filedialog.askdirectory(initialdir=initial_dir if Path(initial_dir).exists() else str(Path.home()), title="Elige la carpeta donde guardar la música")
+        root.destroy()
+        return str(selected) if selected else None
+    except Exception:
+        return None
+
+
+def _open_folder_in_explorer(folder_path: str) -> bool:
+    p = Path(folder_path).expanduser()
+    p.mkdir(parents=True, exist_ok=True)
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(p))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(p)])
+        else:
+            subprocess.Popen(["xdg-open", str(p)])
+        return True
+    except Exception:
+        return False
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+    def _send_json(self, code: int, payload: Any) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8", errors="replace"))
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0]
+        if path == "/" or path == "/index.html":
+            html_file = _resource_root() / "web" / "index.html"
+            body = html_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/api/config":
+            self._send_json(200, _load_config())
+            return
+
+        if path == "/api/download/status":
+            with RUNTIME.lock:
+                self._send_json(200, {
+                    "busy": RUNTIME.busy,
+                    "progress": dict(RUNTIME.progress),
+                    "logs": list(RUNTIME.logs[-180:]),
+                })
+            return
+
+        self._send_json(404, {"error": "Not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?")[0]
+        try:
+            body = self._read_json()
+        except Exception:
+            body = {}
+
+        if path == "/api/config":
+            cfg = _load_config()
+            for k in ("output_dir", "audio_format", "mp3_bitrate", "org_mode"):
+                if k in body and body[k] is not None:
+                    cfg[k] = str(body[k]).strip()
+            _save_config(cfg)
+            self._send_json(200, cfg)
+            return
+
+        if path == "/api/pick-folder":
+            cfg = _load_config()
+            chosen = _pick_folder_dialog(str(body.get("initial_dir") or cfg["output_dir"]))
+            if chosen:
+                cfg["output_dir"] = chosen
+                _save_config(cfg)
+            self._send_json(200, {"folder": chosen})
+            return
+
+        if path == "/api/open-folder":
+            folder = str(body.get("folder") or _load_config()["output_dir"])
+            ok = _open_folder_in_explorer(folder)
+            self._send_json(200, {"ok": ok})
+            return
+
+        if path == "/api/parse-url":
+            raw_url = str(body.get("url") or "").strip()
+            parsed = parse_media_url(raw_url, resolve_redirects=True)
+            if not parsed:
+                self._send_json(200, {"valid": False})
+                return
+            platform = parsed["platform"]
+            kind_raw = parsed["kind"]
+            title = parsed["fallback_title"]
+            track_count: int | None = None
+            if platform == "soundcloud":
+                meta = fetch_soundcloud_metadata(parsed["url"])
+                title = meta.get("title") or title
+                if meta.get("kind"):
+                    kind_raw = str(meta["kind"])
+                track_count = meta.get("track_count")
+                kind = "soundcloud_playlist" if kind_raw == "playlist" else "soundcloud_track"
+            elif platform == "youtube":
+                meta = fetch_youtube_metadata(parsed["url"])
+                title = meta.get("title") or title
+                if meta.get("kind"):
+                    kind_raw = str(meta["kind"])
+                track_count = meta.get("track_count")
+                kind = "youtube_playlist" if kind_raw == "playlist" else "youtube_track"
+            else:
+                meta = fetch_spotify_metadata(parsed["url"])
+                title = meta.get("title") or title
+                track_count = meta.get("track_count")
+                kind = f"spotify_{kind_raw}"
+            self._send_json(200, {
+                "valid": True,
+                "platform": platform,
+                "kind": kind,
+                "value": parsed["url"],
+                "title": title,
+                "track_count": track_count,
+            })
+            return
+
+        if path == "/api/download/start":
+            with RUNTIME.lock:
+                if RUNTIME.busy:
+                    self._send_json(409, {"error": "Ya hay una descarga en curso."})
+                    return
+                sources = body.get("sources") or []
+                if not sources:
+                    self._send_json(400, {"error": "Añade al menos un enlace."})
+                    return
+                cfg = _load_config()
+                output_dir = str(body.get("output_dir") or cfg["output_dir"]).strip() or _default_output_dir()
+                org_mode = str(body.get("org_mode") or cfg["org_mode"]).strip() or "playlist"
+                audio_format = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
+                mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "320"
+                cfg.update({
+                    "output_dir": output_dir,
+                    "org_mode": org_mode,
+                    "audio_format": audio_format,
+                    "mp3_bitrate": mp3_bitrate,
+                })
+                _save_config(cfg)
+
+                RUNTIME.busy = True
+                RUNTIME.cancel_event.clear()
+                RUNTIME.logs.clear()
+                RUNTIME.progress = {
+                    "fraction": 0.03,
+                    "phase": "download",
+                    "playlist": str(sources[0].get("target_name") or ""),
+                    "song": "Preparando descarga...",
+                    "status": "running",
+                    "error": None,
+                    "summary": None,
+                    "failed_tracks": [],
+                    "fallback_tracks": [],
+                }
+
+            threading.Thread(
+                target=_run_download_worker,
+                args=(sources, output_dir, org_mode, audio_format, mp3_bitrate),
+                daemon=True,
+            ).start()
+            self._send_json(200, {"started": True})
+            return
+
+        if path == "/api/download/cancel":
+            RUNTIME.cancel_event.set()
+            RUNTIME.emit_log("Cancelación solicitada por el usuario...")
+            self._send_json(200, {"ok": True})
+            return
+
+        self._send_json(404, {"error": "Not found"})
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def start_local_server() -> tuple[ThreadingHTTPServer, str]:
+    port = _find_free_port()
+    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{port}"

@@ -41,7 +41,7 @@ const NAV_LINKS = [
   { id: "radar", to: "/splice/radar", label: "Packs", devLabel: "Radar" },
   { id: "beats", to: "/beats", label: "Beats", devLabel: "Beats" },
   { id: "visuals", to: "/visuals", label: "Visuales", devLabel: "Visuals 9:16" },
-  { id: "rekordbox", to: "/rekordbox", label: "YT to MP3", devLabel: "YT to MP3" },
+  { id: "rekordbox", to: "/yt-to-mp3", label: "YT to MP3", devLabel: "YT to MP3" },
 ];
 
 export function ShellLayout({

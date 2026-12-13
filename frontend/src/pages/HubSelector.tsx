@@ -89,17 +89,17 @@ const LAUNCHER_APPS: LauncherItem[] = [
   {
     id: "rekordbox",
     title: "YT to MP3",
-    devTitle: "YT to MP3",
-    subtitle: "Spotify / SoundCloud a MP3",
-    devSubtitle: "yt-dlp + EJS + SoundCloud",
+    devTitle: "YT to MP3 (Escritorio)",
+    subtitle: "App Windows · Spotify, SoundCloud y YouTube",
+    devSubtitle: "Instalador Wizard .exe",
     description:
-      "Descarga playlists, álbumes y canciones de Spotify y SoundCloud en MP3 o FLAC organizadas en un .ZIP.",
+      "Descarga el instalador para Windows de YT to MP3: Spotify, SoundCloud y YouTube a MP3/FLAC sin bloqueos.",
     devDescription:
-      "Resolución pública de Spotify/SoundCloud + descarga yt-dlp (deno/EJS) empaquetada en .ZIP.",
-    to: "/rekordbox",
+      "Instalador Inno Setup (YTtoMP3-Setup.exe) con yt-dlp, FFmpeg y Deno integrados.",
+    to: "/yt-to-mp3",
     icon: HardDrive,
-    engine: "cloud",
-    requiresBackend: true,
+    engine: "local",
+    requiresBackend: false,
   },
 ];
 

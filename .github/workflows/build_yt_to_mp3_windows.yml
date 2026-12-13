@@ -1,0 +1,93 @@
+name: Build YT to MP3 Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - "desktop/yt-to-mp3/**"
+      - ".github/workflows/build_yt_to_mp3_windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies & PyInstaller
+        working-directory: desktop/yt-to-mp3
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Bundle FFmpeg and Deno binaries
+        shell: pwsh
+        working-directory: desktop/yt-to-mp3
+        run: |
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+
+          # FFmpeg essentials (gyan.dev)
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_tmp" -Force
+          $ffBin = Get-ChildItem -Path "ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $fpBin = Get-ChildItem -Path "ffmpeg_tmp" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          Copy-Item $ffBin.FullName -Destination "bin\ffmpeg.exe" -Force
+          Copy-Item $fpBin.FullName -Destination "bin\ffprobe.exe" -Force
+          Remove-Item "ffmpeg.zip", "ffmpeg_tmp" -Recurse -Force
+
+          # Deno (runtime JS para yt-dlp-ejs)
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile "deno.zip"
+          Expand-Archive -Path "deno.zip" -DestinationPath "bin" -Force
+          Remove-Item "deno.zip" -Force
+
+      - name: Build YTtoMP3.exe (PyInstaller)
+        working-directory: desktop/yt-to-mp3
+        run: python build.py
+
+      - name: Build Windows Installer Wizard (Inno Setup)
+        shell: pwsh
+        working-directory: desktop/yt-to-mp3
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "installer\YTtoMP3.iss"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YTtoMP3-Setup-Windows
+          path: desktop/yt-to-mp3/Output/YTtoMP3-Setup.exe
+
+      - name: Publish to GitHub Release (latest)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "yt-to-mp3-latest"
+          $file = "desktop/yt-to-mp3/Output/YTtoMP3-Setup.exe"
+          $exists = $false
+          try {
+            gh release view $tag | Out-Null
+            $exists = $true
+          } catch {
+            $exists = $false
+          }
+          if ($exists) {
+            gh release upload $tag $file --clobber
+          } else {
+            gh release create $tag $file `
+              --title "YT to MP3 (Windows)" `
+              --notes "Instalador wizard para Windows de YT to MP3 (Spotify, SoundCloud y YouTube a MP3/FLAC/WAV)." `
+              --latest
+          }

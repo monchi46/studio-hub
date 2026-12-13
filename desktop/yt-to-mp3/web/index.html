@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YT to MP3 — MonchiHub</title>
+  <style>
+    :root {
+      --bg: #090a0d;
+      --surface: #111318;
+      --surface-2: #171a21;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f4f4f6;
+      --muted: #98a0b0;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(13, 14, 17, 0.92);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      display: grid; place-items: center; color: var(--accent); font-weight: 700;
+    }
+    .brand h1 { font-size: 16px; font-weight: 600; }
+    .brand p { font-size: 11.5px; color: var(--muted); }
+    .steps { display: flex; gap: 6px; flex-wrap: wrap; }
+    .step-pill {
+      border: 0; border-radius: 999px; padding: 6px 13px; font-size: 12px; font-weight: 500;
+      background: rgba(255,255,255,0.06); color: var(--muted); cursor: pointer;
+    }
+    .step-pill.active { background: var(--accent); color: #05070a; font-weight: 600; }
+    .step-pill.done { background: rgba(255,255,255,0.12); color: var(--text); }
+    .step-pill:disabled { opacity: 0.45; cursor: default; }
+
+    main { max-width: 880px; width: 100%; margin: 0 auto; padding: 26px 20px 40px; flex: 1; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+      padding: 24px; display: flex; flex-direction: column; gap: 18px;
+    }
+    .card-inner {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 13px; padding: 14px 16px;
+    }
+    .eyebrow {
+      font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600;
+    }
+    h2 { font-size: 22px; font-weight: 600; margin-top: 4px; }
+    .sub { font-size: 13.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    input[type="text"], input[type="url"] {
+      flex: 1; min-width: 240px; background: #0c0e12; color: var(--text);
+      border: 1px solid var(--border); border-radius: 11px; padding: 11px 14px; font-size: 13.5px; outline: none;
+    }
+    input:focus { border-color: var(--accent); }
+
+    .btn {
+      border: 1px solid var(--border); border-radius: 11px; padding: 10px 16px;
+      font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+      background: rgba(255,255,255,0.06); color: var(--text); transition: 0.15s;
+    }
+    .btn:hover:not(:disabled) { border-color: rgba(255,255,255,0.28); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #04070b; border-color: transparent; }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+    .btn-danger { color: var(--err); border-color: rgba(248, 113, 113, 0.3); }
+
+    .chips { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+    .chip {
+      border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--muted);
+      border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+    }
+    .chip.active { border-color: var(--accent); background: rgba(56,189,248,0.16); color: #fff; font-weight: 600; }
+
+    .queue-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px;
+    }
+    .tag {
+      font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 3px 7px; border-radius: 6px;
+    }
+    .tag-spotify { background: rgba(52,211,153,0.15); color: #6ee7b7; }
+    .tag-soundcloud { background: rgba(251,146,60,0.16); color: #fdba74; }
+    .tag-youtube { background: rgba(248,113,113,0.16); color: #fca5a5; }
+    .q-title { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .q-url { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .option-card {
+      text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; color: var(--text);
+    }
+    .option-card.selected { border-color: var(--accent); background: rgba(56,189,248,0.1); }
+    .badge-rec {
+      align-self: flex-start; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      background: rgba(56,189,248,0.2); color: var(--accent);
+    }
+
+    .bar { height: 9px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+    .bar > div { height: 100%; background: var(--accent); transition: width 0.25s ease; }
+
+    .log-box {
+      background: #0b0d11; border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+      max-height: 250px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px; line-height: 1.5; color: var(--muted);
+    }
+    .l-ok { color: var(--ok); }
+    .l-warn { color: var(--warn); }
+    .l-err { color: var(--err); }
+
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat-val { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+    .footer-nav { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 4px; }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; background: #181c24; border: 1px solid var(--border);
+      color: #fff; padding: 10px 14px; border-radius: 11px; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">♫</div>
+      <div>
+        <h1>YT to MP3</h1>
+        <p>Descargador de escritorio · Spotify, SoundCloud y YouTube</p>
+      </div>
+    </div>
+    <nav class="steps">
+      <button id="pill-1" class="step-pill active" onclick="goStep(1)">1 · Enlaces</button>
+      <button id="pill-2" class="step-pill" onclick="goStep(2)">2 · Carpeta</button>
+      <button id="pill-3" class="step-pill" onclick="goStep(3)">3 · Descarga</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- PASO 1 -->
+    <section id="step-1" class="card">
+      <div>
+        <div class="eyebrow">Paso 1 de 3</div>
+        <h2>Añade links de Spotify, SoundCloud o YouTube</h2>
+        <p class="sub">Pega playlists, álbumes o canciones sueltas. Al ejecutarse en tu PC no necesitas cookies.</p>
+      </div>
+
+      <div class="row">
+        <input id="url-input" type="url" placeholder="https://open.spotify.com/playlist/... · soundcloud.com/... · youtube.com/..." />
+        <button id="add-btn" class="btn btn-primary" onclick="addUrl()">+ Añadir enlace</button>
+      </div>
+
+      <div class="chips" id="format-chips">
+        <span style="font-size:12px;color:var(--muted);margin-right:4px;">Formato:</span>
+        <button class="chip active" data-fmt="mp3" data-br="320" onclick="pickFormat(this)">MP3 · 320 kbps</button>
+        <button class="chip" data-fmt="mp3" data-br="192" onclick="pickFormat(this)">MP3 · 192 kbps</button>
+        <button class="chip" data-fmt="m4a" data-br="320" onclick="pickFormat(this)">M4A · AAC</button>
+        <button class="chip" data-fmt="flac" data-br="320" onclick="pickFormat(this)">FLAC · Sin pérdida</button>
+        <button class="chip" data-fmt="wav" data-br="320" onclick="pickFormat(this)">WAV · PCM</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row" style="justify-content:space-between;">
+          <span class="eyebrow" id="queue-title">Cola de descarga (0)</span>
+          <span style="font-size:12px;color:var(--muted);" id="queue-count"></span>
+        </div>
+        <div id="queue-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
+      <div class="footer-nav" style="justify-content:flex-end;">
+        <button id="next-1" class="btn btn-primary" disabled onclick="goStep(2)">Siguiente: Carpeta →</button>
+      </div>
+    </section>
+
+    <!-- PASO 2 -->
+    <section id="step-2" class="card hidden">
+      <div>
+        <div class="eyebrow">Paso 2 de 3</div>
+        <h2>Carpeta destino y organización</h2>
+        <p class="sub">Elige dónde guardar la música en tu ordenador y cómo organizar las playlists.</p>
+      </div>
+
+      <div class="card-inner" style="display:flex;flex-direction:column;gap:10px;">
+        <span class="eyebrow">Carpeta donde se guardarán las canciones</span>
+        <div class="row">
+          <input id="output-dir" type="text" placeholder="C:\Users\...\Music\YT to MP3" />
+          <button class="btn" onclick="pickFolder()">Examinar…</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <button id="opt-playlist" class="option-card selected" onclick="setOrg('playlist')">
+          <span class="badge-rec">Recomendada</span>
+          <strong style="font-size:15px;">Carpetas separadas por playlist</strong>
+          <span style="font-size:12.5px;color:var(--muted);line-height:1.45;">
+            Crea una subcarpeta con el nombre original de cada playlist o enlace dentro de tu carpeta destino.
+          </span>
+        </button>
+        <button id="opt-single" class="option-card" onclick="setOrg('single')">
+          <strong style="font-size:15px;">Todo junto en una misma carpeta</strong>
+          <span style="font-size:12.5px;color:var(--muted);line-height:1.45;">
+            Guarda todas las canciones directamente juntas en la carpeta seleccionada.
+          </span>
+        </button>
+      </div>
+
+      <div class="footer-nav">
+        <button class="btn" onclick="goStep(1)">← Atrás</button>
+        <button class="btn btn-primary" onclick="startDownload()">Iniciar descarga ↓</button>
+      </div>
+    </section>
+
+    <!-- PASO 3 -->
+    <section id="step-3" class="card hidden">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <div class="eyebrow" id="run-phase">Paso 3 de 3 · Descargando</div>
+          <h2 id="run-title">Descargando canciones…</h2>
+          <p class="sub" id="run-sub">Preparando cola…</p>
+        </div>
+        <div class="row">
+          <span class="chip" id="run-eta" style="cursor:default;">ETA Calculando…</span>
+          <button id="cancel-btn" class="btn btn-danger" onclick="cancelDownload()">Cancelar</button>
+        </div>
+      </div>
+
+      <div id="progress-wrap" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="row" style="justify-content:space-between;font-size:12.5px;">
+          <span style="color:var(--muted);">Progreso</span>
+          <span id="run-pct">0%</span>
+        </div>
+        <div class="bar"><div id="run-bar" style="width:0%"></div></div>
+      </div>
+
+      <div id="report-wrap" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="stats">
+          <div class="card-inner"><div class="eyebrow">Descargadas</div><div class="stat-val" id="st-ok">0</div></div>
+          <div class="card-inner"><div class="eyebrow">Otra fuente</div><div class="stat-val" style="color:var(--warn);" id="st-warn">0</div></div>
+          <div class="card-inner"><div class="eyebrow">Errores</div><div class="stat-val" style="color:var(--err);" id="st-err">0</div></div>
+          <div class="card-inner"><div class="eyebrow">Tamaño</div><div class="stat-val" id="st-mb">0 MB</div></div>
+        </div>
+
+        <div id="issues-wrap" class="card-inner hidden" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="eyebrow">Incidencias y canciones de otra fuente</div>
+          <div id="issues-list" style="display:flex;flex-direction:column;gap:6px;font-size:12.5px;"></div>
+        </div>
+
+        <div class="row">
+          <button class="btn btn-primary" onclick="openOutputFolder()">Abrir carpeta de descarga</button>
+          <button class="btn" onclick="resetFlow()">Nueva descarga</button>
+        </div>
+      </div>
+
+      <div class="log-box" id="log-box"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const state = {
+      step: 1,
+      queue: [],
+      fmt: "mp3",
+      bitrate: "320",
+      orgMode: "playlist",
+      outputDir: "",
+      running: false,
+      pollTimer: null,
+      etaStart: 0,
+      etaLastPct: 0,
+      etaSmoothed: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    function showToast(msg) {
+      const t = $("toast");
+      t.textContent = msg;
+      t.classList.remove("hidden");
+      clearTimeout(window._toastT);
+      window._toastT = setTimeout(() => t.classList.add("hidden"), 3200);
+    }
+
+    function fmtClock(s) {
+      const sec = Math.max(0, Math.round(s));
+      return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+    }
+
+    function goStep(n) {
+      if (state.running && n !== 3) return;
+      if (n === 2 && state.queue.length === 0) return;
+      state.step = n;
+      [1, 2, 3].forEach((i) => {
+        $("step-" + i).classList.toggle("hidden", i !== n);
+        const pill = $("pill-" + i);
+        pill.classList.toggle("active", i === n);
+        pill.classList.toggle("done", i < n);
+      });
+    }
+
+    function pickFormat(el) {
+      document.querySelectorAll("#format-chips .chip").forEach((c) => c.classList.remove("active"));
+      el.classList.add("active");
+      state.fmt = el.dataset.fmt;
+      state.bitrate = el.dataset.br;
+      fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ audio_format: state.fmt, mp3_bitrate: state.bitrate }),
+      }).catch(() => {});
+    }
+
+    function setOrg(mode) {
+      state.orgMode = mode;
+      $("opt-playlist").classList.toggle("selected", mode === "playlist");
+      $("opt-single").classList.toggle("selected", mode === "single");
+      fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ org_mode: mode }),
+      }).catch(() => {});
+    }
+
+    function renderQueue() {
+      const list = $("queue-list");
+      $("queue-title").textContent = `Cola de descarga (${state.queue.length})`;
+      const est = state.queue.reduce((a, q) => a + (q.track_count || 1), 0);
+      $("queue-count").textContent = state.queue.length ? `~${est} pista(s)` : "";
+      $("next-1").disabled = state.queue.length === 0;
+      if (!state.queue.length) {
+        list.innerHTML = `<div class="card-inner" style="text-align:center;color:var(--muted);font-size:13px;">Aún no hay enlaces en la cola.</div>`;
+        return;
+      }
+      list.innerHTML = state.queue.map((q, idx) => `
+        <div class="queue-item">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+            <span class="tag tag-${q.platform}">${q.platform}</span>
+            <div style="min-width:0;">
+              <div class="q-title">${escapeHtml(q.title)}</div>
+              <div class="q-url">${escapeHtml(q.value)}</div>
+            </div>
+          </div>
+          <div class="row" style="flex-shrink:0;">
+            ${q.track_count ? `<span class="chip" style="cursor:default;">${q.track_count} pistas</span>` : ""}
+            <button class="btn btn-danger" style="padding:6px 10px;" onclick="removeQueue(${idx})">✕</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function removeQueue(i) {
+      state.queue.splice(i, 1);
+      renderQueue();
+    }
+
+    async function addUrl() {
+      const input = $("url-input");
+      const raw = input.value.trim();
+      if (!raw) return;
+      const btn = $("add-btn");
+      btn.disabled = true;
+      btn.textContent = "Leyendo…";
+      try {
+        const res = await fetch("/api/parse-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: raw }),
+        });
+        const data = await res.json();
+        if (!data.valid) {
+          showToast("Enlace no reconocido. Usa Spotify, SoundCloud o YouTube.");
+          return;
+        }
+        if (state.queue.some((q) => q.value === data.value)) {
+          showToast("Ese enlace ya está en la cola.");
+          input.value = "";
+          return;
+        }
+        state.queue.push(data);
+        input.value = "";
+        renderQueue();
+        showToast("Añadido: " + data.title);
+      } catch {
+        showToast("Error leyendo el enlace.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "+ Añadir enlace";
+      }
+    }
+
+    async function pickFolder() {
+      try {
+        const res = await fetch("/api/pick-folder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ initial_dir: $("output-dir").value.trim() }),
+        });
+        const data = await res.json();
+        if (data.folder) {
+          $("output-dir").value = data.folder;
+          state.outputDir = data.folder;
+        }
+      } catch {
+        showToast("No se pudo abrir el selector de carpetas.");
+      }
+    }
+
+    async function openOutputFolder() {
+      await fetch("/api/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folder: $("output-dir").value.trim() || state.outputDir }),
+      }).catch(() => {});
+    }
+
+    function updateEta(pct) {
+      if (pct < 0.06) return "Calculando…";
+      const now = Date.now();
+      if (!state.etaStart) { state.etaStart = now; state.etaLastPct = pct; }
+      const elapsed = Math.max(1, (now - state.etaStart) / 1000);
+      if (elapsed < 2) return "Calculando…";
+      let rawRem = pct >= 0.90
+        ? Math.max(1, Math.round(((1 - pct) / 0.10) * 3))
+        : Math.max(2, Math.round(elapsed / Math.max(0.02, (pct - 0.04) / 0.86) - elapsed) + 2);
+      if (state.etaSmoothed === null) {
+        state.etaSmoothed = rawRem;
+        state.etaLastPct = pct;
+      } else if (Math.abs(pct - state.etaLastPct) > 0.005) {
+        state.etaSmoothed = state.etaSmoothed * 0.65 + rawRem * 0.35;
+        state.etaLastPct = pct;
+      } else {
+        state.etaSmoothed = Math.max(1, state.etaSmoothed - 0.9);
+      }
+      const rem = Math.max(1, Math.round(state.etaSmoothed));
+      return rem <= 5 ? "< 5 s" : fmtClock(rem);
+    }
+
+    async function startDownload() {
+      const outDir = $("output-dir").value.trim();
+      state.outputDir = outDir;
+      const sources = state.queue.map((q) => ({
+        kind: q.kind,
+        value: q.value,
+        title: q.title,
+        target_name: state.orgMode === "single" ? "YT_to_MP3" : q.title,
+      }));
+      if (!sources.length) return;
+
+      state.running = true;
+      state.etaStart = 0;
+      state.etaLastPct = 0;
+      state.etaSmoothed = null;
+      goStep(3);
+      $("report-wrap").classList.add("hidden");
+      $("cancel-btn").classList.remove("hidden");
+      $("run-eta").classList.remove("hidden");
+      $("run-title").textContent = "Descargando canciones…";
+      $("run-sub").textContent = "Iniciando motor…";
+      $("run-pct").textContent = "3%";
+      $("run-bar").style.width = "3%";
+      $("log-box").innerHTML = "";
+
+      const res = await fetch("/api/download/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sources,
+          output_dir: outDir,
+          org_mode: state.orgMode,
+          audio_format: state.fmt,
+          mp3_bitrate: state.bitrate,
+        }),
+      });
+      if (!res.ok) {
+        state.running = false;
+        showToast("No se pudo iniciar la descarga.");
+        return;
+      }
+      clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(pollStatus, 900);
+      pollStatus();
+    }
+
+    async function cancelDownload() {
+      await fetch("/api/download/cancel", { method: "POST" }).catch(() => {});
+      showToast("Cancelando descarga…");
+    }
+
+    async function pollStatus() {
+      try {
+        const res = await fetch("/api/download/status");
+        const data = await res.json();
+        const p = data.progress || {};
+        const pct = Math.max(0.03, Math.min(1, p.fraction || 0));
+        $("run-pct").textContent = Math.round(pct * 100) + "%";
+        $("run-bar").style.width = Math.round(pct * 100) + "%";
+        $("run-sub").textContent = (p.playlist ? p.playlist + " · " : "") + (p.song || "");
+        $("run-eta").textContent = "ETA " + updateEta(pct);
+
+        const logBox = $("log-box");
+        logBox.innerHTML = (data.logs || []).map((l) => {
+          const m = l.msg || "";
+          const cls = /✗|error|fall[óo]/i.test(m) ? "l-err" : /⚠|aviso|respaldo|soundcloud/i.test(m) ? "l-warn" : /✓|listo/i.test(m) ? "l-ok" : "";
+          return `<div class="${cls}">${escapeHtml(m)}</div>`;
+        }).join("");
+        logBox.scrollTop = logBox.scrollHeight;
+
+        if (!data.busy && (p.status === "completed" || p.status === "error")) {
+          clearInterval(state.pollTimer);
+          state.running = false;
+          $("cancel-btn").classList.add("hidden");
+          $("run-eta").classList.add("hidden");
+          $("report-wrap").classList.remove("hidden");
+
+          const sum = p.summary || {};
+          const failed = p.failed_tracks || sum.failed_tracks || [];
+          const fallbacks = p.fallback_tracks || sum.fallback_tracks || [];
+          $("run-phase").textContent = p.status === "completed" ? "Paso 3 de 3 · Completado" : "Paso 3 de 3 · Error";
+          $("run-title").textContent = p.status === "completed" ? "¡Descarga completada!" : "Descarga interrumpida";
+          $("run-sub").textContent = p.status === "completed"
+            ? `Guardado en: ${sum.output_dir || state.outputDir}`
+            : (p.error || "No se pudo completar la descarga.");
+
+          $("st-ok").textContent = sum.exported_tracks || 0;
+          $("st-warn").textContent = fallbacks.length;
+          $("st-err").textContent = failed.length;
+          $("st-mb").textContent = Math.max(0, Math.round((sum.size_bytes || 0) / (1024 * 1024))) + " MB";
+
+          const issues = [
+            ...failed.map((f) => ({ type: "err", text: `${f.artist || "Pista"} — ${f.title || ""}: ${f.reason || "Error"}` })),
+            ...fallbacks.map((f) => ({ type: "warn", text: `${f.artist || "Pista"} — ${f.title || ""}: ${f.reason || "Fuente alternativa"}` })),
+          ];
+          if (issues.length) {
+            $("issues-wrap").classList.remove("hidden");
+            $("issues-list").innerHTML = issues.map((it) =>
+              `<div class="${it.type === "err" ? "l-err" : "l-warn"}">• ${escapeHtml(it.text)}</div>`
+            ).join("");
+          } else {
+            $("issues-wrap").classList.add("hidden");
+          }
+        }
+      } catch {}
+    }
+
+    function resetFlow() {
+      state.running = false;
+      goStep(1);
+    }
+
+    $("url-input").addEventListener("keydown", (e) => { if (e.key === "Enter") addUrl(); });
+
+    (async () => {
+      try {
+        const res = await fetch("/api/config");
+        const cfg = await res.json();
+        $("output-dir").value = cfg.output_dir || "";
+        state.outputDir = cfg.output_dir || "";
+        setOrg(cfg.org_mode === "single" ? "single" : "playlist");
+        const match = document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"][data-br="${cfg.mp3_bitrate}"]`)
+          || document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"]`);
+        if (match) pickFormat(match);
+      } catch {}
+      renderQueue();
+    })();
+  </script>
+</body>
+</html>

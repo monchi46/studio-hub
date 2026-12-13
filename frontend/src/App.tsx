@@ -15,7 +15,7 @@ import { WelcomePage } from "./pages/WelcomePage";
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
 const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
-const RekordboxApp = lazy(() => import("./apps/rekordbox/RekordboxApp"));
+const YtToMp3Page = lazy(() => import("./apps/ytmp3/YtToMp3Page"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
 const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
 const BeatsProjectPage = lazy(() => import("./apps/beats/BeatsProjectPage"));
@@ -331,8 +331,8 @@ export function App() {
             element={renderProtected(<RadarView initialDemoMode={isDemoSession} />, "radar")}
           />
           <Route path="/visuals" element={renderProtected(<VisualsApp />, "visuals")} />
-          <Route path="/rekordbox" element={renderProtected(<RekordboxApp />, "rekordbox")} />
-          <Route path="/yt-to-mp3" element={renderProtected(<RekordboxApp />, "rekordbox")} />
+          <Route path="/yt-to-mp3" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
+          <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
           <Route
             path="/beats/:projectId"

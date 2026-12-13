@@ -1,0 +1,8 @@
+pywebview>=5.1
+yt-dlp>=2026.12.06
+yt-dlp-ejs>=0.9.0
+ytmusicapi>=1.11.0,<2
+spotapi>=1.2.0
+mutagen>=1.47.0
+Pillow>=10.0.0
+certifi>=2024.0.0
