@@ -408,7 +408,25 @@ async def get_config(request: Request, user: dict = Depends(get_current_user)):
         "spotify_client_secret_set": bool(cfg.get("spotify_client_secret")),
         "spotify_redirect_uri": _spotify_redirect_uri(request),
         "cookie_set": bool(cfg.get("cookie_text")),
+        "server_cookie_available": bool(_resolve_server_cookies_text()),
     }
+
+
+def _resolve_server_cookies_text() -> str:
+    """Devuelve el cookies.txt general del servidor (YOUTUBE_COOKIES_B64 o YOUTUBE_COOKIES_TEXT)."""
+    import base64
+    import os
+
+    b64_val = (os.getenv("YOUTUBE_COOKIES_B64") or "").strip()
+    if b64_val:
+        try:
+            decoded = base64.b64decode(b64_val).decode("utf-8", errors="replace").strip()
+            if decoded:
+                return decoded
+        except Exception:
+            pass
+    raw_val = (os.getenv("YOUTUBE_COOKIES_TEXT") or "").strip()
+    return raw_val
 
 
 @router.post("/config")
@@ -983,10 +1001,14 @@ def _run_job_transfer_worker(
         sources_dir.mkdir(parents=True, exist_ok=True)
 
         cookie_file_str = ""
-        if cfg.get("cookie_text"):
+        user_cookie_txt = str(cfg.get("cookie_text") or "").strip()
+        effective_cookie_txt = user_cookie_txt or _resolve_server_cookies_text()
+        if effective_cookie_txt:
             cp = jdir / "cookies.txt"
-            cp.write_text(str(cfg["cookie_text"]), encoding="utf-8")
+            cp.write_text(effective_cookie_txt, encoding="utf-8")
             cookie_file_str = str(cp)
+            if not user_cookie_txt:
+                rt.emit_log("  Usando cookies.txt general del servidor (sin cookies propias del usuario).")
 
         quality_cfg = DownloadQuality(
             duration_tolerance_sec=float(cfg.get("duration_tolerance_sec") or 15.0),

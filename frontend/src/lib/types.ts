@@ -327,6 +327,7 @@ export interface RekordboxConfig {
   spotify_client_secret_set: boolean;
   spotify_redirect_uri: string;
   cookie_set: boolean;
+  server_cookie_available?: boolean;
 }
 
 export interface RekordboxSpotifyPlaylist {

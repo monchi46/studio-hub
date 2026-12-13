@@ -334,6 +334,11 @@ export function RekordboxApp() {
   const [spotifyPlaylists, setSpotifyPlaylists] = useState<SpotifyPlaylistCard[]>([]);
   const [connectingSpotify, setConnectingSpotify] = useState(false);
   const [cookieConfigured, setCookieConfigured] = useState(false);
+  const [serverCookieAvailable, setServerCookieAvailable] = useState(false);
+  const [cookieWarningOpen, setCookieWarningOpen] = useState(false);
+  const [pendingTransferSources, setPendingTransferSources] = useState<
+    { kind: string; value: string; title: string; target_name: string }[] | null
+  >(null);
 
   const [localFolders, setLocalFolders] = useState<RekordboxUploadedBatch[]>([]);
   const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
@@ -507,6 +512,7 @@ export function RekordboxApp() {
           setSpotifyRedirectUri(cfgRes.spotify_redirect_uri || "");
           setSpotifySecretSet(Boolean(cfgRes.spotify_client_secret_set));
           setCookieConfigured(Boolean(cfgRes.cookie_set));
+          setServerCookieAvailable(Boolean(cfgRes.server_cookie_available));
           setSettings((prev) => ({
             ...prev,
             format: fmt,
@@ -1069,7 +1075,8 @@ export function RekordboxApp() {
   }, []);
 
   const handleStartTransfer = async (
-    overrideSources?: { kind: string; value: string; title: string; target_name: string }[]
+    overrideSources?: { kind: string; value: string; title: string; target_name: string }[],
+    skipCookieWarning = false
   ) => {
     if (!jobId) return;
     const sources =
@@ -1096,6 +1103,14 @@ export function RekordboxApp() {
       });
 
     if (!sources.length) return;
+    const hasOnlineSources = sources.some(
+      (s) => s.kind.startsWith("spotify") || s.kind.startsWith("soundcloud")
+    );
+    if (!skipCookieWarning && !cookieConfigured && hasOnlineSources) {
+      setPendingTransferSources(sources);
+      setCookieWarningOpen(true);
+      return;
+    }
     lastSourcesRef.current = sources;
 
     setRunState("running");
@@ -4707,6 +4722,108 @@ export function RekordboxApp() {
                   <kbd>{k}</kbd>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL · ADVERTENCIA RECOMENDADA DE COOKIES.TXT
+          ===================================================================== */}
+      {cookieWarningOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCookieWarningOpen(false);
+          }}
+        >
+          <div className="modal max-w-[540px] p-7 anim-pop">
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-full bg-amber-400/15 text-amber-300 grid place-items-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </span>
+                <div>
+                  <h2 className="font-display text-[20px] font-semibold text-white leading-tight">
+                    Recomendado: sube tu propio cookies.txt
+                  </h2>
+                  <p className="text-[12.5px] text-zinc-400 mt-0.5">
+                    Mejor rendimiento y menos bloqueos en YouTube
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm"
+                onClick={() => setCookieWarningOpen(false)}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[13.5px] text-zinc-300 leading-relaxed mb-4">
+              No tienes ningún <span className="font-num text-white">cookies.txt</span> propio
+              configurado. Aunque puedes continuar usando las cookies generales del servidor,
+              subir el tuyo evita compartir límites con otros usuarios y mejora mucho la tasa de
+              acierto en descargas difíciles.
+            </p>
+
+            <div className="card-inner p-4 mb-5 flex flex-col gap-2 text-[12.5px] text-zinc-300">
+              <p className="eyebrow !text-[10px] text-amber-300">Cómo conseguirlo en 30 segundos</p>
+              <ol className="list-decimal list-inside flex flex-col gap-1.5 leading-relaxed">
+                <li>
+                  Abre <strong className="text-white">youtube.com</strong> en Chrome, Edge o Brave
+                  con tu sesión iniciada.
+                </li>
+                <li>
+                  Instala la extensión gratuita{" "}
+                  <strong className="text-white">Get cookies.txt LOCALLY</strong> en tu navegador.
+                </li>
+                <li>
+                  Estando en YouTube, abre la extensión y pulsa{" "}
+                  <strong className="text-white">Export</strong> para descargar el archivo{" "}
+                  <span className="font-num text-white">cookies.txt</span>.
+                </li>
+                <li>Súbelo aquí abajo (se guarda solo para tu cuenta).</li>
+              </ol>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <label className="btn btn-primary btn-sm cursor-pointer">
+                <Upload className="w-4 h-4" />
+                Subir mi cookies.txt y descargar
+                <input
+                  type="file"
+                  accept=".txt,text/plain"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0] || null;
+                    e.currentTarget.value = "";
+                    if (!f) return;
+                    await handleCookieFileSelected(f);
+                    setCookieWarningOpen(false);
+                    const srcs = pendingTransferSources;
+                    setPendingTransferSources(null);
+                    await handleStartTransfer(srcs || undefined, true);
+                  }}
+                />
+              </label>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setCookieWarningOpen(false);
+                  const srcs = pendingTransferSources;
+                  setPendingTransferSources(null);
+                  void handleStartTransfer(srcs || undefined, true);
+                }}
+              >
+                <SkipForward className="w-4 h-4" />
+                {serverCookieAvailable
+                  ? "Saltar y usar cookies.txt general"
+                  : "Saltar y continuar sin cookies"}
+              </button>
             </div>
           </div>
         </div>
