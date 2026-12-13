@@ -144,7 +144,7 @@
     <div class="brand">
       <div class="brand-icon">♫</div>
       <div>
-        <h1>YT to MP3</h1>
+        <h1>YT to MP3 <span id="app-ver" style="font-size:11px;font-weight:600;color:var(--accent);background:rgba(56,189,248,0.14);padding:2px 7px;border-radius:999px;vertical-align:middle;"></span></h1>
         <p>Descargador de escritorio · Spotify, SoundCloud y YouTube</p>
       </div>
     </div>
@@ -156,6 +156,14 @@
   </header>
 
   <main>
+    <div id="update-banner" class="card-inner hidden" style="margin-bottom:16px;border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.09);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div style="min-width:220px;flex:1;">
+        <div class="eyebrow" style="color:var(--accent);">Nueva actualización disponible</div>
+        <div id="update-title" style="font-size:14px;font-weight:600;margin-top:2px;"></div>
+        <div id="update-notes" style="font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45;"></div>
+      </div>
+      <button id="update-btn" class="btn btn-primary" onclick="installUpdate()">Actualizar ahora</button>
+    </div>
     <!-- PASO 1 -->
     <section id="step-1" class="card">
       <div>
@@ -572,10 +580,51 @@
 
     $("url-input").addEventListener("keydown", (e) => { if (e.key === "Enter") addUrl(); });
 
+    let pendingUpdate = null;
+
+    async function checkForUpdates() {
+      try {
+        const res = await fetch("/api/update/check");
+        const u = await res.json();
+        if (u.current_version) $("app-ver").textContent = "v" + u.current_version;
+        if (u.has_update && u.download_url) {
+          pendingUpdate = u;
+          $("update-title").textContent = `Versión v${u.latest_version} lista (tienes v${u.current_version})`;
+          $("update-notes").innerHTML = (u.notes || []).slice(0, 4).map((n) => "• " + escapeHtml(n)).join("<br>");
+          $("update-banner").classList.remove("hidden");
+        }
+      } catch {}
+    }
+
+    async function installUpdate() {
+      if (!pendingUpdate) return;
+      const btn = $("update-btn");
+      btn.disabled = true;
+      btn.textContent = "Descargando…";
+      try {
+        const res = await fetch("/api/update/install", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            download_url: pendingUpdate.download_url,
+            asset_name: pendingUpdate.asset_name,
+          }),
+        });
+        if (!res.ok) throw new Error();
+        btn.textContent = "Abriendo instalador…";
+        showToast("Instalador descargado. Cerrando para actualizar…");
+      } catch {
+        btn.disabled = false;
+        btn.textContent = "Actualizar ahora";
+        showToast("No se pudo descargar la actualización.");
+      }
+    }
+
     (async () => {
       try {
         const res = await fetch("/api/config");
         const cfg = await res.json();
+        if (cfg.version) $("app-ver").textContent = "v" + cfg.version;
         $("output-dir").value = cfg.output_dir || "";
         state.outputDir = cfg.output_dir || "";
         setOrg(cfg.org_mode === "single" ? "single" : "playlist");
@@ -584,6 +633,7 @@
         if (match) pickFormat(match);
       } catch {}
       renderQueue();
+      checkForUpdates();
     })();
   </script>
 </body>

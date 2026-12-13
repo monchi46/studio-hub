@@ -1,0 +1,11 @@
+{
+  "version": "1.1.0",
+  "date": "2026-12-13",
+  "changes": [
+    "Corregido el fallo que descargaba dos veces la misma canción en modo «Todo junto».",
+    "Corregido el fallo que mezclaba nombres o audios entre canciones del mismo artista o título.",
+    "Nombres de archivo limpios sin marcadores internos ni artista duplicado.",
+    "Instalador visual actualizado con número de versión en el archivo.",
+    "Comprobación y actualización automática integrada al abrir la app."
+  ]
+}

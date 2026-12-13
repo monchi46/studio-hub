@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  CheckCircle2,
   Download,
   ExternalLink,
   FolderOpen,
@@ -9,11 +11,78 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-const INSTALLER_URL =
-  "https://github.com/monchi46/studio-hub/releases/latest/download/YTtoMP3-Setup.exe";
+const LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
 
+interface ReleaseInfo {
+  version: string;
+  publishedAt: string;
+  assetName: string;
+  sizeMB: number | null;
+  downloadUrl: string;
+  notes: string[];
+}
+
+const FALLBACK_RELEASE: ReleaseInfo = {
+  version: "v1.1.0",
+  publishedAt: "",
+  assetName: "YTtoMP3-v1.1.0-Setup.exe",
+  sizeMB: null,
+  downloadUrl: RELEASES_URL,
+  notes: [
+    "Corregido el fallo que descargaba dos veces la misma canción en modo «Todo junto».",
+    "Corregido el fallo que mezclaba nombres o audios entre canciones del mismo artista o título.",
+    "Nombres de archivo limpios sin marcadores internos ni artista duplicado.",
+    "Comprobación y actualización automática integrada al abrir la app.",
+  ],
+};
+
 export function YtToMp3Page() {
+  const [release, setRelease] = useState<ReleaseInfo>(FALLBACK_RELEASE);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch(LATEST_RELEASE_API, {
+          headers: { Accept: "application/vnd.github+json" },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const exe = (data.assets || []).find((a: { name?: string }) =>
+          String(a.name || "").toLowerCase().endsWith(".exe")
+        );
+        const rawNotes = String(data.body || "")
+          .split(/\r?\n/)
+          .map((l: string) => l.replace(/^[-•*]\s*/, "").trim())
+          .filter(Boolean);
+        const tag = String(data.tag_name || "").trim();
+        const version = tag ? (tag.startsWith("v") ? tag : `v${tag}`) : FALLBACK_RELEASE.version;
+        const pubDate = data.published_at
+          ? new Date(data.published_at).toLocaleDateString("es-ES", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            })
+          : "";
+        if (!active) return;
+        setRelease({
+          version,
+          publishedAt: pubDate,
+          assetName: exe?.name || FALLBACK_RELEASE.assetName,
+          sizeMB: exe?.size ? Math.round(exe.size / (1024 * 1024)) : null,
+          downloadUrl: exe?.browser_download_url || data.html_url || RELEASES_URL,
+          notes: rawNotes.length ? rawNotes : FALLBACK_RELEASE.notes,
+        });
+      } catch {
+        /* mantiene fallback si GitHub API limita peticiones */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 md:px-6 md:py-10">
       {/* Cabecera */}
@@ -24,9 +93,19 @@ export function YtToMp3Page() {
               <MonitorDown className="h-6 w-6" />
             </div>
             <div>
-              <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--text-muted)] uppercase">
-                Aplicación de escritorio · Windows
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--text-muted)] uppercase">
+                  Aplicación de escritorio · Windows
+                </p>
+                <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
+                  {release.version}
+                </span>
+                {release.publishedAt && (
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    · {release.publishedAt}
+                  </span>
+                )}
+              </div>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--text-primary)] md:text-3xl">
                 YT to MP3
               </h1>
@@ -59,11 +138,12 @@ export function YtToMp3Page() {
         {/* Botón principal de descarga del instalador Wizard */}
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <a
-            href={INSTALLER_URL}
+            href={release.downloadUrl}
             className="inline-flex items-center gap-2.5 rounded-full bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-black transition-opacity hover:opacity-90"
           >
             <Download className="h-4 w-4" />
-            Descargar instalador para Windows (.exe)
+            Descargar {release.assetName}
+            {release.sizeMB ? ` (${release.sizeMB} MB)` : ""}
           </a>
 
           <a
@@ -73,14 +153,34 @@ export function YtToMp3Page() {
             className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Ver versiones en GitHub
+            Historial de versiones
           </a>
         </div>
 
         <p className="mt-3 text-xs text-[var(--text-muted)]">
-          Incluye asistente de instalación paso a paso (Wizard) con FFmpeg y motor de descarga
-          integrados. No necesitas instalar nada aparte.
+          Incluye asistente de instalación paso a paso (Wizard) con FFmpeg, Deno y comprobador de
+          actualizaciones integrados.
         </p>
+
+        {/* Novedades y errores solucionados de esta versión */}
+        {release.notes.length > 0 && (
+          <div className="mt-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 md:p-5">
+            <p className="text-[11px] font-semibold tracking-[0.12em] text-[var(--text-muted)] uppercase">
+              Errores solucionados y novedades · {release.version}
+            </p>
+            <ul className="mt-3 space-y-2">
+              {release.notes.map((line, i) => (
+                <li
+                  key={i}
+                  className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[var(--text-secondary)]"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {/* Pasos de la app de escritorio */}
@@ -128,8 +228,8 @@ export function YtToMp3Page() {
             Descarga directa
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-            Progreso en vivo, ETA real, cancelación instantánea y aviso claro si alguna canción
-            salió de una fuente alternativa.
+            Progreso en vivo, ETA real, cancelación instantánea y actualización automática desde la
+            propia app.
           </p>
         </div>
       </section>

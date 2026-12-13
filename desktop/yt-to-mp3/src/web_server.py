@@ -27,10 +27,79 @@ from src.core.url_parser import (
 )
 
 
+GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest"
+
+
 def _resource_root() -> Path:
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     return Path(__file__).resolve().parent.parent
+
+
+def _load_version_meta() -> dict[str, Any]:
+    for cand in (_resource_root() / "version.json", Path(__file__).resolve().parent.parent / "version.json"):
+        if cand.is_file():
+            try:
+                return json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return {"version": "1.0.0", "date": "", "changes": []}
+
+
+def _parse_semver(v: str) -> tuple[int, ...]:
+    nums = [int(x) for x in str(v or "0").lstrip("vV").split(".") if x.isdigit()]
+    return tuple(nums or [0])
+
+
+def _check_github_update() -> dict[str, Any]:
+    import urllib.request
+
+    local = _load_version_meta()
+    cur_ver = str(local.get("version") or "1.0.0")
+    out: dict[str, Any] = {
+        "current_version": cur_ver,
+        "latest_version": cur_ver,
+        "has_update": False,
+        "notes": [],
+        "download_url": "",
+        "asset_name": "",
+    }
+    try:
+        req = urllib.request.Request(
+            GITHUB_LATEST_RELEASE_API,
+            headers={"User-Agent": f"YTtoMP3/{cur_ver}", "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        tag = str(data.get("tag_name") or "").lstrip("vV")
+        assets = data.get("assets") or []
+        exe = next((a for a in assets if str(a.get("name") or "").lower().endswith(".exe")), None)
+        if tag and exe and exe.get("browser_download_url"):
+            out["latest_version"] = tag
+            out["download_url"] = str(exe["browser_download_url"])
+            out["asset_name"] = str(exe["name"])
+            out["notes"] = [
+                ln.lstrip("-•* ").strip()
+                for ln in str(data.get("body") or "").splitlines()
+                if ln.strip()
+            ]
+            out["has_update"] = _parse_semver(tag) > _parse_semver(cur_ver)
+    except Exception:
+        pass
+    return out
+
+
+def _download_and_run_installer(download_url: str, asset_name: str) -> None:
+    import urllib.request
+
+    safe_name = sanitize_filename_stem(Path(asset_name or "YTtoMP3-Setup.exe").stem, max_len=64) + ".exe"
+    dest = Path(tempfile.gettempdir()) / safe_name
+    req = urllib.request.Request(download_url, headers={"User-Agent": "YTtoMP3-Updater/1.0"})
+    with urllib.request.urlopen(req, timeout=180.0) as resp, dest.open("wb") as f:
+        shutil.copyfileobj(resp, f)
+    if sys.platform == "win32":
+        subprocess.Popen([str(dest), "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
+        threading.Timer(0.8, lambda: os._exit(0)).start()
 
 
 def _config_path() -> Path:
@@ -308,7 +377,13 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/config":
-            self._send_json(200, _load_config())
+            cfg = _load_config()
+            cfg["version"] = _load_version_meta().get("version", "1.0.0")
+            self._send_json(200, cfg)
+            return
+
+        if path == "/api/update/check":
+            self._send_json(200, _check_github_update())
             return
 
         if path == "/api/download/status":
@@ -441,6 +516,19 @@ class _Handler(BaseHTTPRequestHandler):
             RUNTIME.cancel_event.set()
             RUNTIME.emit_log("Cancelación solicitada por el usuario...")
             self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/update/install":
+            dl_url = str(body.get("download_url") or "").strip()
+            asset_name = str(body.get("asset_name") or "YTtoMP3-Setup.exe").strip()
+            if not dl_url.startswith("https://github.com/monchi46/studio-hub/releases/"):
+                self._send_json(400, {"error": "URL de actualización no válida."})
+                return
+            try:
+                _download_and_run_installer(dl_url, asset_name)
+                self._send_json(200, {"ok": True})
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(500, {"error": f"No se pudo descargar la actualización: {exc}"})
             return
 
         self._send_json(404, {"error": "Not found"})
