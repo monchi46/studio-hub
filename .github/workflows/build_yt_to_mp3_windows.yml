@@ -76,14 +76,8 @@ jobs:
         run: |
           $tag = "yt-to-mp3-latest"
           $file = "desktop/yt-to-mp3/Output/YTtoMP3-Setup.exe"
-          $exists = $false
-          try {
-            gh release view $tag | Out-Null
-            $exists = $true
-          } catch {
-            $exists = $false
-          }
-          if ($exists) {
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $file --clobber
           } else {
             gh release create $tag $file `
