@@ -798,6 +798,8 @@ def _run_spotdl(
         return -1, msg
 
     timed_out = threading.Event()
+    rate_limited = threading.Event()
+    stop_watcher = threading.Event()
 
     def _kill_on_timeout() -> None:
         timed_out.set()
@@ -806,15 +808,29 @@ def _run_spotdl(
         except Exception:
             pass
 
+    def _watch_cancel() -> None:
+        while not stop_watcher.wait(0.2):
+            if cancel_event and cancel_event.is_set():
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                break
+
     timer = threading.Timer(float(max(30, timeout_sec)), _kill_on_timeout)
     timer.daemon = True
     timer.start()
+    watcher = threading.Thread(target=_watch_cancel, daemon=True)
+    watcher.start()
     last_err = ""
     try:
         assert process.stdout is not None
         for line in process.stdout:
             if cancel_event and cancel_event.is_set():
-                process.terminate()
+                try:
+                    process.kill()
+                except Exception:
+                    pass
                 break
             clean_line = line.strip()
             if clean_line:
@@ -822,6 +838,15 @@ def _run_spotdl(
                 low = clean_line.lower()
                 if any(tok in low for tok in ("azlyrics", "toomanyredirects", "lyrics")):
                     log_callback("  ADVERTENCIA: spotDL falló buscando letras (no hacen falta para el audio); se sigue con la descarga.")
+                if any(tok in low for tok in ("rate/request limit", "retry will occur after", "86400")):
+                    rate_limited.set()
+                    last_err = "Spotify aplicó límite de peticiones (24h) a spotDL; pasando al respaldo sin API de Spotify."
+                    log_callback(f"  ADVERTENCIA: {last_err}")
+                    try:
+                        process.kill()
+                    except Exception:
+                        pass
+                    break
                 if any(tok in low for tok in ("error", "429", "not a bot", "timeout", "unavailable", "no results")):
                     last_err = _classify_download_error(clean_line[:200])
                 if line_callback and any(
@@ -830,8 +855,11 @@ def _run_spotdl(
                     line_callback(clean_line[:72])
         rc = process.wait()
     finally:
+        stop_watcher.set()
         timer.cancel()
 
+    if rate_limited.is_set():
+        return -3, last_err
     if timed_out.is_set():
         return -2, _classify_download_error(f"timeout tras {timeout_sec}s")
     return rc, last_err
@@ -1612,34 +1640,38 @@ def _download_spotify_queries(
             only_verified_results=quality.only_verified_results,
             timeout_sec=max(TRACK_DOWNLOAD_TIMEOUT_SEC, len(batch) * 45),
         )
+        if last_rc == -3:
+            break
         # Si --only-verified-results omitió pistas (remixes, extended mixes, edits),
         # segunda pasada sin ese filtro para completar el resto de la playlist.
         if quality.only_verified_results and not (cancel_event and cancel_event.is_set()):
             log_callback("  Completando pistas restantes sin filtro estricto de verificación...")
-            _run_spotdl(
+            last_rc, _ = _run_spotdl(
                 batch, target_dir, fmt, bitrate, log_callback, line_callback, cancel_event,
                 audio_providers=quality.fallback_providers,
                 cookie_file=quality.cookie_file,
                 only_verified_results=False,
                 timeout_sec=max(TRACK_DOWNLOAD_TIMEOUT_SEC, len(batch) * 45),
             )
+            if last_rc == -3:
+                break
 
     # Si spotDL con YouTube Music no obtuvo nada, probar spotDL con SoundCloud
     # (no depende de YouTube ni de cookies) antes de rendirse al respaldo.
-    if not _audio_files_in(target_dir) and not (cancel_event and cancel_event.is_set()):
+    if last_rc != -3 and not _audio_files_in(target_dir) and not (cancel_event and cancel_event.is_set()):
         log_callback("  YouTube Music no dio nada con spotDL; probando SoundCloud con spotDL (sin cookies)...")
         for start in range(0, len(queries), SPOTDL_BATCH_SIZE):
             if cancel_event and cancel_event.is_set():
                 break
             _batch = queries[start:start + SPOTDL_BATCH_SIZE]
-            _run_spotdl(
+            rc_sc, _ = _run_spotdl(
                 _batch, target_dir, fmt, bitrate, log_callback, line_callback, cancel_event,
                 audio_providers=["soundcloud"],
                 cookie_file=quality.cookie_file,
                 only_verified_results=False,
                 timeout_sec=max(TRACK_DOWNLOAD_TIMEOUT_SEC, len(_batch) * 45),
             )
-            if _audio_files_in(target_dir):
+            if rc_sc == -3 or _audio_files_in(target_dir):
                 break
 
     tracks = _validate_and_retry(target_dir, fmt, bitrate, quality, log_callback, cancel_event)
@@ -1968,7 +2000,6 @@ def prepare_grouped_sources(
     has_spotify = any(item.get("kind", "").startswith(("spotify", "soundcloud")) for item in grouped_sources)
     if has_spotify:
         ensure_ffmpeg(log_callback)
-        _ensure_spotdl(log_callback)
 
     raw_groups: dict[str, list[Path]] = {}
     total_items = max(1, len(grouped_sources))
@@ -2049,19 +2080,8 @@ def prepare_grouped_sources(
             log_callback(f"  -> {len(tracks)}/{len(entries)} canción(es) obtenidas para '{target_name}'.")
             raw_groups[target_name].extend(tracks)
         elif kind.startswith("spotify"):
-            _report(base_frac, target_name, f"Descargando de Spotify con spotDL: {title}")
+            _report(base_frac, target_name, f"Extrayendo pistas de Spotify: {title}")
             log_callback(f"[{idx + 1}/{total_items}] Spotify ({title}) -> Destino '{target_name}'")
-            # Vía principal: spotDL (resuelve el enlace y descarga desde
-            # YouTube Music). Si no obtiene nada, respaldo en proceso.
-            tracks = _download_spotify_queries(
-                [value], value, staging_dir, fmt, mp3_bitrate,
-                log_callback, line_cb, cancel_event, quality,
-            )
-            if tracks:
-                log_callback(f"  -> {len(tracks)} canción(es) obtenidas con spotDL para '{target_name}'.")
-                raw_groups[target_name].extend(tracks)
-                continue
-            log_callback("  spotDL no obtuvo pistas; usando el respaldo en proceso (YouTube Music)...")
             pub_entries = resolve_public_spotify_entries(value, log_callback=log_callback)
             if pub_entries:
                 log_callback(f"  {len(pub_entries)} pista(s) detectadas en '{title}'. Descargando...")
