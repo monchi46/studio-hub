@@ -299,7 +299,7 @@ FALLBACK_AUDIO_PROVIDERS = ["youtube-music", "youtube", "soundcloud", "bandcamp"
 # Clientes de yt-dlp que se prueban SIN cookies, en este orden, cuando YouTube
 # bloquea con 403 / "confirma que no eres un bot". El cliente web es el que
 # YouTube bloquea primero; android/ios suelen pasar sin iniciar sesión.
-YTDLP_NO_COOKIE_CLIENTS = ["android_vr", "android", "ios", "tv_simply", "web"]
+YTDLP_NO_COOKIE_CLIENTS = ["android_vr", "android", "ios", "web"]
 # Mensaje final, en lenguaje sencillo, solo cuando TODAS las vías sin cookies
 # han fallado. Explica qué es un cookies.txt sin tecnicismos.
 NO_COOKIES_FINAL_MESSAGE = (
@@ -1234,7 +1234,7 @@ def _run_soundcloud_search_fallback(
         if cookie_file and Path(cookie_file).is_file():
             probe_opts["cookiefile"] = cookie_file
         with yt_dlp.YoutubeDL(probe_opts) as ydl_p:
-            s_info = ydl_p.extract_info(f"scsearch5:{artist} - {title}", download=False)
+            s_info = ydl_p.extract_info(f"scsearch10:{artist} - {title}", download=False)
         raw_hits = [e for e in ((s_info or {}).get("entries") or []) if isinstance(e, dict)]
         ranked: list[tuple[float, str]] = []
         for idx, h in enumerate(raw_hits):
