@@ -299,7 +299,7 @@ FALLBACK_AUDIO_PROVIDERS = ["youtube-music", "youtube", "soundcloud", "bandcamp"
 # Clientes de yt-dlp que se prueban SIN cookies, en este orden, cuando YouTube
 # bloquea con 403 / "confirma que no eres un bot". El cliente web es el que
 # YouTube bloquea primero; android/ios suelen pasar sin iniciar sesión.
-YTDLP_NO_COOKIE_CLIENTS = ["android", "ios", "web"]
+YTDLP_NO_COOKIE_CLIENTS = ["android_vr", "android", "ios", "tv_simply", "web"]
 # Mensaje final, en lenguaje sencillo, solo cuando TODAS las vías sin cookies
 # han fallado. Explica qué es un cookies.txt sin tecnicismos.
 NO_COOKIES_FINAL_MESSAGE = (
@@ -1221,23 +1221,76 @@ def _run_soundcloud_search_fallback(
         opts["ffmpeg_location"] = str(Path(ffmpeg_bin).parent)
     if cookie_file and Path(cookie_file).is_file():
         opts["cookiefile"] = cookie_file
+    expected = float(entry.get("duration_sec") or 0) or None
+    sc_urls: list[str] = []
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([f"scsearch1:{artist} - {title}"])
-    except Exception as exc:  # noqa: BLE001 - se clasifica
-        return None, _classify_download_error(f"SoundCloud no encontró la pista: {exc}")
-    candidates = _find_track_files(target_dir, tid) if tid else [
-        p for p in _audio_files_in(target_dir) if p.stem.startswith(base_stem[:25])
-    ]
-    for cand in candidates:
-        if cand.stat().st_size >= MIN_VALID_AUDIO_BYTES:
+        probe_opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": True,
+            "socket_timeout": 15,
+        }
+        if cookie_file and Path(cookie_file).is_file():
+            probe_opts["cookiefile"] = cookie_file
+        with yt_dlp.YoutubeDL(probe_opts) as ydl_p:
+            s_info = ydl_p.extract_info(f"scsearch5:{artist} - {title}", download=False)
+        raw_hits = [e for e in ((s_info or {}).get("entries") or []) if isinstance(e, dict)]
+        ranked: list[tuple[float, str]] = []
+        for idx, h in enumerate(raw_hits):
+            h_url = str(h.get("webpage_url") or h.get("url") or "").strip()
+            if not h_url:
+                continue
+            h_dur = h.get("duration")
+            if h_dur is not None and 28.5 <= float(h_dur) <= 31.5 and (expected is None or expected > 45.0):
+                continue
+            if expected and h_dur:
+                diff = abs(float(h_dur) - expected)
+                if diff > 60.0:
+                    continue
+                score = diff + idx * 2.0
+            else:
+                score = idx * 5.0
+            ranked.append((score, h_url))
+        ranked.sort(key=lambda x: x[0])
+        sc_urls = [u for _, u in ranked]
+    except Exception:
+        sc_urls = []
+
+    if not sc_urls:
+        sc_urls = [f"scsearch1:{artist} - {title}"]
+
+    last_err = "SoundCloud no devolvió audio válido"
+    for sc_url in sc_urls:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([sc_url])
+        except Exception as exc:  # noqa: BLE001 - se clasifica y se prueba el siguiente
+            err_txt = str(exc)
+            last_err = _classify_download_error(f"SoundCloud no encontró la pista: {err_txt}")
+            if "drm" in err_txt.lower():
+                continue
+            continue
+
+        candidates = _find_track_files(target_dir, tid) if tid else [
+            p for p in _audio_files_in(target_dir) if p.stem.startswith(base_stem[:25])
+        ]
+        for cand in candidates:
+            if cand.stat().st_size < MIN_VALID_AUDIO_BYTES:
+                last_err = "archivo incompleto (<100 KB)"
+                cand.unlink(missing_ok=True)
+                continue
+            actual_dur, _ = probe_audio(cand)
+            if actual_dur is not None and 28.5 <= actual_dur <= 31.5 and (expected is None or expected > 45.0):
+                last_err = "adelanto de 30s (SoundCloud Go+)"
+                cand.unlink(missing_ok=True)
+                continue
             if fmt == "mp3" and cand.suffix.lower() == ".m4a":
                 cand = _ensure_mp3_and_cleanup_m4a(cand, mp3_bitrate, log_callback)
             _apply_spotify_tags_and_cover(cand, artist, title, entry.get("cover_url"))
             log_callback(f"  ✓ Descargada (SoundCloud, sin cookies): {artist} - {title}")
             return cand, ""
-        cand.unlink(missing_ok=True)
-    return None, "SoundCloud no devolvió audio válido"
+    return None, last_err
 
 
 def _download_single_entry_with_fallback(
