@@ -1,9 +1,9 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "date": "2026-12-13",
   "changes": [
-    "Nueva opción en el Paso 2 para activar o desactivar la búsqueda automática en SoundCloud cuando una canción no está en YouTube.",
-    "Ahora puedes elegir manualmente el enlace de SoundCloud o YouTube en cualquier canción fallida o de otra fuente desde el resumen final.",
-    "Buscador integrado de candidatos de SoundCloud por canción para elegir la versión correcta con un clic y guardarla con los metadatos de Spotify."
+    "Pre-escucha de audio integrada (20 s) dentro de la propia app para comprobar candidatos de SoundCloud o enlaces manuales antes de descargarlos.",
+    "Botón «Reintentar fallidas» en el resumen final para volver a intentar solo las canciones que fallaron sin repetir toda la playlist.",
+    "Limpieza general del código y eliminación de restos heredados."
   ]
 }

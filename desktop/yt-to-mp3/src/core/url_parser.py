@@ -111,7 +111,7 @@ def _resolve_short_redirect(url: str, timeout: float = 5.0) -> str:
         req = urllib.request.Request(
             url,
             method="HEAD",
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PioneerUSBSync/2.0"},
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) YTtoMP3/1.3"},
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return str(resp.geturl() or url)
@@ -119,7 +119,7 @@ def _resolve_short_redirect(url: str, timeout: float = 5.0) -> str:
         try:
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PioneerUSBSync/2.0"},
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) YTtoMP3/1.3"},
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return str(resp.geturl() or url)
@@ -341,7 +341,7 @@ def fetch_soundcloud_metadata(url: str) -> dict[str, Any]:
         endpoint = f"https://soundcloud.com/oembed?format=json&url={quote(url, safe='')}"
         req = urllib.request.Request(
             endpoint,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PioneerUSBSync/2.0"},
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) YTtoMP3/1.3"},
         )
         with urllib.request.urlopen(req, timeout=4.0) as resp:
             if resp.status == 200:

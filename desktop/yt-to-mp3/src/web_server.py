@@ -12,12 +12,15 @@ import tempfile
 import threading
 import time
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from src.audio.downloader import (
     DownloadQuality,
     download_manual_override,
     fetch_spotify_metadata,
+    generate_audio_preview,
     prepare_grouped_sources,
+    retry_failed_tracks,
     sanitize_filename_stem,
     search_soundcloud_candidates,
     strip_track_markers,
@@ -30,6 +33,7 @@ from src.core.url_parser import (
 
 
 GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest"
+_PREVIEW_CACHE: dict[str, bytes] = {}
 
 
 def _resource_root() -> Path:
@@ -186,7 +190,6 @@ def _copy_to_destination(
     grouped_files: dict[str, list[Path]],
     dest_root: Path,
     org_mode: str,
-    log_callback: Any,
     cancel_event: threading.Event,
 ) -> tuple[int, list[dict[str, Any]], int]:
     dest_root.mkdir(parents=True, exist_ok=True)
@@ -247,10 +250,7 @@ def _run_download_worker(
 
         quality = DownloadQuality(
             duration_tolerance_sec=15.0,
-            min_bitrate_kbps=192,
             clean_metadata=True,
-            cookie_file="",
-            only_verified_results=True,
             allow_soundcloud_fallback=allow_soundcloud_fallback,
         )
         grouped = prepare_grouped_sources(
@@ -278,7 +278,7 @@ def _run_download_worker(
 
         RUNTIME.emit_progress(0.92, "copy", "Guardando archivos", f"Copiando {total_found} canción(es) a {dest_root}...")
         copied, folders, total_bytes = _copy_to_destination(
-            grouped, dest_root, org_mode, RUNTIME.emit_log, RUNTIME.cancel_event
+            grouped, dest_root, org_mode, RUNTIME.cancel_event
         )
         if RUNTIME.cancel_event.is_set():
             raise RuntimeError("Descarga cancelada por el usuario.")
@@ -308,6 +308,70 @@ def _run_download_worker(
             RUNTIME.progress["fallback_tracks"] = fallback_tracks
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
+        with RUNTIME.lock:
+            RUNTIME.busy = False
+
+
+def _run_retry_worker(
+    tracks: list[dict[str, Any]],
+    output_dir: str,
+    audio_format: str,
+    mp3_bitrate: str,
+    allow_soundcloud_fallback: bool,
+    prev_summary: dict[str, Any],
+    prev_fallbacks: list[dict[str, Any]],
+) -> None:
+    started_at = time.time()
+    still_failed: list[dict[str, Any]] = []
+    new_fallbacks: list[dict[str, Any]] = []
+    try:
+        dest_root = Path(output_dir).expanduser()
+        dest_root.mkdir(parents=True, exist_ok=True)
+        quality = DownloadQuality(
+            duration_tolerance_sec=15.0,
+            clean_metadata=True,
+            allow_soundcloud_fallback=allow_soundcloud_fallback,
+        )
+        recovered, add_bytes, still_failed, new_fallbacks = retry_failed_tracks(
+            tracks=tracks,
+            default_dest=dest_root,
+            fmt=audio_format,
+            mp3_bitrate=f"{mp3_bitrate}k",
+            log_callback=RUNTIME.emit_log,
+            progress_callback=lambda f, grp, det: RUNTIME.emit_progress(0.05 + f * 0.92, "download", grp, det),
+            cancel_event=RUNTIME.cancel_event,
+            quality=quality,
+        )
+        if RUNTIME.cancel_event.is_set():
+            raise RuntimeError("Reintento cancelado por el usuario.")
+
+        merged_fallbacks = list(prev_fallbacks) + list(new_fallbacks)
+        total_ok = int(prev_summary.get("exported_tracks") or 0) + recovered
+        total_bytes = int(prev_summary.get("size_bytes") or 0) + add_bytes
+        summary = {
+            "exported_tracks": total_ok,
+            "folders": prev_summary.get("folders") or [],
+            "size_bytes": total_bytes,
+            "output_dir": str(dest_root),
+            "elapsed_sec": max(1, int(round(time.time() - started_at))),
+            "failed_tracks": still_failed,
+            "fallback_tracks": merged_fallbacks,
+        }
+        with RUNTIME.lock:
+            RUNTIME.progress["status"] = "completed" if total_ok > 0 else "error"
+            RUNTIME.progress["error"] = None if total_ok > 0 else "Las pistas siguen sin poder descargarse."
+            RUNTIME.progress["summary"] = summary
+            RUNTIME.progress["failed_tracks"] = still_failed
+            RUNTIME.progress["fallback_tracks"] = merged_fallbacks
+        RUNTIME.emit_progress(1.0, "done", "Reintento completado", f"{recovered} recuperada(s), {len(still_failed)} pendiente(s)")
+        RUNTIME.emit_log(f"✓ Reintento finalizado: {recovered} recuperada(s), {len(still_failed)} fallida(s).")
+    except Exception as exc:  # noqa: BLE001
+        RUNTIME.emit_log(f"ERROR: {exc}")
+        with RUNTIME.lock:
+            RUNTIME.progress["status"] = "error"
+            RUNTIME.progress["error"] = str(exc)
+            RUNTIME.progress["failed_tracks"] = still_failed or tracks
+    finally:
         with RUNTIME.lock:
             RUNTIME.busy = False
 
@@ -398,6 +462,32 @@ class _Handler(BaseHTTPRequestHandler):
                     "progress": dict(RUNTIME.progress),
                     "logs": list(RUNTIME.logs[-180:]),
                 })
+            return
+
+        if path == "/api/preview/audio":
+            qs = parse_qs(urlparse(self.path).query)
+            raw_url = str((qs.get("url") or [""])[0]).strip()
+            parsed = parse_media_url(raw_url, resolve_redirects=True)
+            if not parsed or parsed["platform"] not in ("soundcloud", "youtube"):
+                self._send_json(400, {"error": "URL no válida para pre-escucha."})
+                return
+            key = parsed["url"]
+            data = _PREVIEW_CACHE.get(key)
+            if data is None:
+                try:
+                    data = generate_audio_preview(key, max_sec=20)
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(500, {"error": str(exc)})
+                    return
+                if len(_PREVIEW_CACHE) >= 16:
+                    _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)))
+                _PREVIEW_CACHE[key] = data
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=300")
+            self.end_headers()
+            self.wfile.write(data)
             return
 
         self._send_json(404, {"error": "Not found"})
@@ -525,6 +615,46 @@ class _Handler(BaseHTTPRequestHandler):
             RUNTIME.cancel_event.set()
             RUNTIME.emit_log("Cancelación solicitada por el usuario...")
             self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/download/retry-failed":
+            with RUNTIME.lock:
+                if RUNTIME.busy:
+                    self._send_json(409, {"error": "Ya hay una descarga en curso."})
+                    return
+                tracks = body.get("tracks") or list(RUNTIME.progress.get("failed_tracks") or [])
+                if not tracks:
+                    self._send_json(400, {"error": "No hay pistas fallidas para reintentar."})
+                    return
+                cfg = _load_config()
+                output_dir = str(body.get("output_dir") or cfg["output_dir"]).strip() or _default_output_dir()
+                audio_format = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
+                mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "320"
+                allow_sc = bool(body.get("allow_soundcloud_fallback")) if "allow_soundcloud_fallback" in body else bool(cfg.get("allow_soundcloud_fallback", True))
+                prev_summary = dict(RUNTIME.progress.get("summary") or {})
+                prev_fallbacks = list(RUNTIME.progress.get("fallback_tracks") or [])
+
+                RUNTIME.busy = True
+                RUNTIME.cancel_event.clear()
+                RUNTIME.progress = {
+                    "fraction": 0.05,
+                    "phase": "download",
+                    "playlist": "Reintento",
+                    "song": f"Reintentando {len(tracks)} pista(s)...",
+                    "status": "running",
+                    "error": None,
+                    "summary": prev_summary,
+                    "failed_tracks": [],
+                    "fallback_tracks": prev_fallbacks,
+                }
+
+            RUNTIME.emit_log(f"↻ Reintentando {len(tracks)} pista(s) fallida(s)...")
+            threading.Thread(
+                target=_run_retry_worker,
+                args=(tracks, output_dir, audio_format, mp3_bitrate, allow_sc, prev_summary, prev_fallbacks),
+                daemon=True,
+            ).start()
+            self._send_json(200, {"started": True, "count": len(tracks)})
             return
 
         if path == "/api/search/soundcloud":

@@ -84,17 +84,6 @@ def strip_spotdl_marker(text: str) -> str:
     return cleaned.strip()
 
 
-def parse_spotdl_marker(stem: str) -> tuple[str, int] | None:
-    """Devuelve (spotify_track_id, duracion_oficial_seg) si el nombre lleva marcador."""
-    m = SPOTDL_MARKER_RE.search(stem or "")
-    if not m:
-        return None
-    tid = m.group(1).strip()
-    if not tid:
-        return None
-    return tid, int(round(float(m.group(2))))
-
-
 def _tidy(text: str) -> str:
     text = _EMPTY_BRACKETS_RE.sub("", text)
     text = _MULTI_SPACE_RE.sub(" ", text)

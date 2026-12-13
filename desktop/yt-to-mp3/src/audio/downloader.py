@@ -6,13 +6,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import random
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
-import time
 from typing import Any, Callable
 from urllib.parse import quote
 import urllib.request
@@ -33,10 +32,7 @@ _SSL_ENV_READY = False
 @dataclass
 class DownloadQuality:
     duration_tolerance_sec: float = 15.0
-    min_bitrate_kbps: int = 192
     clean_metadata: bool = True
-    cookie_file: str = ""
-    only_verified_results: bool = True
     allow_soundcloud_fallback: bool = True
 
 
@@ -1032,7 +1028,6 @@ def download_manual_override(
     clean_metadata: bool = True,
 ) -> Path:
     """Descarga un enlace elegido manualmente (SoundCloud/YouTube) y lo guarda con los metadatos de la pista."""
-    import tempfile
     import yt_dlp
 
     _ensure_env()
@@ -1067,4 +1062,115 @@ def download_manual_override(
         return dest_file
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def generate_audio_preview(url: str, max_sec: int = 20) -> bytes:
+    """Genera un clip MP3 de pre-escucha (20 s, 128 kbps) en memoria para reproducir dentro de la app."""
+    import yt_dlp
+
+    _ensure_env()
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "format": "bestaudio/best", "socket_timeout": 12}) as ydl:
+        info = ydl.extract_info(url, download=False)
+    stream_url = str((info or {}).get("url") or "").strip()
+    if not stream_url:
+        raise RuntimeError("No se encontró flujo de audio para pre-escucha.")
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    cmd = [
+        ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+        "-i", stream_url, "-t", str(max(5, min(30, max_sec))),
+        "-vn", "-f", "mp3", "-b:a", "128k", "pipe:1",
+    ]
+    kwargs: dict[str, Any] = {"timeout": 25}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    data = subprocess.check_output(cmd, **kwargs)
+    if len(data) < 4096:
+        raise RuntimeError("Pre-escucha vacía o bloqueada.")
+    return data
+
+
+def retry_failed_tracks(
+    tracks: list[dict[str, Any]],
+    default_dest: Path,
+    fmt: str = "mp3",
+    mp3_bitrate: str = "320k",
+    log_callback: Callable[[str], None] = print,
+    progress_callback: Callable[[float, str, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    quality: DownloadQuality | None = None,
+) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Reintenta únicamente una lista de pistas fallidas y las guarda directamente en su carpeta destino."""
+    _ensure_env()
+    fmt = (fmt or "mp3").lower().strip()
+    if fmt not in ("mp3", "flac", "m4a", "wav"):
+        fmt = "mp3"
+    quality = quality or DownloadQuality()
+    raw_cb = log_callback
+    log_callback = lambda m: _safe_log(raw_cb, m)
+
+    recovered = 0
+    total_bytes = 0
+    still_failed: list[dict[str, Any]] = []
+    fallbacks: list[dict[str, Any]] = []
+    source_labels = {
+        "soundcloud": "SoundCloud (no disponible en YouTube Music)",
+        "youtube-video": "YouTube Vídeo (sin versión oficial en YouTube Music)",
+        "youtube-search": "YouTube búsqueda directa",
+    }
+    total = max(1, len(tracks))
+    staging_dir = Path(tempfile.mkdtemp(prefix="yt_retry_"))
+    try:
+        for idx, tr in enumerate(tracks, start=1):
+            if cancel_event and cancel_event.is_set():
+                break
+            artist = str(tr.get("artist") or "Unknown Artist").strip()
+            title = str(tr.get("title") or "Track").strip()
+            playlist = str(tr.get("playlist") or "Reintento").strip()
+            cover_url = str(tr.get("cover_url") or "").strip() or None
+            dest_folder = Path(str(tr.get("target_folder") or default_dest)).expanduser()
+            if progress_callback:
+                progress_callback((idx - 1) / total, playlist, f"Reintentando ({idx}/{total}): {artist} - {title}")
+
+            work_dir = staging_dir / f"rt_{idx}"
+            work_dir.mkdir(parents=True, exist_ok=True)
+            entry = {
+                "id": f"rt_{idx}",
+                "artist": artist,
+                "title": title,
+                "url": str(tr.get("url") or ""),
+                "cover_url": cover_url,
+                "duration_sec": tr.get("duration_sec"),
+            }
+            cand, err, src = _download_single_spotify_entry(
+                entry, work_dir, fmt, mp3_bitrate, quality, log_callback, cancel_event
+            )
+            if cand and cand.exists():
+                if quality.clean_metadata:
+                    clean_file_tags(cand, log_callback)
+                dest_folder.mkdir(parents=True, exist_ok=True)
+                stem = _build_track_stem(artist, title, max_len=96)
+                dest_file = dest_folder / f"{stem}{cand.suffix.lower()}"
+                shutil.copy2(cand, dest_file)
+                recovered += 1
+                total_bytes += dest_file.stat().st_size
+                if src and src not in ("youtube-music", "cache"):
+                    fallbacks.append({
+                        "playlist": playlist, "artist": artist, "title": title,
+                        "url": entry["url"], "cover_url": cover_url or "",
+                        "target_folder": str(dest_folder), "source": src,
+                        "reason": f"Descargada desde {source_labels.get(src, src)}",
+                    })
+            else:
+                reason = err or "No se pudo descargar"
+                log_callback(f"  ✗ Sigue fallando '{artist} - {title}': {reason}")
+                still_failed.append({
+                    "playlist": playlist, "artist": artist, "title": title,
+                    "url": entry["url"], "cover_url": cover_url or "",
+                    "target_folder": str(dest_folder), "reason": reason,
+                })
+            if progress_callback:
+                progress_callback(idx / total, playlist, f"({idx}/{total}) {artist} - {title}")
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+    return recovered, total_bytes, still_failed, fallbacks
 

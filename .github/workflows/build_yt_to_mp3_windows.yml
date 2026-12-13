@@ -84,12 +84,14 @@ jobs:
           $ver = "${{ steps.meta.outputs.version }}"
           $tag = "v$ver"
           $file = "desktop/yt-to-mp3/Output/YTtoMP3-v$ver-Setup.exe"
+          $uikit = "desktop/yt-to-mp3/Output/YTtoMP3-v$ver-UI-Kit.zip"
+          python -c "import zipfile; z=zipfile.ZipFile(r'$uikit','w',zipfile.ZIP_DEFLATED); [z.write('desktop/yt-to-mp3/'+p, p) for p in ('UI_REDESIGN_SPEC.md','web/index.html','version.json','main.py','src/web_server.py')]; z.close()"
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
             gh release edit $tag --title "YT to MP3 v$ver (Windows)" --notes-file "release_notes.md" --latest
-            gh release upload $tag $file --clobber
+            gh release upload $tag $file $uikit --clobber
           } else {
-            gh release create $tag $file `
+            gh release create $tag $file $uikit `
               --title "YT to MP3 v$ver (Windows)" `
               --notes-file "release_notes.md" `
               --latest
