@@ -35,6 +35,7 @@ import {
   candidatesToRadarItems,
   fetchLatestRedditFromBrowser,
   searchRedditFromBrowser,
+  searchWordPressFromBrowser,
 } from "../../lib/redditBrowserClient";
 import type { RadarItem, RadarSourceStat } from "../../lib/types";
 
@@ -141,9 +142,8 @@ function mergeRadarLists(hubItems: RadarItem[], browserFallback: RadarItem[]): R
       byUrl.set(bItem.url, bItem);
     }
   }
-  return Array.from(byUrl.values()).sort(
-    (a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
-  );
+  // Conserva el orden de relevancia del backend; los del navegador van detrás.
+  return Array.from(byUrl.values());
 }
 
 export default function RadarView({ initialDemoMode = false }: { initialDemoMode?: boolean }) {
@@ -166,6 +166,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   const [liveSearchInfo, setLiveSearchInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const didInitialBrowserBoost = useRef(false);
+  const loadSeqRef = useRef(0);
 
   const loadSources = useCallback(async () => {
     if (demoMode) {
@@ -219,15 +220,22 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       return;
     }
 
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       if (cleanQ.length >= 2) {
-        // Búsqueda dual en paralelo:
-        // 1) Navegador -> Reddit search.json (hasta 100 resultados exactos en todos los subreddits)
-        // 2) Backend Hub -> Arctic Shift + AudioTools + Kits4Beats + caché completo en Neon
-        const [browserCandidates, hubSearchRes] = await Promise.all([
-          savedOnly ? Promise.resolve([]) : searchRedditFromBrowser(cleanQ, source),
+        // Búsqueda en paralelo e independiente: navegador (Reddit +
+        // AudioTools/Kits4Beats, que bloquea al servidor) y backend.
+        // Si una vía falla, la otra sigue mostrando resultados.
+        const browserPromise = savedOnly
+          ? Promise.resolve([])
+          : Promise.all([
+              searchRedditFromBrowser(cleanQ, source),
+              searchWordPressFromBrowser(cleanQ, source),
+            ]).then(([reddit, wordpress]) => [...reddit, ...wordpress]);
+        const [browserResult, hubResult] = await Promise.allSettled([
+          browserPromise,
           searchRadarSourcesLive({
             q: cleanQ,
             source,
@@ -236,32 +244,27 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             savedOnly,
           }),
         ]);
+        if (seq !== loadSeqRef.current) return;
 
-        let finalItems = hubSearchRes.items;
+        const browserCandidates =
+          browserResult.status === "fulfilled" ? browserResult.value : [];
+        let finalItems =
+          hubResult.status === "fulfilled" ? hubResult.value.items : [];
 
         if (browserCandidates.length > 0 && !savedOnly) {
-          // Persistir resultados frescos de Reddit en Neon y volver a leer o combinar
-          await ingestBrowserRadarItems(browserCandidates).catch(() => null);
-          const refreshed = await fetchRadarItems({
-            source,
-            category,
-            q: cleanQ,
-            includeDismissed,
-            savedOnly,
-          }).catch(() => null);
-
-          if (refreshed && refreshed.items.length >= finalItems.length) {
-            finalItems = refreshed.items;
-          } else {
-            let fallbackItems = candidatesToRadarItems(browserCandidates);
-            if (category !== "all") {
-              fallbackItems = fallbackItems.filter((i) => i.category === category);
-            }
-            if (source !== "all") {
-              fallbackItems = fallbackItems.filter((i) => i.source === source);
-            }
-            finalItems = mergeRadarLists(finalItems, fallbackItems);
+          void ingestBrowserRadarItems(browserCandidates).catch(() => null);
+          let fallbackItems = candidatesToRadarItems(browserCandidates);
+          if (category !== "all") {
+            fallbackItems = fallbackItems.filter((i) => i.category === category);
           }
+          if (source !== "all") {
+            fallbackItems = fallbackItems.filter((i) => i.source === source);
+          }
+          finalItems = mergeRadarLists(finalItems, fallbackItems);
+        }
+
+        if (hubResult.status === "rejected" && finalItems.length === 0) {
+          throw hubResult.reason;
         }
 
         const uniqueSources = new Set(finalItems.map((i) => i.source)).size;
@@ -282,13 +285,16 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           }),
           fetchRecommendedRadarItems(3),
         ]);
+        if (seq !== loadSeqRef.current) return;
         setItems(res.items);
         setRecommended(rec.items);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo consultar el Radar en Neon");
+      if (seq === loadSeqRef.current) {
+        setError(err instanceof Error ? err.message : "No se pudo consultar el Radar en Neon");
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [
     demoMode,
@@ -303,7 +309,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   ]);
 
   useEffect(() => {
-    const delay = query.trim().length >= 2 ? 400 : 120;
+    const delay = query.trim().length >= 2 ? 600 : 120;
     const timer = setTimeout(() => {
       void loadRadar();
     }, delay);
