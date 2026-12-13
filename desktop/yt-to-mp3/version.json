@@ -1,11 +1,9 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-13",
   "changes": [
-    "Corregido el fallo que descargaba dos veces la misma canción en modo «Todo junto».",
-    "Corregido el fallo que mezclaba nombres o audios entre canciones del mismo artista o título.",
-    "Nombres de archivo limpios sin marcadores internos ni artista duplicado.",
-    "Instalador visual actualizado con número de versión en el archivo.",
-    "Comprobación y actualización automática integrada al abrir la app."
+    "Corregido el fallo que descargaba otra canción del mismo artista o de otro artista distinto cuando el tema no estaba en YouTube Music.",
+    "Validación estricta de título y artista en YouTube Music, SoundCloud y búsqueda directa antes de descargar.",
+    "Ahora temas de SoundCloud que no existen en YouTube Music (como temas underground) caen directamente al audio correcto en SoundCloud."
   ]
 }

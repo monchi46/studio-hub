@@ -427,6 +427,56 @@ def _find_existing_in_dest_folder(dest_folder: Path | None, artist: str, title: 
     return None
 
 
+def _norm_match_text(text: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", (text or "").lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", s)
+    s = re.sub(r"[^a-z0-9\s]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _match_score(target_artist: str, target_title: str, cand_artist: str, cand_title: str) -> float | None:
+    """Devuelve puntuación [0..1] si el candidato coincide con la canción; None si es otra canción."""
+    from difflib import SequenceMatcher
+
+    t_title = _norm_match_text(target_title)
+    t_artist = _norm_match_text(target_artist)
+    c_title = _norm_match_text(cand_title)
+    c_full = _norm_match_text(f"{cand_artist} {cand_title}")
+    if not t_title or not c_full:
+        return None
+
+    # 1) Coincidencia de título (obligatoria para no descargar otra canción del mismo artista)
+    t_tokens = [w for w in t_title.split() if len(w) >= 2] or t_title.split()
+    c_words = set(c_full.split())
+    if len(t_tokens) == 1:
+        tok = t_tokens[0]
+        title_hit = (tok in c_words) or (len(tok) >= 4 and tok in c_full.replace(" ", ""))
+        title_ratio = 1.0 if title_hit else SequenceMatcher(None, t_title, c_title).ratio()
+        if not title_hit and title_ratio < 0.80:
+            return None
+    else:
+        matched = sum(1 for w in t_tokens if w in c_words or (len(w) >= 4 and w in c_full))
+        token_cov = matched / len(t_tokens)
+        seq_ratio = SequenceMatcher(None, t_title, c_title).ratio()
+        title_ratio = max(token_cov, seq_ratio)
+        if token_cov < 0.60 and seq_ratio < 0.72:
+            return None
+
+    # 2) Coincidencia de artista (obligatoria salvo coincidencia exacta de título multi-palabra)
+    a_tokens = [w for w in t_artist.split() if len(w) >= 3]
+    artist_ratio = 1.0
+    if a_tokens:
+        a_matched = sum(1 for w in a_tokens if w in c_words or w in c_full.replace(" ", ""))
+        artist_ratio = a_matched / len(a_tokens)
+        exact_multi_title = len(t_tokens) >= 2 and (t_title in c_full or title_ratio >= 0.90)
+        if a_matched == 0 and not exact_multi_title:
+            return None
+
+    return title_ratio * 0.7 + artist_ratio * 0.3
+
+
 def _search_ytmusic_candidates(artist: str, title: str, expected_sec: float | None, tolerance_sec: float) -> list[tuple[str, str]]:
     try:
         from ytmusicapi import YTMusic
@@ -450,11 +500,16 @@ def _search_ytmusic_candidates(artist: str, title: str, expected_sec: float | No
             vid = str(h.get("videoId") or "").strip()
             if not vid or vid in seen_vids:
                 continue
-            cand_low = f"{' '.join(str(a.get('name') or '') for a in (h.get('artists') or []) if isinstance(a, dict))} {h.get('title', '')}".lower()
+            h_artist = " ".join(str(a.get("name") or "") for a in (h.get("artists") or []) if isinstance(a, dict))
+            h_title = str(h.get("title") or "")
+            cand_low = f"{h_artist} {h_title}".lower()
             if any(m in cand_low and m not in target_low for m in unwanted):
                 continue
+            score = _match_score(artist, title, h_artist, h_title)
+            if score is None:
+                continue
             dur_s = h.get("duration_seconds")
-            penalty = idx * 1.5 + (0.0 if flt == "songs" else 8.0)
+            penalty = idx * 1.5 + (0.0 if flt == "songs" else 8.0) - score * 10.0
             if expected_sec and dur_s:
                 diff = abs(float(dur_s) - float(expected_sec))
                 if diff > tol:
@@ -507,9 +562,9 @@ def _download_single_spotify_entry(
     out_tmpl = str(work_dir / f"{stem}.%(ext)s")
     ydl_opts = _base_ydl_opts(out_tmpl, fmt, mp3_bitrate, cancel_event)
     tol = max(25.0, float(quality.duration_tolerance_sec or 15.0) * 2.0)
-    last_err = "no encontrado en YouTube Music"
+    last_err = "no se encontró coincidencia exacta en YouTube Music"
 
-    # Nivel 1 y 2: YouTube Music (songs -> videos)
+    # Nivel 1 y 2: YouTube Music (songs -> videos) con validación de título/artista
     for cand_url, provider_lbl in _search_ytmusic_candidates(artist, title, expected, quality.duration_tolerance_sec):
         if cancel_event and cancel_event.is_set():
             return None, "Cancelado por el usuario.", ""
@@ -524,7 +579,7 @@ def _download_single_spotify_entry(
             return cand, None, provider_lbl
         last_err = v_err
 
-    # Nivel 3: SoundCloud (scsearch10, saltando DRM y 30s Go+)
+    # Nivel 3: SoundCloud (scsearch10, exigiendo coincidencia de título/artista y saltando DRM/30s)
     if not (cancel_event and cancel_event.is_set()):
         sc_urls: list[str] = []
         try:
@@ -538,13 +593,17 @@ def _download_single_spotify_entry(
                 h_dur = h.get("duration")
                 if not h_url or (h_dur is not None and 28.5 <= float(h_dur) <= 31.5 and (expected is None or expected > 45.0)):
                     continue
+                score = _match_score(artist, title, str(h.get("uploader") or ""), str(h.get("title") or ""))
+                if score is None:
+                    continue
                 if expected and h_dur and abs(float(h_dur) - expected) > 60.0:
                     continue
-                ranked.append(((abs(float(h_dur) - expected) if (expected and h_dur) else idx * 5.0) + idx * 2.0, h_url))
+                pen = (abs(float(h_dur) - expected) if (expected and h_dur) else idx * 3.0) - score * 20.0
+                ranked.append((pen, h_url))
             sc_urls = [u for _, u in sorted(ranked)]
         except Exception:
             sc_urls = []
-        for sc_url in (sc_urls or [f"scsearch1:{artist} - {title}"]):
+        for sc_url in sc_urls:
             if cancel_event and cancel_event.is_set():
                 return None, "Cancelado por el usuario.", ""
             sc_opts = _base_ydl_opts(out_tmpl, fmt, mp3_bitrate, cancel_event)
@@ -564,9 +623,9 @@ def _download_single_spotify_entry(
                 return cand, None, "soundcloud"
             last_err = v_err
 
-    # Nivel 4: búsqueda directa YouTube (ytsearch5)
+    # Nivel 4: búsqueda directa YouTube (ytsearch5), solo si pasa _match_score
     if not (cancel_event and cancel_event.is_set()):
-        chosen = f"ytsearch1:{artist} - {title} audio"
+        chosen: str | None = None
         try:
             with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True, "socket_timeout": 15}) as ydl_p:
                 s_info = ydl_p.extract_info(f"ytsearch5:{artist} - {title} audio", download=False)
@@ -575,21 +634,26 @@ def _download_single_spotify_entry(
                     continue
                 e_url = e.get("url") or (f"https://www.youtube.com/watch?v={e['id']}" if e.get("id") else None)
                 e_dur = e.get("duration")
-                if e_url and (not expected or not e_dur or abs(float(e_dur) - expected) <= 45.0):
+                if not e_url:
+                    continue
+                if _match_score(artist, title, str(e.get("uploader") or e.get("channel") or ""), str(e.get("title") or "")) is None:
+                    continue
+                if not expected or not e_dur or abs(float(e_dur) - expected) <= 45.0:
                     chosen = str(e_url)
                     break
         except Exception:
             pass
-        ok, err = _ytdlp_download_with_clients(chosen, ydl_opts, log_callback, cancel_event)
-        if ok:
-            cand, v_err = _pick_valid_audio(work_dir, expected, max(45.0, tol))
-            if cand:
-                _apply_tags_and_cover(cand, artist, title, entry.get("cover_url"))
-                log_callback(f"  ✓ YouTube búsqueda -> {stem}")
-                return cand, None, "youtube-search"
-            last_err = v_err
-        elif err:
-            last_err = _classify_error(err)
+        if chosen:
+            ok, err = _ytdlp_download_with_clients(chosen, ydl_opts, log_callback, cancel_event)
+            if ok:
+                cand, v_err = _pick_valid_audio(work_dir, expected, max(45.0, tol))
+                if cand:
+                    _apply_tags_and_cover(cand, artist, title, entry.get("cover_url"))
+                    log_callback(f"  ✓ YouTube búsqueda -> {stem}")
+                    return cand, None, "youtube-search"
+                last_err = v_err
+            elif err:
+                last_err = _classify_error(err)
 
     return None, last_err, ""
 
