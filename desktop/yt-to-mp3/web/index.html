@@ -231,6 +231,16 @@
         </button>
       </div>
 
+      <label class="card-inner" style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;">
+        <input id="opt-sc-fallback" type="checkbox" checked onchange="setScFallback(this.checked)" style="margin-top:3px;width:16px;height:16px;accent-color:var(--accent);flex-shrink:0;" />
+        <div>
+          <div style="font-size:13.5px;font-weight:600;">Buscar automáticamente en SoundCloud si no está en YouTube</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;line-height:1.4;">
+            Desactívalo si prefieres elegir tú mismo el enlace de SoundCloud o YouTube al terminar cuando una canción solo existe en Spotify.
+          </div>
+        </div>
+      </label>
+
       <div class="footer-nav">
         <button class="btn" onclick="goStep(1)">← Atrás</button>
         <button class="btn btn-primary" onclick="startDownload()">Iniciar descarga ↓</button>
@@ -291,12 +301,14 @@
       fmt: "mp3",
       bitrate: "320",
       orgMode: "playlist",
+      allowSoundcloud: true,
       outputDir: "",
       running: false,
       pollTimer: null,
       etaStart: 0,
       etaLastPct: 0,
       etaSmoothed: null,
+      issues: [],
     };
 
     const $ = (id) => document.getElementById(id);
@@ -345,6 +357,17 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ org_mode: mode }),
+      }).catch(() => {});
+    }
+
+    function setScFallback(enabled) {
+      state.allowSoundcloud = !!enabled;
+      const box = $("opt-sc-fallback");
+      if (box) box.checked = state.allowSoundcloud;
+      fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_soundcloud_fallback: state.allowSoundcloud }),
       }).catch(() => {});
     }
 
@@ -500,6 +523,7 @@
           org_mode: state.orgMode,
           audio_format: state.fmt,
           mp3_bitrate: state.bitrate,
+          allow_soundcloud_fallback: state.allowSoundcloud,
         }),
       });
       if (!res.ok) {
@@ -515,6 +539,122 @@
     async function cancelDownload() {
       await fetch("/api/download/cancel", { method: "POST" }).catch(() => {});
       showToast("Cancelando descarga…");
+    }
+
+    function renderIssues() {
+      if (!state.issues.length) {
+        $("issues-wrap").classList.add("hidden");
+        return;
+      }
+      $("issues-wrap").classList.remove("hidden");
+      $("issues-list").innerHTML = state.issues.map((it, idx) => `
+        <div class="card-inner" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+          <div class="row" style="justify-content:space-between;align-items:center;">
+            <div class="${it.resolved ? "l-ok" : (it.type === "err" ? "l-err" : "l-warn")}" style="flex:1;min-width:200px;">
+              ${it.resolved ? "✓" : "•"} <strong>${escapeHtml(it.artist || "Pista")} — ${escapeHtml(it.title || "")}</strong>
+              <span style="opacity:0.85;"> · ${escapeHtml(it.resolvedMsg || it.reason || "")}</span>
+            </div>
+            <button class="btn" style="padding:5px 10px;font-size:11.5px;" onclick="toggleManual(${idx})">
+              ${it.resolved ? "Cambiar enlace" : (it.type === "err" ? "Poner enlace" : "Cambiar enlace")}
+            </button>
+          </div>
+          <div id="manual-box-${idx}" class="${it.open ? "" : "hidden"}" style="display:flex;flex-direction:column;gap:8px;padding-top:4px;border-top:1px solid var(--border);">
+            <div class="row">
+              <input id="manual-url-${idx}" type="url" placeholder="Pega enlace de SoundCloud o YouTube…" value="${escapeHtml(it.customUrl || "")}" style="padding:8px 10px;font-size:12.5px;" />
+              <button id="manual-dl-${idx}" class="btn btn-primary" style="padding:7px 12px;font-size:12px;" onclick="downloadManual(${idx})">Descargar</button>
+              <button id="manual-sc-${idx}" class="btn" style="padding:7px 12px;font-size:12px;" onclick="searchSoundcloud(${idx})">Buscar en SoundCloud</button>
+            </div>
+            <div id="manual-cands-${idx}" style="display:flex;flex-direction:column;gap:5px;">
+              ${(it.candidates || []).map((c) => `
+                <div class="row" style="justify-content:space-between;background:#0c0e12;border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;">
+                  <div style="min-width:0;flex:1;">
+                    <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text);">${escapeHtml(c.title)}</div>
+                    <div style="font-size:11px;color:var(--muted);">${escapeHtml(c.uploader)}${c.duration_sec ? " · " + fmtClock(c.duration_sec) : ""}</div>
+                  </div>
+                  <button class="btn" style="padding:4px 9px;font-size:11.5px;" onclick="pickCandidate(${idx}, '${escapeHtml(c.url).replace(/'/g, "&#39;")}')">Usar este</button>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function toggleManual(idx) {
+      const it = state.issues[idx];
+      if (!it) return;
+      it.open = !it.open;
+      renderIssues();
+    }
+
+    async function searchSoundcloud(idx) {
+      const it = state.issues[idx];
+      if (!it) return;
+      const btn = $("manual-sc-" + idx);
+      if (btn) { btn.disabled = true; btn.textContent = "Buscando…"; }
+      try {
+        const res = await fetch("/api/search/soundcloud", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ artist: it.artist, title: it.title }),
+        });
+        const data = await res.json();
+        it.candidates = data.items || [];
+        if (!it.candidates.length) showToast("Sin resultados en SoundCloud.");
+      } catch {
+        showToast("Error buscando en SoundCloud.");
+      } finally {
+        renderIssues();
+      }
+    }
+
+    function pickCandidate(idx, url) {
+      const it = state.issues[idx];
+      if (!it) return;
+      it.customUrl = url;
+      const inp = $("manual-url-" + idx);
+      if (inp) inp.value = url;
+      downloadManual(idx);
+    }
+
+    async function downloadManual(idx) {
+      const it = state.issues[idx];
+      if (!it) return;
+      const inp = $("manual-url-" + idx);
+      const url = (inp ? inp.value : it.customUrl || "").trim();
+      if (!url) { showToast("Pega primero un enlace de SoundCloud o YouTube."); return; }
+      it.customUrl = url;
+      const btn = $("manual-dl-" + idx);
+      if (btn) { btn.disabled = true; btn.textContent = "Descargando…"; }
+      try {
+        const res = await fetch("/api/download/manual-track", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            artist: it.artist,
+            title: it.title,
+            cover_url: it.cover_url || "",
+            target_folder: it.target_folder || $("output-dir").value.trim() || state.outputDir,
+            audio_format: state.fmt,
+            mp3_bitrate: state.bitrate,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Error al descargar");
+        if (!it.resolved && it.type === "err") {
+          $("st-ok").textContent = String((parseInt($("st-ok").textContent || "0", 10) || 0) + 1);
+          $("st-err").textContent = String(Math.max(0, (parseInt($("st-err").textContent || "0", 10) || 0) - 1));
+        }
+        it.resolved = true;
+        it.open = false;
+        it.resolvedMsg = `Guardada manualmente (${data.filename})`;
+        showToast("Guardada: " + data.filename);
+      } catch (e) {
+        showToast(e.message || "No se pudo descargar ese enlace.");
+      } finally {
+        renderIssues();
+      }
     }
 
     async function pollStatus() {
@@ -557,18 +697,21 @@
           $("st-err").textContent = failed.length;
           $("st-mb").textContent = Math.max(0, Math.round((sum.size_bytes || 0) / (1024 * 1024))) + " MB";
 
-          const issues = [
-            ...failed.map((f) => ({ type: "err", text: `${f.artist || "Pista"} — ${f.title || ""}: ${f.reason || "Error"}` })),
-            ...fallbacks.map((f) => ({ type: "warn", text: `${f.artist || "Pista"} — ${f.title || ""}: ${f.reason || "Fuente alternativa"}` })),
+          state.issues = [
+            ...failed.map((f) => ({
+              type: "err", artist: f.artist || "Pista", title: f.title || "",
+              reason: f.reason || "Error", cover_url: f.cover_url || "",
+              target_folder: f.target_folder || sum.output_dir || state.outputDir,
+              open: false, resolved: false, customUrl: "", candidates: [],
+            })),
+            ...fallbacks.map((f) => ({
+              type: "warn", artist: f.artist || "Pista", title: f.title || "",
+              reason: f.reason || "Fuente alternativa", cover_url: f.cover_url || "",
+              target_folder: f.target_folder || sum.output_dir || state.outputDir,
+              open: false, resolved: false, customUrl: "", candidates: [],
+            })),
           ];
-          if (issues.length) {
-            $("issues-wrap").classList.remove("hidden");
-            $("issues-list").innerHTML = issues.map((it) =>
-              `<div class="${it.type === "err" ? "l-err" : "l-warn"}">• ${escapeHtml(it.text)}</div>`
-            ).join("");
-          } else {
-            $("issues-wrap").classList.add("hidden");
-          }
+          renderIssues();
         }
       } catch {}
     }
@@ -628,6 +771,7 @@
         $("output-dir").value = cfg.output_dir || "";
         state.outputDir = cfg.output_dir || "";
         setOrg(cfg.org_mode === "single" ? "single" : "playlist");
+        setScFallback(cfg.allow_soundcloud_fallback !== false);
         const match = document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"][data-br="${cfg.mp3_bitrate}"]`)
           || document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"]`);
         if (match) pickFormat(match);

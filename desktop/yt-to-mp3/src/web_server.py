@@ -15,9 +15,11 @@ from typing import Any
 
 from src.audio.downloader import (
     DownloadQuality,
+    download_manual_override,
     fetch_spotify_metadata,
     prepare_grouped_sources,
     sanitize_filename_stem,
+    search_soundcloud_candidates,
     strip_track_markers,
 )
 from src.core.url_parser import (
@@ -121,6 +123,7 @@ def _load_config() -> dict[str, Any]:
         "audio_format": "mp3",
         "mp3_bitrate": "320",
         "org_mode": "playlist",
+        "allow_soundcloud_fallback": True,
     }
     p = _config_path()
     if p.exists():
@@ -229,6 +232,7 @@ def _run_download_worker(
     org_mode: str,
     audio_format: str,
     mp3_bitrate: str,
+    allow_soundcloud_fallback: bool = True,
 ) -> None:
     failed_tracks: list[dict[str, Any]] = []
     fallback_tracks: list[dict[str, Any]] = []
@@ -247,6 +251,7 @@ def _run_download_worker(
             clean_metadata=True,
             cookie_file="",
             only_verified_results=True,
+            allow_soundcloud_fallback=allow_soundcloud_fallback,
         )
         grouped = prepare_grouped_sources(
             grouped_sources=sources,
@@ -409,6 +414,8 @@ class _Handler(BaseHTTPRequestHandler):
             for k in ("output_dir", "audio_format", "mp3_bitrate", "org_mode"):
                 if k in body and body[k] is not None:
                     cfg[k] = str(body[k]).strip()
+            if "allow_soundcloud_fallback" in body and body["allow_soundcloud_fallback"] is not None:
+                cfg["allow_soundcloud_fallback"] = bool(body["allow_soundcloud_fallback"])
             _save_config(cfg)
             self._send_json(200, cfg)
             return
@@ -481,11 +488,13 @@ class _Handler(BaseHTTPRequestHandler):
                 org_mode = str(body.get("org_mode") or cfg["org_mode"]).strip() or "playlist"
                 audio_format = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
                 mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "320"
+                allow_sc = bool(body.get("allow_soundcloud_fallback")) if "allow_soundcloud_fallback" in body else bool(cfg.get("allow_soundcloud_fallback", True))
                 cfg.update({
                     "output_dir": output_dir,
                     "org_mode": org_mode,
                     "audio_format": audio_format,
                     "mp3_bitrate": mp3_bitrate,
+                    "allow_soundcloud_fallback": allow_sc,
                 })
                 _save_config(cfg)
 
@@ -506,7 +515,7 @@ class _Handler(BaseHTTPRequestHandler):
 
             threading.Thread(
                 target=_run_download_worker,
-                args=(sources, output_dir, org_mode, audio_format, mp3_bitrate),
+                args=(sources, output_dir, org_mode, audio_format, mp3_bitrate, allow_sc),
                 daemon=True,
             ).start()
             self._send_json(200, {"started": True})
@@ -516,6 +525,42 @@ class _Handler(BaseHTTPRequestHandler):
             RUNTIME.cancel_event.set()
             RUNTIME.emit_log("Cancelación solicitada por el usuario...")
             self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/search/soundcloud":
+            artist = str(body.get("artist") or "").strip()
+            title = str(body.get("title") or "").strip()
+            items = search_soundcloud_candidates(artist, title, limit=5)
+            self._send_json(200, {"items": items})
+            return
+
+        if path == "/api/download/manual-track":
+            raw_url = str(body.get("url") or "").strip()
+            parsed = parse_media_url(raw_url, resolve_redirects=True)
+            if not parsed or parsed["platform"] not in ("soundcloud", "youtube"):
+                self._send_json(400, {"error": "Pega un enlace válido de SoundCloud o YouTube."})
+                return
+            cfg = _load_config()
+            artist = str(body.get("artist") or "Unknown Artist").strip()
+            title = str(body.get("title") or "Track").strip()
+            cover_url = str(body.get("cover_url") or "").strip() or None
+            target_folder = str(body.get("target_folder") or "").strip() or cfg["output_dir"]
+            fmt = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
+            br = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "320"
+            try:
+                dest = download_manual_override(
+                    url=parsed["url"],
+                    artist=artist,
+                    title=title,
+                    dest_folder=Path(target_folder).expanduser(),
+                    fmt=fmt,
+                    mp3_bitrate=f"{br}k",
+                    cover_url=cover_url,
+                    clean_metadata=True,
+                )
+                self._send_json(200, {"ok": True, "filename": dest.name, "path": str(dest), "size_bytes": dest.stat().st_size})
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(500, {"error": str(exc)})
             return
 
         if path == "/api/update/install":

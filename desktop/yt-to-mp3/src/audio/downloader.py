@@ -37,6 +37,7 @@ class DownloadQuality:
     clean_metadata: bool = True
     cookie_file: str = ""
     only_verified_results: bool = True
+    allow_soundcloud_fallback: bool = True
 
 
 class _DownloadCancelled(Exception):
@@ -579,8 +580,8 @@ def _download_single_spotify_entry(
             return cand, None, provider_lbl
         last_err = v_err
 
-    # Nivel 3: SoundCloud (scsearch10, exigiendo coincidencia de título/artista y saltando DRM/30s)
-    if not (cancel_event and cancel_event.is_set()):
+    # Nivel 3: SoundCloud (scsearch10, opcional y exigiendo coincidencia de título/artista)
+    if quality.allow_soundcloud_fallback and not (cancel_event and cancel_event.is_set()):
         sc_urls: list[str] = []
         try:
             with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True, "socket_timeout": 15}) as ydl_p:
@@ -725,6 +726,8 @@ def _download_spotify_entries(
                         "artist": str(entry.get("artist") or "Unknown Artist"),
                         "title": str(entry.get("title") or ""),
                         "url": str(entry.get("url") or ""),
+                        "cover_url": str(entry.get("cover_url") or ""),
+                        "target_folder": str(dest_folder or ""),
                         "source": src,
                         "reason": f"Descargada desde {source_labels.get(src, src)}",
                     })
@@ -737,6 +740,8 @@ def _download_spotify_entries(
                         "artist": str(entry.get("artist") or "Unknown Artist"),
                         "title": str(entry.get("title") or ""),
                         "url": str(entry.get("url") or ""),
+                        "cover_url": str(entry.get("cover_url") or ""),
+                        "target_folder": str(dest_folder or ""),
                         "reason": reason,
                     })
     return accepted
@@ -984,3 +989,82 @@ def prepare_grouped_sources(
         if uniq:
             final_groups[grp] = uniq
     return final_groups
+
+
+def search_soundcloud_candidates(artist: str, title: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Devuelve candidatos de SoundCloud para que el usuario elija manualmente."""
+    import yt_dlp
+
+    _ensure_env()
+    query = f"{artist} - {title}".strip(" -")
+    if not query:
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True, "socket_timeout": 15}) as ydl:
+            info = ydl.extract_info(f"scsearch{max(1, min(10, limit))}:{query}", download=False)
+        for h in (info or {}).get("entries") or []:
+            if not isinstance(h, dict):
+                continue
+            u = str(h.get("webpage_url") or h.get("url") or "").strip()
+            dur = h.get("duration")
+            if not u or (dur is not None and 28.5 <= float(dur) <= 31.5):
+                continue
+            out.append({
+                "url": u,
+                "title": str(h.get("title") or "Sin título").strip(),
+                "uploader": str(h.get("uploader") or "SoundCloud").strip(),
+                "duration_sec": int(round(float(dur))) if dur else None,
+            })
+    except Exception:
+        return []
+    return out
+
+
+def download_manual_override(
+    url: str,
+    artist: str,
+    title: str,
+    dest_folder: Path,
+    fmt: str = "mp3",
+    mp3_bitrate: str = "320k",
+    cover_url: str | None = None,
+    clean_metadata: bool = True,
+) -> Path:
+    """Descarga un enlace elegido manualmente (SoundCloud/YouTube) y lo guarda con los metadatos de la pista."""
+    import tempfile
+    import yt_dlp
+
+    _ensure_env()
+    fmt = (fmt or "mp3").lower().strip()
+    if fmt not in ("mp3", "flac", "m4a", "wav"):
+        fmt = "mp3"
+    work_dir = Path(tempfile.mkdtemp(prefix="yt_manual_"))
+    try:
+        stem = _build_track_stem(artist, title, max_len=96)
+        out_tmpl = str(work_dir / f"{stem}.%(ext)s")
+        opts = _base_ydl_opts(out_tmpl, fmt, mp3_bitrate, None)
+        low_url = url.lower()
+        if "soundcloud.com" in low_url or "snd.sc" in low_url:
+            opts["format"] = "bestaudio/best"
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+        else:
+            ok, err = _ytdlp_download_with_clients(url, opts, lambda _m: None, None)
+            if not ok:
+                raise RuntimeError(_classify_error(err))
+
+        cand, v_err = _pick_valid_audio(work_dir, None, 999.0)
+        if not cand:
+            raise RuntimeError(v_err or "No se pudo descargar el audio.")
+        _apply_tags_and_cover(cand, artist, title, cover_url or None)
+        if clean_metadata:
+            clean_file_tags(cand, lambda _m: None)
+
+        dest_folder.mkdir(parents=True, exist_ok=True)
+        dest_file = dest_folder / f"{stem}{cand.suffix.lower()}"
+        shutil.copy2(cand, dest_file)
+        return dest_file
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+

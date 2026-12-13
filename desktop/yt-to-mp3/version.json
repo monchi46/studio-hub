@@ -1,9 +1,9 @@
 {
-  "version": "1.1.1",
+  "version": "1.2.0",
   "date": "2026-12-13",
   "changes": [
-    "Corregido el fallo que descargaba otra canción del mismo artista o de otro artista distinto cuando el tema no estaba en YouTube Music.",
-    "Validación estricta de título y artista en YouTube Music, SoundCloud y búsqueda directa antes de descargar.",
-    "Ahora temas de SoundCloud que no existen en YouTube Music (como temas underground) caen directamente al audio correcto en SoundCloud."
+    "Nueva opción en el Paso 2 para activar o desactivar la búsqueda automática en SoundCloud cuando una canción no está en YouTube.",
+    "Ahora puedes elegir manualmente el enlace de SoundCloud o YouTube en cualquier canción fallida o de otra fuente desde el resumen final.",
+    "Buscador integrado de candidatos de SoundCloud por canción para elegir la versión correcta con un clic y guardarla con los metadatos de Spotify."
   ]
 }
