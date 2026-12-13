@@ -1302,6 +1302,7 @@ def _download_single_entry_with_fallback(
     quality: DownloadQuality,
     log_callback: Callable[[str], None],
     cancel_event: threading.Event | None = None,
+    source_out: dict[str, str] | None = None,
 ) -> tuple[Path | None, str | None]:
     """
     Descarga una pista de Spotify directamente en proceso (YTMusic + yt-dlp + mutagen)
@@ -1309,7 +1310,8 @@ def _download_single_entry_with_fallback(
       - Reutiliza caché válida en staging (convirtiendo .m4a residual a .mp3 si hace falta)
       - Nivel 1: YouTube Music ('songs' oficiales) con validación de duración
       - Nivel 2: YouTube Music ('videos') con tolerancia ampliada
-      - Nivel 3: Búsqueda directa yt-dlp (ytsearch5)
+      - Nivel 3: SoundCloud (scsearch5) sin cookies
+      - Nivel 4: Búsqueda directa yt-dlp (ytsearch5)
       - Nombres cortos <=58 chars en staging para evitar límite Windows MAX_PATH (260 chars)
     """
     _ensure_ssl_ca_env()
@@ -1331,6 +1333,8 @@ def _download_single_entry_with_fallback(
                     0, False, spectral_cutoff_min_hz=0,
                 )
                 if ok_ex:
+                    if source_out is not None:
+                        source_out["source"] = "cache"
                     return existing, None
 
     try:
@@ -1424,6 +1428,8 @@ def _download_single_entry_with_fallback(
                 br_s = f"{details['bitrate_kbps']}kbps" if details["bitrate_kbps"] else "?"
                 sr_s = f"{details['sample_rate_hz'] / 1000:.1f}kHz" if details["sample_rate_hz"] else "?"
                 log_callback(f"  ✓ {provider_lbl} [{details['codec']} {br_s} / {sr_s}] -> {artist} - {title}")
+                if source_out is not None:
+                    source_out["source"] = provider_lbl
                 return cand, None
             last_reason = reason
             cand.unlink(missing_ok=True)
@@ -1433,6 +1439,8 @@ def _download_single_entry_with_fallback(
     if not (cancel_event and cancel_event.is_set()):
         sc_path, sc_err = _run_soundcloud_search_fallback(entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback)
         if sc_path is not None:
+            if source_out is not None:
+                source_out["source"] = "soundcloud"
             return sc_path, None
         if sc_err:
             last_reason = f"{last_reason}; {sc_err}"
@@ -1441,6 +1449,8 @@ def _download_single_entry_with_fallback(
     if not (cancel_event and cancel_event.is_set()):
         fb_path, fb_err = _run_ytdlp_fallback(entry, target_dir, fmt, mp3_bitrate, quality.cookie_file, log_callback)
         if fb_path is not None:
+            if source_out is not None:
+                source_out["source"] = "youtube-search"
             return fb_path, None
         if fb_err:
             last_reason = f"{last_reason}; {fb_err}"
@@ -1494,6 +1504,7 @@ def _download_track_entries(
     quality: DownloadQuality | None = None,
     failed_tracks_out: list[dict[str, Any]] | None = None,
     dest_folder: Path | None = None,
+    fallback_tracks_out: list[dict[str, Any]] | None = None,
 ) -> list[Path]:
     raw_cb = log_callback
     log_callback = lambda m: _safe_log(raw_cb, m)
@@ -1523,7 +1534,13 @@ def _download_track_entries(
     done_count = 0
     lock = threading.Lock()
 
-    def _worker(entry: dict[str, Any]) -> tuple[dict[str, Any], Path | None, str | None]:
+    _SOURCE_LABELS = {
+        "soundcloud": "SoundCloud (no estaba disponible en YouTube Music)",
+        "youtube-video": "YouTube Vídeo (no había versión oficial en YouTube Music)",
+        "youtube-search": "YouTube búsqueda directa (respaldo fuera de YouTube Music)",
+    }
+
+    def _worker(entry: dict[str, Any]) -> tuple[dict[str, Any], Path | None, str | None, str]:
         existing_dest = _find_existing_in_dest_folder(
             dest_folder,
             str(entry.get("artist") or "Unknown Artist"),
@@ -1532,18 +1549,20 @@ def _download_track_entries(
         )
         if existing_dest is not None:
             log_callback(f"  ✓ Ya existe en carpeta (omitida descarga): {existing_dest.name}")
-            return entry, existing_dest, None
+            return entry, existing_dest, None, "cache"
+        src_info: dict[str, str] = {}
         path, err = _download_single_entry_with_fallback(
-            entry, target_dir, fmt, bitrate, mp3_bitrate, quality, log_callback, cancel_event
+            entry, target_dir, fmt, bitrate, mp3_bitrate, quality, log_callback, cancel_event,
+            source_out=src_info,
         )
         if path is not None and fmt == "mp3" and path.suffix.lower() == ".m4a":
             path = _ensure_mp3_and_cleanup_m4a(path, mp3_bitrate, log_callback)
-        return entry, path, err
+        return entry, path, err, src_info.get("source", "")
 
     with ThreadPoolExecutor(max_workers=MAX_DOWNLOAD_WORKERS) as pool:
         futures = [pool.submit(_worker, e) for e in deduped_entries]
         for fut in as_completed(futures):
-            entry, path, err = fut.result()
+            entry, path, err, src_used = fut.result()
             with lock:
                 done_count += 1
                 label = f"({done_count}/{total}) {entry.get('artist', '')} - {entry.get('title', '')}"
@@ -1553,6 +1572,16 @@ def _download_track_entries(
                 if quality.clean_metadata:
                     clean_file_tags(path, log_callback)
                 accepted.append(path)
+                if fallback_tracks_out is not None and src_used and src_used not in ("youtube-music", "cache"):
+                    friendly = _SOURCE_LABELS.get(src_used, f"fuente alternativa ({src_used})")
+                    fallback_tracks_out.append({
+                        "playlist": target_name,
+                        "artist": str(entry.get("artist") or "Unknown Artist"),
+                        "title": str(entry.get("title") or ""),
+                        "url": str(entry.get("url") or ""),
+                        "source": src_used,
+                        "reason": f"Descargada desde {friendly}",
+                    })
             else:
                 reason = err or "No se pudo descargar tras los reintentos"
                 log_callback(f"  ✗ Falló '{entry.get('artist', '')} - {entry.get('title', '')}': {reason}")
@@ -2032,6 +2061,7 @@ def prepare_grouped_sources(
     failed_tracks_out: list[dict[str, Any]] | None = None,
     dest_root: Path | None = None,
     dest_mode: str = "usb",
+    fallback_tracks_out: list[dict[str, Any]] | None = None,
 ) -> dict[str, list[Path]]:
     """
     Procesa una lista de orígenes con su carpeta/lista destino asignada:
@@ -2129,6 +2159,7 @@ def prepare_grouped_sources(
                 entries, f"account:{kind}:{value}", target_name, staging_dir, fmt, mp3_bitrate,
                 log_callback, _acc_prog, cancel_event, quality,
                 failed_tracks_out=failed_tracks_out, dest_folder=item_dest_folder,
+                fallback_tracks_out=fallback_tracks_out,
             )
             log_callback(f"  -> {len(tracks)}/{len(entries)} canción(es) obtenidas para '{target_name}'.")
             raw_groups[target_name].extend(tracks)
@@ -2146,6 +2177,7 @@ def prepare_grouped_sources(
                     pub_entries, value, target_name, staging_dir, fmt, mp3_bitrate,
                     log_callback, _pub_prog, cancel_event, quality,
                     failed_tracks_out=failed_tracks_out, dest_folder=item_dest_folder,
+                    fallback_tracks_out=fallback_tracks_out,
                 )
                 log_callback(f"  -> {len(tracks)}/{len(pub_entries)} canción(es) obtenidas para '{target_name}'.")
             else:
@@ -2214,6 +2246,13 @@ def prepare_grouped_sources(
             log_callback(f"Lista '{target_name}': {skipped} pista(s) duplicadas omitidas.")
         if deduped:
             final_groups[target_name] = deduped
+
+    if fallback_tracks_out:
+        log_callback(
+            f"⚠ Aviso: {len(fallback_tracks_out)} pista(s) no se encontraron directamente en YouTube Music y salieron de otra fuente:"
+        )
+        for fb in fallback_tracks_out:
+            log_callback(f"  • {fb.get('artist', '')} - {fb.get('title', '')} → {fb.get('reason', '')}")
 
     return final_groups
 

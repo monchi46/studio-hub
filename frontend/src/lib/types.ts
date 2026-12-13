@@ -264,6 +264,7 @@ export interface RekordboxFailedTrack {
   title?: string;
   name?: string;
   reason?: string;
+  source?: string;
 }
 
 export interface RekordboxExportSummary {
@@ -273,6 +274,7 @@ export interface RekordboxExportSummary {
   zip_size_bytes: number;
   file_count: number;
   failed_tracks?: RekordboxFailedTrack[];
+  fallback_tracks?: RekordboxFailedTrack[];
 }
 
 export interface RekordboxStagingFile {
@@ -379,6 +381,7 @@ export interface RekordboxTransferProgress {
   summary: RekordboxExportSummary | null;
   error: string | null;
   failed_tracks: RekordboxFailedTrack[];
+  fallback_tracks?: RekordboxFailedTrack[];
 }
 
 export interface RekordboxTransferStatus {

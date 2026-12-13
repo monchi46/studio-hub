@@ -355,6 +355,11 @@ export function RekordboxApp() {
   const [runPhase, setRunPhase] = useState("resolve");
   const [runPercent, setRunPercent] = useState(0);
   const [runStartTime, setRunStartTime] = useState(0);
+  const etaStateRef = useRef<{ activeStart: number; lastPct: number; smoothedRem: number | null }>({
+    activeStart: 0,
+    lastPct: 0,
+    smoothedRem: null,
+  });
   const [runCurrent, setRunCurrent] = useState<{ folder: string; artist: string; title: string } | null>(null);
   const [runTracks, setRunTracks] = useState<RekordboxLiveTrack[]>([]);
   const [runLogs, setRunLogs] = useState<RunLogUI[]>([]);
@@ -678,10 +683,37 @@ export function RekordboxApp() {
   }, [runState, runStartTime, runWrittenMB, nowTick]);
 
   const runEta = useMemo(() => {
-    if (runState !== "running" || runPercent <= 0.03) return "Calculando…";
-    const elapsed = Math.max(1, (nowTick - runStartTime) / 1000);
-    const rem = Math.max(0, Math.round(elapsed / runPercent - elapsed));
-    return fmtClock(rem);
+    if (runState !== "running" || runPercent < 0.06 || !runStartTime) return "Calculando…";
+    const st = etaStateRef.current;
+    if (st.activeStart === 0) {
+      st.activeStart = nowTick;
+      st.lastPct = runPercent;
+    }
+    const elapsed = Math.max(1, (nowTick - st.activeStart) / 1000);
+    if (elapsed < 2 || runPercent < 0.07) return "Calculando…";
+
+    let rawRem: number;
+    if (runPercent >= 0.78) {
+      // Fase final de empaquetado/exportación (suele tardar 2-5 s)
+      rawRem = Math.max(1, Math.round(((1 - runPercent) / 0.22) * 5));
+    } else {
+      // Fases pesadas: descarga (0.04..0.48) + análisis DSP (0.50..0.76)
+      const workDone = Math.min(0.99, Math.max(0.02, (runPercent - 0.04) / 0.74));
+      rawRem = Math.max(2, Math.round(elapsed / workDone - elapsed) + 3);
+    }
+
+    if (st.smoothedRem === null) {
+      st.smoothedRem = rawRem;
+      st.lastPct = runPercent;
+    } else if (Math.abs(runPercent - st.lastPct) > 0.005) {
+      st.smoothedRem = st.smoothedRem * 0.65 + rawRem * 0.35;
+      st.lastPct = runPercent;
+    } else {
+      st.smoothedRem = Math.max(1, st.smoothedRem - 1);
+    }
+
+    const rem = Math.max(1, Math.round(st.smoothedRem));
+    return rem <= 5 ? "< 5 s" : fmtClock(rem);
   }, [runState, runPercent, nowTick, runStartTime]);
 
   const runWindow = useMemo(() => runTracks.slice(-9), [runTracks]);
@@ -1070,6 +1102,7 @@ export function RekordboxApp() {
     setRunPhase("resolve");
     setRunPercent(0.02);
     setRunStartTime(Date.now());
+    etaStateRef.current = { activeStart: 0, lastPct: 0, smoothedRem: null };
     setRunTracks([]);
     setRunLogs([]);
     setRunReport(null);
@@ -1142,13 +1175,23 @@ export function RekordboxApp() {
           const elapsedSec = Math.max(1, Math.round((Date.now() - runStartTime) / 1000));
           const skippedCount = (st.tracks_live || []).filter((t) => t.status === "skipped").length;
           const failedList = p.failed_tracks || st.export_summary?.failed_tracks || [];
-          const issues = failedList.map((f, idx) => ({
-            n: idx + 1,
-            artist: f.artist || "Pista",
-            title: f.title || f.name || "Desconocida",
-            status: "error" as const,
-            reason: f.reason || p.error || "No se pudo descargar o procesar",
-          }));
+          const fallbackList = p.fallback_tracks || st.export_summary?.fallback_tracks || [];
+          const issues = [
+            ...failedList.map((f, idx) => ({
+              n: idx + 1,
+              artist: f.artist || "Pista",
+              title: f.title || f.name || "Desconocida",
+              status: "error" as const,
+              reason: f.reason || p.error || "No se pudo descargar o procesar",
+            })),
+            ...fallbackList.map((f, idx) => ({
+              n: failedList.length + idx + 1,
+              artist: f.artist || "Pista",
+              title: f.title || f.name || "Desconocida",
+              status: "skipped" as const,
+              reason: f.reason || `Descargada desde fuente alternativa (${f.source || "respaldo"})`,
+            })),
+          ];
 
           if (p.status === "completed" && st.export_summary) {
             const sum = st.export_summary;
@@ -1157,7 +1200,7 @@ export function RekordboxApp() {
             setRunReport({
               ok: sum.exported_tracks,
               skipped: skippedCount,
-              errors: issues.length,
+              errors: failedList.length,
               sizeMB: Math.max(1, Math.round((sum.zip_size_bytes || 0) / (1024 * 1024))),
               elapsed: elapsedSec,
               folders:
@@ -1166,7 +1209,14 @@ export function RekordboxApp() {
                   : (sum.playlists || []).map((name) => ({ name, count: "—" })),
               issues,
             });
-            toast("¡Transferencia completada!", "success");
+            if (fallbackList.length > 0) {
+              toast(
+                `Transferencia completada (${fallbackList.length} pista(s) descargadas desde fuente alternativa)`,
+                "warn"
+              );
+            } else {
+              toast("¡Transferencia completada!", "success");
+            }
 
             const activeHandle = destType === "usb" ? usbDirHandle : pcDirHandle;
             if (activeHandle && st.staging_files?.length) {

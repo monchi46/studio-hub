@@ -935,6 +935,7 @@ async def start_transfer(
         "summary": None,
         "error": None,
         "failed_tracks": [],
+        "fallback_tracks": [],
     }
 
     threading.Thread(
@@ -975,6 +976,7 @@ def _run_job_transfer_worker(
     auto_cues: bool,
 ) -> None:
     failed_tracks: list[dict[str, Any]] = []
+    fallback_tracks: list[dict[str, Any]] = []
     try:
         _, data = _load_manifest(uid, job_id)
         sources_dir = jdir / "sources"
@@ -1037,6 +1039,7 @@ def _run_job_transfer_worker(
                 quality=quality_cfg,
                 spotify_entries_resolver=_account_resolver if sp_client else None,
                 failed_tracks_out=failed_tracks,
+                fallback_tracks_out=fallback_tracks,
             )
             for k, paths in dl_map.items():
                 grouped_files.setdefault(k, []).extend(paths)
@@ -1175,6 +1178,7 @@ def _run_job_transfer_worker(
             "zip_size_bytes": int(zip_path.stat().st_size),
             "file_count": len(staging_files),
             "failed_tracks": failed_tracks,
+            "fallback_tracks": fallback_tracks,
         }
 
         new_paths_set = {t["path"] for t in new_manifest_tracks}
@@ -1191,6 +1195,7 @@ def _run_job_transfer_worker(
         rt.progress["status"] = "completed"
         rt.progress["summary"] = export_summary
         rt.progress["failed_tracks"] = failed_tracks
+        rt.progress["fallback_tracks"] = fallback_tracks
         rt.emit_progress(1.0, "export", "Completado", "¡Todo listo para pinchar!")
         rt.emit_log("✓ Librería Pioneer verificada y empaquetada correctamente.")
     except Exception as exc:
@@ -1198,6 +1203,7 @@ def _run_job_transfer_worker(
         rt.progress["status"] = "error"
         rt.progress["error"] = str(exc)
         rt.progress["failed_tracks"] = failed_tracks
+        rt.progress["fallback_tracks"] = fallback_tracks
     finally:
         rt.busy = False
 
