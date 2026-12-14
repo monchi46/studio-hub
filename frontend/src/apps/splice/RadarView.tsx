@@ -40,6 +40,7 @@ import {
   searchArchiveFromBrowser,
   searchRedditFromBrowser,
   searchWordPressFromBrowser,
+  sourcePriority,
 } from "../../lib/redditBrowserClient";
 import type { RadarItem, RadarSourceStat } from "../../lib/types";
 
@@ -164,6 +165,7 @@ function mergeRadarLists(
       (a, b) =>
         (relevanceScore(a.title, a.summary, query) ?? 9) -
           (relevanceScore(b.title, b.summary, query) ?? 9) ||
+        sourcePriority(a.source) - sourcePriority(b.source) ||
         new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
     );
   }
@@ -246,34 +248,19 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     setError(null);
     try {
       if (cleanQ.length >= 2) {
-        // Progresivo: primero lo ya guardado en Neon (rápido), después se
-        // completa con la búsqueda en vivo del navegador y del backend en
-        // cuanto cada vía responde. Nada de 16-23 s de esqueletos.
-        setLiveSearchInfo(`Buscando "${cleanQ}" en las fuentes…`);
-        let current: RadarItem[] = [];
-        // Una vía lenta puede responder DESPUÉS del plazo: sin esta
-        // bandera, su show(..., false) volvía a poner "buscando en el
-        // resto de fuentes" y ya nadie lo cerraba (cuelgue de maajins).
+        // Sin parciales: se espera a que completen TODAS las vías
+        // (Neon, navegador y backend/índice) o al plazo duro de 30 s,
+        // y el total final se muestra de una vez. Antes cada vía
+        // pintaba lo suyo al llegar y el usuario veía 2 kits y luego
+        // más, sin saber si la búsqueda había terminado.
+        setLiveSearchInfo(`Buscando "${cleanQ}" en todas las fuentes…`);
+        setItems([]);
+        let collected: RadarItem[] = [];
+        let hubError: unknown = null;
         let finished = false;
-        const show = (items: RadarItem[], done: boolean) => {
-          if (done) finished = true;
-          done = done || finished;
-          if (seq !== loadSeqRef.current) return;
-          current = mergeRadarLists(current, items, cleanQ);
-          setItems(current);
-          if (current.length > 0) setLoading(false);
-          const uniqueSources = new Set(current.map((i) => i.source)).size;
-          const kitsNote =
-            done &&
-            (source === "all" || source === "Kits4Beats") &&
-            !current.some((i) => i.source === "Kits4Beats")
-              ? " Kits4Beats bloquea la búsqueda en vivo; solo se muestran los ya guardados."
-              : "";
-          setLiveSearchInfo(
-            done
-              ? `${current.length} resultados para "${cleanQ}" en ${uniqueSources} ${uniqueSources === 1 ? "fuente" : "fuentes"}.${kitsNote}`
-              : `${current.length} resultados para "${cleanQ}"… buscando en el resto de fuentes.`
-          );
+        const collect = (items: RadarItem[]) => {
+          if (finished) return;
+          collected = mergeRadarLists(collected, items, cleanQ);
         };
 
         const neonPromise = fetchRadarItems({
@@ -283,7 +270,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           includeDismissed,
           savedOnly,
         })
-          .then((res) => show(res.items, false))
+          .then((res) => collect(res.items))
           .catch(() => null);
 
         const browserPromise = savedOnly
@@ -303,11 +290,10 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                 if (source !== "all") {
                   fallbackItems = fallbackItems.filter((i) => i.source === source);
                 }
-                show(fallbackItems, false);
+                collect(fallbackItems);
               }
             });
 
-        let hubError: unknown = null;
         const hubPromise = searchRadarSourcesLive({
           q: cleanQ,
           source,
@@ -315,21 +301,23 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           includeDismissed,
           savedOnly,
         })
-          .then((res) => show(res.items, false))
+          .then((res) => collect(res.items))
           .catch((err) => {
             hubError = err;
           });
 
-        // Plazo duro alineado con el backend (índice hasta 20 s): a los
-        // 28 s la búsqueda se marca completada con lo que haya, y lo
-        // que llegue tarde se suma sin reabrir el "buscando…".
         await Promise.race([
           Promise.allSettled([neonPromise, browserPromise, hubPromise]),
-          new Promise((resolve) => setTimeout(resolve, 28000)),
+          new Promise((resolve) => setTimeout(resolve, 30000)),
         ]);
+        finished = true;
         if (seq !== loadSeqRef.current) return;
-        if (hubError && current.length === 0) throw hubError;
-        show([], true);
+        if (hubError && collected.length === 0) throw hubError;
+        const uniqueSources = new Set(collected.map((i) => i.source)).size;
+        setItems(collected);
+        setLiveSearchInfo(
+          `${collected.length} resultados para "${cleanQ}" en ${uniqueSources} ${uniqueSources === 1 ? "fuente" : "fuentes"}.`
+        );
         void loadSources();
       } else {
         setLiveSearchInfo(null);
@@ -480,8 +468,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             Radar de Descubrimiento
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Últimos posts de los Reddits de producción y AudioTools con búsqueda
-            unificada. Kits4Beats bloquea la búsqueda en vivo: solo guardados.
+            Últimos posts de r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats
+            con búsqueda unificada en todas las fuentes.
           </p>
         </div>
 

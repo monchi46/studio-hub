@@ -71,8 +71,82 @@ function tokenIn(token: string, text: string): boolean {
   return new RegExp(`(?<![a-z0-9])${esc}(?:s|\\d+)?(?![a-z])`, "i").test(canonicalizeText(text));
 }
 
+// Alias de artistas underground/rage (espejo del backend): los kits se
+// titulan con el nombre corto ("Carti type drum kit") y buscar el
+// nombre completo dejaba fuera la mayoría.
+export const ARTIST_ALIASES: Record<string, string[]> = {
+  "playboi carti": ["carti"],
+  carti: ["playboi carti"],
+  bleood: ["b l e o o d"],
+  rexv2: ["rex v2", "rex"],
+  "rex v2": ["rexv2", "rex"],
+  "nine vicious": ["9vicious", "9 vicious"],
+  "9vicious": ["nine vicious"],
+  maajins: ["maajin"],
+  osamason: ["osama son"],
+  "ken carson": ["kencarson"],
+  "destroy lonely": ["lonely"],
+  nettspend: ["nett spend"],
+  prettifun: ["pretty fun"],
+  "izaya tiji": ["tiji"],
+  "homixide gang": ["homixide"],
+  summrs: ["summrsxo"],
+  autumn: ["autumnxo", "twinuzis"],
+  kankan: ["kan kan"],
+  slump6s: ["slump"],
+  midwxst: ["midwest"],
+  ericdoa: ["eric doa"],
+  sofaygo: ["faygo"],
+  ssgkobe: ["kobe"],
+  "d savage": ["dsavage"],
+  "young nudy": ["nudy"],
+  "metro boomin": ["metro"],
+};
+
+export function aliasSearchTerms(query: string): string[] {
+  return ARTIST_ALIASES[canonicalizeText(query)] || [];
+}
+
+function queryTermSets(query: string): string[][] {
+  const base = canonicalizeText(query).split(/[^a-z0-9]+/).filter(Boolean);
+  const sets = [base];
+  for (const alias of aliasSearchTerms(query)) {
+    const toks = canonicalizeText(alias).split(/[^a-z0-9]+/).filter(Boolean);
+    if (toks.length && !sets.some((x) => x.join(" ") === toks.join(" "))) sets.push(toks);
+  }
+  return sets.filter((t) => t.length);
+}
+
+// Fuentes principales de drum kits primero a igualdad de relevancia.
+export const SOURCE_PRIORITY: Record<string, number> = {
+  "r/drumkits": 0,
+  "r/kitsupplyyy": 1,
+  kits4beats: 2,
+  audiotools: 3,
+  "r/tradingdrumkits": 4,
+  "r/freedrumkits": 5,
+  "r/loopkits": 6,
+  "r/serumpresets": 7,
+  "r/vitalsynth": 8,
+  "r/freevst": 9,
+  "r/audioproductiondeals": 10,
+};
+
+export function sourcePriority(source: string): number {
+  return SOURCE_PRIORITY[source.toLowerCase()] ?? 50;
+}
+
 export function relevanceScore(title: string, summary: string | null, query: string): number | null {
-  const tokens = canonicalizeText(query).split(/[^a-z0-9]+/).filter(Boolean);
+  let best: number | null = null;
+  for (const tokens of queryTermSets(query)) {
+    const score = relevanceForTokens(title, summary, tokens);
+    if (score !== null && (best === null || score < best)) best = score;
+    if (best === 0) break;
+  }
+  return best;
+}
+
+function relevanceForTokens(title: string, summary: string | null, tokens: string[]): number | null {
   if (!tokens.length) return null;
   if (tokens.every((t) => tokenIn(t, title))) return 0;
   const body = summary || "";
@@ -146,13 +220,14 @@ function filterRelevant(candidates: BrowserRadarCandidate[], query: string): Bro
   return candidates
     .map((c) => ({ c, score: relevanceScore(c.title, c.summary, query) }))
     .filter((x): x is { c: BrowserRadarCandidate; score: number } => x.score !== null)
-    .sort((a, b) => a.score - b.score || (b.c.created_utc || 0) - (a.c.created_utc || 0))
+    .sort((a, b) => a.score - b.score || sourcePriority(a.c.source) - sourcePriority(b.c.source) || (b.c.created_utc || 0) - (a.c.created_utc || 0))
     .map((x) => x.c);
 }
 
 function classifyCategory(title: string, fallback: string): string {
   const t = title.toLowerCase();
-  if (/(drumkit|drum kit|808|oneshot|one-shot|snare|kick)/.test(t)) return "drumkit";
+  if (/(loop kit|loopkit|sample pack|samplepack)/.test(t)) return "pack";
+  if (/(drumkit|drum kit|808|oneshot|one-shot|snare|kick|\bkit\b)/.test(t)) return "drumkit";
   if (/(serum|vital|preset|wavetable|bank|midi)/.test(t)) return "preset";
   if (/(vst|au|plugin|plug-in|freeware|compressor|reverb)/.test(t)) return "plugin";
   if (/(sample pack|loop|loops|stems|samplepack)/.test(t)) return "pack";
@@ -267,8 +342,12 @@ export async function searchRedditFromBrowser(
   const subPath = targetSource === "all" ? MULTI_SUB_PATH : targetSource.slice(2);
   // Variantes pegada/separada ("drumkit" y "drum kit") en paralelo: el
   // índice de Reddit no siempre casa una con la otra.
+  const variants = searchQueryVariants(cleanQ);
+  for (const alias of aliasSearchTerms(cleanQ)) {
+    if (!variants.includes(alias) && variants.length < 3) variants.push(alias);
+  }
   const perVariant = await Promise.all(
-    searchQueryVariants(cleanQ).map(async (variant) => {
+    variants.map(async (variant) => {
       const url = `https://www.reddit.com/r/${subPath}/search.json?q=${encodeURIComponent(variant)}&restrict_sr=1&sort=new&limit=100&raw_json=1`;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 5000);
@@ -326,15 +405,28 @@ export async function searchArchiveFromBrowser(
   }
 
   const out: BrowserRadarCandidate[] = [];
-  for (let i = 0; i < subs.length; i += 3) {
-    const batch = subs.slice(i, i + 3);
+  // Fuentes principales (Drumkits, kitsupplyyy) con variantes de
+  // cobertura y más tamaño: un artista underground no debe quedarse
+  // en 2 kits si el archivo tiene más con el alias corto o "type".
+  const primary = new Set(["drumkits", "kitsupplyyy"]);
+  const jobs: Array<{ sub: string; term: string; size: number }> = [];
+  for (const sub of subs) {
+    jobs.push({ sub, term: cleanQ, size: primary.has(sub.toLowerCase()) ? 50 : 25 });
+    if (primary.has(sub.toLowerCase()) || targetSource !== "all") {
+      for (const alias of aliasSearchTerms(cleanQ).slice(0, 1)) {
+        jobs.push({ sub, term: alias, size: 50 });
+      }
+    }
+  }
+  for (let i = 0; i < jobs.length; i += 3) {
+    const batch = jobs.slice(i, i + 3);
     const perSub = await Promise.all(
-      batch.map(async (sub): Promise<BrowserRadarCandidate[]> => {
+      batch.map(async ({ sub, term, size }): Promise<BrowserRadarCandidate[]> => {
         const meta = SUBREDDIT_META[sub.toLowerCase()];
         if (!meta) return [];
         const url =
           `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}` +
-          `&title=${encodeURIComponent(cleanQ)}&sort=desc&sort_type=created_utc&size=25`;
+          `&title=${encodeURIComponent(term)}&sort=desc&sort_type=created_utc&size=${size}`;
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 8000);
         try {
@@ -424,23 +516,33 @@ export async function searchWordPressFromBrowser(
   const perSource = await Promise.all(
     names.map(async (name): Promise<BrowserRadarCandidate[]> => {
       const meta = WORDPRESS_SOURCES[name];
+      // Variantes: término, término + drum kit y alias corto. Kits4Beats
+      // titula muchos kits solo con el nombre corto del artista.
+      const terms = [cleanQ];
+      if (!/drum|kit|preset|serum|vital|plugin|vst|pack|loop|808|sample/i.test(cleanQ)) {
+        terms.push(`${cleanQ} drum kit`);
+      }
+      for (const alias of aliasSearchTerms(cleanQ).slice(0, 1)) {
+        if (!terms.includes(alias)) terms.push(alias);
+      }
+      const out: BrowserRadarCandidate[] = [];
+      for (const term of terms) {
       const url =
-        `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(cleanQ)}` +
-        `&per_page=25&orderby=relevance&_embed=1&_fields=title,link,date_gmt,date,excerpt,_links,_embedded`;
+        `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(term)}` +
+        `&per_page=50&orderby=relevance&_embed=1&_fields=title,link,date_gmt,date,excerpt,_links,_embedded`;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const timer = setTimeout(() => ctrl.abort(), 6000);
       try {
         const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
-        if (!resp.ok) return [];
+        if (!resp.ok) continue;
         const posts = (await resp.json()) as Array<Record<string, unknown>>;
-        if (!Array.isArray(posts)) return [];
-        const out: BrowserRadarCandidate[] = [];
+        if (!Array.isArray(posts)) continue;
         for (const post of posts) {
           const title = stripHtml(
             String((post.title as { rendered?: string } | undefined)?.rendered || "")
           ).slice(0, 300);
           const link = String(post.link || "");
-          if (!title || !link.startsWith("http")) continue;
+          if (!title || !link.startsWith("http") || out.some((i) => i.url === link)) continue;
           const excerpt = stripHtml(
             String((post.excerpt as { rendered?: string } | undefined)?.rendered || "")
           );
@@ -461,12 +563,13 @@ export async function searchWordPressFromBrowser(
             created_utc: created && Number.isFinite(created) ? created : null,
           });
         }
-        return out;
       } catch {
-        return [];
+        // Una variante caída no tira las demás.
       } finally {
         clearTimeout(timer);
       }
+      }
+      return out;
     })
   );
   return filterRelevant(perSource.flat(), cleanQ);
