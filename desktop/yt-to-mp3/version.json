@@ -1,8 +1,7 @@
 {
-  "version": "1.5.2",
+  "version": "1.5.3",
   "date": "2026-12-14",
   "changes": [
-    "Modo 320 real hasta 3–4× más rápido: sesión persistente de Telegram (sin reconectar en cada canción), descifrado nativo en C con cryptg y pipeline en paralelo (descarga de audio, chequeador FFT y respaldos corren a la vez que se pide la siguiente pista).",
-    "Reacción instantánea a las respuestas de @deezload2bot (eventos en tiempo real en vez de espera fija) y timeouts más ágiles al reintentar por texto."
+    "Actualización silenciosa en 1 clic: al pulsar «Actualizar ahora», la app se actualiza en segundo plano sin abrir el asistente, limpia el archivo temporal y se reabre sola ya actualizada."
   ]
 }

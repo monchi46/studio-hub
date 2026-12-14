@@ -111,8 +111,21 @@ def _download_and_run_installer(download_url: str, asset_name: str) -> None:
     with urllib.request.urlopen(req, timeout=180.0) as resp, dest.open("wb") as f:
         shutil.copyfileobj(resp, f)
     if sys.platform == "win32":
-        subprocess.Popen([str(dest), "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
-        threading.Timer(0.8, lambda: os._exit(0)).start()
+        exe_path = Path(sys.executable) if getattr(sys, "frozen", False) else None
+        relaunch_line = f'start "" "{exe_path}"\r\n' if (exe_path and exe_path.is_file()) else ""
+        launcher = Path(tempfile.gettempdir()) / "yttomp3_auto_update.cmd"
+        script = (
+            "@echo off\r\n"
+            "timeout /t 1 /nobreak >nul\r\n"
+            f'"{dest}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS\r\n'
+            f'del /f /q "{dest}" >nul 2>&1\r\n'
+            + relaunch_line
+            + 'del /f /q "%~f0" >nul 2>&1\r\n'
+        )
+        launcher.write_text(script, encoding="utf-8")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        subprocess.Popen(["cmd.exe", "/c", str(launcher)], creationflags=flags, close_fds=True)
+        threading.Timer(0.4, lambda: os._exit(0)).start()
 
 
 def _config_path() -> Path:

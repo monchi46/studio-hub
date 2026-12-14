@@ -1520,8 +1520,8 @@
           }),
         });
         if (!res.ok) throw new Error();
-        btn.textContent = "Abriendo instalador…";
-        showToast("Instalador descargado. Cerrando para actualizar…");
+        btn.textContent = "Reiniciando…";
+        showToast("Actualizando en segundo plano… la app se reabrirá sola.");
       } catch {
         btn.disabled = false;
         btn.textContent = "Actualizar ahora";
