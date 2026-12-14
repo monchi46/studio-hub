@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   Check,
   Copy,
@@ -37,6 +37,8 @@ function formatDuration(ms?: number): string {
 
 export default function BeatsSharedPage() {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams] = useSearchParams();
+  const singleTrackId = searchParams.get("t");
   const {
     currentSample,
     queue,
@@ -75,7 +77,7 @@ export default function BeatsSharedPage() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetchSharedProject(slug, tok);
+        const res = await fetchSharedProject(slug, tok, singleTrackId);
         setData(res);
       } catch (err) {
         setError(err instanceof Error ? err.message : "No se pudo cargar el enlace compartido");
@@ -83,7 +85,7 @@ export default function BeatsSharedPage() {
         setLoading(false);
       }
     },
-    [slug, shareToken]
+    [slug, shareToken, singleTrackId]
   );
 
   useEffect(() => {
@@ -145,7 +147,10 @@ export default function BeatsSharedPage() {
     const ver = detailsTrack.active_version;
 
     if (action === "share") {
-      void navigator.clipboard.writeText(window.location.href);
+      const url = slug
+        ? `${window.location.origin}/s/${slug}?t=${detailsTrack.id}`
+        : window.location.href;
+      void navigator.clipboard.writeText(url);
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 1800);
       setDetailsTrack(null);
@@ -322,18 +327,22 @@ export default function BeatsSharedPage() {
               className="text-xs uppercase tracking-wider text-[var(--untitled-label-secondary)]"
               style={{ fontFamily: "var(--untitled-font-mono)" }}
             >
-              {data.owner_username}
+              {singleTrackId && tracks.length === 1
+                ? `${data.owner_username} · ${data.title}`
+                : data.owner_username}
             </p>
             <h1 className="mt-1 text-[34px] font-medium tracking-[-0.02em] text-[var(--untitled-label-primary)] sm:text-[42px]">
-              {data.title}
+              {singleTrackId && tracks.length === 1 ? tracks[0].title : data.title}
             </h1>
             <p
               className="mt-1 text-[12.5px] text-[var(--untitled-label-secondary)]"
               style={{ fontFamily: "var(--untitled-font-mono)" }}
             >
-              {tracks.length} {tracks.length === 1 ? "track" : "tracks"}
+              {singleTrackId && tracks.length === 1
+                ? "Shared beat"
+                : `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`}
             </p>
-            {data.description && (
+            {!singleTrackId && data.description && (
               <p className="mt-3 max-w-xl text-[14.5px] text-[var(--untitled-label-secondary)]">
                 {data.description}
               </p>

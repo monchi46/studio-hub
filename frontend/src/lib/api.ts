@@ -617,11 +617,13 @@ export async function deleteBeatComment(commentId: string): Promise<{ deleted: b
 // ---------------------------------------------------------------------------
 export async function fetchSharedProject(
   slug: string,
-  shareToken?: string | null
+  shareToken?: string | null,
+  trackId?: string | null
 ): Promise<SharedProjectResponse> {
   const headers: Record<string, string> = {};
   if (shareToken) headers["X-Share-Token"] = shareToken;
-  return apiFetch(`/api/beats/share/${slug}`, { headers });
+  const qs = trackId ? `?track_id=${encodeURIComponent(trackId)}` : "";
+  return apiFetch(`/api/beats/share/${slug}${qs}`, { headers });
 }
 
 export async function unlockSharedProject(

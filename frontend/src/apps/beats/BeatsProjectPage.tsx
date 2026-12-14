@@ -107,6 +107,7 @@ export default function BeatsProjectPage() {
 
   // Modal Compartir
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareTargetTrack, setShareTargetTrack] = useState<BeatTrack | null>(null);
   const [isPublic, setIsPublic] = useState(true);
   const [allowDownloads, setAllowDownloads] = useState(false);
   const [allowGuestComments, setAllowGuestComments] = useState(true);
@@ -448,9 +449,10 @@ export default function BeatsProjectPage() {
     }
   }
 
-  function handleCopyShareUrl() {
+  function handleCopyShareUrl(targetTrack: BeatTrack | null = null) {
     if (!project) return;
-    const url = `${window.location.origin}/s/${project.share_slug}`;
+    const suffix = targetTrack ? `?t=${targetTrack.id}` : "";
+    const url = `${window.location.origin}/s/${project.share_slug}${suffix}`;
     void navigator.clipboard.writeText(url);
     setCopiedSlug(true);
     setTimeout(() => setCopiedSlug(false), 1800);
@@ -489,6 +491,7 @@ export default function BeatsProjectPage() {
 
     if (action === "share") {
       setDetailsTrack(null);
+      setShareTargetTrack(target);
       setShareModalOpen(true);
       return;
     }
@@ -596,7 +599,10 @@ export default function BeatsProjectPage() {
     );
   }
 
-  const shareUrl = `${window.location.origin}/s/${project.share_slug}`;
+  const sharePath = shareTargetTrack
+    ? `/s/${project.share_slug}?t=${shareTargetTrack.id}`
+    : `/s/${project.share_slug}`;
+  const shareUrl = `${window.location.origin}${sharePath}`;
 
   return (
     <div
@@ -673,7 +679,10 @@ export default function BeatsProjectPage() {
             </button>
             <button
               type="button"
-              onClick={() => setShareModalOpen(true)}
+              onClick={() => {
+                setShareTargetTrack(null);
+                setShareModalOpen(true);
+              }}
               className="beats-pill-outline"
             >
               <Share2 className="h-3.5 w-3.5" />
@@ -791,7 +800,7 @@ export default function BeatsProjectPage() {
               </button>
 
               {project.is_public && (
-                <button type="button" onClick={handleCopyShareUrl} className="beats-btn-ghost">
+                <button type="button" onClick={() => handleCopyShareUrl(null)} className="beats-btn-ghost">
                   {copiedSlug ? (
                     <Check className="h-4 w-4 text-emerald-400" />
                   ) : (
@@ -1054,6 +1063,11 @@ export default function BeatsProjectPage() {
         }}
         allTracks={project.tracks}
         onSelectTrack={(t) => setExpandedTrack(t)}
+        onShareBeat={(t) => {
+          setExpandedTrack(null);
+          setShareTargetTrack(t);
+          setShareModalOpen(true);
+        }}
         onSwitchVersion={handleSwitchVersion}
         onCommentCountChange={(tid, cnt) => {
           setProject((prev) =>
@@ -1261,13 +1275,22 @@ export default function BeatsProjectPage() {
               color: "var(--untitled-label-primary)",
             }}
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-[19px] font-medium">Share project</h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="truncate text-[19px] font-medium">
+                  {shareTargetTrack ? `Share beat` : "Share project"}
+                </h2>
+                {shareTargetTrack && (
+                  <p className="mt-0.5 truncate text-xs text-[var(--untitled-label-secondary)]">
+                    Solo se compartirá “{shareTargetTrack.title}”
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setShareModalOpen(false)}
                 style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                className="rounded-full p-1.5"
+                className="shrink-0 rounded-full p-1.5"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1286,12 +1309,12 @@ export default function BeatsProjectPage() {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={handleCopyShareUrl}
+                    onClick={() => handleCopyShareUrl(shareTargetTrack)}
                     className="text-xs font-medium text-[var(--untitled-yellow)]"
                   >
                     {copiedSlug ? "Copied" : "Copy"}
                   </button>
-                  <a href={`/s/${project.share_slug}`} target="_blank" rel="noopener noreferrer">
+                  <a href={sharePath} target="_blank" rel="noopener noreferrer">
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>

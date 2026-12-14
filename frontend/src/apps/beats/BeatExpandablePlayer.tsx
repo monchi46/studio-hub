@@ -119,6 +119,7 @@ export interface BeatExpandablePlayerProps {
   onSwitchVersion?: (trackId: string, versionId: string) => Promise<void>;
   onCommentCountChange?: (trackId: string, count: number) => void;
   onSelectTrack?: (track: BeatTrack) => void;
+  onShareBeat?: (track: BeatTrack) => void;
 }
 
 export function BeatExpandablePlayer({
@@ -132,6 +133,7 @@ export function BeatExpandablePlayer({
   onSwitchVersion,
   onCommentCountChange,
   onSelectTrack,
+  onShareBeat,
 }: BeatExpandablePlayerProps) {
   const {
     currentSample,
@@ -356,7 +358,14 @@ export function BeatExpandablePlayer({
   }
 
   function handleShareBeat() {
-    const url = window.location.href;
+    if (onShareBeat && track && !shareMode) {
+      onShareBeat(track);
+      return;
+    }
+    const url =
+      shareMode && track
+        ? `${window.location.origin}/s/${shareMode.slug}?t=${track.id}`
+        : window.location.href;
     if (navigator.share) {
       void navigator.share({ title: track?.title || projectTitle, url }).catch(() => undefined);
     } else {

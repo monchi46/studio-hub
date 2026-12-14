@@ -154,21 +154,37 @@ async def create_project(payload: ProjectCreatePayload, user: dict = Depends(get
     return {"project": item}
 
 
-async def _load_project_detail(conn: Any, project_row: Any) -> dict[str, Any]:
+async def _load_project_detail(
+    conn: Any,
+    project_row: Any,
+    track_id: str | None = None,
+) -> dict[str, Any]:
     proj = dict(project_row)
     cover_key = proj.pop("cover_b2_key", None)
     proj["cover_url"] = _presign_or_none(cover_key)
 
-    track_rows = await conn.fetch(
-        """
-        SELECT id::text, project_id::text, title, bpm, musical_key, position,
-               active_version_id::text, created_at
-        FROM beats.tracks
-        WHERE project_id = $1::uuid
-        ORDER BY position ASC, created_at ASC
-        """,
-        proj["id"],
-    )
+    if track_id:
+        track_rows = await conn.fetch(
+            """
+            SELECT id::text, project_id::text, title, bpm, musical_key, position,
+                   active_version_id::text, created_at
+            FROM beats.tracks
+            WHERE project_id = $1::uuid AND id = $2::uuid
+            """,
+            proj["id"],
+            track_id,
+        )
+    else:
+        track_rows = await conn.fetch(
+            """
+            SELECT id::text, project_id::text, title, bpm, musical_key, position,
+                   active_version_id::text, created_at
+            FROM beats.tracks
+            WHERE project_id = $1::uuid
+            ORDER BY position ASC, created_at ASC
+            """,
+            proj["id"],
+        )
 
     track_ids = [r["id"] for r in track_rows]
     versions_by_track: dict[str, list[dict[str, Any]]] = {tid: [] for tid in track_ids}
@@ -1041,8 +1057,18 @@ class ShareUnlockPayload(BaseModel):
 @router.get("/share/{slug}")
 async def get_shared_project(
     slug: str,
+    track_id: str | None = Query(default=None),
     x_share_token: str | None = Header(default=None, alias="X-Share-Token"),
 ):
+    from uuid import UUID
+
+    clean_track_id: str | None = None
+    if track_id:
+        try:
+            clean_track_id = str(UUID(track_id.strip()))
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Beat compartido no encontrado")
+
     pool = get_db_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -1070,7 +1096,9 @@ async def get_shared_project(
                 "cover_url": _presign_or_none(row["cover_b2_key"]),
             }
 
-        detail = await _load_project_detail(conn, row)
+        detail = await _load_project_detail(conn, row, track_id=clean_track_id)
+        if clean_track_id and not detail["tracks"]:
+            raise HTTPException(status_code=404, detail="Beat compartido no encontrado")
         detail.pop("share_password_hash", None)
         detail["requires_password"] = False
         detail["has_password"] = has_pw
