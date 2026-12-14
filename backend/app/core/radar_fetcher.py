@@ -717,7 +717,7 @@ async def _search_wordpress(
 # en local a SOLO las fuentes del Radar (subreddits permitidos,
 # kits4beats.com y audiotools.me). Volumen bajo a propósito: máximo 3
 # consultas por búsqueda, caché de 30 min en search_all_radar_sources y
-# cortocircuito de 10 min si el índice limita. Si en Render se pone
+# cortocircuito de 2 min si el índice limita. Si en Render se pone
 # BRAVE_SEARCH_API_KEY se usa la API oficial de Brave Search (plan
 # Search, con crédito mensual) en vez del índice público; sin clave se
 # usa el índice público de Brave, que es el que hoy devuelve los hilos
@@ -896,7 +896,7 @@ async def _search_index_brave_html(
         10.0,
     )
     if status in (403, 429):
-        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 600.0
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
         return []
     if status != 200:
         return []
@@ -943,7 +943,12 @@ async def _search_index_brave_html(
             continue
         candidates.append(r)
 
-    gate = asyncio.Semaphore(4)
+    # Resolver el redirect de cada resultado es una petición más al
+    # índice: con 30 por consulta (Kits4Beats) llegaba el 429 a mitad
+    # de búsqueda y las fuentes siguientes quedaban fuera (metro
+    # boomin se quedó con 3 resultados). Top 12 por consulta basta.
+    candidates = candidates[:12]
+    gate = asyncio.Semaphore(3)
     resolved = await asyncio.gather(
         *(_resolve_index_redirect(client, r["go_url"], gate) for r in candidates),
         return_exceptions=True,
@@ -982,7 +987,7 @@ async def _search_index_brave_api(
     except Exception:
         return []
     if resp.status_code in (403, 429):
-        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 600.0
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
         return []
     if resp.status_code != 200:
         return []
@@ -1010,20 +1015,34 @@ async def _search_index_brave_api(
 
 async def search_index_sources(
     client: httpx.AsyncClient, query: str, target_source: str = "all"
-) -> list[dict[str, Any]]:
-    """Búsqueda tipo Google limitada a las fuentes del Radar."""
+) -> tuple[list[dict[str, Any]], bool]:
+    """Búsqueda tipo Google limitada a las fuentes del Radar.
+
+    Devuelve (items, completo). completo=False si el índice limitó
+    (429/cooldown) y alguna consulta site: no se pudo hacer: ese
+    resultado parcial NO debe cachearse como si fuera el total, o
+    repetir la búsqueda devuelve lo mismo incompleto durante minutos
+    (metro boomin se quedó en 3 resultados así).
+    """
     cache_key = f"{target_source}|{canonicalize_text(query)}"
     cached = _INDEX_CACHE.get(cache_key)
     if cached and time.monotonic() - cached[0] < _INDEX_CACHE_TTL:
-        return list(cached[1])
+        return list(cached[1]), True
+    if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+        return [], False
     api_key = (os.getenv("BRAVE_SEARCH_API_KEY") or "").strip()
     queries = _index_queries(query, target_source)
-    # En serie con pausa: tres consultas site: en paralelo hacían que el
-    # índice respondiera 429 y la búsqueda se quedara sin esta vía.
+    # En serie con pausa: tres consultas site: en paralelo (o con 1 s
+    # entre ellas) hacían que el índice respondiera 429 y las fuentes
+    # siguientes quedaran fuera de la búsqueda.
     items: list[dict[str, Any]] = []
+    complete = True
     for idx, iq in enumerate(queries):
         if idx:
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(2.5)
+        if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+            complete = False
+            break
         try:
             if api_key:
                 res = await _search_index_brave_api(
@@ -1033,16 +1052,19 @@ async def search_index_sources(
                 res = await _search_index_brave_html(client, iq, query, target_source)
         except Exception:
             res = []
+            complete = False
+        if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+            complete = False
         items.extend(res)
     # Relevancia de buscador: título primero, descripción después, sin
     # descartar lo que el índice devuelve como relevante para la fuente.
     items = dedupe_radar_items(filter_relevant(items, query))
-    if items:
+    if items and complete:
         _INDEX_CACHE[cache_key] = (time.monotonic(), list(items))
-    return items
+    return items, complete
 
 
-_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]], float]] = {}
 _SEARCH_CACHE_TTL = 600.0
 # Caché negativa corta: si una búsqueda acaba de dar 0 porque las fuentes
 # limitaban, repetirla al instante solo vuelve a golpearlas. Neon y el
@@ -1059,7 +1081,7 @@ async def search_all_radar_sources(
         return []
     cache_key = f"{target_source}|{canonicalize_text(clean_q)}|{limit_per_source}"
     cached = _SEARCH_CACHE.get(cache_key)
-    if cached and time.monotonic() - cached[0] < _SEARCH_CACHE_TTL:
+    if cached and time.monotonic() - cached[0] < cached[2]:
         return list(cached[1])
     empty_at = _SEARCH_EMPTY_CACHE.get(cache_key)
     if empty_at and time.monotonic() - empty_at < _SEARCH_EMPTY_TTL:
@@ -1154,13 +1176,21 @@ async def search_all_radar_sources(
         )
 
     all_items: list[dict[str, Any]] = list(collected_reddit)
+    index_complete = False
     for res in results[1:]:
-        if isinstance(res, list):
+        if isinstance(res, tuple):  # vía índice: (items, completo)
+            all_items.extend(res[0])
+            index_complete = bool(res[1])
+        elif isinstance(res, list):
             all_items.extend(res)
 
     result = dedupe_radar_items(filter_relevant(all_items, clean_q))
     if result:
-        _SEARCH_CACHE[cache_key] = (time.monotonic(), list(result))
+        # Si el índice limitó, el total es parcial: caché corta para
+        # que repetir la búsqueda pasado el enfriamiento traiga el
+        # resto en vez de servir lo incompleto 10 minutos.
+        ttl = _SEARCH_CACHE_TTL if index_complete else 60.0
+        _SEARCH_CACHE[cache_key] = (time.monotonic(), list(result), ttl)
         _SEARCH_EMPTY_CACHE.pop(cache_key, None)
         return result
     # Sin resultados en vivo (p. ej. Arctic/PullPush limitando): servir
