@@ -843,6 +843,87 @@ async def _search_wordpress(
     return filter_relevant(items, query)[:limit]
 
 
+# Kits4Beats y AudioTools tienen Jetpack conectado: la API pública de
+# WordPress.com busca en sus posts sin clave y sin pasar por el
+# Cloudflare que bloquea al servidor (y al navegador en IP de centro de
+# datos) en kits4beats.com/wp-json. Verificado 2026-12-14:
+# sites/kits4beats.com/posts?search=maajins -> found 27 con 9 en el
+# título; rexv2 30/5, bleood 53/10, nine vicious 14/6, metro boomin
+# 93/9, y CORS Access-Control-Allow-Origin: *. Es la vía principal de
+# Kits4Beats; el índice tipo Google queda para Reddit/AudioTools.
+WORDPRESS_COM_SITES = {
+    "Kits4Beats": "kits4beats.com",
+    "AudioTools": "audiotools.me",
+}
+
+
+async def _search_wordpress_com(
+    client: httpx.AsyncClient, source_name: str, category: str, query: str, limit: int = 25
+) -> list[dict[str, Any]]:
+    domain = WORDPRESS_COM_SITES.get(source_name)
+    if not domain:
+        return []
+    # Término y alias corto en paralelo: WP busca en título+cuerpo y
+    # ordena por fecha, así que se piden 50 por término y la relevancia
+    # se decide aquí (título primero) con filter_relevant.
+    terms = [query] + [a for a in alias_search_terms(query)[:1] if a != query.lower()]
+
+    async def _one(term: str) -> list[dict[str, Any]]:
+        url = (
+            f"https://public-api.wordpress.com/rest/v1.1/sites/{domain}/posts"
+            f"?search={quote_plus(term)}&number=50"
+            f"&fields=ID,title,URL,date,excerpt,featured_image"
+        )
+        try:
+            resp = await client.get(url, timeout=9.0)
+            if resp.status_code != 200:
+                print(f"[radar-wpcom] {source_name} {term!r} estado {resp.status_code}")
+                return []
+            posts = (resp.json() or {}).get("posts") or []
+        except Exception as exc:
+            print(f"[radar-wpcom] {source_name} {term!r} error {type(exc).__name__}")
+            return []
+        out: list[dict[str, Any]] = []
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            link = str(post.get("URL") or "").strip()
+            title_clean = html.unescape(
+                _TAG_RE.sub("", str(post.get("title") or ""))
+            ).replace("\x00", "").strip()[:300]
+            if not link.startswith("http") or not title_clean:
+                continue
+            thumb = post.get("featured_image")
+            out.append(
+                {
+                    "title": title_clean,
+                    "source": source_name,
+                    "category": classify_category(title_clean, category),
+                    "url": link,
+                    "author": source_name,
+                    "thumbnail_url": thumb if isinstance(thumb, str) and thumb.startswith("http") else None,
+                    "summary": clean_html_summary(str(post.get("excerpt") or "")),
+                    "published_at": _parse_rss_date(post.get("date")),
+                }
+            )
+        return out
+
+    per_term = await asyncio.gather(*(_one(t) for t in terms), return_exceptions=True)
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for batch in per_term:
+        if not isinstance(batch, list):
+            continue
+        for item in batch:
+            if item["url"] in seen:
+                continue
+            seen.add(item["url"])
+            items.append(item)
+    relevant = filter_relevant(items, query)
+    print(f"[radar-wpcom] {source_name} {query!r} -> {len(relevant)} relevantes")
+    return relevant[:limit]
+
+
 # --- Búsqueda tipo Google por fuentes -------------------------------------
 # El usuario busca como en Google: un índice web ya tiene Reddit,
 # Kits4Beats y AudioTools indexados desde hace años, incluidos hilos de
@@ -904,11 +985,10 @@ def _index_queries(query: str, target_source: str) -> list[tuple[str, str, int]]
     short_alias = aliases[0] if aliases else None
 
     if target_source == "Kits4Beats":
-        qs = [(f"site:kits4beats.com {query} drum kit" if generic else f"site:kits4beats.com {query}", "Kits4Beats", 8)]
-        qs.append((f"site:kits4beats.com {query}", "Kits4Beats", 6))
-        if short_alias:
-            qs.append((f"site:kits4beats.com {short_alias} drum kit", "Kits4Beats", 8))
-        return qs
+        # Kits4Beats entra por WordPress.com (Jetpack); gastar índice
+        # aquí solo quemaba el límite de Brave desde la IP de Render y
+        # en producción devolvía 0 en todas las búsquedas.
+        return []
     if target_source == "AudioTools":
         return [(f"site:audiotools.me {query}", "AudioTools", 8)]
     if target_source.startswith("r/"):
@@ -918,18 +998,18 @@ def _index_queries(query: str, target_source: str) -> list[tuple[str, str, int]]
         if short_alias:
             qs.append((f"site:reddit.com {short_alias} drumkit", target_source, 8))
         return qs
-    # all: principales primero, variantes después, AudioTools al final.
+    # all: Reddit primero (r/Drumkits, r/kitsupplyyy), variantes de
+    # cobertura después y AudioTools al final. Kits4Beats ya no va por
+    # el índice: entra por WordPress.com y sus consultas site: eran
+    # las primeras en limitar desde Render, dejando la búsqueda sin
+    # índice entero y Kits4Beats en 0 en producción.
     qs: list[tuple[str, str, int]] = [
-        (f"site:kits4beats.com {query} drum kit" if generic else f"site:kits4beats.com {query}", "Kits4Beats", 8),
-        (f"site:reddit.com {query}{ctx}", "all", 8),
+        (f"site:reddit.com {query}{ctx}", "all", 10),
     ]
     if generic:
-        qs.append((f"site:kits4beats.com {query}", "Kits4Beats", 6))
         if short_alias:
             qs.append((f"site:reddit.com {short_alias} drumkit", "all", 8))
-            qs.append((f"site:kits4beats.com {short_alias} drum kit", "Kits4Beats", 6))
-        else:
-            qs.append((f"site:reddit.com {query} type drum kit", "all", 8))
+        qs.append((f"site:reddit.com {query} type drum kit", "all", 8))
     qs.append((f"site:audiotools.me {query}", "AudioTools", 6))
     return qs
 
@@ -1364,10 +1444,9 @@ async def search_all_radar_sources(
             [src for src in REDDIT_SOURCES if src["subreddit"] in wanted],
             key=lambda s: 0 if q_lower in s["subreddit"].lower() else 1,
         )
-        # Kits4Beats bloquea al servidor con Cloudflare (403 verificado en
-        # wp-json, RSS y sitemap): buscarlo aquí solo quemaba segundos en
-        # fallbacks. Se intenta desde el navegador del usuario y los ya
-        # guardados en Neon se encuentran igual.
+        # Kits4Beats bloquea al servidor con Cloudflare en su dominio,
+        # pero entra por la API pública de WordPress.com (Jetpack), ver
+        # _search_wordpress_com. AudioTools directo sigue como está.
         rss_targets = [s for s in RSS_SOURCES if s["name"] != "Kits4Beats"]
 
     collected_reddit: list[dict[str, Any]] = []
@@ -1407,6 +1486,26 @@ async def search_all_radar_sources(
             )
             for src in rss_targets
         ]
+        # WordPress.com (Jetpack): vía principal de Kits4Beats y respaldo
+        # de AudioTools. Sin clave, sin Cloudflare, ~2-3 s verificados.
+        wpcom_names = (
+            ["Kits4Beats", "AudioTools"]
+            if target_source == "all"
+            else [target_source] if target_source in WORDPRESS_COM_SITES else []
+        )
+        wpcom_tasks = [
+            asyncio.wait_for(
+                _search_wordpress_com(
+                    client,
+                    name,
+                    "pack" if name == "Kits4Beats" else "plugin",
+                    clean_q,
+                    limit=limit_per_source,
+                ),
+                timeout=12.0,
+            )
+            for name in wpcom_names
+        ]
         reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=14.0)
         # Vía principal tipo Google: índice web con consultas site: por
         # fuente. Es la que encuentra hilos antiguos (2023) que Neon,
@@ -1416,7 +1515,8 @@ async def search_all_radar_sources(
             timeout=23.0,
         )
         results = await asyncio.gather(
-            reddit_bounded, index_bounded, *rss_tasks, return_exceptions=True
+            reddit_bounded, index_bounded, *rss_tasks, *wpcom_tasks,
+            return_exceptions=True,
         )
 
     all_items: list[dict[str, Any]] = list(collected_reddit)
