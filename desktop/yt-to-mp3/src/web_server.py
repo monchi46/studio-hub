@@ -349,6 +349,7 @@ def _run_retry_worker(
     prev_summary: dict[str, Any],
     prev_fallbacks: list[dict[str, Any]],
     quality_mode: str = "direct",
+    only_320: bool = False,
 ) -> None:
     started_at = time.time()
     still_failed: list[dict[str, Any]] = []
@@ -360,7 +361,7 @@ def _run_retry_worker(
             duration_tolerance_sec=15.0,
             clean_metadata=True,
             allow_soundcloud_fallback=allow_soundcloud_fallback,
-            quality_mode=quality_mode,
+            quality_mode="prefer_320" if only_320 else quality_mode,
         )
         recovered, add_bytes, still_failed, new_fallbacks = retry_failed_tracks(
             tracks=tracks,
@@ -371,13 +372,25 @@ def _run_retry_worker(
             progress_callback=lambda f, grp, det: RUNTIME.emit_progress(0.05 + f * 0.92, "download", grp, det),
             cancel_event=RUNTIME.cancel_event,
             quality=quality,
+            only_320=only_320,
         )
         if RUNTIME.cancel_event.is_set():
             raise RuntimeError("Reintento cancelado por el usuario.")
 
-        merged_fallbacks = list(prev_fallbacks) + list(new_fallbacks)
-        total_ok = int(prev_summary.get("exported_tracks") or 0) + recovered
-        total_bytes = int(prev_summary.get("size_bytes") or 0) + add_bytes
+        if only_320:
+            merged_fallbacks = list(new_fallbacks)
+            still_failed = list(prev_summary.get("failed_tracks") or [])
+            total_ok = int(prev_summary.get("exported_tracks") or 0)
+            total_bytes = int(prev_summary.get("size_bytes") or 0)
+            real_320_cnt = int(prev_summary.get("real_320_count") or 0) + recovered
+            direct_cnt = max(0, int(prev_summary.get("direct_count") or 0) - recovered)
+        else:
+            merged_fallbacks = list(prev_fallbacks) + list(new_fallbacks)
+            total_ok = int(prev_summary.get("exported_tracks") or 0) + recovered
+            total_bytes = int(prev_summary.get("size_bytes") or 0) + add_bytes
+            real_320_cnt = int(prev_summary.get("real_320_count") or 0)
+            direct_cnt = int(prev_summary.get("direct_count") or 0)
+
         summary = {
             "exported_tracks": total_ok,
             "folders": prev_summary.get("folders") or [],
@@ -386,6 +399,9 @@ def _run_retry_worker(
             "elapsed_sec": max(1, int(round(time.time() - started_at))),
             "failed_tracks": still_failed,
             "fallback_tracks": merged_fallbacks,
+            "quality_mode": "prefer_320" if only_320 else (prev_summary.get("quality_mode") or quality_mode),
+            "real_320_count": real_320_cnt,
+            "direct_count": direct_cnt,
         }
         with RUNTIME.lock:
             RUNTIME.progress["status"] = "completed" if total_ok > 0 else "error"
@@ -703,7 +719,8 @@ class _Handler(BaseHTTPRequestHandler):
                 audio_format = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
                 mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "192"
                 allow_sc = bool(body.get("allow_soundcloud_fallback")) if "allow_soundcloud_fallback" in body else bool(cfg.get("allow_soundcloud_fallback", True))
-                q_mode = str(body.get("quality_mode") or cfg.get("quality_mode") or "direct").strip()
+                only_320 = bool(body.get("only_320"))
+                q_mode = "prefer_320" if only_320 else str(body.get("quality_mode") or cfg.get("quality_mode") or "direct").strip()
                 prev_summary = dict(RUNTIME.progress.get("summary") or {})
                 prev_fallbacks = list(RUNTIME.progress.get("fallback_tracks") or [])
 
@@ -712,19 +729,23 @@ class _Handler(BaseHTTPRequestHandler):
                 RUNTIME.progress = {
                     "fraction": 0.05,
                     "phase": "download",
-                    "playlist": "Reintento",
-                    "song": f"Reintentando {len(tracks)} pista(s)...",
+                    "playlist": "Reintento 320" if only_320 else "Reintento",
+                    "song": f"Reintentando {len(tracks)} pista(s) en 320..." if only_320 else f"Reintentando {len(tracks)} pista(s)...",
                     "status": "running",
                     "error": None,
                     "summary": prev_summary,
-                    "failed_tracks": [],
+                    "failed_tracks": list(prev_summary.get("failed_tracks") or []) if only_320 else [],
                     "fallback_tracks": prev_fallbacks,
                 }
 
-            RUNTIME.emit_log(f"↻ Reintentando {len(tracks)} pista(s) fallida(s)...")
+            RUNTIME.emit_log(
+                f"↻ Reintentando {len(tracks)} pista(s) no-320 en @deezload2bot..."
+                if only_320
+                else f"↻ Reintentando {len(tracks)} pista(s) fallida(s)..."
+            )
             threading.Thread(
                 target=_run_retry_worker,
-                args=(tracks, output_dir, audio_format, mp3_bitrate, allow_sc, prev_summary, prev_fallbacks, q_mode),
+                args=(tracks, output_dir, audio_format, mp3_bitrate, allow_sc, prev_summary, prev_fallbacks, q_mode, only_320),
                 daemon=True,
             ).start()
             self._send_json(200, {"started": True, "count": len(tracks)})

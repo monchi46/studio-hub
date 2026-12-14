@@ -1,7 +1,8 @@
 {
-  "version": "1.5.5",
+  "version": "1.5.6",
   "date": "2026-12-14",
   "changes": [
-    "Modo 320 real ahora conserva siempre el master oficial de Deezer (>=240 kbps / FLAC) aunque sea un master oscuro o lo-fi, en lugar de descartarlo para bajarlo de YouTube en menor calidad."
+    "Reintento automático en 320 al final de la playlist: si una pista da tiempo de espera agotado con @deezload2bot, se reintenta automáticamente al terminar la cola antes de caer a Modo directo.",
+    "Nuevo botón «Reintentar en 320» en el informe final para volver a intentar mejorar a 320 real cualquier pista que haya bajado en Modo directo."
   ]
 }

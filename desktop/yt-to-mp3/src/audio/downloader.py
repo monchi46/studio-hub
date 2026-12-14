@@ -661,6 +661,7 @@ def _download_single_spotify_entry(
     quality: DownloadQuality,
     log_callback: Callable[[str], None],
     cancel_event: threading.Event | None,
+    defer_on_tg_timeout: bool = False,
 ) -> tuple[Path | None, str | None, str]:
     import yt_dlp
 
@@ -682,6 +683,11 @@ def _download_single_spotify_entry(
             return cand320, None, "deezload-320"
         if err320 and "cancel" in err320.lower():
             return None, "Cancelado por el usuario.", ""
+        err_low = (err320 or "").lower()
+        is_temp_tg_err = any(k in err_low for k in ("tiempo de espera", "floodwait", "error telegram", "incompleto"))
+        if defer_on_tg_timeout and is_temp_tg_err:
+            log_callback(f"  ⏳ {err320} para '{stem}'; se reintentará en 320 automáticamente al final...")
+            return None, err320, "tg-retry"
         log_callback(f"  ⚠ 320 real no disponible para '{stem}' ({err320}); descargando en modo directo...")
 
     # Modo directo (etiquetado honesto: 192k para MP3 sobre Opus ~160k de YouTube, sin inflar a falso 320)
@@ -820,77 +826,95 @@ def _download_spotify_entries(
     lock = threading.Lock()
     workers = 2 if quality.quality_mode == "prefer_320" else MAX_DOWNLOAD_WORKERS
 
-    def _worker(idx_entry: tuple[int, dict[str, Any]]) -> tuple[dict[str, Any], Path | None, str | None, str]:
+    def _record_result(entry: dict[str, Any], path: Path | None, err: str | None, src: str) -> None:
+        nonlocal done
+        with lock:
+            done += 1
+            if progress_cb:
+                progress_cb(done, total, f"({done}/{total}) {entry.get('artist', '')} - {entry.get('title', '')}")
+        if path is not None:
+            if src != "cache" and quality.clean_metadata:
+                clean_file_tags(path, log_callback)
+            if dest_folder is not None and src != "cache":
+                dest_folder.mkdir(parents=True, exist_ok=True)
+                clean_stem = sanitize_filename_stem(strip_track_markers(path.stem), max_len=96)
+                dest_file = dest_folder / f"{clean_stem}{path.suffix.lower()}"
+                if not dest_file.exists():
+                    shutil.copy2(path, dest_file)
+                path = dest_file
+            accepted.append(path)
+            if quality_stats_out is not None and src != "cache":
+                if src == "deezload-320":
+                    quality_stats_out["real_320"] = quality_stats_out.get("real_320", 0) + 1
+                else:
+                    quality_stats_out["direct"] = quality_stats_out.get("direct", 0) + 1
+            is_non_320_fallback = quality.quality_mode == "prefer_320" and src not in ("deezload-320", "cache")
+            is_alt_source = quality.quality_mode != "prefer_320" and src not in ("youtube-music", "cache", "deezload-320")
+            if fallback_tracks_out is not None and src and (is_non_320_fallback or is_alt_source):
+                reason = (
+                    f"No es 320 real — descargada en modo directo ({source_labels.get(src, src)})"
+                    if is_non_320_fallback
+                    else f"Descargada desde {source_labels.get(src, src)}"
+                )
+                fallback_tracks_out.append({
+                    "playlist": target_name,
+                    "artist": str(entry.get("artist") or "Unknown Artist"),
+                    "title": str(entry.get("title") or ""),
+                    "url": str(entry.get("url") or ""),
+                    "cover_url": str(entry.get("cover_url") or ""),
+                    "target_folder": str(dest_folder or ""),
+                    "source": src,
+                    "reason": reason,
+                })
+        else:
+            reason = err or "No se pudo descargar"
+            log_callback(f"  ✗ Falló '{entry.get('artist', '')} - {entry.get('title', '')}': {reason}")
+            if failed_tracks_out is not None:
+                failed_tracks_out.append({
+                    "playlist": target_name,
+                    "artist": str(entry.get("artist") or "Unknown Artist"),
+                    "title": str(entry.get("title") or ""),
+                    "url": str(entry.get("url") or ""),
+                    "cover_url": str(entry.get("cover_url") or ""),
+                    "target_folder": str(dest_folder or ""),
+                    "reason": reason,
+                })
+
+    def _worker(idx_entry: tuple[int, dict[str, Any]], defer_tg: bool) -> tuple[int, dict[str, Any], Path | None, str | None, str]:
         idx, entry = idx_entry
         artist = str(entry.get("artist") or "Unknown Artist")
         title = str(entry.get("title") or "")
         existing = _find_existing_in_dest_folder(dest_folder, artist, title, fmt)
         if existing is not None:
             log_callback(f"  ✓ Ya existe en carpeta (omitida): {existing.name}")
-            return entry, existing, None, "cache"
-        # Directorio temporal exclusivo por pista: evita colisiones entre hilos.
-        work_dir = staging_dir / f"sp_{idx}_{sanitize_filename_stem(str(entry.get('id') or idx), 16)}"
+            return idx, entry, existing, None, "cache"
+        work_dir = staging_dir / f"sp_{idx}_{'r' if not defer_tg else 'a'}_{sanitize_filename_stem(str(entry.get('id') or idx), 16)}"
         work_dir.mkdir(parents=True, exist_ok=True)
         path, err, src = _download_single_spotify_entry(
-            entry, work_dir, fmt, mp3_bitrate, quality, log_callback, cancel_event
+            entry, work_dir, fmt, mp3_bitrate, quality, log_callback, cancel_event,
+            defer_on_tg_timeout=defer_tg,
         )
-        return entry, path, err, src
+        return idx, entry, path, err, src
 
+    deferred_tg: list[tuple[int, dict[str, Any]]] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(_worker, item) for item in enumerate(deduped)]
+        futures = [pool.submit(_worker, item, quality.quality_mode == "prefer_320") for item in enumerate(deduped)]
         for fut in as_completed(futures):
-            entry, path, err, src = fut.result()
-            with lock:
-                done += 1
-                if progress_cb:
-                    progress_cb(done, total, f"({done}/{total}) {entry.get('artist', '')} - {entry.get('title', '')}")
-            if path is not None:
-                if src != "cache" and quality.clean_metadata:
-                    clean_file_tags(path, log_callback)
-                if dest_folder is not None and src != "cache":
-                    dest_folder.mkdir(parents=True, exist_ok=True)
-                    clean_stem = sanitize_filename_stem(strip_track_markers(path.stem), max_len=96)
-                    dest_file = dest_folder / f"{clean_stem}{path.suffix.lower()}"
-                    if not dest_file.exists():
-                        shutil.copy2(path, dest_file)
-                    path = dest_file
-                accepted.append(path)
-                if quality_stats_out is not None and src != "cache":
-                    if src == "deezload-320":
-                        quality_stats_out["real_320"] = quality_stats_out.get("real_320", 0) + 1
-                    else:
-                        quality_stats_out["direct"] = quality_stats_out.get("direct", 0) + 1
-                is_non_320_fallback = quality.quality_mode == "prefer_320" and src not in ("deezload-320", "cache")
-                is_alt_source = quality.quality_mode != "prefer_320" and src not in ("youtube-music", "cache", "deezload-320")
-                if fallback_tracks_out is not None and src and (is_non_320_fallback or is_alt_source):
-                    reason = (
-                        f"No es 320 real — descargada en modo directo ({source_labels.get(src, src)})"
-                        if is_non_320_fallback
-                        else f"Descargada desde {source_labels.get(src, src)}"
-                    )
-                    fallback_tracks_out.append({
-                        "playlist": target_name,
-                        "artist": str(entry.get("artist") or "Unknown Artist"),
-                        "title": str(entry.get("title") or ""),
-                        "url": str(entry.get("url") or ""),
-                        "cover_url": str(entry.get("cover_url") or ""),
-                        "target_folder": str(dest_folder or ""),
-                        "source": src,
-                        "reason": reason,
-                    })
-            else:
-                reason = err or "No se pudo descargar"
-                log_callback(f"  ✗ Falló '{entry.get('artist', '')} - {entry.get('title', '')}': {reason}")
-                if failed_tracks_out is not None:
-                    failed_tracks_out.append({
-                        "playlist": target_name,
-                        "artist": str(entry.get("artist") or "Unknown Artist"),
-                        "title": str(entry.get("title") or ""),
-                        "url": str(entry.get("url") or ""),
-                        "cover_url": str(entry.get("cover_url") or ""),
-                        "target_folder": str(dest_folder or ""),
-                        "reason": reason,
-                    })
+            idx, entry, path, err, src = fut.result()
+            if src == "tg-retry":
+                deferred_tg.append((idx, entry))
+                continue
+            _record_result(entry, path, err, src)
+
+    # Segunda pasada automática secuencial para pistas que dieron timeout con @deezload2bot
+    if deferred_tg and not (cancel_event and cancel_event.is_set()):
+        log_callback(f"↻ Reintentando automáticamente {len(deferred_tg)} pista(s) que dieron tiempo de espera en @deezload2bot...")
+        for idx, entry in deferred_tg:
+            if cancel_event and cancel_event.is_set():
+                break
+            _, entry_r, path_r, err_r, src_r = _worker((idx, entry), False)
+            _record_result(entry_r, path_r, err_r, src_r)
+
     return accepted
 
 
@@ -1260,8 +1284,9 @@ def retry_failed_tracks(
     progress_callback: Callable[[float, str, str], None] | None = None,
     cancel_event: threading.Event | None = None,
     quality: DownloadQuality | None = None,
+    only_320: bool = False,
 ) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]]]:
-    """Reintenta únicamente una lista de pistas fallidas y las guarda directamente en su carpeta destino."""
+    """Reintenta pistas fallidas o intenta mejorar pistas no-320 mediante @deezload2bot."""
     _ensure_env()
     fmt = (fmt or "mp3").lower().strip()
     if fmt not in ("mp3", "flac", "m4a", "wav"):
@@ -1275,6 +1300,7 @@ def retry_failed_tracks(
     still_failed: list[dict[str, Any]] = []
     fallbacks: list[dict[str, Any]] = []
     source_labels = {
+        "youtube-music": "YouTube Music (modo directo)",
         "soundcloud": "SoundCloud (no disponible en YouTube Music)",
         "youtube-video": "YouTube Vídeo (sin versión oficial en YouTube Music)",
         "youtube-search": "YouTube búsqueda directa",
@@ -1303,9 +1329,19 @@ def retry_failed_tracks(
                 "cover_url": cover_url,
                 "duration_sec": tr.get("duration_sec"),
             }
-            cand, err, src = _download_single_spotify_entry(
-                entry, work_dir, fmt, mp3_bitrate, quality, log_callback, cancel_event
-            )
+            if only_320:
+                stem = _build_track_stem(artist, title, max_len=96)
+                expected = float(entry.get("duration_sec") or 0) or None
+                tol = max(25.0, float(quality.duration_tolerance_sec or 15.0) * 2.0)
+                cand, err = _try_deezload_320(
+                    artist, title, entry["url"] or None, work_dir, stem, fmt,
+                    expected, tol, cover_url, log_callback, cancel_event,
+                )
+                src = "deezload-320" if cand else ""
+            else:
+                cand, err, src = _download_single_spotify_entry(
+                    entry, work_dir, fmt, mp3_bitrate, quality, log_callback, cancel_event
+                )
             if cand and cand.exists():
                 if quality.clean_metadata:
                     clean_file_tags(cand, log_callback)
@@ -1315,7 +1351,7 @@ def retry_failed_tracks(
                 shutil.copy2(cand, dest_file)
                 recovered += 1
                 total_bytes += dest_file.stat().st_size
-                if src and src not in ("youtube-music", "cache"):
+                if src and src not in ("youtube-music", "cache", "deezload-320"):
                     fallbacks.append({
                         "playlist": playlist, "artist": artist, "title": title,
                         "url": entry["url"], "cover_url": cover_url or "",
@@ -1323,13 +1359,22 @@ def retry_failed_tracks(
                         "reason": f"Descargada desde {source_labels.get(src, src)}",
                     })
             else:
-                reason = err or "No se pudo descargar"
-                log_callback(f"  ✗ Sigue fallando '{artist} - {title}': {reason}")
-                still_failed.append({
-                    "playlist": playlist, "artist": artist, "title": title,
-                    "url": entry["url"], "cover_url": cover_url or "",
-                    "target_folder": str(dest_folder), "reason": reason,
-                })
+                reason = err or "No disponible en 320 real"
+                if only_320:
+                    log_callback(f"  ⚠ Sigue sin 320 real '{artist} - {title}': {reason}")
+                    fallbacks.append({
+                        "playlist": playlist, "artist": artist, "title": title,
+                        "url": entry["url"], "cover_url": cover_url or "",
+                        "target_folder": str(dest_folder), "source": str(tr.get("source") or "direct"),
+                        "reason": str(tr.get("reason") or f"No es 320 real ({reason})"),
+                    })
+                else:
+                    log_callback(f"  ✗ Sigue fallando '{artist} - {title}': {reason}")
+                    still_failed.append({
+                        "playlist": playlist, "artist": artist, "title": title,
+                        "url": entry["url"], "cover_url": cover_url or "",
+                        "target_folder": str(dest_folder), "reason": reason,
+                    })
             if progress_callback:
                 progress_callback(idx / total, playlist, f"({idx}/{total}) {artist} - {title}")
     finally:

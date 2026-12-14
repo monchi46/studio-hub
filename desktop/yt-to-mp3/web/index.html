@@ -616,6 +616,7 @@
         <div class="actions-row">
           <button class="btn btn-primary" onclick="openOutputFolder()"><svg class="icon"><use href="#i-folder-open"/></svg>Abrir carpeta</button>
           <button id="retry-btn" class="btn hidden" onclick="retryFailed()"><svg class="icon"><use href="#i-refresh"/></svg><span>Reintentar fallidas</span></button>
+          <button id="retry-320-btn" class="btn hidden" onclick="retryNon320()"><svg class="icon"><use href="#i-refresh"/></svg><span>Reintentar en 320</span></button>
           <button class="btn" onclick="resetFlow()">Nueva descarga</button>
         </div>
       </div>
@@ -1179,33 +1180,46 @@
     function updateRetryButton() {
       const pending = state.issues.filter((it) => it.type === "err" && !it.resolved);
       const btn = $("retry-btn");
-      if (!btn) return;
-      if (pending.length) {
-        btn.querySelector("span").textContent = `Reintentar fallidas (${pending.length})`;
-        btn.classList.remove("hidden");
-      } else {
-        btn.classList.add("hidden");
+      if (btn) {
+        if (pending.length) {
+          btn.querySelector("span").textContent = `Reintentar fallidas (${pending.length})`;
+          btn.classList.remove("hidden");
+        } else {
+          btn.classList.add("hidden");
+        }
+      }
+      const non320 = state.issues.filter((it) => it.type === "warn" && !it.resolved && state.qualityMode === "prefer_320");
+      const btn320 = $("retry-320-btn");
+      if (btn320) {
+        if (non320.length) {
+          btn320.querySelector("span").textContent = `Reintentar en 320 (${non320.length})`;
+          btn320.classList.remove("hidden");
+        } else {
+          btn320.classList.add("hidden");
+        }
       }
     }
 
-    async function retryFailed() {
-      const pending = state.issues.filter((it) => it.type === "err" && !it.resolved);
-      if (!pending.length || state.running) return;
+    async function _startRetry(tracks, only320) {
+      if (!tracks.length || state.running) return;
       stopPreview();
-      beginRun(`Reintentando ${pending.length} fallida${pending.length === 1 ? "" : "s"}…`);
-      $("run-phase").textContent = "Paso 3 de 3 · Reintentando";
+      beginRun(only320
+        ? `Reintentando ${tracks.length} pista${tracks.length === 1 ? "" : "s"} en 320…`
+        : `Reintentando ${tracks.length} fallida${tracks.length === 1 ? "" : "s"}…`);
+      $("run-phase").textContent = only320 ? "Paso 3 de 3 · Reintentando en 320" : "Paso 3 de 3 · Reintentando";
       setProgress(0.05);
 
       const res = await fetch("/api/download/retry-failed", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tracks: pending,
+          tracks,
           output_dir: $("output-dir").value.trim() || state.outputDir,
           audio_format: state.fmt,
           mp3_bitrate: state.bitrate,
           allow_soundcloud_fallback: state.allowSoundcloud,
-          quality_mode: state.qualityMode,
+          quality_mode: only320 ? "prefer_320" : state.qualityMode,
+          only_320: !!only320,
         }),
       }).catch(() => null);
       if (!res || !res.ok) {
@@ -1219,6 +1233,16 @@
       clearInterval(state.pollTimer);
       state.pollTimer = setInterval(pollStatus, 900);
       pollStatus();
+    }
+
+    async function retryFailed() {
+      const pending = state.issues.filter((it) => it.type === "err" && !it.resolved);
+      await _startRetry(pending, false);
+    }
+
+    async function retryNon320() {
+      const non320 = state.issues.filter((it) => it.type === "warn" && !it.resolved);
+      await _startRetry(non320, true);
     }
 
     function renderIssues() {
