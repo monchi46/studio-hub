@@ -1,10 +1,9 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "date": "2026-12-14",
   "changes": [
-    "Nuevo Modo 320 real preferible vía Telegram (@deezload2bot, sesión 100% local en tu PC) con verificación espectral automática y respaldo automático a Modo directo con aviso por pista.",
-    "Aviso de tiempo estimado dinámico según el número de canciones en cola al usar el Modo 320 real.",
-    "Nuevo Chequeador de calidad 320 en lote (pestaña Calidad) para analizar varias canciones de tu ordenador a la vez y detectar falsos 320 re-codificados.",
-    "Modo directo honesto: guarda en la mejor calidad real disponible (~160–192 kbps) sin inflar falsamente a 320 kbps."
+    "Inicio de sesión en Telegram simplificado: ahora cada usuario solo tiene que introducir su número de teléfono y el código de verificación (sin crear API ID/Hash).",
+    "Mayor tasa de éxito en Modo 320 real: si @deezload2bot no encuentra una canción por enlace de Spotify, reintenta automáticamente buscando por artista principal y título.",
+    "Chequeador 320 ajustado para no descartar masters oscuros/lo-fi genuinos de Deezer (>=280 kbps reales sin muro seco)."
   ]
 }

@@ -480,11 +480,11 @@
           <button id="tg-logout-btn" class="btn btn-sm btn-danger hidden" onclick="tgLogout()">Desconectar</button>
         </div>
         <div id="tg-form-wrap">
-          <div class="tg-grid">
+          <div id="tg-api-wrap" class="tg-grid" style="margin-bottom:10px;">
             <div class="field"><input id="tg-api-id" type="text" inputmode="numeric" placeholder="API ID (ej. 12345678)" autocomplete="off" /></div>
             <div class="field"><input id="tg-api-hash" type="password" placeholder="API Hash" autocomplete="off" /></div>
           </div>
-          <div class="field tg-row-field" style="margin-top:10px;">
+          <div class="field tg-row-field">
             <input id="tg-phone" type="tel" placeholder="Teléfono con prefijo (ej. +34600112233)" autocomplete="off" />
             <button id="tg-send-btn" class="btn btn-primary btn-sm" onclick="tgSendCode()">Enviar código</button>
           </div>
@@ -803,11 +803,14 @@
         const res = await fetch("/api/telegram/status");
         const st = await res.json();
         state.tgAuthorized = !!st.authorized;
+        state.tgHasDefaultApp = !!st.has_default_app;
         const dot = $("tg-dot");
         const title = $("tg-status-title");
         const sub = $("tg-status-sub");
         const form = $("tg-form-wrap");
+        const apiWrap = $("tg-api-wrap");
         const logoutBtn = $("tg-logout-btn");
+        if (apiWrap) apiWrap.classList.toggle("hidden", state.tgHasDefaultApp);
         if (st.authorized) {
           dot.className = "status-dot status-ok";
           title.textContent = `Telegram conectado (${st.phone_masked || "cuenta local"})`;
@@ -817,7 +820,9 @@
         } else {
           dot.className = "status-dot status-warn";
           title.textContent = "Telegram no conectado";
-          sub.textContent = "Conecta tu cuenta una sola vez (sesión 100% local en tu PC). Obtén API ID y API Hash gratis en my.telegram.org → API development tools.";
+          sub.textContent = state.tgHasDefaultApp
+            ? "Conecta tu Telegram una sola vez con tu número y código de verificación (sesión 100% local en tu PC)."
+            : "Conecta tu cuenta una sola vez (sesión 100% local en tu PC). Obtén API ID y API Hash gratis en my.telegram.org → API development tools.";
           form.classList.remove("hidden");
           logoutBtn.classList.add("hidden");
         }
@@ -828,8 +833,10 @@
       const api_id = parseInt(($("tg-api-id").value || "").trim(), 10) || 0;
       const api_hash = ($("tg-api-hash").value || "").trim();
       const phone = ($("tg-phone").value || "").trim();
-      if (!api_id || !api_hash || !phone) {
-        showToast("Rellena API ID, API Hash y teléfono con prefijo (+34…).");
+      if (!phone || (!state.tgHasDefaultApp && (!api_id || !api_hash))) {
+        showToast(state.tgHasDefaultApp
+          ? "Introduce tu número de teléfono con prefijo (ej. +34600112233)."
+          : "Rellena API ID, API Hash y teléfono con prefijo (+34…).");
         return;
       }
       const btn = $("tg-send-btn");

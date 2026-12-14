@@ -18,3 +18,4 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 .neon
+desktop/yt-to-mp3/src/audio/_tg_app_creds.py

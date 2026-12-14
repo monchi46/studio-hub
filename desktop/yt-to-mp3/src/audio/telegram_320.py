@@ -29,6 +29,20 @@ _LAST_REQ_TS = 0.0
 _PENDING_AUTH: dict[str, Any] = {}
 
 
+def _get_default_app_creds() -> tuple[int, str]:
+    try:
+        from src.audio._tg_app_creds import DEFAULT_API_HASH, DEFAULT_API_ID  # type: ignore[import-not-found]
+        if int(DEFAULT_API_ID) > 0 and str(DEFAULT_API_HASH).strip():
+            return int(DEFAULT_API_ID), str(DEFAULT_API_HASH).strip()
+    except Exception:
+        pass
+    env_id = int(os.environ.get("YTMP3_TG_API_ID") or 0)
+    env_hash = str(os.environ.get("YTMP3_TG_API_HASH") or "").strip()
+    if env_id > 0 and env_hash:
+        return env_id, env_hash
+    return 0, ""
+
+
 def _tg_dir() -> Path:
     base = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "YTtoMP3"
     base.mkdir(parents=True, exist_ok=True)
@@ -83,14 +97,16 @@ def _run_coro(coro: Any) -> Any:
 
 def get_telegram_status() -> dict[str, Any]:
     meta = _load_tg_meta()
-    api_id = int(meta.get("api_id") or 0)
-    api_hash = str(meta.get("api_hash") or "").strip()
+    def_id, def_hash = _get_default_app_creds()
+    api_id = int(meta.get("api_id") or 0) or def_id
+    api_hash = str(meta.get("api_hash") or "").strip() or def_hash
     phone = str(meta.get("phone") or "").strip()
     session_exists = Path(_tg_session_prefix() + ".session").is_file()
     authorized = bool(meta.get("authorized")) and session_exists and api_id > 0 and bool(api_hash)
     return {
         "configured": api_id > 0 and bool(api_hash),
         "authorized": authorized,
+        "has_default_app": def_id > 0 and bool(def_hash),
         "phone_masked": _mask_phone(phone) if phone else "",
         "api_id_set": api_id > 0,
         "bot": f"@{DEEZLOAD_BOT}",
@@ -100,11 +116,12 @@ def get_telegram_status() -> dict[str, Any]:
 def send_telegram_code(api_id: int, api_hash: str, phone: str) -> dict[str, Any]:
     from telethon import TelegramClient  # type: ignore[import-not-found]
 
-    api_id = int(api_id)
-    api_hash = str(api_hash or "").strip()
+    def_id, def_hash = _get_default_app_creds()
+    api_id = int(api_id or 0) or def_id
+    api_hash = str(api_hash or "").strip() or def_hash
     phone = str(phone or "").strip()
     if api_id <= 0 or not api_hash or not phone:
-        raise ValueError("Introduce API ID, API Hash y número de teléfono (con prefijo, ej. +34...).")
+        raise ValueError("Introduce tu número de teléfono con prefijo (ej. +34...) y, si no están integrados, API ID y API Hash.")
 
     async def _send() -> dict[str, Any]:
         client = TelegramClient(_tg_session_prefix(), api_id, api_hash)
@@ -239,80 +256,121 @@ def download_track_via_deezload(
                 return None, "Sesión de Telegram expirada; reconecta en Ajustes."
 
             bot = await client.get_entity(DEEZLOAD_BOT)
-            last_msgs = await client.get_messages(bot, limit=1)
-            min_id = last_msgs[0].id if last_msgs else 0
 
-            # Enviar enlace directo de Spotify si existe (más preciso), si no texto Artista - Título
-            query = spotify_url.strip() if (spotify_url and "open.spotify.com/track/" in spotify_url) else f"{artist} - {title}".strip(" -")
-            try:
-                sent = await client.send_message(bot, query)
-                min_id = max(min_id, sent.id)
-            except FloodWaitError as fw:
-                wait_s = int(getattr(fw, "seconds", 0) or 0)
-                if wait_s <= 45 and not (cancel_event and cancel_event.is_set()):
-                    if log_callback:
-                        log_callback(f"  Telegram pidió pausa de {wait_s} s (FloodWait)...")
-                    for _ in range(wait_s):
-                        if cancel_event and cancel_event.is_set():
-                            return None, "Cancelado por el usuario."
-                        await asyncio.sleep(1.0)
-                    sent = await client.send_message(bot, query)
-                    min_id = max(min_id, sent.id)
-                else:
-                    return None, f"Telegram FloodWait ({wait_s} s)."
+            # Construimos hasta 2 intentos: 1) enlace directo Spotify (si existe), 2) texto limpio (primer artista + título)
+            import re
+            first_artist = re.split(r"[,&/]|\bfeat\.?\b|\bft\.?\b", artist or "", maxsplit=1, flags=re.IGNORECASE)[0].strip()
+            clean_title = re.sub(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\b[^\)\]]*[\)\]]", "", title or "", flags=re.IGNORECASE).strip()
+            clean_title = clean_title.replace("#", "").strip()
+            text_query = f"{first_artist} {clean_title}".strip() if first_artist else clean_title
 
-            deadline = time.time() + timeout_sec
-            clicked_button = False
-            while time.time() < deadline:
+            queries: list[str] = []
+            if spotify_url and "open.spotify.com/track/" in spotify_url:
+                queries.append(spotify_url.strip())
+            if text_query and text_query not in queries:
+                queries.append(text_query)
+            if not queries:
+                queries.append(f"{artist} - {title}".strip(" -"))
+
+            last_err = "@deezload2bot no encontró esta pista en Deezer."
+
+            for q_idx, query in enumerate(queries):
                 if cancel_event and cancel_event.is_set():
                     return None, "Cancelado por el usuario."
-                await asyncio.sleep(1.4)
-                msgs = await client.get_messages(bot, min_id=min_id, limit=8)
-                for m in reversed(msgs):
-                    if m.out:
-                        continue
-                    # 1) Si el bot devolvió archivo de audio/documento (.mp3 / .flac)
-                    if m.audio or (m.document and (m.file and (m.file.ext or "").lower() in (".mp3", ".flac", ".m4a", ".wav"))):
-                        ext = (m.file.ext if m.file and m.file.ext else ".mp3").lower()
-                        raw_dl = work_dir / f"tg_raw{ext}"
-                        await client.download_media(m, file=str(raw_dl))
-                        if not raw_dl.is_file() or raw_dl.stat().st_size < 100 * 1024:
-                            raw_dl.unlink(missing_ok=True)
-                            return None, "Archivo de @deezload2bot incompleto."
-                        final_path = work_dir / f"{stem}.{fmt}"
-                        _convert_audio_file(raw_dl, final_path, fmt, bitrate="320k")
-                        if raw_dl.exists() and raw_dl.resolve() != final_path.resolve():
-                            raw_dl.unlink(missing_ok=True)
-                        return final_path, ""
+                if q_idx > 0:
+                    if log_callback:
+                        log_callback(f"  ↻ Reintentando en @deezload2bot por texto: {query}")
+                    await asyncio.sleep(2.0)
 
-                    # 2) Si el bot devolvió botones inline de selección, elegir el mejor candidato
-                    if not clicked_button and m.buttons:
-                        from src.audio.downloader import _match_score
+                last_msgs = await client.get_messages(bot, limit=1)
+                min_id = last_msgs[0].id if last_msgs else 0
 
-                        best_btn = None
-                        best_sc = -1.0
-                        for row in m.buttons:
-                            for btn in row:
-                                txt = str(getattr(btn, "text", "") or "").strip()
-                                if not txt or any(x in txt.lower() for x in ("cancel", "close", "next", "prev", "back", "settings", "quality")):
-                                    continue
-                                sc = _match_score(artist, title, "", txt)
-                                if sc is not None and sc > best_sc:
-                                    best_sc = sc
-                                    best_btn = btn
-                        if best_btn is not None:
-                            clicked_button = True
-                            try:
-                                await best_btn.click()
-                            except Exception:
-                                pass
+                try:
+                    sent = await client.send_message(bot, query)
+                    min_id = max(min_id, sent.id)
+                except FloodWaitError as fw:
+                    wait_s = int(getattr(fw, "seconds", 0) or 0)
+                    if wait_s <= 45 and not (cancel_event and cancel_event.is_set()):
+                        if log_callback:
+                            log_callback(f"  Telegram pidió pausa de {wait_s} s (FloodWait)...")
+                        for _ in range(wait_s):
+                            if cancel_event and cancel_event.is_set():
+                                return None, "Cancelado por el usuario."
+                            await asyncio.sleep(1.0)
+                        sent = await client.send_message(bot, query)
+                        min_id = max(min_id, sent.id)
+                    else:
+                        return None, f"Telegram FloodWait ({wait_s} s)."
 
-                    # 3) Si el bot respondió texto de "no encontrado"
-                    txt_low = str(m.raw_text or "").lower()
-                    if any(w in txt_low for w in ("not found", "no result", "nothing found", "no encontrad", "track unavailable", "error")):
-                        return None, "@deezload2bot no encontró esta pista en Deezer."
+                per_try_timeout = 22.0 if (q_idx == 0 and len(queries) > 1) else timeout_sec
+                deadline = time.time() + per_try_timeout
+                clicked_button = False
+                try_failed = False
 
-            return None, "Tiempo de espera agotado con @deezload2bot."
+                while time.time() < deadline:
+                    if cancel_event and cancel_event.is_set():
+                        return None, "Cancelado por el usuario."
+                    await asyncio.sleep(1.4)
+                    msgs = await client.get_messages(bot, min_id=min_id, limit=8)
+                    for m in reversed(msgs):
+                        if m.out:
+                            continue
+                        # 1) Si el bot devolvió archivo de audio/documento (.mp3 / .flac)
+                        if m.audio or (m.document and (m.file and (m.file.ext or "").lower() in (".mp3", ".flac", ".m4a", ".wav"))):
+                            ext = (m.file.ext if m.file and m.file.ext else ".mp3").lower()
+                            raw_dl = work_dir / f"tg_raw{ext}"
+                            await client.download_media(m, file=str(raw_dl))
+                            if not raw_dl.is_file() or raw_dl.stat().st_size < 100 * 1024:
+                                raw_dl.unlink(missing_ok=True)
+                                last_err = "Archivo de @deezload2bot incompleto."
+                                try_failed = True
+                                break
+                            final_path = work_dir / f"{stem}.{fmt}"
+                            _convert_audio_file(raw_dl, final_path, fmt, bitrate="320k")
+                            if raw_dl.exists() and raw_dl.resolve() != final_path.resolve():
+                                raw_dl.unlink(missing_ok=True)
+                            return final_path, ""
+
+                        # 2) Si el bot devolvió botones inline de selección, elegir el mejor candidato
+                        if not clicked_button and m.buttons:
+                            from src.audio.downloader import _match_score
+
+                            best_btn = None
+                            best_sc = -1.0
+                            fallback_btns = []
+                            for row in m.buttons:
+                                for btn in row:
+                                    txt = str(getattr(btn, "text", "") or "").strip()
+                                    low = txt.lower()
+                                    if not txt or any(x in low for x in ("cancel", "close", "next", "prev", "back", "settings", "quality", "album", "artist", "playlist")):
+                                        continue
+                                    fallback_btns.append(btn)
+                                    sc = _match_score(artist, title, "", txt)
+                                    if sc is not None and sc > best_sc:
+                                        best_sc = sc
+                                        best_btn = btn
+                            if best_btn is None and len(fallback_btns) == 1:
+                                best_btn = fallback_btns[0]
+                            if best_btn is not None:
+                                clicked_button = True
+                                deadline = max(deadline, time.time() + 25.0)
+                                try:
+                                    await best_btn.click()
+                                except Exception:
+                                    pass
+
+                        # 3) Si el bot respondió texto de "no encontrado"
+                        txt_low = str(m.raw_text or "").lower()
+                        if any(w in txt_low for w in ("not found", "no result", "nothing found", "no encontrad", "track unavailable", "error")):
+                            last_err = "@deezload2bot no encontró esta pista en Deezer."
+                            try_failed = True
+                            break
+                    if try_failed:
+                        break
+                if not try_failed:
+                    last_err = "Tiempo de espera agotado con @deezload2bot."
+
+            return None, last_err
         finally:
             await client.disconnect()
 

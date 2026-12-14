@@ -56,6 +56,23 @@ jobs:
           Expand-Archive -Path "deno.zip" -DestinationPath "bin" -Force
           Remove-Item "deno.zip" -Force
 
+      - name: Inject Telegram app credentials (if configured)
+        shell: pwsh
+        working-directory: desktop/yt-to-mp3
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if ($env:TELEGRAM_API_ID -and $env:TELEGRAM_API_HASH) {
+            @"
+          DEFAULT_API_ID = int("$($env:TELEGRAM_API_ID)".strip())
+          DEFAULT_API_HASH = "$($env:TELEGRAM_API_HASH)".strip()
+          "@ | Set-Content -Path "src/audio/_tg_app_creds.py" -Encoding UTF8
+            Write-Host "Telegram app credentials injected into build."
+          } else {
+            Write-Host "No TELEGRAM_API_ID/HASH secrets set; app will ask users for API ID/Hash."
+          }
+
       - name: Build YTtoMP3.exe (PyInstaller)
         working-directory: desktop/yt-to-mp3
         run: python build.py
