@@ -1,8 +1,9 @@
 {
-  "version": "1.6.1",
+  "version": "1.6.2",
   "date": "2026-12-14",
   "changes": [
-    "Corregido el parpadeo visual en Actividad en vivo (solo actualiza el listado cuando cambia una pista o estado, preservando el scroll).",
-    "Estabilidad reforzada para playlists grandes (100–500+ canciones): limpieza inmediata de archivos temporales pista a pista (sin llenar %TEMP%), aislamiento de errores por canción, pausa preventiva cada 25 pistas en Telegram, FloodWait hasta 180 s, reconexión automática ante cortes de red y timeout en descarga de media."
+    "Nuevas mini-ilustraciones animadas en gris/negro plano en los botones de Modo de descarga (Directo vs 320 real), Onboarding y Chequeador de calidad 320.",
+    "Nuevo botón «Comprobar actualizaciones» dentro de Ajustes junto con la versión instalada.",
+    "Textos actualizados: Modo 320 real («Mejor calidad · pensado para salas o CDJs») y Modo directo («Mejor opción para escuchar y guardar en el móvil, buena relación calidad-peso de archivo»)."
   ]
 }
