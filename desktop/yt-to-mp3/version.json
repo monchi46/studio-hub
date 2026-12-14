@@ -1,8 +1,10 @@
 {
-  "version": "1.4.2",
+  "version": "1.5.0",
   "date": "2026-12-14",
   "changes": [
-    "Corregido el error HTTP 400 al paginar playlists de Spotify de más de 100 canciones cuando el reloj del PC tiene desfase con Spotify (sincronización automática con server-time de Spotify).",
-    "Reintento automático de sincronización ante HTTP 400 antes de recurrir a la lectura básica."
+    "Nuevo Modo 320 real preferible vía Telegram (@deezload2bot, sesión 100% local en tu PC) con verificación espectral automática y respaldo automático a Modo directo con aviso por pista.",
+    "Aviso de tiempo estimado dinámico según el número de canciones en cola al usar el Modo 320 real.",
+    "Nuevo Chequeador de calidad 320 en lote (pestaña Calidad) para analizar varias canciones de tu ordenador a la vez y detectar falsos 320 re-codificados.",
+    "Modo directo honesto: guarda en la mejor calidad real disponible (~160–192 kbps) sin inflar falsamente a 320 kbps."
   ]
 }

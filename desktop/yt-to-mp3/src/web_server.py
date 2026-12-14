@@ -25,6 +25,13 @@ from src.audio.downloader import (
     search_soundcloud_candidates,
     strip_track_markers,
 )
+from src.audio.quality_checker import check_audio_files_batch
+from src.audio.telegram_320 import (
+    get_telegram_status,
+    logout_telegram,
+    send_telegram_code,
+    verify_telegram_code,
+)
 from src.core.url_parser import (
     fetch_soundcloud_metadata,
     fetch_youtube_metadata,
@@ -125,9 +132,10 @@ def _load_config() -> dict[str, Any]:
     defaults = {
         "output_dir": _default_output_dir(),
         "audio_format": "mp3",
-        "mp3_bitrate": "320",
+        "mp3_bitrate": "192",
         "org_mode": "playlist",
         "allow_soundcloud_fallback": True,
+        "quality_mode": "direct",
     }
     p = _config_path()
     if p.exists():
@@ -236,9 +244,11 @@ def _run_download_worker(
     audio_format: str,
     mp3_bitrate: str,
     allow_soundcloud_fallback: bool = True,
+    quality_mode: str = "direct",
 ) -> None:
     failed_tracks: list[dict[str, Any]] = []
     fallback_tracks: list[dict[str, Any]] = []
+    quality_stats: dict[str, int] = {"real_320": 0, "direct": 0}
     started_at = time.time()
     staging_dir = Path(tempfile.mkdtemp(prefix="yt_to_mp3_"))
     try:
@@ -252,6 +262,7 @@ def _run_download_worker(
             duration_tolerance_sec=15.0,
             clean_metadata=True,
             allow_soundcloud_fallback=allow_soundcloud_fallback,
+            quality_mode=quality_mode,
         )
         grouped = prepare_grouped_sources(
             grouped_sources=sources,
@@ -266,6 +277,7 @@ def _run_download_worker(
             fallback_tracks_out=fallback_tracks,
             dest_root=dest_root,
             org_mode=org_mode,
+            quality_stats_out=quality_stats,
         )
 
         if RUNTIME.cancel_event.is_set():
@@ -291,6 +303,9 @@ def _run_download_worker(
             "elapsed_sec": max(1, int(round(time.time() - started_at))),
             "failed_tracks": failed_tracks,
             "fallback_tracks": fallback_tracks,
+            "quality_mode": quality_mode,
+            "real_320_count": quality_stats.get("real_320", 0),
+            "direct_count": quality_stats.get("direct", 0),
         }
         with RUNTIME.lock:
             RUNTIME.progress["status"] = "completed"
@@ -320,6 +335,7 @@ def _run_retry_worker(
     allow_soundcloud_fallback: bool,
     prev_summary: dict[str, Any],
     prev_fallbacks: list[dict[str, Any]],
+    quality_mode: str = "direct",
 ) -> None:
     started_at = time.time()
     still_failed: list[dict[str, Any]] = []
@@ -331,6 +347,7 @@ def _run_retry_worker(
             duration_tolerance_sec=15.0,
             clean_metadata=True,
             allow_soundcloud_fallback=allow_soundcloud_fallback,
+            quality_mode=quality_mode,
         )
         recovered, add_bytes, still_failed, new_fallbacks = retry_failed_tracks(
             tracks=tracks,
@@ -399,6 +416,40 @@ def _pick_folder_dialog(initial_dir: str) -> str | None:
         return None
 
 
+def _pick_audio_files_dialog(initial_dir: str) -> list[str]:
+    win = RUNTIME._webview_window
+    start = initial_dir if Path(initial_dir).exists() else str(Path.home())
+    if win is not None:
+        try:
+            import webview
+            res = win.create_file_dialog(
+                webview.OPEN_DIALOG,
+                directory=start,
+                allow_multiple=True,
+                file_types=("Archivos de audio (*.mp3;*.flac;*.wav;*.m4a;*.ogg;*.opus)", "Todos (*.*)"),
+            )
+            if res:
+                return [str(x) for x in res]
+            return []
+        except Exception:
+            pass
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        selected = filedialog.askopenfilenames(
+            initialdir=start,
+            title="Selecciona uno o varios archivos de audio para analizar",
+            filetypes=[("Audio", "*.mp3 *.flac *.wav *.m4a *.ogg *.opus"), ("Todos", "*.*")],
+        )
+        root.destroy()
+        return [str(x) for x in (selected or ())]
+    except Exception:
+        return []
+
+
 def _open_folder_in_explorer(folder_path: str) -> bool:
     p = Path(folder_path).expanduser()
     p.mkdir(parents=True, exist_ok=True)
@@ -455,6 +506,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, _check_github_update())
             return
 
+        if path == "/api/telegram/status":
+            self._send_json(200, get_telegram_status())
+            return
+
         if path == "/api/download/status":
             with RUNTIME.lock:
                 self._send_json(200, {
@@ -501,7 +556,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         if path == "/api/config":
             cfg = _load_config()
-            for k in ("output_dir", "audio_format", "mp3_bitrate", "org_mode"):
+            for k in ("output_dir", "audio_format", "mp3_bitrate", "org_mode", "quality_mode"):
                 if k in body and body[k] is not None:
                     cfg[k] = str(body[k]).strip()
             if "allow_soundcloud_fallback" in body and body["allow_soundcloud_fallback"] is not None:
@@ -577,14 +632,18 @@ class _Handler(BaseHTTPRequestHandler):
                 output_dir = str(body.get("output_dir") or cfg["output_dir"]).strip() or _default_output_dir()
                 org_mode = str(body.get("org_mode") or cfg["org_mode"]).strip() or "playlist"
                 audio_format = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
-                mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "320"
+                mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "192"
                 allow_sc = bool(body.get("allow_soundcloud_fallback")) if "allow_soundcloud_fallback" in body else bool(cfg.get("allow_soundcloud_fallback", True))
+                q_mode = str(body.get("quality_mode") or cfg.get("quality_mode") or "direct").strip()
+                if q_mode not in ("direct", "prefer_320"):
+                    q_mode = "direct"
                 cfg.update({
                     "output_dir": output_dir,
                     "org_mode": org_mode,
                     "audio_format": audio_format,
                     "mp3_bitrate": mp3_bitrate,
                     "allow_soundcloud_fallback": allow_sc,
+                    "quality_mode": q_mode,
                 })
                 _save_config(cfg)
 
@@ -605,7 +664,7 @@ class _Handler(BaseHTTPRequestHandler):
 
             threading.Thread(
                 target=_run_download_worker,
-                args=(sources, output_dir, org_mode, audio_format, mp3_bitrate, allow_sc),
+                args=(sources, output_dir, org_mode, audio_format, mp3_bitrate, allow_sc, q_mode),
                 daemon=True,
             ).start()
             self._send_json(200, {"started": True})
@@ -629,8 +688,9 @@ class _Handler(BaseHTTPRequestHandler):
                 cfg = _load_config()
                 output_dir = str(body.get("output_dir") or cfg["output_dir"]).strip() or _default_output_dir()
                 audio_format = str(body.get("audio_format") or cfg["audio_format"]).strip() or "mp3"
-                mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "320"
+                mp3_bitrate = str(body.get("mp3_bitrate") or cfg["mp3_bitrate"]).strip() or "192"
                 allow_sc = bool(body.get("allow_soundcloud_fallback")) if "allow_soundcloud_fallback" in body else bool(cfg.get("allow_soundcloud_fallback", True))
+                q_mode = str(body.get("quality_mode") or cfg.get("quality_mode") or "direct").strip()
                 prev_summary = dict(RUNTIME.progress.get("summary") or {})
                 prev_fallbacks = list(RUNTIME.progress.get("fallback_tracks") or [])
 
@@ -651,10 +711,51 @@ class _Handler(BaseHTTPRequestHandler):
             RUNTIME.emit_log(f"↻ Reintentando {len(tracks)} pista(s) fallida(s)...")
             threading.Thread(
                 target=_run_retry_worker,
-                args=(tracks, output_dir, audio_format, mp3_bitrate, allow_sc, prev_summary, prev_fallbacks),
+                args=(tracks, output_dir, audio_format, mp3_bitrate, allow_sc, prev_summary, prev_fallbacks, q_mode),
                 daemon=True,
             ).start()
             self._send_json(200, {"started": True, "count": len(tracks)})
+            return
+
+        if path == "/api/telegram/send-code":
+            try:
+                res = send_telegram_code(
+                    int(body.get("api_id") or 0),
+                    str(body.get("api_hash") or ""),
+                    str(body.get("phone") or ""),
+                )
+                self._send_json(200, res)
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/api/telegram/verify-code":
+            try:
+                res = verify_telegram_code(
+                    str(body.get("code") or ""),
+                    str(body.get("password") or ""),
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/api/telegram/logout":
+            self._send_json(200, logout_telegram())
+            return
+
+        if path == "/api/quality/pick-files":
+            cfg = _load_config()
+            chosen = _pick_audio_files_dialog(str(body.get("initial_dir") or cfg["output_dir"]))
+            if not chosen:
+                self._send_json(200, {"items": []})
+                return
+            self._send_json(200, {"items": check_audio_files_batch(chosen)})
+            return
+
+        if path == "/api/quality/check-paths":
+            raw_paths = [str(p).strip() for p in (body.get("paths") or []) if str(p).strip()]
+            self._send_json(200, {"items": check_audio_files_batch(raw_paths)})
             return
 
         if path == "/api/search/soundcloud":

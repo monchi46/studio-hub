@@ -34,6 +34,7 @@ class DownloadQuality:
     duration_tolerance_sec: float = 15.0
     clean_metadata: bool = True
     allow_soundcloud_fallback: bool = True
+    quality_mode: str = "direct"  # "direct" | "prefer_320"
 
 
 class _DownloadCancelled(Exception):
@@ -591,6 +592,47 @@ def _pick_valid_audio(work_dir: Path, expected_sec: float | None, tol: float) ->
     return cand, ""
 
 
+def _try_deezload_320(
+    artist: str,
+    title: str,
+    spotify_url: str | None,
+    work_dir: Path,
+    stem: str,
+    fmt: str,
+    expected_sec: float | None,
+    tol: float,
+    cover_url: str | None,
+    log_callback: Callable[[str], None],
+    cancel_event: threading.Event | None,
+) -> tuple[Path | None, str]:
+    from src.audio.quality_checker import check_audio_quality
+    from src.audio.telegram_320 import download_track_via_deezload
+
+    cand, tg_err = download_track_via_deezload(
+        artist=artist,
+        title=title,
+        spotify_url=spotify_url,
+        work_dir=work_dir,
+        stem=stem,
+        fmt=fmt,
+        log_callback=log_callback,
+        cancel_event=cancel_event,
+    )
+    if not cand:
+        return None, tg_err
+    valid, v_err = _pick_valid_audio(work_dir, expected_sec, max(30.0, tol))
+    if not valid:
+        return None, v_err
+    qrep = check_audio_quality(valid)
+    if qrep["verdict"] != "real_320":
+        valid.unlink(missing_ok=True)
+        cut = qrep.get("cutoff_khz")
+        return None, f"no pasó chequeador ({qrep['label']}, corte {cut} kHz)"
+    _apply_tags_and_cover(valid, artist, title, cover_url)
+    log_callback(f"  ✓ 320 real (@deezload2bot · {qrep['cutoff_khz']} kHz) -> {stem}")
+    return valid, ""
+
+
 def _download_single_spotify_entry(
     entry: dict[str, Any],
     work_dir: Path,
@@ -606,9 +648,26 @@ def _download_single_spotify_entry(
     title = str(entry.get("title") or "Track").strip()
     expected = float(entry.get("duration_sec") or 0) or None
     stem = _build_track_stem(artist, title, max_len=96)
-    out_tmpl = str(work_dir / f"{stem}.%(ext)s")
-    ydl_opts = _base_ydl_opts(out_tmpl, fmt, mp3_bitrate, cancel_event)
     tol = max(25.0, float(quality.duration_tolerance_sec or 15.0) * 2.0)
+
+    # Nivel 0 (solo Modo 320 preferible): @deezload2bot vía Telegram + chequeador espectral
+    if quality.quality_mode == "prefer_320":
+        if cancel_event and cancel_event.is_set():
+            return None, "Cancelado por el usuario.", ""
+        cand320, err320 = _try_deezload_320(
+            artist, title, entry.get("url"), work_dir, stem, fmt,
+            expected, tol, entry.get("cover_url"), log_callback, cancel_event,
+        )
+        if cand320:
+            return cand320, None, "deezload-320"
+        if err320 and "cancel" in err320.lower():
+            return None, "Cancelado por el usuario.", ""
+        log_callback(f"  ⚠ 320 real no disponible para '{stem}' ({err320}); descargando en modo directo...")
+
+    # Modo directo (etiquetado honesto: 192k para MP3 sobre Opus ~160k de YouTube, sin inflar a falso 320)
+    direct_br = "192k" if fmt == "mp3" else mp3_bitrate
+    out_tmpl = str(work_dir / f"{stem}.%(ext)s")
+    ydl_opts = _base_ydl_opts(out_tmpl, fmt, direct_br, cancel_event)
     last_err = "no se encontró coincidencia exacta en YouTube Music"
 
     # Nivel 1 y 2: YouTube Music (songs -> videos) con validación de título/artista
@@ -718,6 +777,7 @@ def _download_spotify_entries(
     failed_tracks_out: list[dict[str, Any]] | None,
     fallback_tracks_out: list[dict[str, Any]] | None,
     dest_folder: Path | None,
+    quality_stats_out: dict[str, int] | None = None,
 ) -> list[Path]:
     deduped, seen = [], set()
     for e in entries:
@@ -730,6 +790,7 @@ def _download_spotify_entries(
         return []
 
     source_labels = {
+        "youtube-music": "YouTube Music (modo directo)",
         "soundcloud": "SoundCloud (no disponible en YouTube Music)",
         "youtube-video": "YouTube Vídeo (sin versión oficial en YouTube Music)",
         "youtube-search": "YouTube búsqueda directa",
@@ -737,6 +798,7 @@ def _download_spotify_entries(
     accepted: list[Path] = []
     done = 0
     lock = threading.Lock()
+    workers = 1 if quality.quality_mode == "prefer_320" else MAX_DOWNLOAD_WORKERS
 
     def _worker(idx_entry: tuple[int, dict[str, Any]]) -> tuple[dict[str, Any], Path | None, str | None, str]:
         idx, entry = idx_entry
@@ -754,7 +816,7 @@ def _download_spotify_entries(
         )
         return entry, path, err, src
 
-    with ThreadPoolExecutor(max_workers=MAX_DOWNLOAD_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(_worker, item) for item in enumerate(deduped)]
         for fut in as_completed(futures):
             entry, path, err, src = fut.result()
@@ -773,7 +835,19 @@ def _download_spotify_entries(
                         shutil.copy2(path, dest_file)
                     path = dest_file
                 accepted.append(path)
-                if fallback_tracks_out is not None and src and src not in ("youtube-music", "cache"):
+                if quality_stats_out is not None and src != "cache":
+                    if src == "deezload-320":
+                        quality_stats_out["real_320"] = quality_stats_out.get("real_320", 0) + 1
+                    else:
+                        quality_stats_out["direct"] = quality_stats_out.get("direct", 0) + 1
+                is_non_320_fallback = quality.quality_mode == "prefer_320" and src not in ("deezload-320", "cache")
+                is_alt_source = quality.quality_mode != "prefer_320" and src not in ("youtube-music", "cache", "deezload-320")
+                if fallback_tracks_out is not None and src and (is_non_320_fallback or is_alt_source):
+                    reason = (
+                        f"No es 320 real — descargada en modo directo ({source_labels.get(src, src)})"
+                        if is_non_320_fallback
+                        else f"Descargada desde {source_labels.get(src, src)}"
+                    )
                     fallback_tracks_out.append({
                         "playlist": target_name,
                         "artist": str(entry.get("artist") or "Unknown Artist"),
@@ -782,7 +856,7 @@ def _download_spotify_entries(
                         "cover_url": str(entry.get("cover_url") or ""),
                         "target_folder": str(dest_folder or ""),
                         "source": src,
-                        "reason": f"Descargada desde {source_labels.get(src, src)}",
+                        "reason": reason,
                     })
             else:
                 reason = err or "No se pudo descargar"
@@ -928,9 +1002,18 @@ def download_youtube_source(
             work_dir = staging_dir / f"yt_{idx}_{sanitize_filename_stem(entry['id'], 16)}"
             work_dir.mkdir(parents=True, exist_ok=True)
             stem = _build_track_stem(artist, title, max_len=96)
-            opts = _base_ydl_opts(str(work_dir / f"{stem}.%(ext)s"), fmt, mp3_bitrate, cancel_event)
-            ok, err = _ytdlp_download_with_clients(entry["url"], opts, log_callback, cancel_event)
-            cand, v_err = _pick_valid_audio(work_dir, entry.get("duration_sec"), 60.0) if ok else (None, err)
+            cand: Path | None = None
+            v_err = ""
+            if quality.quality_mode == "prefer_320":
+                c_art, c_tit = clean_artist_title(artist, title)
+                cand, err320 = _try_deezload_320(c_art, c_tit, None, work_dir, stem, fmt, entry.get("duration_sec"), 30.0, None, log_callback, cancel_event)
+                if not cand and err320 and "cancel" not in err320.lower():
+                    log_callback(f"  ⚠ 320 real no disponible para '{stem}' ({err320}); descargando directo de YouTube...")
+            if cand is None:
+                direct_br = "192k" if fmt == "mp3" else mp3_bitrate
+                opts = _base_ydl_opts(str(work_dir / f"{stem}.%(ext)s"), fmt, direct_br, cancel_event)
+                ok, err = _ytdlp_download_with_clients(entry["url"], opts, log_callback, cancel_event)
+                cand, v_err = _pick_valid_audio(work_dir, entry.get("duration_sec"), 60.0) if ok else (None, err)
             if cand:
                 if quality.clean_metadata:
                     clean_file_tags(cand, log_callback)
@@ -959,6 +1042,7 @@ def prepare_grouped_sources(
     fallback_tracks_out: list[dict[str, Any]] | None = None,
     dest_root: Path | None = None,
     org_mode: str = "playlist",
+    quality_stats_out: dict[str, int] | None = None,
 ) -> dict[str, list[Path]]:
     staging_dir.mkdir(parents=True, exist_ok=True)
     fmt = audio_format.lower().strip()
@@ -1001,7 +1085,8 @@ def prepare_grouped_sources(
             if entries:
                 tracks = _download_spotify_entries(
                     entries, target_name, staging_dir, fmt, mp3_bitrate, log_callback,
-                    _sub_prog, cancel_event, quality, failed_tracks_out, fallback_tracks_out, item_dest,
+                    _sub_prog, cancel_event, quality, failed_tracks_out, fallback_tracks_out,
+                    item_dest, quality_stats_out,
                 )
                 raw_groups[target_name].extend(tracks)
             elif failed_tracks_out is not None:

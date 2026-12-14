@@ -344,10 +344,52 @@
     }
     .toast.show { transform: translate(-50%, 0) scale(1); opacity: 1; }
 
+    /* Modo 320 real & Chequeador */
+    .notice-card {
+      margin-top: 12px; padding: 14px 18px; border-radius: 20px;
+      background: var(--group); border: 1px solid rgba(224, 192, 132, 0.28);
+      font-size: 13.5px; line-height: 1.5; color: var(--label-2);
+    }
+    .notice-card strong { color: var(--warn); font-weight: 650; }
+    .tg-box { padding: 18px 20px; margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+    .tg-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .tg-head .texts { flex: 1; min-width: 180px; }
+    .tg-head strong { font-size: 15px; font-weight: 620; display: block; }
+    .tg-head span { font-size: 12.5px; color: var(--label-2); display: block; margin-top: 2px; line-height: 1.45; }
+    .tg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tg-grid .field { padding: 4px 14px; border-radius: 14px; }
+    .tg-grid .field input, .tg-row-field input { font-size: 14px; padding: 10px 0; }
+    .tg-row-field { padding: 4px 6px 4px 14px; border-radius: 14px; }
+    .tg-row-field .btn { height: 36px; min-height: 36px; font-size: 14px; padding: 0 16px; }
+    .q-summary-bar {
+      margin-top: 14px; padding: 14px 20px; border-radius: 20px;
+      display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+      font-size: 13.5px; color: var(--label-2);
+    }
+    .q-summary-bar b { color: var(--text); font-weight: 680; font-variant-numeric: tabular-nums; }
+    .q-summary-bar .ok { color: var(--ok); }
+    .q-summary-bar .warn { color: var(--warn); }
+    .qc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 20px; }
+    .qc-row { display: flex; align-items: center; gap: 12px; padding: 14px 20px; }
+    .qc-main { flex: 1; min-width: 0; }
+    .qc-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .qc-reason { font-size: 12.5px; color: var(--label-2); margin-top: 2px; line-height: 1.45; }
+    .qc-meta { text-align: right; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+    .qc-pill {
+      display: inline-block; font-size: 11.5px; font-weight: 680; padding: 3px 10px; border-radius: 999px;
+      background: var(--fill); color: var(--text);
+    }
+    .qc-pill.ok { color: var(--ok); background: rgba(143, 214, 164, 0.14); }
+    .qc-pill.err { color: var(--err); background: rgba(255, 138, 128, 0.14); }
+    .qc-pill.warn { color: var(--warn); background: rgba(224, 192, 132, 0.14); }
+    .qc-khz { font-size: 12px; color: var(--label-2); margin-top: 4px; }
+
     @media (max-width: 640px) {
       .wrap { padding: 22px 14px 132px; }
       .stats { grid-template-columns: repeat(2, 1fr); }
-      .tab { min-width: 78px; padding: 8px 12px 7px; }
+      .tg-grid { grid-template-columns: 1fr; }
+      .qc-stats { grid-template-columns: 1fr; }
+      .tab { min-width: 72px; padding: 8px 10px 7px; }
       .field { flex-wrap: wrap; }
       .field input { flex: 1 1 calc(100% - 34px); }
       .field .btn { width: 100%; }
@@ -382,6 +424,7 @@
       <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.36 6.36L3 16"/><path d="M3 21v-5h5"/></symbol>
       <symbol id="i-folder-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2"/></symbol>
+      <symbol id="i-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h2l2-5 3 10 3-14 3 14 2-5h5"/></symbol>
     </defs>
   </svg>
 
@@ -407,9 +450,59 @@
         <button id="add-btn" class="btn btn-primary btn-sm" onclick="addUrl()"><svg class="icon"><use href="#i-plus"/></svg><span>Añadir</span></button>
       </div>
 
-      <div class="group-label"><span>Formato de salida</span><span class="hint" id="format-hint">MP3 · 320 kbps</span></div>
+      <div class="group-label"><span>Modo de calidad</span><span class="hint" id="qmode-hint">Directo · Rápido</span></div>
+      <div class="group">
+        <button id="qmode-direct" class="select-row row-sep option-row selected" aria-pressed="true" onclick="setQualityMode('direct')">
+          <span class="texts">
+            <strong>Modo directo</strong>
+            <span class="detail">Descarga rápida desde YouTube / SoundCloud en la mejor calidad disponible (~160–192 kbps reales).</span>
+          </span>
+          <span class="check"><svg><use href="#i-check"/></svg></span>
+        </button>
+        <button id="qmode-320" class="select-row row-sep option-row" aria-pressed="false" onclick="setQualityMode('prefer_320')">
+          <span class="texts">
+            <strong>320 real preferible<span class="badge-rec">Telegram</span></strong>
+            <span class="detail">Intenta descargar 320 kbps / FLAC reales vía @deezload2bot y verifica el espectro. Si falla, baja en modo directo y te avisa.</span>
+          </span>
+          <span class="check"><svg><use href="#i-check"/></svg></span>
+        </button>
+      </div>
+
+      <div id="tg-eta-warn" class="notice-card hidden"></div>
+
+      <div id="tg-panel" class="group tg-box hidden">
+        <div class="tg-head">
+          <span id="tg-dot" class="status-dot status-warn"></span>
+          <div class="texts">
+            <strong id="tg-status-title">Telegram no conectado</strong>
+            <span id="tg-status-sub">Conecta tu cuenta una sola vez (sesión 100% local en tu PC). Obtén API ID y API Hash gratis en my.telegram.org → API development tools.</span>
+          </div>
+          <button id="tg-logout-btn" class="btn btn-sm btn-danger hidden" onclick="tgLogout()">Desconectar</button>
+        </div>
+        <div id="tg-form-wrap">
+          <div class="tg-grid">
+            <div class="field"><input id="tg-api-id" type="text" inputmode="numeric" placeholder="API ID (ej. 12345678)" autocomplete="off" /></div>
+            <div class="field"><input id="tg-api-hash" type="password" placeholder="API Hash" autocomplete="off" /></div>
+          </div>
+          <div class="field tg-row-field" style="margin-top:10px;">
+            <input id="tg-phone" type="tel" placeholder="Teléfono con prefijo (ej. +34600112233)" autocomplete="off" />
+            <button id="tg-send-btn" class="btn btn-primary btn-sm" onclick="tgSendCode()">Enviar código</button>
+          </div>
+          <div id="tg-code-wrap" class="hidden" style="margin-top:10px;">
+            <div class="tg-grid">
+              <div class="field"><input id="tg-code" type="text" inputmode="numeric" placeholder="Código de Telegram" autocomplete="off" /></div>
+              <div class="field"><input id="tg-2fa" type="password" placeholder="Contraseña 2FA (solo si tienes)" autocomplete="off" /></div>
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+              <button id="tg-verify-btn" class="btn btn-primary btn-sm" onclick="tgVerifyCode()">Conectar Telegram</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group-label"><span>Formato de salida</span><span class="hint" id="format-hint">MP3 · Mejor calidad (~192k)</span></div>
       <div class="segmented" id="format-chips" role="group" aria-label="Formato de salida">
-        <button class="segment chip active" data-fmt="mp3" data-br="320" data-label="MP3 · 320 kbps" aria-pressed="true" onclick="pickFormat(this)">MP3<small>320 kbps</small></button>
+        <button id="chip-mp3-best" class="segment chip active" data-fmt="mp3" data-br="320" data-label="MP3 · Mejor calidad (~192k)" aria-pressed="true" onclick="pickFormat(this)">MP3<small id="chip-mp3-best-sub">Mejor (~192k)</small></button>
         <button class="segment chip" data-fmt="mp3" data-br="192" data-label="MP3 · 192 kbps" aria-pressed="false" onclick="pickFormat(this)">MP3<small>192 kbps</small></button>
         <button class="segment chip" data-fmt="m4a" data-br="320" data-label="M4A · AAC" aria-pressed="false" onclick="pickFormat(this)">M4A<small>AAC</small></button>
         <button class="segment chip" data-fmt="flac" data-br="320" data-label="FLAC · Sin pérdida" aria-pressed="false" onclick="pickFormat(this)">FLAC<small>Sin pérdida</small></button>
@@ -501,6 +594,11 @@
           <div class="stat group"><div class="stat-label">Tamaño</div><div class="stat-val" id="st-mb">0 MB</div></div>
         </div>
 
+        <div id="quality-summary-bar" class="q-summary-bar group hidden">
+          <span>320 real verificados: <b class="ok" id="st-320">0</b></span>
+          <span>Modo directo (no-320): <b class="warn" id="st-direct">0</b></span>
+        </div>
+
         <div id="preview-bar" class="preview-bar group hidden">
           <div>
             <div class="eyebrow">Pre-escucha · 20 s</div>
@@ -526,12 +624,35 @@
       <div class="log-box group" id="log-box" aria-live="polite"></div>
     </section>
 
+    <!-- PASO 4: CHEQUEADOR 320 -->
+    <section id="step-4" class="step hidden">
+      <div class="eyebrow">Análisis espectral</div>
+      <h2>Calidad 320</h2>
+      <p class="sub">Selecciona una o varias canciones de tu ordenador para comprobar si son 320 kbps / Lossless reales o falsos re-codificados desde 128–160 kbps.</p>
+
+      <div class="actions-row">
+        <button id="qc-pick-btn" class="btn btn-primary" onclick="pickQualityFiles()"><svg class="icon"><use href="#i-wave"/></svg><span>Seleccionar archivos (varios)</span></button>
+      </div>
+
+      <div id="qc-stats" class="qc-stats hidden">
+        <div class="stat group"><div class="stat-label">320 real</div><div class="stat-val" style="color:var(--ok)" id="qc-ok">0</div></div>
+        <div class="stat group"><div class="stat-label">Falsos</div><div class="stat-val err" id="qc-fake">0</div></div>
+        <div class="stat group"><div class="stat-label">Dudosos</div><div class="stat-val warn" id="qc-doubt">0</div></div>
+      </div>
+
+      <div id="qc-results-wrap" class="hidden">
+        <div class="group-label"><span>Resultados</span><span class="hint" id="qc-count"></span></div>
+        <div id="qc-list" class="group"></div>
+      </div>
+    </section>
+
   </div>
 
   <nav class="tabbar glass" aria-label="Pasos">
     <button id="pill-1" class="tab active" onclick="goStep(1)" aria-current="step"><svg class="icon"><use href="#i-link"/></svg>Enlaces</button>
     <button id="pill-2" class="tab" onclick="goStep(2)"><svg class="icon"><use href="#i-folder"/></svg>Carpeta</button>
     <button id="pill-3" class="tab" onclick="goStep(3)"><svg class="icon"><use href="#i-download"/></svg>Descarga</button>
+    <button id="pill-4" class="tab" onclick="goStep(4)"><svg class="icon"><use href="#i-wave"/></svg>Calidad</button>
   </nav>
 
   <div id="toast" class="toast glass" role="status"></div>
@@ -542,7 +663,9 @@
       queue: [],
       fmt: "mp3",
       bitrate: "320",
-      fmtLabel: "MP3 · 320 kbps",
+      fmtLabel: "MP3 · Mejor calidad (~192k)",
+      qualityMode: "direct",
+      tgAuthorized: false,
       orgMode: "playlist",
       allowSoundcloud: true,
       outputDir: "",
@@ -574,6 +697,17 @@
       return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
     }
 
+    function fmtDurationRange(tracks) {
+      const lo = Math.max(10, tracks * 10);
+      const hi = Math.max(15, tracks * 15);
+      if (hi < 90) return `${lo}–${hi} segundos`;
+      const loMin = Math.max(1, Math.round(lo / 60));
+      const hiMin = Math.max(loMin + 1, Math.round(hi / 60));
+      if (hiMin < 90) return `${loMin}–${hiMin} minutos`;
+      const fmtH = (m) => `${Math.floor(m / 60)} h ${m % 60} min`;
+      return `${fmtH(loMin)} – ${fmtH(hiMin)}`;
+    }
+
     function escapeHtml(s) {
       return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
@@ -582,13 +716,30 @@
       return state.queue.reduce((a, q) => a + (q.track_count || 1), 0);
     }
 
+    function updateTgEtaWarning() {
+      const box = $("tg-eta-warn");
+      if (!box) return;
+      if (state.qualityMode !== "prefer_320") {
+        box.classList.add("hidden");
+        return;
+      }
+      box.classList.remove("hidden");
+      const n = queueTracks();
+      if (state.queue.length && n > 0) {
+        const est = fmtDurationRange(n);
+        box.innerHTML = `<strong>Puede tardar bastante:</strong> aprox. <strong>${est}</strong> para ${n} pista${n === 1 ? "" : "s"} (~10–15 s por canción por las pausas de Telegram). Si una pista no está en 320 real, se descarga en modo directo y te avisa al terminar.`;
+      } else {
+        box.innerHTML = `<strong>Puede tardar bastante:</strong> calcula unos <strong>10–15 s por canción</strong> (~20–30 min por cada 100 pistas) por las pausas de Telegram. Si una pista no está en 320 real, baja en modo directo y te avisa.`;
+      }
+    }
+
     function updateSummary() {
       const n = queueTracks();
-      const folder = ($("output-dir").value || state.outputDir || "").trim();
-      const short = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : "—";
+      const modeTag = state.qualityMode === "prefer_320" ? "320 real preferible" : "Modo directo";
       $("step2-note").textContent = state.queue.length
-        ? `~${n} pista${n === 1 ? "" : "s"} en ${state.fmtLabel}`
+        ? `~${n} pista${n === 1 ? "" : "s"} · ${modeTag} (${state.fmtLabel})`
         : "";
+      updateTgEtaWarning();
     }
 
     function goStep(n) {
@@ -596,11 +747,11 @@
       if (n === 2 && state.queue.length === 0) return;
       const dir = n >= state.step ? "enter-next" : "enter-prev";
       state.step = n;
-      [1, 2, 3].forEach((i) => {
+      [1, 2, 3, 4].forEach((i) => {
         $("step-" + i).classList.toggle("hidden", i !== n);
         const pill = $("pill-" + i);
         pill.classList.toggle("active", i === n);
-        pill.classList.toggle("done", i < n);
+        pill.classList.toggle("done", i < n && i <= 3);
         if (i === n) pill.setAttribute("aria-current", "step");
         else pill.removeAttribute("aria-current");
         pill.disabled = state.running && i !== 3;
@@ -612,6 +763,142 @@
       setTimeout(() => sec.classList.remove(dir), 950);
       updateSummary();
       window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function setQualityMode(mode, persist = true) {
+      state.qualityMode = mode === "prefer_320" ? "prefer_320" : "direct";
+      const is320 = state.qualityMode === "prefer_320";
+      $("qmode-direct").classList.toggle("selected", !is320);
+      $("qmode-320").classList.toggle("selected", is320);
+      $("qmode-direct").setAttribute("aria-pressed", String(!is320));
+      $("qmode-320").setAttribute("aria-pressed", String(is320));
+      $("qmode-hint").textContent = is320 ? "320 real · Telegram" : "Directo · Rápido";
+      $("tg-panel").classList.toggle("hidden", !is320);
+
+      // Etiqueta honesta del chip principal de MP3 según el modo activo
+      const bestChip = $("chip-mp3-best");
+      const bestSub = $("chip-mp3-best-sub");
+      if (bestChip && bestSub) {
+        bestChip.dataset.label = is320 ? "MP3 · 320 kbps real" : "MP3 · Mejor calidad (~192k)";
+        bestSub.textContent = is320 ? "320 real" : "Mejor (~192k)";
+        if (bestChip.classList.contains("active")) {
+          state.fmtLabel = bestChip.dataset.label;
+          $("format-hint").textContent = state.fmtLabel;
+        }
+      }
+      updateSummary();
+      renderQueue();
+      if (is320) loadTelegramStatus();
+      if (persist) {
+        fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quality_mode: state.qualityMode }),
+        }).catch(() => {});
+      }
+    }
+
+    async function loadTelegramStatus() {
+      try {
+        const res = await fetch("/api/telegram/status");
+        const st = await res.json();
+        state.tgAuthorized = !!st.authorized;
+        const dot = $("tg-dot");
+        const title = $("tg-status-title");
+        const sub = $("tg-status-sub");
+        const form = $("tg-form-wrap");
+        const logoutBtn = $("tg-logout-btn");
+        if (st.authorized) {
+          dot.className = "status-dot status-ok";
+          title.textContent = `Telegram conectado (${st.phone_masked || "cuenta local"})`;
+          sub.textContent = `Listo para pedir 320 kbps / FLAC reales a ${st.bot || "@deezload2bot"} desde tu PC.`;
+          form.classList.add("hidden");
+          logoutBtn.classList.remove("hidden");
+        } else {
+          dot.className = "status-dot status-warn";
+          title.textContent = "Telegram no conectado";
+          sub.textContent = "Conecta tu cuenta una sola vez (sesión 100% local en tu PC). Obtén API ID y API Hash gratis en my.telegram.org → API development tools.";
+          form.classList.remove("hidden");
+          logoutBtn.classList.add("hidden");
+        }
+      } catch {}
+    }
+
+    async function tgSendCode() {
+      const api_id = parseInt(($("tg-api-id").value || "").trim(), 10) || 0;
+      const api_hash = ($("tg-api-hash").value || "").trim();
+      const phone = ($("tg-phone").value || "").trim();
+      if (!api_id || !api_hash || !phone) {
+        showToast("Rellena API ID, API Hash y teléfono con prefijo (+34…).");
+        return;
+      }
+      const btn = $("tg-send-btn");
+      btn.disabled = true;
+      btn.textContent = "Enviando…";
+      try {
+        const res = await fetch("/api/telegram/send-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_id, api_hash, phone }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "No se pudo enviar el código.");
+        if (data.already_authorized) {
+          showToast("Telegram ya estaba conectado.");
+          await loadTelegramStatus();
+        } else {
+          $("tg-code-wrap").classList.remove("hidden");
+          $("tg-code").focus();
+          showToast("Código enviado a tu app de Telegram.");
+        }
+      } catch (e) {
+        showToast(e.message || "Error al enviar el código.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Enviar código";
+      }
+    }
+
+    async function tgVerifyCode() {
+      const code = ($("tg-code").value || "").trim();
+      const password = ($("tg-2fa").value || "").trim();
+      if (!code && !password) {
+        showToast("Introduce el código que te llegó a Telegram.");
+        return;
+      }
+      const btn = $("tg-verify-btn");
+      btn.disabled = true;
+      btn.textContent = "Conectando…";
+      try {
+        const res = await fetch("/api/telegram/verify-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, password }),
+        });
+        const data = await res.json();
+        if (data.needs_password) {
+          showToast("Tu cuenta tiene 2FA: introduce la contraseña 2FA y pulsa Conectar.");
+          $("tg-2fa").focus();
+          return;
+        }
+        if (!res.ok || !data.ok) throw new Error(data.error || "Código incorrecto.");
+        $("tg-code").value = "";
+        $("tg-2fa").value = "";
+        $("tg-code-wrap").classList.add("hidden");
+        showToast("Telegram conectado correctamente.");
+        await loadTelegramStatus();
+      } catch (e) {
+        showToast(e.message || "No se pudo verificar el código.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Conectar Telegram";
+      }
+    }
+
+    async function tgLogout() {
+      await fetch("/api/telegram/logout", { method: "POST" }).catch(() => {});
+      showToast("Sesión de Telegram desconectada.");
+      await loadTelegramStatus();
     }
 
     function pickFormat(el) {
@@ -831,6 +1118,7 @@
           audio_format: state.fmt,
           mp3_bitrate: state.bitrate,
           allow_soundcloud_fallback: state.allowSoundcloud,
+          quality_mode: state.qualityMode,
         }),
       }).catch(() => null);
       if (!res || !res.ok) {
@@ -910,6 +1198,7 @@
           audio_format: state.fmt,
           mp3_bitrate: state.bitrate,
           allow_soundcloud_fallback: state.allowSoundcloud,
+          quality_mode: state.qualityMode,
         }),
       }).catch(() => null);
       if (!res || !res.ok) {
@@ -1098,6 +1387,16 @@
           $("st-err").textContent = failed.length;
           $("st-mb").textContent = Math.max(0, Math.round((sum.size_bytes || 0) / (1024 * 1024))) + " MB";
 
+          const qBar = $("quality-summary-bar");
+          if (qBar) {
+            const showQ = sum.quality_mode === "prefer_320";
+            qBar.classList.toggle("hidden", !showQ);
+            if (showQ) {
+              $("st-320").textContent = sum.real_320_count || 0;
+              $("st-direct").textContent = sum.direct_count || 0;
+            }
+          }
+
           const toIssue = (f, type, fallbackReason) => ({
             type,
             playlist: f.playlist || "",
@@ -1117,6 +1416,62 @@
           renderIssues();
         }
       } catch {}
+    }
+
+    async function pickQualityFiles() {
+      const btn = $("qc-pick-btn");
+      btn.disabled = true;
+      btn.querySelector("span").textContent = "Analizando…";
+      try {
+        const res = await fetch("/api/quality/pick-files", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ initial_dir: $("output-dir").value.trim() || state.outputDir }),
+        });
+        const data = await res.json();
+        const items = data.items || [];
+        if (items.length) renderQualityResults(items);
+      } catch {
+        showToast("No se pudieron analizar los archivos.");
+      } finally {
+        btn.disabled = false;
+        btn.querySelector("span").textContent = "Seleccionar archivos (varios)";
+      }
+    }
+
+    function renderQualityResults(items) {
+      let ok = 0, fake = 0, doubt = 0;
+      items.forEach((it) => {
+        if (it.verdict === "real_320") ok++;
+        else if (it.verdict === "fake") fake++;
+        else doubt++;
+      });
+      $("qc-ok").textContent = ok;
+      $("qc-fake").textContent = fake;
+      $("qc-doubt").textContent = doubt;
+      $("qc-count").textContent = `${items.length} archivo${items.length === 1 ? "" : "s"}`;
+      $("qc-stats").classList.remove("hidden");
+      $("qc-results-wrap").classList.remove("hidden");
+
+      $("qc-list").innerHTML = items.map((it) => {
+        const cls = it.verdict === "real_320" ? "ok" : (it.verdict === "fake" ? "err" : "warn");
+        const dotCls = it.verdict === "real_320" ? "status-ok" : (it.verdict === "fake" ? "status-err" : "status-warn");
+        const khz = it.cutoff_khz != null ? `${Number(it.cutoff_khz).toFixed(1)} kHz` : "—";
+        const br = it.bitrate_kbps ? `${it.bitrate_kbps}k` : "";
+        const codec = it.codec ? `${it.codec}${br ? " · " + br : ""}` : br;
+        return `
+          <div class="qc-row row-sep no-inset">
+            <span class="status-dot ${dotCls}"></span>
+            <div class="qc-main">
+              <div class="qc-name" title="${escapeHtml(it.filename)}">${escapeHtml(it.filename)}</div>
+              <div class="qc-reason">${escapeHtml(it.reason || "")}</div>
+            </div>
+            <div class="qc-meta">
+              <span class="qc-pill ${cls}">${escapeHtml(it.label || it.verdict)}</span>
+              <div class="qc-khz">${escapeHtml(khz)}${codec ? " · " + escapeHtml(codec) : ""}</div>
+            </div>
+          </div>`;
+      }).join("");
     }
 
     function resetFlow() {
@@ -1167,8 +1522,6 @@
       }
     }
 
-
-
     (async () => {
       try {
         const res = await fetch("/api/config");
@@ -1177,6 +1530,7 @@
         state.outputDir = cfg.output_dir || "";
         setOrg(cfg.org_mode === "single" ? "single" : "playlist");
         setScFallback(cfg.allow_soundcloud_fallback !== false);
+        setQualityMode(cfg.quality_mode === "prefer_320" ? "prefer_320" : "direct", false);
         const match = document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"][data-br="${cfg.mp3_bitrate}"]`)
           || document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"]`);
         if (match) pickFormat(match);

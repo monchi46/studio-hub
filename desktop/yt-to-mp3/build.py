@@ -103,6 +103,8 @@ def main() -> None:
         "certifi",
         "--collect-all",
         "spotapi",
+        "--collect-all",
+        "telethon",
         "--hidden-import",
         "mutagen",
         "--hidden-import",
