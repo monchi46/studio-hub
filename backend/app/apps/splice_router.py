@@ -874,7 +874,7 @@ async def search_radar_sources_live(
     try:
         live_items = await asyncio.wait_for(
             search_all_radar_sources(clean_q, target_source=source, limit_per_source=25),
-            timeout=24.0,
+            timeout=25.0,
         )
     except Exception:
         live_items = []
