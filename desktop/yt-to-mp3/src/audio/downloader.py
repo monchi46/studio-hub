@@ -636,19 +636,19 @@ def _try_deezload_320(
     verdict = qrep["verdict"]
     br_val = int(qrep.get("bitrate_kbps") or 0)
     cut = qrep.get("cutoff_khz")
-    # Aceptamos 320 real/lossless, y también masters oscuros/lo-fi genuinos de Deezer
-    # (verdict == 'doubtful' con >=280 kbps reales, sin muro seco y corte >=17.8 kHz).
-    is_dark_master_ok = (
-        verdict == "doubtful"
-        and br_val >= 280
-        and not qrep.get("is_brick_wall")
-        and (cut is not None and float(cut) >= 17.8)
-    )
-    if verdict != "real_320" and not is_dark_master_ok:
+    is_lossless = valid.suffix.lower() in (".flac", ".wav", ".aiff", ".aif")
+    # Nunca descartamos un master oficial >=240 kbps / lossless de Deezer para bajarlo de YouTube (~160k):
+    # solo rechazamos si @deezload2bot entregó realmente un archivo <240 kbps (ej. 128k).
+    if not is_lossless and br_val > 0 and br_val < 240:
         valid.unlink(missing_ok=True)
-        return None, f"no pasó chequeador ({qrep['label']}, corte {cut} kHz)"
+        return None, f"@deezload2bot devolvió {br_val} kbps (revisa /settings en el bot para elegir MP3 320 o FLAC)"
     _apply_tags_and_cover(valid, artist, title, cover_url)
-    tag_note = "320 real" if verdict == "real_320" else "320 master suave"
+    if verdict == "real_320":
+        tag_note = "320 real"
+    elif verdict == "doubtful":
+        tag_note = f"Deezer {br_val or 320}k (master suave)"
+    else:
+        tag_note = f"Deezer {br_val or 320}k (master oscuro/lo-fi)"
     log_callback(f"  ✓ {tag_note} (@deezload2bot · {cut} kHz) -> {stem}")
     return valid, ""
 

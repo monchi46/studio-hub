@@ -1,8 +1,7 @@
 {
-  "version": "1.5.4",
+  "version": "1.5.5",
   "date": "2026-12-14",
   "changes": [
-    "Corregidos fallos aleatorios en Modo 320 real: eliminada la condición de carrera al abrir la sesión de Telegram con varios hilos y el reintento de texto plano que desincronizaba el chat con @deezload2bot.",
-    "Mejorada la búsqueda en YouTube Music para canciones con muchos artistas (ej. mvrk, yung brandy, Nostos...): si la búsqueda completa no devuelve resultados, prueba con el artista principal y título limpio."
+    "Modo 320 real ahora conserva siempre el master oficial de Deezer (>=240 kbps / FLAC) aunque sea un master oscuro o lo-fi, en lugar de descartarlo para bajarlo de YouTube en menor calidad."
   ]
 }
