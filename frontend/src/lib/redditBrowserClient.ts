@@ -326,7 +326,7 @@ export async function fetchLatestRedditFromBrowser(
   const url = `https://www.reddit.com/r/${subPath}/new.json?limit=70&raw_json=1`;
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 6000);
+  const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
     const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
     if (!resp.ok) return [];
@@ -362,7 +362,7 @@ export async function searchRedditFromBrowser(
     variants.map(async (variant) => {
       const url = `https://www.reddit.com/r/${subPath}/search.json?q=${encodeURIComponent(variant)}&restrict_sr=1&sort=new&limit=100&raw_json=1`;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const timer = setTimeout(() => ctrl.abort(), 4000);
       try {
         const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
         if (!resp.ok) return [];
@@ -419,6 +419,11 @@ export async function searchArchiveFromBrowser(
   const out: BrowserRadarCandidate[] = [];
   const primary = new Set(["drumkits", "kitsupplyyy"]);
   const aliases = aliasSearchTerms(cleanQ);
+  // Presupuesto blando de la vía archivo: la vista corta el render a
+  // los 6,5 s y descarta lo tardío, así que esta vía debe DEVOLVER
+  // lo recogido antes de ese plazo aunque queden trabajos por hacer.
+  const startedAt = Date.now();
+  const elapsedMs = () => Date.now() - startedAt;
 
   // Arctic Shift desde el navegador (CORS abierto) para las fuentes
   // principales, alias corto primero. Causa del fallo "nine vicious"
@@ -437,18 +442,21 @@ export async function searchArchiveFromBrowser(
     arcticSubs.map(async (sub) => {
       const meta = SUBREDDIT_META[sub.toLowerCase()];
       if (!meta) return;
-      for (const term of arcticTerms) {
+      // Alias y término completo en paralelo (alias primero en la
+      // lista): en serie, dos timeouts de 4 s ya se comían el plazo.
+      await Promise.all(
+        arcticTerms.map(async (term) => {
         const url =
           `https://arctic-shift.photon-reddit.com/api/posts/search` +
           `?subreddit=${encodeURIComponent(sub)}&title=${encodeURIComponent(term)}` +
           `&limit=25&sort=desc&fields=id,title,url,author,created_utc,subreddit,selftext,permalink`;
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 7000);
+        const timer = setTimeout(() => ctrl.abort(), 4000);
         try {
           const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
-          if (!resp.ok) continue; // 422 en una variante no impide la siguiente
+          if (!resp.ok) return; // 422 en una variante no impide la otra
           const json = (await resp.json()) as { data?: Array<Record<string, unknown>> };
-          if (!Array.isArray(json.data)) continue;
+          if (!Array.isArray(json.data)) return;
           for (const post of json.data) {
             const title = String(post.title || "").trim();
             if (!title || title === "[deleted]" || title === "[removed]") continue;
@@ -482,7 +490,8 @@ export async function searchArchiveFromBrowser(
         } finally {
           clearTimeout(timer);
         }
-      }
+        })
+      );
     })
   );
 
@@ -509,12 +518,13 @@ export async function searchArchiveFromBrowser(
       `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}` +
       `&title=${encodeURIComponent(term)}&sort=desc&sort_type=created_utc&size=${size}`;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 4000);
     try {
       const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
       if (!resp.ok) {
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 1200));
+        // Reintento solo si aún cabe en el presupuesto de la vía.
+        if (attempt === 0 && elapsedMs() < 1500) {
+          await new Promise((r) => setTimeout(r, 300));
           return runJob({ sub, term, size }, 1);
         }
         return [];
@@ -555,8 +565,8 @@ export async function searchArchiveFromBrowser(
       }
       return items;
     } catch {
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1200));
+      if (attempt === 0 && elapsedMs() < 1500) {
+        await new Promise((r) => setTimeout(r, 300));
         return runJob({ sub, term, size }, 1);
       }
       return [];
@@ -565,6 +575,12 @@ export async function searchArchiveFromBrowser(
     }
   };
   for (let i = 0; i < jobs.length; i += 2) {
+    // Alias de fuentes principales va en la primera tanda; las
+    // siguientes solo si aún pueden devolver antes del plazo de
+    // 6,5 s de la vista (una tanda tarda hasta 4 s). Si Arctic ya
+    // se comió el presupuesto, se devuelve lo suyo sin PullPush.
+    if (i === 0 && elapsedMs() > 4500) break;
+    if (i > 0 && elapsedMs() > 2000) break;
     const batch = jobs.slice(i, i + 2);
     const perSub = await Promise.all(batch.map((job) => runJob(job)));
     out.push(...perSub.flat());
@@ -629,16 +645,19 @@ export async function searchWordPressFromBrowser(
       // devuelve Kits4Beats cuando el índice y el dominio directo no.
       const wpcomDomain = WORDPRESS_COM_DOMAINS[name];
       if (wpcomDomain) {
-        for (const term of [cleanQ, ...aliasSearchTerms(cleanQ).slice(0, 1)]) {
+        // Término y alias en paralelo: en serie, dos timeouts de 4 s
+        // ya superaban el plazo de render de 6,5 s de la vista.
+        await Promise.all(
+          [cleanQ, ...aliasSearchTerms(cleanQ).slice(0, 1)].map(async (term) => {
           const url =
             `https://public-api.wordpress.com/rest/v1.1/sites/${wpcomDomain}/posts` +
             `?search=${encodeURIComponent(term)}&number=50` +
             `&fields=ID,title,URL,date,excerpt,featured_image`;
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 9000);
+          const timer = setTimeout(() => ctrl.abort(), 4000);
           try {
             const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
-            if (!resp.ok) continue;
+            if (!resp.ok) return;
             const json = (await resp.json()) as { posts?: Array<Record<string, unknown>> };
             for (const post of json.posts || []) {
               const title = stripHtml(String(post.title || "")).slice(0, 300);
@@ -665,19 +684,25 @@ export async function searchWordPressFromBrowser(
           } finally {
             clearTimeout(timer);
           }
-        }
+          })
+        );
       }
-      for (const term of terms) {
+      // API directa solo como complemento si WordPress.com no trajo
+      // nada: si ya hay resultados, esperar al dominio directo
+      // (Cloudflare en Kits4Beats) arriesgaba perderlos por plazo.
+      if (out.length === 0) {
+        await Promise.all(
+          terms.map(async (term) => {
       const url =
         `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(term)}` +
         `&per_page=50&orderby=relevance&_embed=1&_fields=title,link,date_gmt,date,excerpt,_links,_embedded`;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 6000);
+      const timer = setTimeout(() => ctrl.abort(), 4000);
       try {
         const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
-        if (!resp.ok) continue;
+        if (!resp.ok) return;
         const posts = (await resp.json()) as Array<Record<string, unknown>>;
-        if (!Array.isArray(posts)) continue;
+        if (!Array.isArray(posts)) return;
         for (const post of posts) {
           const title = stripHtml(
             String((post.title as { rendered?: string } | undefined)?.rendered || "")
@@ -709,6 +734,8 @@ export async function searchWordPressFromBrowser(
       } finally {
         clearTimeout(timer);
       }
+          })
+        );
       }
       return out;
     })

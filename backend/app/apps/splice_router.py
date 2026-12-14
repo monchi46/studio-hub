@@ -31,6 +31,7 @@ from app.core.radar_fetcher import (
     query_term_sets,
     query_tokens,
     relevance_score,
+    resolve_radar_download,
     source_priority,
     search_all_radar_sources,
 )
@@ -869,6 +870,7 @@ async def sync_radar_live(_user: dict = Depends(get_current_user)):
 
 @router.get("/radar/search")
 async def search_radar_sources_live(
+    background_tasks: BackgroundTasks,
     q: str = Query(..., min_length=1, max_length=120),
     source: str = Query(default="all"),
     category: str = Query(default="all"),
@@ -882,12 +884,27 @@ async def search_radar_sources_live(
     guarda los resultados nuevos en Neon y devuelve todos los resultados combinados.
     """
     clean_q = q.strip()
+    if source == "all" and not saved_only:
+        background_tasks.add_task(_background_radar_full_search, clean_q, source)
+    # Cache de consultas en Neon (6 h): si ya se busco hace poco, Neon
+    # responde al instante y no se golpean las fuentes otra vez.
+    cache_key = f"{source}|{category}|{clean_q.lower()}"
+    cache_fresh = False
+    try:
+        pool0 = get_db_pool()
+        async with pool0.acquire() as conn0:
+            age = await conn0.fetchval(
+                "SELECT EXTRACT(EPOCH FROM (NOW() - updated_at)) FROM splice.radar_query_cache WHERE query_key = $1",
+                cache_key)
+        cache_fresh = age is not None and float(age) < 21600
+    except Exception:
+        cache_fresh = False
     # Plazo duro: la búsqueda en vivo nunca cuelga la petición; si se
     # pasa, se responde con lo ya guardado en Neon.
     try:
-        live_items = await asyncio.wait_for(
+        live_items = [] if cache_fresh else await asyncio.wait_for(
             search_all_radar_sources(clean_q, target_source=source, limit_per_source=25),
-            timeout=26.0,
+            timeout=5.5,
         )
     except Exception:
         live_items = []
@@ -898,6 +915,14 @@ async def search_radar_sources_live(
     async with pool.acquire() as conn:
         if live_items:
             await _upsert_radar_items(conn, live_items)
+        try:
+            await conn.execute(
+                "INSERT INTO splice.radar_query_cache (query_key, result_count, updated_at) "
+                "VALUES ($1, $2, NOW()) ON CONFLICT (query_key) DO UPDATE "
+                "SET result_count = EXCLUDED.result_count, updated_at = NOW()",
+                cache_key, len(live_items))
+        except Exception:
+            pass
 
         conditions = ["1=1"]
         params: list[Any] = [user_id]
@@ -959,6 +984,70 @@ async def search_radar_sources_live(
         "count": len(items),
         "live_fetched": len(live_items),
     }
+
+
+_last_radar_background: dict[str, float] = {}
+
+
+async def _background_radar_full_search(query: str, source: str) -> None:
+    """Vias lentas (Reddit-servidor, indice) fuera del request: lo que
+    encuentren queda en Neon para la siguiente busqueda."""
+    key = f"{source}|{query.lower()}"
+    now = time.monotonic()
+    if now - _last_radar_background.get(key, 0.0) < 1800:
+        return
+    _last_radar_background[key] = now
+    try:
+        items = await search_all_radar_sources(query, target_source=source, limit_per_source=25, full=True)
+        if items:
+            pool = get_db_pool()
+            async with pool.acquire() as conn:
+                await _upsert_radar_items(conn, items)
+    except Exception:
+        pass
+
+
+class RadarResolveDownloadRequest(BaseModel):
+    item_id: str | None = None
+    url: str = Field(..., min_length=5, max_length=1000)
+    source: str = Field(default="", max_length=80)
+    title: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/radar/resolve-download")
+async def resolve_radar_download_endpoint(
+    payload: RadarResolveDownloadRequest,
+    _user: dict = Depends(get_current_user),
+):
+    """Boton Descargar: enlace real del post o fallback al post."""
+    pool = get_db_pool()
+    item_uuid = None
+    if payload.item_id:
+        try:
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    "SELECT id::text, url, source, download_url, download_host "
+                    "FROM splice.radar_items WHERE id = $1::uuid", payload.item_id)
+            if row:
+                item_uuid = row["id"]
+                if row["download_url"]:
+                    return {"ok": True, "download_url": row["download_url"],
+                            "host": row["download_host"],
+                            "mode": "open_tab" if row["download_host"] in ("Mega", "MediaFire", "PasteIndex") else "redirect",
+                            "fallback_url": row["url"]}
+        except Exception:
+            item_uuid = None
+    result = await resolve_radar_download(payload.url, payload.source)
+    if item_uuid:
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE splice.radar_items SET download_url = $2, download_host = $3, "
+                    "download_checked_at = NOW() WHERE id = $1::uuid",
+                    item_uuid, result.get("download_url"), result.get("host"))
+        except Exception:
+            pass
+    return result
 
 
 @router.get("/radar/recommended")

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArchiveRestore,
   Bookmark,
+  Download,
   ExternalLink,
   EyeOff,
   Flame,
@@ -26,6 +27,7 @@ import {
   fetchRadarSources,
   fetchRecommendedRadarItems,
   ingestBrowserRadarItems,
+  resolveRadarDownload,
   restoreRadarItem,
   searchRadarSourcesLive,
   syncRadarLive,
@@ -191,6 +193,12 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [liveSearchInfo, setLiveSearchInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Descarga directa por tarjeta: ids resolviendo ahora mismo y
+  // enlaces ya resueltos (url + host para la etiqueta del botón).
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
+  const [resolvedDownloads, setResolvedDownloads] = useState<
+    Record<string, { url: string; host: string | null }>
+  >({});
   const didInitialBrowserBoost = useRef(false);
   const loadSeqRef = useRef(0);
 
@@ -249,10 +257,13 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     try {
       if (cleanQ.length >= 2) {
         // Sin parciales: se espera a que completen TODAS las vías
-        // (Neon, navegador y backend/índice) o al plazo duro de 30 s,
+        // (Neon, navegador y backend/índice) o al plazo duro de 6,5 s,
         // y el total final se muestra de una vez. Antes cada vía
         // pintaba lo suyo al llegar y el usuario veía 2 kits y luego
-        // más, sin saber si la búsqueda había terminado.
+        // más, sin saber si la búsqueda había terminado. Cada vía
+        // recoge en el buffer al terminar (sin pintar), para que la
+        // vía lenta no haga perder lo que otra ya trajo si salta el
+        // plazo; lo que llegue tras el plazo se ignora (finished).
         setLiveSearchInfo(`Buscando "${cleanQ}" en todas las fuentes…`);
         setItems([]);
         let collected: RadarItem[] = [];
@@ -273,26 +284,34 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           .then((res) => collect(res.items))
           .catch(() => null);
 
+        // Cada vía del navegador recoge por separado en el buffer:
+        // si el archivo (PullPush) tarda más que el plazo, no se
+        // pierden los resultados que WordPress/Reddit ya trajeron.
+        const browserVia = (
+          via: Promise<Awaited<ReturnType<typeof searchRedditFromBrowser>>>
+        ) =>
+          via
+            .then((candidates) => {
+              if (candidates.length === 0) return;
+              void ingestBrowserRadarItems(candidates).catch(() => null);
+              let fallbackItems = candidatesToRadarItems(candidates);
+              if (category !== "all") {
+                fallbackItems = fallbackItems.filter((i) => i.category === category);
+              }
+              if (source !== "all") {
+                fallbackItems = fallbackItems.filter((i) => i.source === source);
+              }
+              collect(fallbackItems);
+            })
+            .catch(() => null);
+
         const browserPromise = savedOnly
           ? Promise.resolve()
           : Promise.all([
-              searchRedditFromBrowser(cleanQ, source),
-              searchArchiveFromBrowser(cleanQ, source),
-              searchWordPressFromBrowser(cleanQ, source),
-            ]).then(([reddit, archive, wordpress]) => {
-              const candidates = [...reddit, ...archive, ...wordpress];
-              if (candidates.length > 0) {
-                void ingestBrowserRadarItems(candidates).catch(() => null);
-                let fallbackItems = candidatesToRadarItems(candidates);
-                if (category !== "all") {
-                  fallbackItems = fallbackItems.filter((i) => i.category === category);
-                }
-                if (source !== "all") {
-                  fallbackItems = fallbackItems.filter((i) => i.source === source);
-                }
-                collect(fallbackItems);
-              }
-            });
+              browserVia(searchRedditFromBrowser(cleanQ, source)),
+              browserVia(searchArchiveFromBrowser(cleanQ, source)),
+              browserVia(searchWordPressFromBrowser(cleanQ, source)),
+            ]);
 
         const hubPromise = searchRadarSourcesLive({
           q: cleanQ,
@@ -308,7 +327,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
 
         await Promise.race([
           Promise.allSettled([neonPromise, browserPromise, hubPromise]),
-          new Promise((resolve) => setTimeout(resolve, 30000)),
+          new Promise((resolve) => setTimeout(resolve, 6500)),
         ]);
         finished = true;
         if (seq !== loadSeqRef.current) return;
@@ -355,7 +374,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   ]);
 
   useEffect(() => {
-    const delay = query.trim().length >= 2 ? 600 : 120;
+    const delay = query.trim().length >= 2 ? 350 : 120;
     const timer = setTimeout(() => {
       void loadRadar();
     }, delay);
@@ -457,6 +476,69 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       await Promise.all([loadRadar(), loadSources()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo actualizar el estado del ítem");
+    }
+  }
+
+  async function handleDownload(item: RadarItem) {
+    // Demo: sin backend que resuelva, se abre el post original.
+    if (demoMode || item.id.startsWith("radar-demo-")) {
+      window.open(item.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    // Ya resuelto antes: abrir directo, sin volver a preguntar.
+    const cached = resolvedDownloads[item.id];
+    if (cached) {
+      window.open(cached.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (downloadingIds.has(item.id)) return;
+
+    // Pestaña abierta en el propio clic: si se abre tras el await,
+    // el bloqueador de popups la mata cuando la resolución tarda.
+    // mode "redirect"/"open_tab" se trata igual: pestaña nueva.
+    const tab = window.open("", "_blank");
+    if (tab) {
+      try {
+        tab.opener = null;
+      } catch {
+        // Sin acceso al opener, la pestaña sigue valiendo.
+      }
+    }
+    setDownloadingIds((prev) => new Set(prev).add(item.id));
+    let target = item.url;
+    try {
+      const res = await resolveRadarDownload(item);
+      if (res.ok && res.download_url) {
+        target = res.download_url;
+        let host = res.host;
+        if (!host) {
+          try {
+            host = new URL(res.download_url).hostname.replace(/^www\./, "");
+          } catch {
+            host = null;
+          }
+        }
+        setResolvedDownloads((prev) => ({
+          ...prev,
+          [item.id]: { url: res.download_url as string, host },
+        }));
+      } else if (res.fallback_url) {
+        target = res.fallback_url;
+      }
+    } catch {
+      // Sin resolución (red, timeout, backend caído): post original.
+      target = item.url;
+    } finally {
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+    }
+    if (tab && !tab.closed) {
+      tab.location.href = target;
+    } else {
+      window.open(target, "_blank", "noopener,noreferrer");
     }
   }
 
@@ -773,6 +855,28 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       ) : (
                         <EyeOff className="h-3.5 w-3.5" />
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(item)}
+                      disabled={downloadingIds.has(item.id)}
+                      title={
+                        resolvedDownloads[item.id]?.host
+                          ? `Descargar desde ${resolvedDownloads[item.id]?.host}`
+                          : "Buscar enlace de descarga directa"
+                      }
+                      aria-label="Descargar"
+                      className="ml-1 inline-flex h-7 items-center gap-1 rounded-full px-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] disabled:cursor-wait disabled:text-[var(--text-muted)]"
+                    >
+                      <Download
+                        className={`h-3.5 w-3.5 shrink-0 ${downloadingIds.has(item.id) ? "animate-pulse" : ""}`}
+                      />
+                      <span className="max-w-[92px] truncate">
+                        {downloadingIds.has(item.id)
+                          ? "Buscando enlace…"
+                          : (resolvedDownloads[item.id]?.host ?? "Descargar")}
+                      </span>
                     </button>
 
                     <a
