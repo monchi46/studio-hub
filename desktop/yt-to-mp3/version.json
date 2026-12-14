@@ -1,7 +1,8 @@
 {
-  "version": "1.5.3",
+  "version": "1.5.4",
   "date": "2026-12-14",
   "changes": [
-    "Actualización silenciosa en 1 clic: al pulsar «Actualizar ahora», la app se actualiza en segundo plano sin abrir el asistente, limpia el archivo temporal y se reabre sola ya actualizada."
+    "Corregidos fallos aleatorios en Modo 320 real: eliminada la condición de carrera al abrir la sesión de Telegram con varios hilos y el reintento de texto plano que desincronizaba el chat con @deezload2bot.",
+    "Mejorada la búsqueda en YouTube Music para canciones con muchos artistas (ej. mvrk, yung brandy, Nostos...): si la búsqueda completa no devuelve resultados, prueba con el artista principal y título limpio."
   ]
 }

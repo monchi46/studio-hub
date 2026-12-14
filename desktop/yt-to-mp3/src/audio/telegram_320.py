@@ -39,7 +39,7 @@ _BG_INIT_LOCK = threading.Lock()
 
 
 def _ensure_bg_loop() -> asyncio.AbstractEventLoop:
-    global _BG_LOOP, _BG_THREAD
+    global _BG_LOOP, _BG_THREAD, _BG_SEND_LOCK
     with _BG_INIT_LOCK:
         if _BG_LOOP is not None and _BG_LOOP.is_running():
             return _BG_LOOP
@@ -47,7 +47,9 @@ def _ensure_bg_loop() -> asyncio.AbstractEventLoop:
         ready = threading.Event()
 
         def _runner() -> None:
+            global _BG_SEND_LOCK
             asyncio.set_event_loop(loop)
+            _BG_SEND_LOCK = asyncio.Lock()
             ready.set()
             loop.run_forever()
 
@@ -291,11 +293,10 @@ def _is_audio_msg(m: Any) -> bool:
 
 
 async def _ensure_persistent_client(api_id: int, api_hash: str) -> tuple[Any, Any]:
-    global _BG_CLIENT, _BG_BOT_ENTITY, _BG_SEND_LOCK
+    """DEBE llamarse siempre dentro de _BG_SEND_LOCK para evitar colisiones SQLite en telegram.session."""
+    global _BG_CLIENT, _BG_BOT_ENTITY
     from telethon import TelegramClient  # type: ignore[import-not-found]
 
-    if _BG_SEND_LOCK is None:
-        _BG_SEND_LOCK = asyncio.Lock()
     if _BG_CLIENT is None:
         _BG_CLIENT = TelegramClient(_tg_session_prefix(), api_id, api_hash)
     if not _BG_CLIENT.is_connected():
@@ -317,7 +318,7 @@ def download_track_via_deezload(
     fmt: str = "mp3",
     log_callback: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
-    timeout_sec: float = 34.0,
+    timeout_sec: float = 35.0,
 ) -> tuple[Path | None, str]:
     """
     Pide una pista a @deezload2bot usando la sesión persistente local de Telegram.
@@ -335,147 +336,131 @@ def download_track_via_deezload(
 
     async def _fetch() -> tuple[Path | None, str]:
         global _BG_LAST_SEND_TS
-        import re
         from telethon import events  # type: ignore[import-not-found]
         from telethon.errors import FloodWaitError  # type: ignore[import-not-found]
 
-        client, bot = await _ensure_persistent_client(api_id, api_hash)
         assert _BG_SEND_LOCK is not None
-
-        first_artist = re.split(r"[,&/]|\bfeat\.?\b|\bft\.?\b", artist or "", maxsplit=1, flags=re.IGNORECASE)[0].strip()
-        clean_title = re.sub(r"\s*[\(\[]\s*(?:feat\.?|ft\.?|with)\b[^\)\]]*[\)\]]", "", title or "", flags=re.IGNORECASE).strip()
-        clean_title = clean_title.replace("#", "").strip()
-        text_query = f"{first_artist} {clean_title}".strip() if first_artist else clean_title
-
-        queries: list[str] = []
-        if spotify_url and "open.spotify.com/track/" in spotify_url:
-            queries.append(spotify_url.strip())
-        if text_query and text_query not in queries:
-            queries.append(text_query)
-        if not queries:
-            queries.append(f"{artist} - {title}".strip(" -"))
+        query = (
+            spotify_url.strip()
+            if (spotify_url and "open.spotify.com/track/" in spotify_url)
+            else f"/trq {artist} - {title}".strip(" -")
+        )
 
         audio_msg: Any = None
+        client: Any = None
         last_err = "@deezload2bot no encontró esta pista en Deezer."
 
-        # Fase A (serializada): diálogo con @deezload2bot hasta recibir el mensaje de audio
+        # Fase A (serializada): conexión + diálogo con @deezload2bot hasta recibir el mensaje de audio
         async with _BG_SEND_LOCK:
-            for q_idx, query in enumerate(queries):
-                if cancel_event and cancel_event.is_set():
-                    return None, "Cancelado por el usuario."
+            if cancel_event and cancel_event.is_set():
+                return None, "Cancelado por el usuario."
 
-                # Pausa cortés desde el último mensaje enviado (no desde el fin de la descarga)
-                gap = MIN_INTERVAL_SEC - (time.time() - _BG_LAST_SEND_TS)
-                if gap > 0:
-                    await asyncio.sleep(gap)
-                if cancel_event and cancel_event.is_set():
-                    return None, "Cancelado por el usuario."
+            client, bot = await _ensure_persistent_client(api_id, api_hash)
 
-                if q_idx > 0 and log_callback:
-                    log_callback(f"  ↻ Reintentando en @deezload2bot por texto: {query}")
+            # Pausa cortés desde el último mensaje enviado (no desde el fin de la descarga)
+            gap = MIN_INTERVAL_SEC - (time.time() - _BG_LAST_SEND_TS)
+            if gap > 0:
+                await asyncio.sleep(gap)
+            if cancel_event and cancel_event.is_set():
+                return None, "Cancelado por el usuario."
 
-                inbox: asyncio.Queue[Any] = asyncio.Queue()
+            inbox: asyncio.Queue[Any] = asyncio.Queue()
 
-                def _on_msg(ev: Any) -> None:
-                    try:
-                        inbox.put_nowait(ev.message)
-                    except Exception:
-                        pass
-
-                client.add_event_handler(_on_msg, events.NewMessage(chats=bot))
+            def _on_msg(ev: Any) -> None:
                 try:
-                    try:
+                    inbox.put_nowait(ev.message)
+                except Exception:
+                    pass
+
+            client.add_event_handler(_on_msg, events.NewMessage(chats=bot))
+            try:
+                try:
+                    sent = await client.send_message(bot, query)
+                    _BG_LAST_SEND_TS = time.time()
+                except FloodWaitError as fw:
+                    wait_s = int(getattr(fw, "seconds", 0) or 0)
+                    if wait_s <= 45 and not (cancel_event and cancel_event.is_set()):
+                        if log_callback:
+                            log_callback(f"  Telegram pidió pausa de {wait_s} s (FloodWait)...")
+                        for _ in range(wait_s):
+                            if cancel_event and cancel_event.is_set():
+                                return None, "Cancelado por el usuario."
+                            await asyncio.sleep(1.0)
                         sent = await client.send_message(bot, query)
                         _BG_LAST_SEND_TS = time.time()
-                    except FloodWaitError as fw:
-                        wait_s = int(getattr(fw, "seconds", 0) or 0)
-                        if wait_s <= 45 and not (cancel_event and cancel_event.is_set()):
-                            if log_callback:
-                                log_callback(f"  Telegram pidió pausa de {wait_s} s (FloodWait)...")
-                            for _ in range(wait_s):
-                                if cancel_event and cancel_event.is_set():
-                                    return None, "Cancelado por el usuario."
-                                await asyncio.sleep(1.0)
-                            sent = await client.send_message(bot, query)
-                            _BG_LAST_SEND_TS = time.time()
-                        else:
-                            return None, f"Telegram FloodWait ({wait_s} s)."
+                    else:
+                        return None, f"Telegram FloodWait ({wait_s} s)."
 
-                    min_id = sent.id
-                    per_try_timeout = 12.0 if (q_idx == 0 and len(queries) > 1) else timeout_sec
-                    deadline = time.time() + per_try_timeout
-                    clicked_button = False
-                    try_failed = False
+                min_id = sent.id
+                deadline = time.time() + timeout_sec
+                clicked_button = False
+                try_failed = False
 
-                    while time.time() < deadline:
-                        if cancel_event and cancel_event.is_set():
-                            return None, "Cancelado por el usuario."
+                while time.time() < deadline:
+                    if cancel_event and cancel_event.is_set():
+                        return None, "Cancelado por el usuario."
 
-                        # Espera en tiempo real por NewMessage (máx 0.6s por tick para chequear cancel/ediciones)
-                        batch: list[Any] = []
-                        try:
-                            first = await asyncio.wait_for(inbox.get(), timeout=0.6)
-                            batch.append(first)
-                            while not inbox.empty():
-                                batch.append(inbox.get_nowait())
-                        except asyncio.TimeoutError:
-                            # Comprobación ligera por si el bot editó un mensaje existente
-                            recent = await client.get_messages(bot, min_id=min_id, limit=5)
-                            batch = list(reversed(recent))
-
-                        for m in batch:
-                            if getattr(m, "out", False) or getattr(m, "id", 0) <= min_id:
-                                continue
-                            if _is_audio_msg(m):
-                                audio_msg = m
-                                break
-
-                            if not clicked_button and getattr(m, "buttons", None):
-                                from src.audio.downloader import _match_score
-
-                                best_btn = None
-                                best_sc = -1.0
-                                fallback_btns = []
-                                for row in m.buttons:
-                                    for btn in row:
-                                        txt = str(getattr(btn, "text", "") or "").strip()
-                                        low = txt.lower()
-                                        if not txt or any(x in low for x in ("cancel", "close", "next", "prev", "back", "settings", "quality", "album", "artist", "playlist")):
-                                            continue
-                                        fallback_btns.append(btn)
-                                        sc = _match_score(artist, title, "", txt)
-                                        if sc is not None and sc > best_sc:
-                                            best_sc = sc
-                                            best_btn = btn
-                                if best_btn is None and len(fallback_btns) == 1:
-                                    best_btn = fallback_btns[0]
-                                if best_btn is not None:
-                                    clicked_button = True
-                                    deadline = max(deadline, time.time() + 20.0)
-                                    try:
-                                        await best_btn.click()
-                                    except Exception:
-                                        pass
-
-                            txt_low = str(getattr(m, "raw_text", "") or "").lower()
-                            if any(w in txt_low for w in ("not found", "no result", "nothing found", "no encontrad", "track unavailable", "error")):
-                                last_err = "@deezload2bot no encontró esta pista en Deezer."
-                                try_failed = True
-                                break
-
-                        if audio_msg is not None or try_failed:
-                            break
-                    if audio_msg is not None:
-                        break
-                    if not try_failed:
-                        last_err = "Tiempo de espera agotado con @deezload2bot."
-                finally:
+                    batch: list[Any] = []
                     try:
-                        client.remove_event_handler(_on_msg)
-                    except Exception:
-                        pass
+                        first = await asyncio.wait_for(inbox.get(), timeout=0.7)
+                        batch.append(first)
+                        while not inbox.empty():
+                            batch.append(inbox.get_nowait())
+                    except asyncio.TimeoutError:
+                        recent = await client.get_messages(bot, min_id=min_id, limit=5)
+                        batch = list(reversed(recent))
 
-        if audio_msg is None:
+                    for m in batch:
+                        if getattr(m, "out", False) or getattr(m, "id", 0) <= min_id:
+                            continue
+                        if _is_audio_msg(m):
+                            audio_msg = m
+                            break
+
+                        if not clicked_button and getattr(m, "buttons", None):
+                            from src.audio.downloader import _match_score
+
+                            best_btn = None
+                            best_sc = -1.0
+                            fallback_btns = []
+                            for row in m.buttons:
+                                for btn in row:
+                                    txt = str(getattr(btn, "text", "") or "").strip()
+                                    low = txt.lower()
+                                    if not txt or any(x in low for x in ("cancel", "close", "next", "prev", "back", "settings", "quality", "album", "artist", "playlist")):
+                                        continue
+                                    fallback_btns.append(btn)
+                                    sc = _match_score(artist, title, "", txt)
+                                    if sc is not None and sc > best_sc:
+                                        best_sc = sc
+                                        best_btn = btn
+                            if best_btn is None and len(fallback_btns) == 1:
+                                best_btn = fallback_btns[0]
+                            if best_btn is not None:
+                                clicked_button = True
+                                deadline = max(deadline, time.time() + 20.0)
+                                try:
+                                    await best_btn.click()
+                                except Exception:
+                                    pass
+
+                        txt_low = str(getattr(m, "raw_text", "") or "").lower()
+                        if any(w in txt_low for w in ("not found", "no result", "nothing found", "no encontrad", "track unavailable", "error")):
+                            last_err = "@deezload2bot no encontró esta pista en Deezer."
+                            try_failed = True
+                            break
+
+                    if audio_msg is not None or try_failed:
+                        break
+                if audio_msg is None and not try_failed:
+                    last_err = "Tiempo de espera agotado con @deezload2bot."
+            finally:
+                try:
+                    client.remove_event_handler(_on_msg)
+                except Exception:
+                    pass
+
+        if audio_msg is None or client is None:
             return None, last_err
 
         # Fase B (en paralelo, fuera de _BG_SEND_LOCK): descarga del binario con cryptg + conversión

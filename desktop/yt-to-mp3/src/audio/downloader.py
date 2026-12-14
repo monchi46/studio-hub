@@ -532,15 +532,24 @@ def _search_ytmusic_candidates(artist: str, title: str, expected_sec: float | No
     except Exception:
         return []
     query = f"{artist} - {title}".strip(" -")
+    first_artist = re.split(r"[,&/]|\bfeat\.?\b|\bft\.?\b", artist or "", maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    alt_query = f"{first_artist} - {title.replace('#', '').strip()}".strip(" -")
+    queries = [query] + ([alt_query] if alt_query and alt_query.lower() != query.lower() else [])
     target_low = f"{artist} {title}".lower()
     unwanted = ("karaoke", "8d audio", "nightcore", "instrumental", "acapella", "sped up", "slowed")
     results: list[tuple[float, str, str]] = []
     seen_vids: set[str] = set()
     song_tol = max(12.0, float(tolerance_sec or 15.0))
     for flt, tol, label in (("songs", song_tol, "youtube-music"), ("videos", max(25.0, song_tol * 2.0), "youtube-video")):
-        try:
-            hits = ytm.search(query, filter=flt, limit=6) or []
-        except Exception:
+        hits = []
+        for q in queries:
+            try:
+                hits = ytm.search(q, filter=flt, limit=6) or []
+            except Exception:
+                hits = []
+            if hits:
+                break
+        if not hits:
             continue
         for idx, h in enumerate(hits):
             if not isinstance(h, dict):
@@ -809,7 +818,7 @@ def _download_spotify_entries(
     accepted: list[Path] = []
     done = 0
     lock = threading.Lock()
-    workers = 3 if quality.quality_mode == "prefer_320" else MAX_DOWNLOAD_WORKERS
+    workers = 2 if quality.quality_mode == "prefer_320" else MAX_DOWNLOAD_WORKERS
 
     def _worker(idx_entry: tuple[int, dict[str, Any]]) -> tuple[dict[str, Any], Path | None, str | None, str]:
         idx, entry = idx_entry
