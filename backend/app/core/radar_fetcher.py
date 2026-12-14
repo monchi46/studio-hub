@@ -649,25 +649,43 @@ async def _search_single_subreddit(
     #    directos al respaldo en vez de quemar 7 s cada uno y dejar la
     #    búsqueda en 0 al agotarse el presupuesto.
     rate_limited = _provider_cooling_down("arctic")
-    variants = search_query_variants(query)
-    for alias in alias_search_terms(query):
-        if alias not in variants and len(variants) < 3:
-            variants.append(alias)
+    # Alias corto PRIMERO y acumulado entre variantes. Causa del fallo
+    # "nine vicious" sin Reddit: Arctic agota su timeout (422) con el
+    # nombre completo de dos palabras raras, se abría el cortocircuito
+    # y el alias "9vicious" (una sola palabra, el que sí encuentra los
+    # hilos) nunca se intentaba. Igual con "playboi carti"/"carti" o
+    # "rexv2"/"rex v2": el alias va primero, un 422 en una variante no
+    # impide probar la siguiente y los hits de todas se suman.
+    variants: list[str] = []
+    for cand in alias_search_terms(query) + search_query_variants(query):
+        if cand.lower() not in {v.lower() for v in variants}:
+            variants.append(cand)
+    collected: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+
+    def _add(hits: list[dict[str, Any]]) -> None:
+        for hit in hits:
+            key = normalize_radar_url(hit.get("url") or "")
+            if key and key not in seen_urls:
+                seen_urls.add(key)
+                collected.append(hit)
+
     if not rate_limited:
-        for variant in variants:
+        # Arctic: máximo 2 variantes (alias + término) para no quemar
+        # su límite ni el presupuesto; PullPush prueba todas.
+        arctic_variants = variants[:2]
+        for idx, variant in enumerate(arctic_variants):
             if _provider_cooling_down("arctic"):
                 rate_limited = True
                 break
             as_search_url = (
                 f"https://arctic-shift.photon-reddit.com/api/posts/search"
                 f"?subreddit={subreddit}&title={quote_plus(variant)}&limit={limit}&sort=desc"
-                "&fields=id,title,url,author,created_utc,subreddit,selftext"
+                "&fields=id,title,url,author,created_utc,subreddit,selftext,permalink"
             )
             try:
                 if arctic_gate is not None:
                     async with arctic_gate:
-                        # Otro subreddit pudo abrir el cortocircuito
-                        # mientras este esperaba su turno.
                         if _provider_cooling_down("arctic"):
                             rate_limited = True
                             break
@@ -675,26 +693,28 @@ async def _search_single_subreddit(
                 else:
                     resp = await client.get(as_search_url, timeout=6.0)
             except Exception:
-                break
+                continue
             if resp.status_code == 200:
                 data = resp.json().get("data") or []
                 if isinstance(data, list) and data:
-                    hits = filter_relevant(
+                    _add(filter_relevant(
                         _parse_reddit_posts(data, subreddit, category), query
-                    )[:limit]
-                    if hits:
-                        return hits
+                    )[:limit])
                 continue
             if resp.status_code in (422, 429):
-                _trip_provider_cooldown("arctic")
                 rate_limited = True
-            break  # no insistir con Arctic, pasar al respaldo
+                # Solo se abre el cortocircuito si ya no quedan
+                # variantes por probar en este subreddit.
+                if idx == len(arctic_variants) - 1:
+                    _trip_provider_cooldown("arctic")
+                continue
+            break
 
-    # 2. PullPush como respaldo de búsqueda. Antes, si Arctic limitaba
-    #    (422 frecuente), la búsqueda en vivo de Reddit devolvía 0 aunque
-    #    hubiera drum kits de sobra; PullPush ya se usaba para novedades.
+    # 2. PullPush como respaldo de búsqueda, también alias primero y
+    # acumulando: si Arctic limitó en el nombre completo, el alias
+    # todavía puede entrar por aquí.
     if not _provider_cooling_down("pullpush"):
-        for variant in variants:
+        for idx, variant in enumerate(variants):
             if _provider_cooling_down("pullpush"):
                 rate_limited = True
                 break
@@ -706,27 +726,26 @@ async def _search_single_subreddit(
             try:
                 resp = await client.get(pp_url, timeout=4.0)
             except Exception:
-                break
+                continue
             if resp.status_code == 200:
                 data = resp.json().get("data") or []
                 if isinstance(data, list) and data:
-                    hits = filter_relevant(
+                    _add(filter_relevant(
                         _parse_reddit_posts(data, subreddit, category), query
-                    )[:limit]
-                    if hits:
-                        return hits
+                    )[:limit])
                 continue
             if resp.status_code in (422, 429):
-                _trip_provider_cooldown("pullpush")
                 rate_limited = True
+                if idx == len(variants) - 1:
+                    _trip_provider_cooldown("pullpush")
+                continue
             break
     else:
         rate_limited = True
 
+    if collected:
+        return filter_relevant(collected, query)[:limit]
     if rate_limited:
-        # Arctic y/o PullPush limitando: pedir además los recientes solo
-        # quema más cuota y alarga la búsqueda sin aportar. Lo que haya
-        # en Neon, AudioTools y el navegador se muestra igual.
         return []
     # 3. Último recurso: recientes del subreddit filtrados en local.
     if _provider_cooling_down("arctic"):
@@ -1003,12 +1022,14 @@ def _index_queries(query: str, target_source: str) -> list[tuple[str, str, int]]
     # el índice: entra por WordPress.com y sus consultas site: eran
     # las primeras en limitar desde Render, dejando la búsqueda sin
     # índice entero y Kits4Beats en 0 en producción.
-    qs: list[tuple[str, str, int]] = [
-        (f"site:reddit.com {query}{ctx}", "all", 10),
-    ]
+    # Alias corto primero: es como se titulan los kits y su consulta es
+    # la que menos limita; si el índice corta a mitad, que ya haya
+    # entrado la variante que encuentra los hilos (p. ej. "9vicious").
+    qs: list[tuple[str, str, int]] = []
+    if generic and short_alias:
+        qs.append((f"site:reddit.com {short_alias} drumkit", "all", 8))
+    qs.append((f"site:reddit.com {query}{ctx}", "all", 10))
     if generic:
-        if short_alias:
-            qs.append((f"site:reddit.com {short_alias} drumkit", "all", 8))
         qs.append((f"site:reddit.com {query} type drum kit", "all", 8))
     qs.append((f"site:audiotools.me {query}", "AudioTools", 6))
     return qs
