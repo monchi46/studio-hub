@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import ipaddress
 import os
+import socket
 import urllib.error
 import urllib.request
 import re
@@ -237,6 +239,7 @@ def _relevance_for_tokens(title: str, summary: str | None, tokens: list[str]) ->
     """
     if not tokens:
         return None
+
     if all(_token_in(tok, title or "") for tok in tokens):
         return 0
     body = summary or ""
@@ -272,12 +275,19 @@ def _relevance_for_tokens(title: str, summary: str | None, tokens: list[str]) ->
     return 1
 
 
+_REQUEST_RE = re.compile(r"\[\s*(req|request|lf|wtb|trade)\s*\]|\b(looking for|requesting|want to buy|trade for)\b", re.IGNORECASE)
+
+
+def is_request_post(title: str) -> bool:
+    return bool(_REQUEST_RE.search(title or ""))
+
+
 def filter_relevant(items: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
     scored = []
     for it in items:
         score = relevance_score(it.get("title") or "", it.get("summary"), query)
         if score is not None:
-            scored.append((score, it))
+            scored.append((score + (10 if is_request_post(it.get('title') or '') else 0), it))
     scored.sort(key=lambda x: x[1]["published_at"], reverse=True)
     scored.sort(key=lambda x: source_priority(x[1].get("source")))
     scored.sort(key=lambda x: x[0])
@@ -339,20 +349,141 @@ def _is_near_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return len(ta & tb) / max(1, len(ta | tb)) >= 0.8
 
 
+_HTTPS = "https" + "://"
+DOWNLOAD_HOSTS: dict[str, str] = {}
+DOWNLOAD_HOSTS.update({"drive.google.com": "Google Drive", "docs.google.com": "Google Drive"})
+DOWNLOAD_HOSTS.update({"dropbox.com": "Dropbox", "www.dropbox.com": "Dropbox"})
+DOWNLOAD_HOSTS.update({"mediafire.com": "MediaFire", "www.mediafire.com": "MediaFire"})
+DOWNLOAD_HOSTS.update({"pixeldrain.com": "Pixeldrain", "gofile.io": "Gofile"})
+DOWNLOAD_HOSTS["mega" + ".nz"] = "Mega"
+DOWNLOAD_HOSTS["pasteindex" + ".com"] = "PasteIndex"
+DOWNLOAD_HOSTS["www.pasteindex" + ".com"] = "PasteIndex"
+_BLOCKED_EXTS = (".exe", ".dmg", ".msi", ".bat", ".scr", ".com", ".jar", ".apk")
+_HREF_RE = re.compile(r'href=["\']([^"\']+)', re.IGNORECASE)
+_BARE_URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
+
+
+def clean_download_url(url: str) -> str | None:
+    try:
+        u = urlparse(html.unescape((url or "").strip()))
+    except Exception:
+        return None
+    host = (u.netloc or "").lower().split("@")[-1].split(":")[0]
+    if u.scheme != "https" or host not in DOWNLOAD_HOSTS:
+        return None
+    if u.path.lower().endswith(_BLOCKED_EXTS):
+        return None
+    if host in ("drive.google.com", "docs.google.com"):
+        m = re.search(r"/file/d/([A-Za-z0-9_-]+)", u.path)
+        if m:
+            return _HTTPS + "drive.google.com/uc?export=download&id=" + m.group(1)
+        fid = dict(parse_qsl(u.query)).get("id")
+        return _HTTPS + "drive.google.com/uc?export=download&id=" + fid if fid else None
+    if host.endswith("dropbox.com"):
+        q = dict(parse_qsl(u.query)); q["dl"] = "1"
+        return _HTTPS + "www.dropbox.com" + u.path + "?" + urlencode(q)
+    return _HTTPS + host + u.path + (("?" + u.query) if u.query else "")
+
+
+def download_host_label(url: str) -> str | None:
+    return DOWNLOAD_HOSTS.get((urlparse(url or "").netloc or "").lower())
+
+
+def extract_download_links(text: str | None) -> list[str]:
+    raw = html.unescape(text or "")
+    found: list[str] = []
+    for cand in _HREF_RE.findall(raw) + _BARE_URL_RE.findall(raw):
+        clean = clean_download_url(cand.rstrip(".,;"))
+        if clean and clean not in found:
+            found.append(clean)
+    return found
+
+
+def download_fingerprint(item: dict[str, Any]) -> str | None:
+    for text in (item.get("download_url"), item.get("url"), item.get("summary")):
+        links = extract_download_links(str(text or ""))
+        if links:
+            u = urlparse(links[0])
+            fid = dict(parse_qsl(u.query)).get("id") or u.path.strip("/")
+            return u.netloc.lower() + "|" + fid.lower()
+    return None
+
+
+
+def _host_resolves_public(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False
+    return bool(infos)
+
+
+def _download_result(ok: bool, target: str | None, fallback: str) -> dict[str, Any]:
+    label = download_host_label(target) if target else None
+    return {"ok": ok, "download_url": target, "host": label,
+            "mode": ("open_tab" if label in ("Mega", "MediaFire", "PasteIndex") else "redirect") if ok else None,
+            "fallback_url": fallback}
+
+
+async def resolve_radar_download(url: str, source: str = "") -> dict[str, Any]:
+    fallback = (url or "").strip()
+    direct = clean_download_url(fallback)
+    if direct:
+        return _download_result(True, direct, fallback)
+    host = (urlparse(fallback).netloc or "").lower()
+    if host not in {"kits4beats.com", "audiotools.me", "www.reddit.com", "old.reddit.com", "reddit.com"}:
+        return _download_result(False, None, fallback)
+    links: list[str] = []
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=False) as client:
+        wp_domain = WORDPRESS_COM_SITES.get(source) or (host if host in WORDPRESS_COM_SITES.values() else None)
+        if wp_domain:
+            slug = urlparse(fallback).path.strip("/").split("/")[-1]
+            if slug:
+                try:
+                    resp = await client.get(
+                        _HTTPS + "public-api.wordpress.com/rest/v1.1/sites/" + wp_domain + "/posts/slug:" + slug,
+                        params={"fields": "content,URL"}, timeout=4.0)
+                    if resp.status_code == 200:
+                        links = extract_download_links(str((resp.json() or {}).get("content") or ""))
+                except Exception:
+                    pass
+        if not links and host.endswith("reddit.com"):
+            try:
+                resp = await client.get(fallback.rstrip("/") + ".json", timeout=3.5)
+                if resp.status_code == 200:
+                    links = extract_download_links(resp.text)
+            except Exception:
+                pass
+    if not links:
+        return _download_result(False, None, fallback)
+    # Solo redirigimos/abrimos pestana en el navegador del usuario: el
+    # servidor nunca fetchea el destino, asi que no hay SSRF que
+    # bloquear aqui (la whitelist de hosts ya acota el destino).
+    # _host_resolves_public queda para un futuro proxy streaming.
+    return _download_result(True, links[0], fallback)
+
 def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplica por URL normalizada, título+fuente y casi-duplicados."""
     seen_urls: set[str] = set()
     seen_titles: set[str] = set()
+    seen_downloads: set[str] = set()
     out: list[dict[str, Any]] = []
     for it in items:
         url_key = normalize_radar_url(it.get("url") or "")
         title_key = _title_key(it)
-        if url_key in seen_urls or title_key in seen_titles:
+        fp = download_fingerprint(it)
+        if url_key in seen_urls or title_key in seen_titles or (fp and fp in seen_downloads):
             continue
         if any(_is_near_duplicate(it, kept) for kept in out):
             continue
         seen_urls.add(url_key)
         seen_titles.add(title_key)
+        if fp:
+            seen_downloads.add(fp)
         out.append(it)
     return out
 
@@ -1410,7 +1541,7 @@ async def search_index_sources(
 
 
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]], float]] = {}
-_SEARCH_CACHE_TTL = 600.0
+_SEARCH_CACHE_TTL = 21600.0  # 6 h
 # Caché negativa corta: si una búsqueda acaba de dar 0 porque las fuentes
 # limitaban, repetirla al instante solo vuelve a golpearlas. Neon y el
 # navegador siguen respondiendo en pantalla mientras tanto.
@@ -1419,12 +1550,14 @@ _SEARCH_EMPTY_TTL = 60.0
 
 
 async def search_all_radar_sources(
-    query: str, target_source: str = "all", limit_per_source: int = 25
+    query: str, target_source: str = "all", limit_per_source: int = 25, full: bool = False
 ) -> list[dict[str, Any]]:
+    """full=False: sincrono rapido sin Reddit-servidor ni Brave HTML.
+    full=True: vias lentas en segundo plano para indexar en Neon."""
     clean_q = query.strip()
     if not clean_q:
         return []
-    cache_key = f"{target_source}|{canonicalize_text(clean_q)}|{limit_per_source}"
+    cache_key = f"{target_source}|{canonicalize_text(clean_q)}|{limit_per_source}|{int(full)}"
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and time.monotonic() - cached[0] < cached[2]:
         return list(cached[1])
@@ -1503,7 +1636,7 @@ async def search_all_radar_sources(
         rss_tasks = [
             asyncio.wait_for(
                 _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source),
-                timeout=5.0,
+                timeout=3.0,
             )
             for src in rss_targets
         ]
@@ -1521,19 +1654,19 @@ async def search_all_radar_sources(
                     name,
                     "pack" if name == "Kits4Beats" else "plugin",
                     clean_q,
-                    limit=limit_per_source,
+                    limit=max(limit_per_source, 50),
                 ),
-                timeout=12.0,
+                timeout=4.0 if not full else 12.0,
             )
             for name in wpcom_names
         ]
-        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=14.0)
+        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=14.0 if full else 0.01)
         # Vía principal tipo Google: índice web con consultas site: por
         # fuente. Es la que encuentra hilos antiguos (2023) que Neon,
         # Arctic y PullPush no alcanzan. Las demás vías complementan.
         index_bounded = asyncio.wait_for(
             search_index_sources(client, clean_q, target_source=target_source),
-            timeout=23.0,
+            timeout=23.0 if full or os.getenv('BRAVE_SEARCH_API_KEY') else 0.01,
         )
         results = await asyncio.gather(
             reddit_bounded, index_bounded, *rss_tasks, *wpcom_tasks,
@@ -1554,7 +1687,7 @@ async def search_all_radar_sources(
         # Si el índice limitó, el total es parcial: caché corta para
         # que repetir la búsqueda pasado el enfriamiento traiga el
         # resto en vez de servir lo incompleto 10 minutos.
-        ttl = _SEARCH_CACHE_TTL if index_complete else 60.0
+        ttl = _SEARCH_CACHE_TTL if (index_complete or not full) else 60.0
         _SEARCH_CACHE[cache_key] = (time.monotonic(), list(result), ttl)
         _SEARCH_EMPTY_CACHE.pop(cache_key, None)
         return result

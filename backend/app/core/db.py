@@ -113,6 +113,14 @@ async def set_hidden_apps(conn: asyncpg.Connection, hidden_apps: list[str]) -> l
 
 async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
     async with pool.acquire() as conn:
+        try:
+            await conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_splice_radar_title_trgm "
+                "ON splice.radar_items USING GIN (title gin_trgm_ops)"
+            )
+        except Exception:
+            pass  # sin pg_trgm se sigue con tsvector + ILIKE
         await conn.execute(
             """
             ALTER TABLE splice.samples ADD COLUMN IF NOT EXISTS lufs DOUBLE PRECISION;
@@ -132,6 +140,16 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
             CREATE INDEX IF NOT EXISTS idx_splice_samples_user_created ON splice.samples (user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_splice_radar_source_pub ON splice.radar_items (source, published_at DESC);
             DELETE FROM splice.radar_items WHERE source IN ('Rekkerd', 'Bedroom Producers Blog', 'r/SamplePacks');
+            ALTER TABLE splice.radar_items ADD COLUMN IF NOT EXISTS download_url TEXT;
+            ALTER TABLE splice.radar_items ADD COLUMN IF NOT EXISTS download_host TEXT;
+            ALTER TABLE splice.radar_items ADD COLUMN IF NOT EXISTS download_checked_at TIMESTAMPTZ;
+            CREATE TABLE IF NOT EXISTS splice.radar_query_cache (
+                query_key TEXT PRIMARY KEY,
+                result_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_splice_radar_title_tsv
+                ON splice.radar_items USING GIN (to_tsvector('simple', title));
             """
         )
 

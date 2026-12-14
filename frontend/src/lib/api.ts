@@ -339,7 +339,9 @@ export async function fetchRadarItems(params: {
   if (params.q) sp.set("q", params.q);
   if (params.includeDismissed) sp.set("include_dismissed", "true");
   if (params.savedOnly) sp.set("saved_only", "true");
-  return apiFetch(`/api/splice/radar?${sp.toString()}`, {}, 15000);
+  // Corto: en búsqueda compite con el plazo duro de 6,5 s de la vista;
+  // si Neon no responde en 6 s, el resto de vías ya ha dado lo suyo.
+  return apiFetch(`/api/splice/radar?${sp.toString()}`, {}, 6000);
 }
 
 export async function fetchRadarSources(): Promise<{ sources: RadarSourceStat[] }> {
@@ -386,9 +388,45 @@ export async function searchRadarSourcesLive(params: {
   if (params.category && params.category !== "all") sp.set("category", params.category);
   if (params.includeDismissed) sp.set("include_dismissed", "true");
   if (params.savedOnly) sp.set("saved_only", "true");
-  // El backend acota la búsqueda en vivo a ~24 s; 30 s aquí es el
-  // plazo duro para que la UI nunca se quede colgada.
-  return apiFetch(`/api/splice/radar/search?${sp.toString()}`, {}, 30000);
+  // El backend acota la búsqueda en vivo a ~4,5-5,5 s; 7 s aquí es el
+  // plazo duro para que la UI nunca se quede colgada (la vista corta
+  // el render a los 6,5 s y descarta lo que llegue después).
+  return apiFetch(`/api/splice/radar/search?${sp.toString()}`, {}, 7000);
+}
+
+export interface RadarDownloadResolution {
+  ok: boolean;
+  download_url: string | null;
+  host: string | null;
+  mode: "redirect" | "open_tab" | null;
+  fallback_url: string;
+}
+
+/**
+ * Resuelve el enlace de descarga directa de un ítem del Radar: el
+ * backend sigue el post original y devuelve el host de descarga
+ * (Mega, Drive, MediaFire…) o, si no lo encuentra, el fallback al
+ * post. Los ids sintéticos del navegador (`live-reddit-…`) y del
+ * demo no existen en Neon, así que no se mandan como item_id.
+ */
+export async function resolveRadarDownload(
+  item: Pick<RadarItem, "id" | "url" | "source" | "title">
+): Promise<RadarDownloadResolution> {
+  const isSyntheticId =
+    item.id.startsWith("live-reddit-") || item.id.startsWith("radar-demo-");
+  return apiFetch(
+    "/api/splice/radar/resolve-download",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ...(isSyntheticId ? {} : { item_id: item.id }),
+        url: item.url,
+        source: item.source,
+        title: item.title,
+      }),
+    },
+    8000
+  );
 }
 
 export async function fetchRecommendedRadarItems(
