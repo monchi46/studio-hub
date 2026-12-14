@@ -24,6 +24,55 @@ const SUBREDDIT_META: Record<string, { canonical: string; category: string }> = 
 const MULTI_SUB_PATH =
   "Drumkits+freedrumkits+LoopKits+SerumPresets+VitalSynth+FreeVST+AudioProductionDeals";
 
+
+// Relevancia: el término debe estar en el título, o en la descripción de
+// forma inequívoca. El nombre de la fuente nunca cuenta (buscar "Serum"
+// no debe devolver todo r/SerumPresets) y "vital para..." no es Vital.
+const AMBIGUOUS = new Set(["vital", "free", "pack", "bank", "loop", "kit", "pro", "audio"]);
+
+function tokenIn(token: string, text: string): boolean {
+  const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${esc}(?:s|\\d+)?(?![a-z])`, "i").test(text);
+}
+
+export function relevanceScore(title: string, summary: string | null, query: string): number | null {
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return null;
+  if (tokens.every((t) => tokenIn(t, title))) return 0;
+  const body = summary || "";
+  if (!tokens.every((t) => tokenIn(t, body))) return null;
+  for (const t of tokens) {
+    if (AMBIGUOUS.has(t)) {
+      if (t !== "vital") return null;
+      if (!/vital\s+(synth|audio|preset|presets|bank|wavetable|wavetables|vst|plugin)|\.vital\b|for vital|vital\s+v?\d/i.test(`${title} ${body}`)) return null;
+    }
+  }
+  return 1;
+}
+
+export function normalizeRadarUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^(www|old|np|m)\./, "");
+    const path = u.pathname.replace(/\/+$/, "");
+    const params = [...u.searchParams.entries()].filter(
+      ([k]) => !k.toLowerCase().startsWith("utm_") && !["fbclid", "gclid", "ref"].includes(k.toLowerCase())
+    );
+    const qs = new URLSearchParams(params).toString();
+    return `${host}${path}${qs ? `?${qs}` : ""}`;
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+function filterRelevant(candidates: BrowserRadarCandidate[], query: string): BrowserRadarCandidate[] {
+  return candidates
+    .map((c) => ({ c, score: relevanceScore(c.title, c.summary, query) }))
+    .filter((x): x is { c: BrowserRadarCandidate; score: number } => x.score !== null)
+    .sort((a, b) => a.score - b.score || (b.c.created_utc || 0) - (a.c.created_utc || 0))
+    .map((x) => x.c);
+}
+
 function classifyCategory(title: string, fallback: string): string {
   const t = title.toLowerCase();
   if (/(drumkit|drum kit|808|oneshot|one-shot|snare|kick)/.test(t)) return "drumkit";
@@ -148,7 +197,7 @@ export async function searchRedditFromBrowser(
     const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
     if (!resp.ok) return [];
     const json = await resp.json();
-    return parseListingJson(json);
+    return filterRelevant(parseListingJson(json), cleanQ);
   } catch {
     return [];
   } finally {
@@ -195,9 +244,9 @@ export async function searchWordPressFromBrowser(
       const meta = WORDPRESS_SOURCES[name];
       const url =
         `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(cleanQ)}` +
-        `&per_page=25&orderby=relevance&_embed=1`;
+        `&per_page=25&orderby=relevance&_embed=1&_fields=title,link,date_gmt,date,excerpt,_links,_embedded`;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 9000);
+      const timer = setTimeout(() => ctrl.abort(), 6000);
       try {
         const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
         if (!resp.ok) return [];
@@ -238,5 +287,5 @@ export async function searchWordPressFromBrowser(
       }
     })
   );
-  return perSource.flat();
+  return filterRelevant(perSource.flat(), cleanQ);
 }

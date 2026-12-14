@@ -34,6 +34,8 @@ import {
 import {
   candidatesToRadarItems,
   fetchLatestRedditFromBrowser,
+  normalizeRadarUrl,
+  relevanceScore,
   searchRedditFromBrowser,
   searchWordPressFromBrowser,
 } from "../../lib/redditBrowserClient";
@@ -132,18 +134,35 @@ const DEMO_RADAR_ITEMS: RadarItem[] = [
   },
 ];
 
-function mergeRadarLists(hubItems: RadarItem[], browserFallback: RadarItem[]): RadarItem[] {
-  const byUrl = new Map<string, RadarItem>();
-  for (const item of hubItems) {
-    byUrl.set(item.url, item);
+function mergeRadarLists(
+  hubItems: RadarItem[],
+  browserFallback: RadarItem[],
+  query = ""
+): RadarItem[] {
+  // Deduplica por URL normalizada y por título+fuente (mismo post repetido
+  // con distinta URL), descarta lo que no contenga el término de verdad y
+  // ordena: título primero, luego fecha.
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const out: RadarItem[] = [];
+  for (const item of [...hubItems, ...browserFallback]) {
+    const urlKey = normalizeRadarUrl(item.url);
+    const titleKey = `${item.source.toLowerCase()}|${item.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
+    if (seenUrls.has(urlKey) || seenTitles.has(titleKey)) continue;
+    if (query && relevanceScore(item.title, item.summary, query) === null) continue;
+    seenUrls.add(urlKey);
+    seenTitles.add(titleKey);
+    out.push(item);
   }
-  for (const bItem of browserFallback) {
-    if (!byUrl.has(bItem.url)) {
-      byUrl.set(bItem.url, bItem);
-    }
+  if (query) {
+    out.sort(
+      (a, b) =>
+        (relevanceScore(a.title, a.summary, query) ?? 9) -
+          (relevanceScore(b.title, b.summary, query) ?? 9) ||
+        new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
+    );
   }
-  // Conserva el orden de relevancia del backend; los del navegador van detrás.
-  return Array.from(byUrl.values());
+  return out;
 }
 
 export default function RadarView({ initialDemoMode = false }: { initialDemoMode?: boolean }) {
@@ -200,12 +219,9 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       if (source !== "all") filtered = filtered.filter((i) => i.source === source);
       if (category !== "all") filtered = filtered.filter((i) => i.category === category);
       if (cleanQ) {
-        const qL = cleanQ.toLowerCase();
         filtered = filtered.filter(
           (i) =>
-            i.title.toLowerCase().includes(qL) ||
-            (i.summary || "").toLowerCase().includes(qL) ||
-            i.source.toLowerCase().includes(qL)
+            relevanceScore(i.title, i.summary, cleanQ) !== null
         );
       }
       setItems(filtered);
@@ -225,53 +241,77 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     setError(null);
     try {
       if (cleanQ.length >= 2) {
-        // Búsqueda en paralelo e independiente: navegador (Reddit +
-        // AudioTools/Kits4Beats, que bloquea al servidor) y backend.
-        // Si una vía falla, la otra sigue mostrando resultados.
+        // Progresivo: primero lo ya guardado en Neon (rápido), después se
+        // completa con la búsqueda en vivo del navegador y del backend en
+        // cuanto cada vía responde. Nada de 16-23 s de esqueletos.
+        setLiveSearchInfo(`Buscando "${cleanQ}" en las fuentes…`);
+        let current: RadarItem[] = [];
+        const show = (items: RadarItem[], done: boolean) => {
+          if (seq !== loadSeqRef.current) return;
+          current = mergeRadarLists(current, items, cleanQ);
+          setItems(current);
+          if (current.length > 0) setLoading(false);
+          const uniqueSources = new Set(current.map((i) => i.source)).size;
+          const kitsNote =
+            done &&
+            (source === "all" || source === "Kits4Beats") &&
+            !current.some((i) => i.source === "Kits4Beats")
+              ? " Kits4Beats bloquea la búsqueda en vivo; solo se muestran los ya guardados."
+              : "";
+          setLiveSearchInfo(
+            done
+              ? `${current.length} resultados para "${cleanQ}" en ${uniqueSources} ${uniqueSources === 1 ? "fuente" : "fuentes"}.${kitsNote}`
+              : `${current.length} resultados para "${cleanQ}"… buscando en el resto de fuentes.`
+          );
+        };
+
+        const neonPromise = fetchRadarItems({
+          source,
+          category,
+          q: cleanQ,
+          includeDismissed,
+          savedOnly,
+        })
+          .then((res) => show(res.items, false))
+          .catch(() => null);
+
         const browserPromise = savedOnly
-          ? Promise.resolve([])
+          ? Promise.resolve()
           : Promise.all([
               searchRedditFromBrowser(cleanQ, source),
               searchWordPressFromBrowser(cleanQ, source),
-            ]).then(([reddit, wordpress]) => [...reddit, ...wordpress]);
-        const [browserResult, hubResult] = await Promise.allSettled([
-          browserPromise,
-          searchRadarSourcesLive({
-            q: cleanQ,
-            source,
-            category,
-            includeDismissed,
-            savedOnly,
-          }),
-        ]);
+            ]).then(([reddit, wordpress]) => {
+              const candidates = [...reddit, ...wordpress];
+              if (candidates.length > 0) {
+                void ingestBrowserRadarItems(candidates).catch(() => null);
+                let fallbackItems = candidatesToRadarItems(candidates);
+                if (category !== "all") {
+                  fallbackItems = fallbackItems.filter((i) => i.category === category);
+                }
+                if (source !== "all") {
+                  fallbackItems = fallbackItems.filter((i) => i.source === source);
+                }
+                show(fallbackItems, false);
+              }
+            });
+
+        let hubError: unknown = null;
+        const hubPromise = searchRadarSourcesLive({
+          q: cleanQ,
+          source,
+          category,
+          includeDismissed,
+          savedOnly,
+        })
+          .then((res) => show(res.items, false))
+          .catch((err) => {
+            hubError = err;
+          });
+
+        await Promise.allSettled([neonPromise, browserPromise, hubPromise]);
         if (seq !== loadSeqRef.current) return;
-
-        const browserCandidates =
-          browserResult.status === "fulfilled" ? browserResult.value : [];
-        let finalItems =
-          hubResult.status === "fulfilled" ? hubResult.value.items : [];
-
-        if (browserCandidates.length > 0 && !savedOnly) {
-          void ingestBrowserRadarItems(browserCandidates).catch(() => null);
-          let fallbackItems = candidatesToRadarItems(browserCandidates);
-          if (category !== "all") {
-            fallbackItems = fallbackItems.filter((i) => i.category === category);
-          }
-          if (source !== "all") {
-            fallbackItems = fallbackItems.filter((i) => i.source === source);
-          }
-          finalItems = mergeRadarLists(finalItems, fallbackItems);
-        }
-
-        if (hubResult.status === "rejected" && finalItems.length === 0) {
-          throw hubResult.reason;
-        }
-
-        const uniqueSources = new Set(finalItems.map((i) => i.source)).size;
-        setItems(finalItems);
-        setLiveSearchInfo(
-          `Búsqueda en todas las fuentes: ${finalItems.length} resultados para "${cleanQ}" en ${uniqueSources} ${uniqueSources === 1 ? "fuente" : "fuentes"}`
-        );
+        if (hubError && current.length === 0) throw hubError;
+        show([], true);
         void loadSources();
       } else {
         setLiveSearchInfo(null);
@@ -422,8 +462,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             Radar de Descubrimiento
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Últimos posts de los Reddits de producción, AudioTools y Kits4Beats con búsqueda
-            unificada en tiempo real.
+            Últimos posts de los Reddits de producción y AudioTools con búsqueda
+            unificada. Kits4Beats bloquea la búsqueda en vivo: solo guardados.
           </p>
         </div>
 

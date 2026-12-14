@@ -26,7 +26,9 @@ from app.core.radar_fetcher import (
     ALL_RADAR_SOURCE_NAMES,
     classify_category,
     clean_html_summary,
+    dedupe_radar_items,
     fetch_all_radar_items,
+    relevance_score,
     search_all_radar_sources,
 )
 from app.core.storage_b2 import b2_storage
@@ -627,6 +629,21 @@ async def _background_radar_sync() -> None:
         _radar_sync_running = False
 
 
+def _radar_rows_relevant_deduped(rows: list[Any], query: str, limit: int) -> list[dict[str, Any]]:
+    """Filtra por relevancia real y deduplica filas de Neon ya guardadas."""
+    items = [dict(r) for r in rows]
+    if query.strip():
+        scored = []
+        for it in items:
+            score = relevance_score(it.get("title") or "", it.get("summary"), query)
+            if score is not None:
+                scored.append((score, it))
+        scored.sort(key=lambda x: x[1]["published_at"], reverse=True)
+        scored.sort(key=lambda x: x[0])
+        items = [it for _, it in scored]
+    return dedupe_radar_items(items)[:limit]
+
+
 @router.get("/radar")
 async def list_radar_items(
     source: str = Query(default="all"),
@@ -669,11 +686,11 @@ async def list_radar_items(
                 params.append(f"%{tok}%")
                 p_idx = len(params)
                 conditions.append(
-                    f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx} OR r.source ILIKE ${p_idx})"
+                    f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
                 )
 
         where_sql = " AND ".join(conditions)
-        params.append(limit)
+        params.append(500 if q.strip() else limit)
 
         if source == "all" and not q.strip() and not saved_only:
             # Intercala de 2 en 2 los posts más recientes de cada fuente activa
@@ -718,7 +735,8 @@ async def list_radar_items(
                 """,
                 *params,
             )
-    return {"items": [dict(r) for r in rows], "count": len(rows)}
+    items = _radar_rows_relevant_deduped(rows, q, limit)
+    return {"items": items, "count": len(items)}
 
 
 @router.get("/radar/sources")
@@ -873,22 +891,16 @@ async def search_radar_sources_live(
             if first_token_idx == 0:
                 first_token_idx = p_idx
             token_conditions.append(
-                f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx} OR r.source ILIKE ${p_idx})"
+                f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
             )
         token_sql = " AND ".join(token_conditions) if token_conditions else "1=1"
-        live_urls = [it["url"].strip() for it in live_items if (it.get("url") or "").strip()]
-        if live_urls and not saved_only:
-            # Los resultados en vivo ya vienen filtrados por relevancia en la
-            # fuente; no los descartes porque el término no aparezca en el
-            # título/resumen guardado (era la causa de buscar "Serum" y no
-            # ver casi nada aunque AudioTools sí devolvía resultados).
-            params.append(live_urls)
-            conditions.append(f"(r.url = ANY(${len(params)}::text[]) OR ({token_sql}))")
-        else:
-            conditions.append(f"({token_sql})")
+        # Sin bypass por URL en vivo: los resultados en vivo ya vienen
+        # filtrados por relevancia y el bypass metía coincidencias solo
+        # por cuerpo de texto (p. ej. "vital para..." en AudioTools).
+        conditions.append(f"({token_sql})")
 
         where_sql = " AND ".join(conditions)
-        params.append(limit)
+        params.append(500)
         title_boost = f"(CASE WHEN r.title ILIKE ${first_token_idx} THEN 0 ELSE 1 END)," if first_token_idx else ""
 
         rows = await conn.fetch(
@@ -909,9 +921,10 @@ async def search_radar_sources_live(
             *params,
         )
 
+    items = _radar_rows_relevant_deduped(rows, clean_q, limit)
     return {
-        "items": [dict(r) for r in rows],
-        "count": len(rows),
+        "items": items,
+        "count": len(items),
         "live_fetched": len(live_items),
     }
 
