@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
+import os
+import urllib.error
+import urllib.request
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -148,6 +152,17 @@ def relevance_score(title: str, summary: str | None, query: str) -> int | None:
     # de pasada en el cuerpo ("vital para...", librerías "for Kontakt"
     # con título de otra cosa).
     if not any(_token_in(tok, title or "") for tok in tokens):
+        # Resultado de índice tipo buscador: el término puede estar solo
+        # en la descripción que devuelve el índice y aun así ser el hilo
+        # que el usuario encuentra en Google. Va detrás de título (0) y
+        # de descripción inequívoca con token en título (1), y nunca para
+        # una búsqueda de una sola palabra ambigua ("vital para...").
+        if len(tokens) == 1 and tokens[0] in _AMBIGUOUS_TOKENS:
+            ctx = _AMBIGUOUS_CONTEXT.get(tokens[0])
+            if ctx is None or not ctx.search(body):
+                return None
+        if all(_token_in(tok, body) for tok in tokens):
+            return 2
         return None
     if not all(_token_in(tok, f"{title} {body}") for tok in tokens):
         return None
@@ -693,6 +708,340 @@ async def _search_wordpress(
     return filter_relevant(items, query)[:limit]
 
 
+# --- Búsqueda tipo Google por fuentes -------------------------------------
+# El usuario busca como en Google: un índice web ya tiene Reddit,
+# Kits4Beats y AudioTools indexados desde hace años, incluidos hilos de
+# 2023 que Neon (solo novedades), Arctic Shift (422 por título con
+# términos raros/antiguos) y PullPush (429 a servidores) no alcanzan.
+# Aquí se consulta ese índice con consultas site: por fuente y se filtra
+# en local a SOLO las fuentes del Radar (subreddits permitidos,
+# kits4beats.com y audiotools.me). Volumen bajo a propósito: máximo 3
+# consultas por búsqueda, caché de 30 min en search_all_radar_sources y
+# cortocircuito de 10 min si el índice limita. Si en Render se pone
+# BRAVE_SEARCH_API_KEY se usa la API oficial de Brave Search (plan
+# Search, con crédito mensual) en vez del índice público; sin clave se
+# usa el índice público de Brave, que es el que hoy devuelve los hilos
+# antiguos (Bing desde IP de servidor devolvía resultados basura y
+# DuckDuckGo/Mojeek/Qwant bloquean con 202/403).
+_INDEX_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_INDEX_CACHE_TTL = 1800.0
+_INDEX_COOLDOWN_UNTIL = 0.0
+
+_ALLOWED_SUBS = {s["subreddit"].lower(): s for s in REDDIT_SOURCES}
+_INDEX_EXCLUDE_PATH = re.compile(
+    r"^/(category|tag|page|author|wp-|feed|vst-plugins|free-drum-kits/?$|drum-kits/?$)"
+    r"|/page/\d+/?$|archives",
+    re.IGNORECASE,
+)
+
+
+def _js_unescape(raw: str) -> str:
+    try:
+        return json.loads(f'"{raw}"')
+    except Exception:
+        return html.unescape(raw.replace('\\"', '"').replace("\\/", "/"))
+
+
+def _index_queries(query: str, target_source: str) -> list[str]:
+    """Consultas site: por fuente. Para Reddit se usa el dominio amplio
+    (site:reddit.com/r/Drumkits devuelve casi nada en el índice) y se
+    filtra después a los subreddits permitidos."""
+    # Término genérico ("maajins", "opium", "metro boomin"): sin
+    # contexto, el índice devuelve música/noticias y los hilos de kits
+    # quedan fuera del top; con "drumkit" salen los hilos antiguos que
+    # el usuario encuentra en Google (AMBIENT STASH KIT 2023, etc.).
+    canon = canonicalize_text(query)
+    context = ""
+    if not any(
+        k in canon
+        for k in ("drum", "kit", "preset", "serum", "vital", "plugin", "vst",
+                  "pack", "loop", "808", "snare", "kick", "sample")
+    ):
+        context = " drumkit"
+    if target_source.startswith("r/"):
+        return [f"site:reddit.com {query}{context}"]
+    if target_source == "Kits4Beats":
+        return [f"site:kits4beats.com {query}"]
+    if target_source == "AudioTools":
+        return [f"site:audiotools.me {query}"]
+    return [
+        f"site:reddit.com {query}{context}",
+        f"site:kits4beats.com {query}",
+        f"site:audiotools.me {query}",
+    ]
+
+
+def _index_item_from_result(
+    title: str,
+    url: str,
+    description: str | None,
+    page_age: str | None,
+    thumbnail: str | None,
+    target_source: str,
+) -> dict[str, Any] | None:
+    """Convierte un resultado del índice en item del Radar, o None si no
+    es de una fuente permitida (otro subreddit, home de subreddit,
+    categoría/tag, etc.)."""
+    try:
+        u = urlparse(url)
+    except Exception:
+        return None
+    host = (u.netloc or "").lower().removeprefix("www.")
+    path = u.path or "/"
+    clean_title = clean_html_summary(_TAG_RE.sub("", title or ""), max_len=300) or ""
+    summary = clean_html_summary(_TAG_RE.sub(" ", description or ""))
+    published = _parse_rss_date(page_age) if page_age else datetime.now(timezone.utc)
+
+    if host.endswith("reddit.com"):
+        m = re.match(r"^/r/([A-Za-z0-9_]+)/comments/", path)
+        if not m:
+            return None
+        meta = _ALLOWED_SUBS.get(m.group(1).lower())
+        if not meta:
+            return None
+        source = f"r/{meta['subreddit']}"
+        if target_source.startswith("r/") and source.lower() != target_source.lower():
+            return None
+        clean_title = re.sub(
+            r"^r/[A-Za-z0-9_]+ on Reddit:\s*", "", clean_title, flags=re.IGNORECASE
+        )
+        category = classify_category(clean_title, meta["category"])
+        author = None
+    elif host == "kits4beats.com" or host == "audiotools.me":
+        source = "Kits4Beats" if host == "kits4beats.com" else "AudioTools"
+        if target_source != "all" and source != target_source:
+            return None
+        if path in ("", "/") or _INDEX_EXCLUDE_PATH.search(path):
+            return None
+        if "archives" in clean_title.lower():
+            return None
+        clean_title = re.sub(
+            r"\s*[-|]\s*(Kits4Beats|AudioTools).*$", "", clean_title, flags=re.IGNORECASE
+        ).strip()
+        default_cat = "pack" if source == "Kits4Beats" else "plugin"
+        category = classify_category(clean_title, default_cat)
+        author = source
+    else:
+        return None
+
+    if not clean_title:
+        return None
+    return {
+        "title": clean_title[:300],
+        "source": source,
+        "category": category,
+        "url": url.strip(),
+        "author": author,
+        "thumbnail_url": thumbnail if thumbnail and thumbnail.startswith("http") else None,
+        "summary": summary,
+        "published_at": published,
+    }
+
+
+def _fetch_index_text_sync(url: str, timeout: float = 10.0) -> tuple[int, str]:
+    """GET síncrono al índice. Con httpx el índice respondía 429 por
+    huella TLS aunque curl/urllib con la misma IP y UA recibían 200;
+    se ejecuta en un hilo para no bloquear el event loop."""
+    # curl_cffi imita la huella TLS de Chrome: con urllib/httpx el
+    # índice respondía 429 a esta misma IP aunque curl recibía 200.
+    try:
+        from curl_cffi import requests as curl_requests
+
+        resp = curl_requests.get(
+            url,
+            headers={"User-Agent": USER_AGENT},
+            impersonate="chrome",
+            timeout=timeout,
+        )
+        return resp.status_code, resp.text
+    except Exception:
+        pass
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, exc.read().decode("utf-8", "ignore")
+        except Exception:
+            return exc.code, ""
+    except Exception:
+        return 0, ""
+
+
+async def _resolve_index_redirect(
+    client: httpx.AsyncClient, go_url: str, gate: asyncio.Semaphore
+) -> str | None:
+    """La URL real va tras el redirect /go/v1/ del índice; su página
+    intermedia enlaza el destino con class="destination"."""
+    async with gate:
+        status, text = await asyncio.to_thread(
+            _fetch_index_text_sync, f"https://search.brave.com{go_url}", 6.0
+        )
+    if status != 200:
+        return None
+    m = re.search(r'class="destination[^"]*" href="([^"]+)"', text)
+    return html.unescape(m.group(1)) if m else None
+
+
+async def _search_index_brave_html(
+    client: httpx.AsyncClient, index_query: str, query: str, target_source: str
+) -> list[dict[str, Any]]:
+    global _INDEX_COOLDOWN_UNTIL
+    if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+        return []
+    status, body = await asyncio.to_thread(
+        _fetch_index_text_sync,
+        "https://search.brave.com/search?source=web&q=" + quote_plus(index_query),
+        10.0,
+    )
+    if status in (403, 429):
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 600.0
+        return []
+    if status != 200:
+        return []
+    starts = [
+        m for m in re.finditer(r'\{title:"((?:[^"\\]|\\.)*)",url:"(/go/v1/[^"]+)"', body)
+    ]
+    raw_results: list[dict[str, Any]] = []
+    for i, m in enumerate(starts[:30]):
+        seg_end = starts[i + 1].start() if i + 1 < len(starts) else m.start() + 4000
+        seg = body[m.start():min(seg_end, m.start() + 4000)]
+
+        def field(name: str) -> str | None:
+            fm = re.search(rf'{name}:"((?:[^"\\]|\\.)*)"', seg)
+            return _js_unescape(fm.group(1)) if fm else None
+
+        raw_results.append(
+            {
+                "title": _js_unescape(m.group(1)),
+                "go_url": m.group(2),
+                "description": field("description"),
+                "page_age": field("page_age"),
+                "hostname": (field("hostname") or "").lower(),
+                "path": field("path") or "",
+                "thumbnail": field("original"),
+            }
+        )
+
+    # Filtrar por fuente ANTES de resolver redirects: solo se resuelven
+    # los resultados que pueden entrar en el Radar.
+    candidates: list[dict[str, Any]] = []
+    for r in raw_results:
+        host = r["hostname"].removeprefix("www.")
+        if host.endswith("reddit.com"):
+            pm = re.search(r"r/([A-Za-z0-9_]+)", r["path"], re.IGNORECASE)
+            if not pm or pm.group(1).lower() not in _ALLOWED_SUBS:
+                continue
+            if target_source.startswith("r/") and (
+                f"r/{pm.group(1)}".lower() != target_source.lower()
+            ):
+                continue
+        elif host in ("kits4beats.com", "audiotools.me"):
+            pass
+        else:
+            continue
+        candidates.append(r)
+
+    gate = asyncio.Semaphore(4)
+    resolved = await asyncio.gather(
+        *(_resolve_index_redirect(client, r["go_url"], gate) for r in candidates),
+        return_exceptions=True,
+    )
+    items: list[dict[str, Any]] = []
+    for r, url in zip(candidates, resolved):
+        if not isinstance(url, str) or not url:
+            continue
+        item = _index_item_from_result(
+            r["title"], url, r["description"], r["page_age"], r["thumbnail"],
+            target_source,
+        )
+        if item:
+            items.append(item)
+    return items
+
+
+async def _search_index_brave_api(
+    client: httpx.AsyncClient,
+    api_key: str,
+    index_query: str,
+    query: str,
+    target_source: str,
+) -> list[dict[str, Any]]:
+    """API oficial de Brave Search (si hay clave en Render)."""
+    global _INDEX_COOLDOWN_UNTIL
+    if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+        return []
+    try:
+        resp = await client.get(
+            "https://api.search.brave.com/res/v1/web/search",
+            params={"q": index_query, "count": 20},
+            headers={"X-Subscription-Token": api_key, "Accept": "application/json"},
+            timeout=10.0,
+        )
+    except Exception:
+        return []
+    if resp.status_code in (403, 429):
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 600.0
+        return []
+    if resp.status_code != 200:
+        return []
+    try:
+        results = (resp.json().get("web") or {}).get("results") or []
+    except Exception:
+        return []
+    items: list[dict[str, Any]] = []
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        thumb = ((r.get("thumbnail") or {}).get("src"))
+        item = _index_item_from_result(
+            r.get("title") or "",
+            r.get("url") or "",
+            r.get("description"),
+            r.get("page_age") or r.get("age"),
+            thumb,
+            target_source,
+        )
+        if item:
+            items.append(item)
+    return items
+
+
+async def search_index_sources(
+    client: httpx.AsyncClient, query: str, target_source: str = "all"
+) -> list[dict[str, Any]]:
+    """Búsqueda tipo Google limitada a las fuentes del Radar."""
+    cache_key = f"{target_source}|{canonicalize_text(query)}"
+    cached = _INDEX_CACHE.get(cache_key)
+    if cached and time.monotonic() - cached[0] < _INDEX_CACHE_TTL:
+        return list(cached[1])
+    api_key = (os.getenv("BRAVE_SEARCH_API_KEY") or "").strip()
+    queries = _index_queries(query, target_source)
+    # En serie con pausa: tres consultas site: en paralelo hacían que el
+    # índice respondiera 429 y la búsqueda se quedara sin esta vía.
+    items: list[dict[str, Any]] = []
+    for idx, iq in enumerate(queries):
+        if idx:
+            await asyncio.sleep(1.0)
+        try:
+            if api_key:
+                res = await _search_index_brave_api(
+                    client, api_key, iq, query, target_source
+                )
+            else:
+                res = await _search_index_brave_html(client, iq, query, target_source)
+        except Exception:
+            res = []
+        items.extend(res)
+    # Relevancia de buscador: título primero, descripción después, sin
+    # descartar lo que el índice devuelve como relevante para la fuente.
+    items = dedupe_radar_items(filter_relevant(items, query))
+    if items:
+        _INDEX_CACHE[cache_key] = (time.monotonic(), list(items))
+    return items
+
+
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _SEARCH_CACHE_TTL = 600.0
 # Caché negativa corta: si una búsqueda acaba de dar 0 porque las fuentes
@@ -793,7 +1142,16 @@ async def search_all_radar_sources(
             for src in rss_targets
         ]
         reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=12.0)
-        results = await asyncio.gather(reddit_bounded, *rss_tasks, return_exceptions=True)
+        # Vía principal tipo Google: índice web con consultas site: por
+        # fuente. Es la que encuentra hilos antiguos (2023) que Neon,
+        # Arctic y PullPush no alcanzan. Las demás vías complementan.
+        index_bounded = asyncio.wait_for(
+            search_index_sources(client, clean_q, target_source=target_source),
+            timeout=20.0,
+        )
+        results = await asyncio.gather(
+            reddit_bounded, index_bounded, *rss_tasks, return_exceptions=True
+        )
 
     all_items: list[dict[str, Any]] = list(collected_reddit)
     for res in results[1:]:

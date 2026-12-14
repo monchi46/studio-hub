@@ -79,7 +79,16 @@ export function relevanceScore(title: string, summary: string | null, query: str
   // Solo descripción: exige algún token en el título y todos entre
   // título+descripción, para no meter basura que solo menciona el
   // término de pasada en el cuerpo.
-  if (!tokens.some((t) => tokenIn(t, title))) return null;
+  if (!tokens.some((t) => tokenIn(t, title))) {
+    // Índice tipo buscador: término solo en la descripción, detrás de
+    // título (0) y descripción inequívoca (1); nunca una sola palabra
+    // ambigua tipo "vital para...".
+    if (tokens.length === 1 && AMBIGUOUS.has(tokens[0])) {
+      if (tokens[0] !== "vital") return null;
+      if (!/vital\s+(synth|audio|preset|presets|bank|wavetable|wavetables|vst|plugin)|\.vital\b|for vital|vital\s+v?\d/i.test(body)) return null;
+    }
+    return tokens.every((t) => tokenIn(t, body)) ? 2 : null;
+  }
   if (!tokens.every((t) => tokenIn(t, `${title} ${body}`))) return null;
   for (const t of tokens) {
     if (AMBIGUOUS.has(t)) {
