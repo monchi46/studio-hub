@@ -266,6 +266,44 @@ def _ytdlp_download_with_clients(
 # =============================================================================
 # SPOTIFY METADATA (oEmbed + spotapi + embed __NEXT_DATA__)
 # =============================================================================
+_SPOTIFY_CLOCK_OFFSET: float | None = None
+_SPOTAPI_TOTP_PATCHED = False
+
+
+def _sync_spotapi_clock(force: bool = False) -> None:
+    """Sincroniza el TOTP de spotapi con el reloj del servidor de Spotify (evita HTTP 400 por desfase horario)."""
+    global _SPOTIFY_CLOCK_OFFSET, _SPOTAPI_TOTP_PATCHED
+    import time as _time
+
+    if force or _SPOTIFY_CLOCK_OFFSET is None:
+        try:
+            req = urllib.request.Request(
+                "https://open.spotify.com/api/server-time",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                srv = float(json.loads(resp.read().decode("utf-8", errors="replace")).get("serverTime") or 0)
+            if srv > 1_000_000_000:
+                _SPOTIFY_CLOCK_OFFSET = srv - _time.time()
+        except Exception:
+            if _SPOTIFY_CLOCK_OFFSET is None:
+                _SPOTIFY_CLOCK_OFFSET = 0.0
+
+    if not _SPOTAPI_TOTP_PATCHED:
+        try:
+            import spotapi._protocol.totp as _totp_mod
+            _orig_gen = _totp_mod.generate_totp
+
+            def _synced_gen(secret_bytes: bytes, *, timestamp: float | None = None, step: int = 30, digits: int = 6) -> str:
+                ts = (_time.time() + (_SPOTIFY_CLOCK_OFFSET or 0.0)) if timestamp is None else timestamp
+                return _orig_gen(secret_bytes, timestamp=ts, step=step, digits=digits)
+
+            _totp_mod.generate_totp = _synced_gen
+            _SPOTAPI_TOTP_PATCHED = True
+        except Exception:
+            pass
+
+
 def fetch_spotify_metadata(url: str, timeout: float = 5.0) -> dict[str, Any]:
     _ensure_env()
     parsed = parse_spotify_url(url, resolve_redirects=True)
@@ -286,6 +324,7 @@ def fetch_spotify_metadata(url: str, timeout: float = 5.0) -> dict[str, Any]:
     if kind == "playlist":
         try:
             import spotapi
+            _sync_spotapi_clock()
             with spotapi.SyncCatalogue() as cat:
                 pl = cat.get_playlist(sid)
             title = title or str(getattr(pl, "name", "") or "").strip() or None
@@ -317,46 +356,52 @@ def resolve_public_spotify_entries(url: str, log_callback: Callable[[str], None]
     kind, sid = parsed["kind"], parsed["id"]
 
     if kind == "playlist":
-        try:
-            import spotapi
-            entries: list[dict[str, Any]] = []
-            seen: set[str] = set()
-            with spotapi.SyncCatalogue() as cat:
-                for batch in cat.get_playlist_tracks(sid, limit=100):
-                    for tr in batch:
-                        tid = str(getattr(tr, "id", "") or "").strip()
-                        if not tid:
-                            uri = str(getattr(tr, "uri", "") or "")
-                            tid = uri.split(":")[-1] if uri.startswith("spotify:track:") else ""
-                        if not tid or tid in seen:
-                            continue
-                        seen.add(tid)
-                        title = str(getattr(tr, "name", "") or "").strip() or "Sin título"
-                        arts_obj = getattr(tr, "artists", None)
-                        art_items = getattr(arts_obj, "items", None) or []
-                        artists = [
-                            str(getattr(getattr(a, "profile", None), "name", "") or "").strip()
-                            for a in art_items
-                        ]
-                        artist = ", ".join(a for a in artists if a) or "Unknown Artist"
-                        dur_obj = getattr(tr, "duration", None) or getattr(tr, "track_duration", None)
-                        dur_ms = int(getattr(dur_obj, "total_milliseconds", 0) or 0)
-                        alb = getattr(tr, "album_of_track", None)
-                        cov_sources = getattr(getattr(alb, "cover_art", None), "sources", None) or []
-                        cover_url = next((str(getattr(s, "url", "")) for s in cov_sources if getattr(s, "url", None)), None)
-                        entries.append({
-                            "id": tid, "url": f"https://open.spotify.com/track/{tid}",
-                            "artist": artist, "title": title,
-                            "duration_sec": round(dur_ms / 1000.0, 1) if dur_ms > 0 else None,
-                            "cover_url": cover_url,
-                        })
-            if entries:
-                if log_callback and len(entries) > 100:
-                    log_callback(f"  Playlist completa leída: {len(entries)} canciones (sin límite de 100).")
-                return entries
-        except Exception as exc:  # noqa: BLE001
-            if log_callback:
-                log_callback(f"  Aviso: paginación completa falló ({exc}); usando lectura básica (máx. 100).")
+        for attempt in range(2):
+            try:
+                import spotapi
+                _sync_spotapi_clock(force=(attempt > 0))
+                entries: list[dict[str, Any]] = []
+                seen: set[str] = set()
+                with spotapi.SyncCatalogue() as cat:
+                    for batch in cat.get_playlist_tracks(sid, limit=100):
+                        for tr in batch:
+                            tid = str(getattr(tr, "id", "") or "").strip()
+                            if not tid:
+                                uri = str(getattr(tr, "uri", "") or "")
+                                tid = uri.split(":")[-1] if uri.startswith("spotify:track:") else ""
+                            if not tid or tid in seen:
+                                continue
+                            seen.add(tid)
+                            title = str(getattr(tr, "name", "") or "").strip() or "Sin título"
+                            arts_obj = getattr(tr, "artists", None)
+                            art_items = getattr(arts_obj, "items", None) or []
+                            artists = [
+                                str(getattr(getattr(a, "profile", None), "name", "") or "").strip()
+                                for a in art_items
+                            ]
+                            artist = ", ".join(a for a in artists if a) or "Unknown Artist"
+                            dur_obj = getattr(tr, "duration", None) or getattr(tr, "track_duration", None)
+                            dur_ms = int(getattr(dur_obj, "total_milliseconds", 0) or 0)
+                            alb = getattr(tr, "album_of_track", None)
+                            cov_sources = getattr(getattr(alb, "cover_art", None), "sources", None) or []
+                            cover_url = next((str(getattr(s, "url", "")) for s in cov_sources if getattr(s, "url", None)), None)
+                            entries.append({
+                                "id": tid, "url": f"https://open.spotify.com/track/{tid}",
+                                "artist": artist, "title": title,
+                                "duration_sec": round(dur_ms / 1000.0, 1) if dur_ms > 0 else None,
+                                "cover_url": cover_url,
+                            })
+                if entries:
+                    if log_callback and len(entries) > 100:
+                        log_callback(f"  Playlist completa leída: {len(entries)} canciones (sin límite de 100).")
+                    return entries
+                break
+            except Exception as exc:  # noqa: BLE001
+                if attempt == 0 and "400" in str(exc):
+                    continue
+                if log_callback:
+                    log_callback(f"  Aviso: paginación completa falló ({exc}); usando lectura básica (máx. 100).")
+                break
 
     try:
         req = urllib.request.Request(f"https://open.spotify.com/embed/{kind}/{sid}", headers={"User-Agent": "Mozilla/5.0"})

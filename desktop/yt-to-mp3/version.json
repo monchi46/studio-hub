@@ -1,9 +1,8 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "date": "2026-12-14",
   "changes": [
-    "Eliminado el límite de 100 canciones en playlists de Spotify: ahora lee y descarga playlists completas de cualquier tamaño (200, 500 o más canciones) todas juntas en su carpeta.",
-    "Guardado progresivo pista a pista: en playlists grandes cada canción se guarda al instante en destino y si cancelas o reanudas más tarde salta las ya descargadas.",
-    "Actualizado el empaquetado de spotapi en el instalador de Windows para garantizar la paginación completa."
+    "Corregido el error HTTP 400 al paginar playlists de Spotify de más de 100 canciones cuando el reloj del PC tiene desfase con Spotify (sincronización automática con server-time de Spotify).",
+    "Reintento automático de sincronización ante HTTP 400 antes de recurrir a la lectura básica."
   ]
 }
