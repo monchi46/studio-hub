@@ -30,24 +30,90 @@ const MULTI_SUB_PATH =
 // no debe devolver todo r/SerumPresets) y "vital para..." no es Vital.
 const AMBIGUOUS = new Set(["vital", "free", "pack", "bank", "loop", "kit", "pro", "audio"]);
 
+// "drum kit" = "drumkit", "hi-hat" = "hihat", "lo-fi" = "lofi", etc.
+const COMPOUND_CANON: Array<[RegExp, string]> = [
+  [/\bdrum\s*-?\s*kits?\b/g, "drum kit"],
+  [/\bhi\s*-?\s*hats?\b/g, "hi hat"],
+  [/\blo\s*-?\s*fi\b/g, "lo fi"],
+  [/\bboom\s*-?\s*bap\b/g, "boom bap"],
+  [/\bone\s*-?\s*shots?\b/g, "one shot"],
+  [/\bsample\s*-?\s*packs?\b/g, "sample pack"],
+  [/\bloop\s*-?\s*kits?\b/g, "loop kit"],
+];
+
+export function canonicalizeText(text: string): string {
+  let out = (text || "").toLowerCase().replace(/[-_]/g, " ");
+  for (const [pattern, replacement] of COMPOUND_CANON) out = out.replace(pattern, replacement);
+  return out.replace(/\s+/g, " ").trim();
+}
+
+export function searchQueryVariants(query: string): string[] {
+  const clean = query.trim().replace(/\s+/g, " ");
+  const canon = canonicalizeText(clean);
+  const joined = canon
+    .replace(/drum kit/g, "drumkit")
+    .replace(/hi hat/g, "hihat")
+    .replace(/lo fi/g, "lofi")
+    .replace(/boom bap/g, "boombap")
+    .replace(/one shot/g, "oneshot")
+    .replace(/sample pack/g, "samplepack");
+  const out: string[] = [];
+  for (const cand of [clean, canon, joined]) {
+    if (cand && !out.some((v) => v.toLowerCase() === cand.toLowerCase())) out.push(cand);
+  }
+  return out.slice(0, 2);
+}
+
 function tokenIn(token: string, text: string): boolean {
   const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![a-z0-9])${esc}(?:s|\\d+)?(?![a-z])`, "i").test(text);
+  return new RegExp(`(?<![a-z0-9])${esc}(?:s|\\d+)?(?![a-z])`, "i").test(canonicalizeText(text));
 }
 
 export function relevanceScore(title: string, summary: string | null, query: string): number | null {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const tokens = canonicalizeText(query).split(/[^a-z0-9]+/).filter(Boolean);
   if (!tokens.length) return null;
   if (tokens.every((t) => tokenIn(t, title))) return 0;
   const body = summary || "";
-  if (!tokens.every((t) => tokenIn(t, body))) return null;
+  // Solo descripción: exige algún token en el título y todos entre
+  // título+descripción, para no meter basura que solo menciona el
+  // término de pasada en el cuerpo.
+  if (!tokens.some((t) => tokenIn(t, title))) return null;
+  if (!tokens.every((t) => tokenIn(t, `${title} ${body}`))) return null;
   for (const t of tokens) {
     if (AMBIGUOUS.has(t)) {
+      if (t !== "vital" && !tokens.every((x) => AMBIGUOUS.has(x))) continue;
       if (t !== "vital") return null;
       if (!/vital\s+(synth|audio|preset|presets|bank|wavetable|wavetables|vst|plugin)|\.vital\b|for vital|vital\s+v?\d/i.test(`${title} ${body}`)) return null;
     }
   }
   return 1;
+}
+
+const NEAR_DUP_STOP = new Set(["free","demo","the","a","an","for","and","style","pack","preset","presets","download","full","version","vol","volume"]);
+const NUM_WORDS: Record<string,string> = { one:"1", two:"2", three:"3", four:"4", five:"5" };
+
+function nearTitleTokens(title: string): Set<string> {
+  const out = new Set<string>();
+  for (const tok of canonicalizeText(title).split(/[^a-z0-9]+/)) {
+    if (!tok || NEAR_DUP_STOP.has(tok)) continue;
+    out.add(NUM_WORDS[tok] || tok);
+  }
+  return out;
+}
+
+export function isNearDuplicateTitle(
+  a: { title: string; source: string },
+  b: { title: string; source: string }
+): boolean {
+  if (a.source.toLowerCase() !== b.source.toLowerCase()) return false;
+  const ta = nearTitleTokens(a.title);
+  const tb = nearTitleTokens(b.title);
+  if (ta.size < 3 || tb.size < 3) return false;
+  const nums = (set: Set<string>) => [...set].filter((t) => /^\d+$/.test(t)).sort().join(",");
+  if (nums(ta) !== nums(tb)) return false;
+  const inter = [...ta].filter((t) => tb.has(t)).length;
+  const union = new Set([...ta, ...tb]).size;
+  return inter / Math.max(1, union) >= 0.8;
 }
 
 export function normalizeRadarUrl(url: string): string {
@@ -188,21 +254,25 @@ export async function searchRedditFromBrowser(
   if (targetSource !== "all" && !targetSource.startsWith("r/")) return [];
 
   const subPath = targetSource === "all" ? MULTI_SUB_PATH : targetSource.slice(2);
-  const encodedQ = encodeURIComponent(cleanQ);
-  const url = `https://www.reddit.com/r/${subPath}/search.json?q=${encodedQ}&restrict_sr=1&sort=new&limit=100&raw_json=1`;
-
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 6500);
-  try {
-    const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
-    if (!resp.ok) return [];
-    const json = await resp.json();
-    return filterRelevant(parseListingJson(json), cleanQ);
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
+  // Variantes pegada/separada ("drumkit" y "drum kit") en paralelo: el
+  // índice de Reddit no siempre casa una con la otra.
+  const perVariant = await Promise.all(
+    searchQueryVariants(cleanQ).map(async (variant) => {
+      const url = `https://www.reddit.com/r/${subPath}/search.json?q=${encodeURIComponent(variant)}&restrict_sr=1&sort=new&limit=100&raw_json=1`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
+        if (!resp.ok) return [];
+        return parseListingJson(await resp.json());
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+  return filterRelevant(perVariant.flat(), cleanQ);
 }
 
 const WORDPRESS_SOURCES: Record<string, { base: string; category: string }> = {
@@ -246,7 +316,7 @@ export async function searchWordPressFromBrowser(
         `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(cleanQ)}` +
         `&per_page=25&orderby=relevance&_embed=1&_fields=title,link,date_gmt,date,excerpt,_links,_embedded`;
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 6000);
+      const timer = setTimeout(() => ctrl.abort(), 5000);
       try {
         const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
         if (!resp.ok) return [];

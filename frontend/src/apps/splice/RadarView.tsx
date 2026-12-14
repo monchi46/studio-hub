@@ -34,6 +34,7 @@ import {
 import {
   candidatesToRadarItems,
   fetchLatestRedditFromBrowser,
+  isNearDuplicateTitle,
   normalizeRadarUrl,
   relevanceScore,
   searchRedditFromBrowser,
@@ -149,6 +150,7 @@ function mergeRadarLists(
     const urlKey = normalizeRadarUrl(item.url);
     const titleKey = `${item.source.toLowerCase()}|${item.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
     if (seenUrls.has(urlKey) || seenTitles.has(titleKey)) continue;
+    if (out.some((kept) => isNearDuplicateTitle(item, kept))) continue;
     if (query && relevanceScore(item.title, item.summary, query) === null) continue;
     seenUrls.add(urlKey);
     seenTitles.add(titleKey);
@@ -308,7 +310,10 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             hubError = err;
           });
 
-        await Promise.allSettled([neonPromise, browserPromise, hubPromise]);
+        await Promise.race([
+          Promise.allSettled([neonPromise, browserPromise, hubPromise]),
+          new Promise((resolve) => setTimeout(resolve, 12000)),
+        ]);
         if (seq !== loadSeqRef.current) return;
         if (hubError && current.length === 0) throw hubError;
         show([], true);
