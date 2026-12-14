@@ -1,10 +1,9 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "date": "2026-12-14",
   "changes": [
-    "Renombrada la pestaña a RBXport con la waveform y beatgrid exactas de RBXport (renderizado continuo píxel a píxel desde PWV6/PWV7 a 150 cols/s, sin cuadritos, con paletas 3Band por defecto, RGB y Blue).",
-    "Reproducción estilo CDJ/RBXport con barra espaciadora (Espacio = Play/Pausa, ←/→ = ±5 s): waveform desplazándose bajo la aguja roja fija en el centro, triángulos rojos y números de compás en los downbeats, overview interactivo arriba, zoom con rueda y arrastre jog.",
-    "Controles limpios en el Paso 2 (quitados -10/-2/+2/+10 ms; queda Downbeat aquí, ÷2, ×2, Tap BPM y Marcar verificado) y nuevo botón «Analizar todas» en el Paso 1.",
-    "Explicación clara en el Paso 3 (Exportar al USB) de las diferencias entre Original, MP3 320 y WAV PCM según el modelo de CDJ."
+    "Exportación al USB mucho más rápida: la preparación de waveforms/beatgrids (ANLZ) ahora corre en paralelo en todos los núcleos de CPU y reutiliza directamente los archivos PWV7 precalculados.",
+    "Feedback en vivo idéntico al de Descarga al exportar al USB: anillo de porcentaje, barra de progreso, tiempo restante estimado (ETA), fase actual y feed de actividad en directo.",
+    "Paso 3 (Exportar al USB) simplificado: centrado en tu pendrive y su estado en vivo, con el modo de sincronización y formato de audio plegados en Opciones avanzadas."
   ]
 }

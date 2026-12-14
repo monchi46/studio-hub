@@ -685,7 +685,7 @@ def export_to_usb(
     *,
     keep_unlisted: bool = True,
     compatibility: str | None = None,
-    progress_cb: Callable[[int, int, str], None] | None = None,
+    progress_cb: Callable[[float, str, int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Exporta las playlists seleccionadas a un USB/carpeta compatible con CDJ/Rekordbox vía rbl-export."""
     bridge = find_bridge_binary()
@@ -695,6 +695,7 @@ def export_to_usb(
     if not dest.is_dir():
         raise RuntimeError(f"La carpeta o USB de destino no existe: {destination}")
 
+    wdir = _waveforms_dir()
     with _DB_LOCK, _connect() as conn:
         if playlist_ids:
             q_marks = ",".join("?" for _ in playlist_ids)
@@ -731,6 +732,7 @@ def export_to_usb(
                 tid = int(r["id"])
                 if tid not in track_index:
                     track_index[tid] = len(spec_tracks)
+                    p7 = wdir / f"{tid}.pwv7"
                     spec_tracks.append({
                         "id": tid,
                         "source_path": str(p),
@@ -745,6 +747,7 @@ def export_to_usb(
                         "waveform_low": json.loads(r["waveform_low_json"] or "[]"),
                         "waveform_mid": json.loads(r["waveform_mid_json"] or "[]"),
                         "waveform_high": json.loads(r["waveform_high_json"] or "[]"),
+                        "pwv7_path": str(p7) if p7.is_file() else None,
                     })
                 indices.append(track_index[tid])
             if indices:
@@ -757,8 +760,9 @@ def export_to_usb(
     if not spec_tracks:
         raise RuntimeError("No hay archivos de audio válidos en las playlists seleccionadas.")
 
+    total_t = len(spec_tracks)
     if progress_cb:
-        progress_cb(0, len(spec_tracks), "Creando copia de seguridad de seguridad (si aplica)…")
+        progress_cb(0.01, "backup", 0, total_t, "Comprobando copia de seguridad de PIONEER/…")
     backup_path = backup_pioneer_folder(dest)
 
     spec_obj = {
@@ -775,43 +779,55 @@ def export_to_usb(
     try:
         spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
         if progress_cb:
-            progress_cb(0, len(spec_tracks), "Exportando audios, waveforms y bases CDJ (export.pdb + OneLibrary)…")
+            progress_cb(0.02, "anlz", 0, total_t, "Iniciando motor de exportación USB…")
 
-        kw = _subprocess_kwargs(600)
+        kw = _subprocess_kwargs(900)
         kw.pop("capture_output", None)
         kw.pop("timeout", None)
         proc = subprocess.Popen(
             [str(bridge), "export-usb", "--spec", str(spec_path)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            bufsize=1,
             **kw,
         )
 
-        # Leer progreso desde stderr en tiempo real
+        stage_labels = {
+            "anlz": "Preparando waveforms y beatgrids",
+            "recovering": "Comprobando USB",
+            "planning": "Planificando copia",
+            "checking": "Comprobando pistas ya en el USB",
+            "verifying-all": "Comprobando integridad previa",
+            "copying": "Copiando audio al USB",
+            "converting": "Convirtiendo audio para CDJ",
+            "database": "Escribiendo export.pdb y OneLibrary",
+            "verifying": "Verificando integridad del USB",
+            "publishing": "Publicando cambios en el USB",
+            "finalizing": "Finalizando exportación",
+        }
+
         stderr_lines: list[str] = []
         assert proc.stderr is not None
         for line in proc.stderr:
             s = line.strip()
             if s.startswith("PROGRESS|"):
-                parts = s.split("|", 4)
-                if len(parts) == 5 and progress_cb:
-                    stage, done_s, tot_s, title = parts[1], parts[2], parts[3], parts[4]
-                    stage_es = {
-                        "checking": "Comprobando USB",
-                        "copying": "Copiando audio",
-                        "database": "Escribiendo export.pdb y OneLibrary",
-                        "verifying": "Verificando integridad",
-                        "publishing": "Publicando cambios",
-                    }.get(stage, stage)
+                parts = s.split("|", 5)
+                if len(parts) == 6 and progress_cb:
+                    stage, pct_s, done_s, tot_s, title = parts[1], parts[2], parts[3], parts[4], parts[5]
+                    label = stage_labels.get(stage, stage)
                     try:
-                        progress_cb(int(done_s), max(1, int(tot_s)), f"{stage_es}: {title}" if title else stage_es)
+                        frac = max(0.01, min(0.99, int(pct_s) / 1000.0))
+                        done_i = int(done_s)
+                        tot_i = max(1, int(tot_s))
+                        msg = f"{label}: {title}" if title else label
+                        progress_cb(frac, stage, done_i, tot_i, msg)
                     except ValueError:
                         pass
             elif s:
                 stderr_lines.append(s)
 
         stdout_text = proc.stdout.read() if proc.stdout else ""
-        ret = proc.wait(timeout=600)
+        ret = proc.wait(timeout=900)
         try:
             rep = json.loads(stdout_text.strip().splitlines()[-1]) if stdout_text.strip() else {}
         except Exception:

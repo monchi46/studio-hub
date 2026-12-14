@@ -65,9 +65,12 @@ _ANALYZE_STATE: dict[str, Any] = {
 _EXPORT_LOCK = threading.Lock()
 _EXPORT_STATE: dict[str, Any] = {
     "busy": False,
+    "fraction": 0.0,
+    "stage": "",
     "done": 0,
     "total": 0,
     "current": "",
+    "events": [],
     "result": None,
     "error": None,
 }
@@ -1104,20 +1107,30 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 _EXPORT_STATE.update({
                     "busy": True,
+                    "fraction": 0.01,
+                    "stage": "backup",
                     "done": 0,
                     "total": 1,
-                    "current": "Preparando exportación CDJ…",
+                    "current": "Preparando exportación al USB…",
+                    "events": [],
                     "result": None,
                     "error": None,
                 })
 
             def _run_exp() -> None:
                 try:
-                    def _prog(d: int, t: int, msg: str) -> None:
+                    def _prog(frac: float, stage: str, d: int, t: int, msg: str) -> None:
                         with _EXPORT_LOCK:
+                            _EXPORT_STATE["fraction"] = round(float(frac), 4)
+                            _EXPORT_STATE["stage"] = stage
                             _EXPORT_STATE["done"] = d
                             _EXPORT_STATE["total"] = max(1, t)
                             _EXPORT_STATE["current"] = msg
+                            ev = _EXPORT_STATE["events"]
+                            if not ev or ev[-1].get("msg") != msg:
+                                ev.append({"stage": stage, "msg": msg})
+                                if len(ev) > 50:
+                                    del ev[: len(ev) - 50]
 
                     res = export_to_usb(
                         dest,
@@ -1128,6 +1141,8 @@ class _Handler(BaseHTTPRequestHandler):
                     )
                     with _EXPORT_LOCK:
                         _EXPORT_STATE["result"] = res
+                        _EXPORT_STATE["fraction"] = 1.0
+                        _EXPORT_STATE["stage"] = "done"
                         _EXPORT_STATE["done"] = _EXPORT_STATE["total"]
                         _EXPORT_STATE["current"] = "Exportación verificada y completada."
                 except Exception as exc:  # noqa: BLE001

@@ -1210,65 +1210,11 @@
         </div>
       </div>
 
-      <!-- SUBPASO 3: EXPORTAR AL USB (CDJ / REKORDBOX) -->
+      <!-- SUBPASO 3: EXPORTAR AL USB (SIMPLE: PEN + ESTADO EN VIVO) -->
       <div id="lib-sub-3" class="hidden">
-        <div class="group-label"><span>1. Modo de exportación al USB</span><span class="hint">Escribe Device Library (export.pdb) + OneLibrary (exportLibrary.db)</span></div>
-        <div class="org-grid">
-          <button id="exp-keep-card" class="org-card selected" aria-pressed="true" onclick="setExportKeepUnlisted(true)">
-            <div class="org-card-head">
-              <div>
-                <strong>Añadir al USB<span class="badge-rec">Recomendada</span></strong>
-                <span class="detail">Conserva las playlists que ya tengas en el pendrive y añade las seleccionadas.</span>
-              </div>
-              <span class="check"><svg><use href="#i-check"/></svg></span>
-            </div>
-            <div class="explorer" aria-hidden="true">
-              <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">USB / PIONEER</span></div>
-              <div class="exp-tree">
-                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>rekordbox /</span></div>
-                <div class="exp-sub">
-                  <div class="exp-file">export.pdb + exportLibrary.db</div>
-                  <div class="exp-file">+ Playlists nuevas añadidas</div>
-                </div>
-                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>USBANLZ / (3Band + RGB + Grid)</span></div>
-              </div>
-            </div>
-          </button>
-
-          <button id="exp-sync-card" class="org-card" aria-pressed="false" onclick="setExportKeepUnlisted(false)">
-            <div class="org-card-head">
-              <div>
-                <strong>Sincronizar limpio</strong>
-                <span class="detail">Deja el USB solo con las playlists marcadas. Hace copia de seguridad de PIONEER/ antes.</span>
-              </div>
-              <span class="check"><svg><use href="#i-check"/></svg></span>
-            </div>
-            <div class="explorer" aria-hidden="true">
-              <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">USB / PIONEER</span></div>
-              <div class="exp-tree">
-                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>rekordbox /</span></div>
-                <div class="exp-sub">
-                  <div class="exp-file">Solo playlists seleccionadas</div>
-                  <div class="exp-file">Copia de seguridad automática ✓</div>
-                </div>
-                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>Contents / (Audios)</span></div>
-              </div>
-            </div>
-          </button>
-        </div>
-
-        <div class="group-label"><span>2. Formato de audio en el USB</span><span class="hint">Elige según los CDJs donde vayas a pinchar</span></div>
-        <div class="segmented" id="exp-compat-chips" role="group" aria-label="Compatibilidad de audio">
-          <button class="segment chip active" data-compat="" onclick="setExportCompat(this)">Original<small>Sin reconvertir</small></button>
-          <button class="segment chip" data-compat="mp3" onclick="setExportCompat(this)">MP3 320<small>CDJ antiguos · ligero</small></button>
-          <button class="segment chip" data-compat="wav" onclick="setExportCompat(this)">WAV PCM<small>Sin pérdida · universal</small></button>
-        </div>
-        <div id="exp-compat-desc" class="compat-desc">
-          <strong>Original (Recomendado):</strong> copia tus archivos tal cual sin recodificar (más rápido, cero pérdida). Ideal si tus temas ya son MP3/WAV/AIFF o pinchas en CDJ-3000, CDJ-2000NXS2, XDJ-RX3, XDJ-XZ u Opus Quad (todos leen FLAC).
-        </div>
-
+        <!-- 1. Pendrive USB (principal) -->
         <div class="group-label">
-          <span>3. Pendrive USB o carpeta destino</span>
+          <span>Pendrive USB</span>
           <div style="display:flex;gap:8px;">
             <button class="btn btn-sm" onclick="loadUsbDrives()"><svg class="icon"><use href="#i-refresh"/></svg>Detectar USB</button>
             <button class="btn btn-sm" onclick="pickUsbFolder()">Elegir carpeta…</button>
@@ -1277,10 +1223,91 @@
         <div id="usb-drives-list" class="usb-list"></div>
         <div class="field field-mono" style="margin-top:8px;">
           <svg class="icon"><use href="#i-folder"/></svg>
-          <input id="usb-dest-input" type="text" placeholder="Ej. E:\ (selecciona un USB arriba o elige una carpeta)" autocomplete="off" spellcheck="false" />
+          <input id="usb-dest-input" type="text" placeholder="Ej. E:\ (haz clic en tu USB arriba o elige una carpeta)" autocomplete="off" spellcheck="false" />
         </div>
 
+        <!-- 2. Estado de exportación en vivo (mismo estilo que Descarga: anillo %, barra, ETA y actividad) -->
+        <div id="usb-progress-wrap" class="hidden" style="margin-top:14px;">
+          <div class="group progress-card">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 96 96" aria-hidden="true">
+                <circle class="ring-bg" cx="48" cy="48" r="42"></circle>
+                <circle class="ring-fg" id="usb-ring-fg" cx="48" cy="48" r="42"></circle>
+              </svg>
+              <div class="run-pct" id="usb-pct">0%</div>
+            </div>
+            <div class="progress-side">
+              <span class="eta-pill" id="usb-eta">Quedan Calculando…</span>
+              <div class="bar" role="progressbar" aria-label="Progreso de exportación USB" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="usb-bar-wrap"><div id="usb-bar"></div></div>
+              <p class="sub" style="font-size:13px;margin-top:10px;" id="usb-current-line">Preparando exportación…</p>
+            </div>
+          </div>
+
+          <div class="group-label"><span>Actividad en el USB</span><span class="hint" id="usb-act-count"></span></div>
+          <div class="group activity-feed" id="usb-activity-feed" style="max-height:190px;"></div>
+        </div>
+
+        <!-- 3. Resultado final del pen -->
         <div id="usb-export-report" class="usb-report hidden"></div>
+
+        <!-- 4. Opciones avanzadas plegadas para no estorbar -->
+        <details class="log-details" style="margin-top:14px;">
+          <summary>▸ Opciones avanzadas (modo de sincronización y formato de audio)</summary>
+          <div style="margin-top:10px;">
+            <div class="group-label" style="margin-top:4px;"><span>Modo en el USB</span><span class="hint">Escribe export.pdb + exportLibrary.db</span></div>
+            <div class="org-grid">
+              <button id="exp-keep-card" class="org-card selected" aria-pressed="true" onclick="setExportKeepUnlisted(true)">
+                <div class="org-card-head">
+                  <div>
+                    <strong>Añadir al USB<span class="badge-rec">Recomendada</span></strong>
+                    <span class="detail">Conserva las playlists que ya tengas en el pen y añade las nuevas.</span>
+                  </div>
+                  <span class="check"><svg><use href="#i-check"/></svg></span>
+                </div>
+                <div class="explorer" aria-hidden="true">
+                  <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">USB / PIONEER</span></div>
+                  <div class="exp-tree">
+                    <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>rekordbox /</span></div>
+                    <div class="exp-sub">
+                      <div class="exp-file">export.pdb + exportLibrary.db</div>
+                      <div class="exp-file">+ Playlists nuevas añadidas</div>
+                    </div>
+                  </div>
+                </div>
+              </button>
+
+              <button id="exp-sync-card" class="org-card" aria-pressed="false" onclick="setExportKeepUnlisted(false)">
+                <div class="org-card-head">
+                  <div>
+                    <strong>Sincronizar limpio</strong>
+                    <span class="detail">Deja el USB solo con las playlists marcadas (con backup previo de PIONEER/).</span>
+                  </div>
+                  <span class="check"><svg><use href="#i-check"/></svg></span>
+                </div>
+                <div class="explorer" aria-hidden="true">
+                  <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">USB / PIONEER</span></div>
+                  <div class="exp-tree">
+                    <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>rekordbox /</span></div>
+                    <div class="exp-sub">
+                      <div class="exp-file">Solo playlists seleccionadas</div>
+                      <div class="exp-file">Backup automático ✓</div>
+                    </div>
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            <div class="group-label"><span>Formato de audio en el USB</span></div>
+            <div class="segmented" id="exp-compat-chips" role="group" aria-label="Compatibilidad de audio">
+              <button class="segment chip active" data-compat="" onclick="setExportCompat(this)">Original<small>Sin reconvertir</small></button>
+              <button class="segment chip" data-compat="mp3" onclick="setExportCompat(this)">MP3 320<small>CDJ antiguos · ligero</small></button>
+              <button class="segment chip" data-compat="wav" onclick="setExportCompat(this)">WAV PCM<small>Sin pérdida · universal</small></button>
+            </div>
+            <div id="exp-compat-desc" class="compat-desc">
+              <strong>Original (Recomendado):</strong> copia tus archivos tal cual sin recodificar (más rápido, cero pérdida). Ideal si tus temas ya son MP3/WAV/AIFF o pinchas en CDJ-3000, CDJ-2000NXS2, XDJ-RX3, XDJ-XZ u Opus Quad (todos leen FLAC).
+            </div>
+          </div>
+        </details>
 
         <div class="footer-nav" style="margin-top:16px;">
           <button class="btn" onclick="goLibSubstep(2)"><svg class="icon"><use href="#i-arrow-l"/></svg>Waveform</button>
@@ -3467,6 +3494,69 @@
       }
     }
 
+    function _setUsbProgress(pct) {
+      const clamped = Math.max(0.01, Math.min(1, pct));
+      const val = Math.round(clamped * 100);
+      $("usb-pct").textContent = val + "%";
+      $("usb-bar").style.width = val + "%";
+      $("usb-bar-wrap").setAttribute("aria-valuenow", String(val));
+      $("usb-ring-fg").style.strokeDashoffset = String(263.9 * (1 - clamped));
+    }
+
+    function _updateUsbEta(pct) {
+      if (pct < 0.04) return "Calculando…";
+      const now = Date.now();
+      if (!state.lib._expEtaStart) {
+        state.lib._expEtaStart = now;
+        state.lib._expEtaLastPct = pct;
+        state.lib._expEtaSmooth = null;
+      }
+      const elapsed = Math.max(1, (now - state.lib._expEtaStart) / 1000);
+      if (elapsed < 1.5) return "Calculando…";
+      const rawRem = Math.max(1, Math.round(elapsed / Math.max(0.02, pct) - elapsed));
+      if (state.lib._expEtaSmooth === null) {
+        state.lib._expEtaSmooth = rawRem;
+        state.lib._expEtaLastPct = pct;
+      } else if (Math.abs(pct - state.lib._expEtaLastPct) > 0.005) {
+        state.lib._expEtaSmooth = state.lib._expEtaSmooth * 0.65 + rawRem * 0.35;
+        state.lib._expEtaLastPct = pct;
+      } else {
+        state.lib._expEtaSmooth = Math.max(1, state.lib._expEtaSmooth - 0.5);
+      }
+      const rem = Math.max(1, Math.round(state.lib._expEtaSmooth));
+      return rem <= 4 ? "< 5 s" : fmtClock(rem);
+    }
+
+    function _renderUsbActivity(events, busy) {
+      const list = events || [];
+      const sig = list.length + "|" + (list.length ? list[list.length - 1].msg : "") + "|" + busy;
+      if (state.lib._lastUsbSig === sig) return;
+      state.lib._lastUsbSig = sig;
+      $("usb-act-count").textContent = list.length ? `${list.length} paso${list.length === 1 ? "" : "s"}` : "";
+      const stageBadge = {
+        anlz: ["Waveforms", ""],
+        checking: ["Comprobando", ""],
+        copying: ["Copiando", "live"],
+        converting: ["Convirtiendo", "live"],
+        database: ["Bases CDJ", "ok"],
+        verifying: ["Verificando", "ok"],
+        publishing: ["Publicando", "ok"],
+      };
+      const feed = $("usb-activity-feed");
+      feed.innerHTML = list.slice(-25).reverse().map((ev, idx) => {
+        const isLive = busy && idx === 0;
+        const [lbl, cls] = stageBadge[ev.stage] || ["USB", ""];
+        return `
+          <div class="act-row row-sep no-inset">
+            <span class="status-dot ${isLive ? "status-live" : "status-ok"}"></span>
+            <div class="act-main">
+              <div class="act-title">${escapeHtml(ev.msg || "")}</div>
+            </div>
+            <span class="act-pill ${isLive ? "live" : cls}">${escapeHtml(lbl)}</span>
+          </div>`;
+      }).join("") || '<div class="activity-empty">Iniciando exportación…</div>';
+    }
+
     async function startUsbExport() {
       const dest = $("usb-dest-input").value.trim();
       if (!dest) { showToast("Elige primero un pendrive USB o carpeta destino."); return; }
@@ -3475,7 +3565,15 @@
       btn.disabled = true;
       btn.querySelector("span").textContent = "Exportando…";
       $("usb-export-report").classList.add("hidden");
-      $("usb-export-status").textContent = "Preparando exportación…";
+      $("usb-progress-wrap").classList.remove("hidden");
+      state.lib._expEtaStart = 0;
+      state.lib._expEtaSmooth = null;
+      state.lib._lastUsbSig = "";
+      _setUsbProgress(0.02);
+      $("usb-eta").textContent = "Quedan Calculando…";
+      $("usb-current-line").textContent = "Iniciando motor de exportación USB…";
+      $("usb-activity-feed").innerHTML = '<div class="activity-empty">Preparando archivos…</div>';
+      $("usb-export-status").textContent = "Exportando al USB…";
       try {
         const res = await fetch("/api/library/export", {
           method: "POST",
@@ -3491,10 +3589,11 @@
         if (!res.ok) throw new Error(data.error || "No se pudo iniciar la exportación.");
         state.lib.exporting = true;
         clearInterval(state.lib.expTimer);
-        state.lib.expTimer = setInterval(pollUsbExport, 500);
+        state.lib.expTimer = setInterval(pollUsbExport, 400);
         pollUsbExport();
       } catch (e) {
         showToast(e.message || "Error al iniciar la exportación.");
+        $("usb-progress-wrap").classList.add("hidden");
         btn.disabled = false;
         btn.querySelector("span").textContent = "Exportar al USB";
       }
@@ -3504,9 +3603,15 @@
       try {
         const res = await fetch("/api/library/export/status");
         const st = await res.json();
-        $("usb-export-status").textContent = st.busy
-          ? `${st.current || "Exportando…"} (${st.done || 0}/${st.total || 1})`
-          : "";
+        const pct = Math.max(0.02, Math.min(1, Number(st.fraction || 0)));
+        _setUsbProgress(st.busy ? pct : (st.error ? pct : 1));
+        $("usb-current-line").textContent = st.current || "Trabajando…";
+        if (st.busy) {
+          $("usb-eta").textContent = "Quedan " + _updateUsbEta(pct);
+          $("usb-export-status").textContent = `${Math.round(pct * 100)}% · ${st.done || 0}/${st.total || 1}`;
+        }
+        _renderUsbActivity(st.events || [], !!st.busy);
+
         if (!st.busy) {
           clearInterval(state.lib.expTimer);
           state.lib.exporting = false;
@@ -3515,14 +3620,18 @@
           btn.querySelector("span").textContent = "Exportar al USB";
           if (st.error) {
             showToast(st.error);
+            $("usb-eta").textContent = "Error";
             $("usb-export-status").textContent = "Error: " + st.error;
           } else if (st.result) {
             const r = st.result;
             const mb = Math.max(0, Math.round((r.bytes_copied || 0) / (1024 * 1024)));
+            const secs = Math.max(1, Math.round((r.elapsed_ms || 0) / 1000));
+            $("usb-eta").textContent = `Completado en ${fmtClock(secs)}`;
+            $("usb-export-status").textContent = "USB listo para expulsar";
             const rep = $("usb-export-report");
             rep.innerHTML = `
               <strong>USB listo y verificado para CDJ / Rekordbox</strong>
-              <div>${r.tracks || 0} pistas · ${r.playlists || 0} playlists · ${mb} MB copiados${r.reused ? ` (${r.reused} reutilizadas)` : ""} · Device Library (export.pdb) ✓ · OneLibrary (exportLibrary.db) ${r.one_library ? "✓" : "—"} · Verificación ${r.verified ? "OK ✓" : "—"}</div>
+              <div>${r.tracks || 0} pistas · ${r.playlists || 0} playlists · ${mb} MB copiados${r.reused ? ` (${r.reused} ya estaban en el USB)` : ""} · Device Library (export.pdb) ✓ · OneLibrary (exportLibrary.db) ${r.one_library ? "✓" : "—"} · Verificación ${r.verified ? "OK ✓" : "—"}</div>
               ${r.backup_path ? `<div style="margin-top:4px;color:var(--label-2);font-size:12px;">Copia de seguridad guardada en: ${escapeHtml(r.backup_path)}</div>` : ""}`;
             rep.classList.remove("hidden");
             showToast("¡Exportación al USB completada y verificada!");

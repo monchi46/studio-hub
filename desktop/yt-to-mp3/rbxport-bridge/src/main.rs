@@ -4,9 +4,11 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::time::Instant;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use rbl_analysis::{analyse_with, AnalysisPreset};
 use rbl_anlz::encode::{author as author_anlz, pwv6, pwv7, BandColumn, Existing};
@@ -314,6 +316,8 @@ struct ExportTrackSpec {
     waveform_mid: Vec<u8>,
     #[serde(default)]
     waveform_high: Vec<u8>,
+    #[serde(default)]
+    pwv7_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -357,12 +361,34 @@ struct ExportUsbOut {
     warnings: Vec<String>,
 }
 
+fn emit_progress(stage: &str, pct_x10: u32, done: usize, total: usize, title: &str) {
+    let clean_title = title.replace(['|', '\r', '\n'], " ");
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "PROGRESS|{stage}|{pct_x10}|{done}|{total}|{clean_title}");
+    let _ = err.flush();
+}
+
 fn build_band_columns(t: &ExportTrackSpec) -> Vec<BandColumn> {
+    if let Some(ref p7) = t.pwv7_path {
+        if let Ok(bytes) = fs::read(p7) {
+            let cols = bytes.len() / 3;
+            if cols > 0 {
+                let mut out = Vec::with_capacity(cols);
+                for i in 0..cols {
+                    let lo = bytes[i * 3].saturating_mul(2);
+                    let mi = bytes[i * 3 + 1].saturating_mul(2);
+                    let hi = bytes[i * 3 + 2].saturating_mul(2);
+                    let pk = lo.max(mi).max(hi);
+                    out.push(BandColumn { low: lo, mid: mi, high: hi, peak: pk });
+                }
+                return out;
+            }
+        }
+    }
     let n = t.waveform.len();
     if n == 0 {
         return Vec::new();
     }
-    // CDJ scroll waveforms expect ~150 cols/sec; upscale/interpolate our 1600-pt RGB bands cleanly.
     let target = ((t.duration_sec.max(1.0) * 150.0).round() as usize).clamp(400, 90_000);
     let mut out = Vec::with_capacity(target);
     for i in 0..target {
@@ -374,6 +400,48 @@ fn build_band_columns(t: &ExportTrackSpec) -> Vec<BandColumn> {
         out.push(BandColumn { low, mid, high, peak });
     }
     out
+}
+
+fn build_one_source_track(t: &ExportTrackSpec) -> SourceTrack {
+    let tempo_x100 = (t.bpm.max(0.0) * 100.0).round().clamp(0.0, 65000.0) as u16;
+    let anlz_beats: Vec<AnlzBeat> = t
+        .beats
+        .iter()
+        .map(|b| AnlzBeat {
+            beat_number: (b[1].clamp(1, 4)) as u16,
+            tempo_x100: tempo_x100.max(1),
+            time_ms: b[0],
+        })
+        .collect();
+    let cols = build_band_columns(t);
+    let analysis = if !cols.is_empty() || !anlz_beats.is_empty() {
+        let af = author_anlz("", &anlz_beats, &cols, Existing::default());
+        vec![
+            ("DAT".to_string(), af.dat),
+            ("EXT".to_string(), af.ext),
+            ("2EX".to_string(), af.two_ex),
+        ]
+    } else {
+        Vec::new()
+    };
+    let fsize = fs::metadata(&t.source_path).map(|m| m.len()).unwrap_or(0);
+    SourceTrack {
+        id: t.id,
+        source_path: PathBuf::from(&t.source_path),
+        title: t.title.clone(),
+        artist: if t.artist.trim().is_empty() {
+            "Unknown Artist".to_string()
+        } else {
+            t.artist.clone()
+        },
+        album: t.album.clone(),
+        key: t.key.clone(),
+        bpm_x100: u32::from(tempo_x100),
+        duration_sec: t.duration_sec.round().clamp(0.0, 65535.0) as u16,
+        file_size: fsize,
+        analysis,
+        ..SourceTrack::default()
+    }
 }
 
 fn run_export_usb(spec_path: &Path) {
@@ -427,49 +495,41 @@ fn run_export_usb(spec_path: &Path) {
     };
 
     let dest = PathBuf::from(&spec.destination);
-    let mut src_tracks = Vec::with_capacity(spec.tracks.len());
-    for t in &spec.tracks {
-        let tempo_x100 = (t.bpm.max(0.0) * 100.0).round().clamp(0.0, 65000.0) as u16;
-        let anlz_beats: Vec<AnlzBeat> = t
-            .beats
-            .iter()
-            .map(|b| AnlzBeat {
-                beat_number: (b[1].clamp(1, 4)) as u16,
-                tempo_x100: tempo_x100.max(1),
-                time_ms: b[0],
-            })
-            .collect();
-        let cols = build_band_columns(t);
-        let analysis = if !cols.is_empty() || !anlz_beats.is_empty() {
-            let af = author_anlz("", &anlz_beats, &cols, Existing::default());
-            vec![
-                ("DAT".to_string(), af.dat),
-                ("EXT".to_string(), af.ext),
-                ("2EX".to_string(), af.two_ex),
-            ]
-        } else {
-            Vec::new()
-        };
+    let total_tracks = spec.tracks.len().max(1);
+    emit_progress("anlz", 20, 0, total_tracks, "Preparando waveforms y beatgrids…");
 
-        let fsize = fs::metadata(&t.source_path).map(|m| m.len()).unwrap_or(0);
-        src_tracks.push(SourceTrack {
-            id: t.id,
-            source_path: PathBuf::from(&t.source_path),
-            title: t.title.clone(),
-            artist: if t.artist.trim().is_empty() {
-                "Unknown Artist".to_string()
-            } else {
-                t.artist.clone()
-            },
-            album: t.album.clone(),
-            key: t.key.clone(),
-            bpm_x100: u32::from(tempo_x100),
-            duration_sec: t.duration_sec.round().clamp(0.0, 65535.0) as u16,
-            file_size: fsize,
-            analysis,
-            ..SourceTrack::default()
-        });
-    }
+    // Paralelizar generación de archivos ANLZ en todos los núcleos de CPU
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(total_tracks)
+        .max(1);
+    let chunk_size = total_tracks.div_ceil(workers);
+    let done_counter = AtomicUsize::new(0);
+
+    let mut src_tracks: Vec<SourceTrack> = Vec::with_capacity(spec.tracks.len());
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for chunk in spec.tracks.chunks(chunk_size) {
+            let counter_ref = &done_counter;
+            handles.push(s.spawn(move || {
+                let mut local = Vec::with_capacity(chunk.len());
+                for t in chunk {
+                    let st = build_one_source_track(t);
+                    let d = counter_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                    let pct = 20 + ((d * 100) / total_tracks) as u32; // 2% .. 12%
+                    emit_progress("anlz", pct.min(120), d, total_tracks, &t.title);
+                    local.push(st);
+                }
+                local
+            }));
+        }
+        for h in handles {
+            if let Ok(part) = h.join() {
+                src_tracks.extend(part);
+            }
+        }
+    });
 
     let src_playlists: Vec<SourcePlaylist> = spec
         .playlists
@@ -494,11 +554,52 @@ fn run_export_usb(spec_path: &Path) {
         ..ExportOptions::default()
     };
 
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_stage = "";
+    let mut last_title = String::new();
     let mut on_prog = |p: &rbl_export::ExportProgress| {
-        eprintln!(
-            "PROGRESS|{}|{}|{}|{}",
-            p.stage, p.done, p.total, p.title
-        );
+        let now = Instant::now();
+        let stage_changed = p.stage != last_stage || p.title != last_title;
+        if !stage_changed && now.duration_since(last_emit) < Duration::from_millis(90) {
+            return;
+        }
+        last_emit = now;
+        last_stage = p.stage;
+        last_title = p.title.clone();
+
+        let tr_tot = if p.tracks_total > 0 {
+            p.tracks_total
+        } else if p.total > 0 && p.unit == "tracks" {
+            p.total
+        } else {
+            total_tracks
+        };
+        let tr_done = if p.tracks_total > 0 {
+            p.tracks_done
+        } else if p.unit == "tracks" {
+            p.done
+        } else {
+            p.copied + p.reused
+        };
+        let sub_frac = if p.bytes_total > 0 {
+            (p.bytes_done as f64 / p.bytes_total as f64).clamp(0.0, 1.0)
+        } else if p.unit == "milliseconds" && p.total > 0 {
+            (p.done as f64 / p.total as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let track_frac = ((tr_done as f64 + sub_frac) / (tr_tot.max(1) as f64)).clamp(0.0, 1.0);
+
+        let pct_x10: u32 = match p.stage {
+            "recovering" | "planning" => 120 + (track_frac * 40.0) as u32,       // 12%..16%
+            "checking" | "verifying-all" => 160 + (track_frac * 40.0) as u32,    // 16%..20%
+            "copying" | "converting" => 200 + (track_frac * 680.0) as u32,       // 20%..88%
+            "database" => 900,                                                    // 90%
+            "verifying" => 940,                                                   // 94%
+            "publishing" | "finalizing" => 980,                                   // 98%
+            _ => 500,
+        };
+        emit_progress(p.stage, pct_x10.min(990), tr_done.min(tr_tot), tr_tot, &p.title);
     };
 
     match export_with_options(&dest, &src_tracks, &src_playlists, &[], &opts, &mut on_prog) {
