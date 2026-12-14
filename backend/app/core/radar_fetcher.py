@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -33,6 +34,26 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
+# Cortocircuito por proveedor: Arctic Shift responde 422
+# {"error": "Timeout. Maybe slow down a bit"} cuando la IP va saturada.
+# Reintentar al instante solo alarga el castigo y dejaba la búsqueda en 0
+# tras quemar el presupuesto en el primer subreddit. Si un proveedor
+# limita, se deja de pedirle durante el enfriamiento y la búsqueda sigue
+# por las demás vías (PullPush, AudioTools, Neon y el navegador, que
+# busca en Reddit con la IP del usuario en una sola petición multi-sub).
+_PROVIDER_COOLDOWN_UNTIL: dict[str, float] = {}
+_PROVIDER_COOLDOWN_SECONDS = 180.0
+
+
+def _provider_cooling_down(provider: str) -> bool:
+    return time.monotonic() < _PROVIDER_COOLDOWN_UNTIL.get(provider, 0.0)
+
+
+def _trip_provider_cooldown(provider: str) -> None:
+    _PROVIDER_COOLDOWN_UNTIL[provider] = (
+        time.monotonic() + _PROVIDER_COOLDOWN_SECONDS
+    )
+
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _IMG_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -50,13 +71,58 @@ _AMBIGUOUS_CONTEXT = {
 }
 
 
+# Variantes de escritura del mismo concepto de producción: buscar
+# "drum kit" debe encontrar "Drumkit" y al revés; igual hi-hat/hihat,
+# lo-fi/lofi, boom-bap/boombap, one-shot/oneshot, samplepack/sample pack.
+_COMPOUND_CANON = [
+    (re.compile(r"\bdrum\s*-?\s*kits?\b"), "drum kit"),
+    (re.compile(r"\bhi\s*-?\s*hats?\b"), "hi hat"),
+    (re.compile(r"\blo\s*-?\s*fi\b"), "lo fi"),
+    (re.compile(r"\bboom\s*-?\s*bap\b"), "boom bap"),
+    (re.compile(r"\bone\s*-?\s*shots?\b"), "one shot"),
+    (re.compile(r"\bsample\s*-?\s*packs?\b"), "sample pack"),
+    (re.compile(r"\bloop\s*-?\s*kits?\b"), "loop kit"),
+]
+
+
+def canonicalize_text(text: str) -> str:
+    out = (text or "").lower().replace("-", " ").replace("_", " ")
+    for pattern, replacement in _COMPOUND_CANON:
+        out = pattern.sub(replacement, out)
+    return _WS_RE.sub(" ", out).strip()
+
+
+def query_tokens(query: str) -> list[str]:
+    return [t for t in re.split(r"[^a-z0-9]+", canonicalize_text(query)) if t]
+
+
+def search_query_variants(query: str) -> list[str]:
+    """Formas de pedir lo mismo a la fuente (su índice no siempre casa
+    "drum kit" con "drumkit"). Máximo 2 para no quemar rate-limit."""
+    clean = " ".join((query or "").strip().split())
+    variants = [clean]
+    canon = canonicalize_text(clean)
+    joined = (
+        canon.replace("drum kit", "drumkit")
+        .replace("hi hat", "hihat")
+        .replace("lo fi", "lofi")
+        .replace("boom bap", "boombap")
+        .replace("one shot", "oneshot")
+        .replace("sample pack", "samplepack")
+    )
+    for cand in (canon, joined):
+        if cand and cand.lower() not in {v.lower() for v in variants}:
+            variants.append(cand)
+    return variants[:2]
+
+
 def _token_in(token: str, text: str) -> bool:
     """Coincidencia de palabra (admite sufijo numérico/plural: Serum2, 808s)."""
     if not token or not text:
         return False
     return re.search(
         rf"(?<![a-z0-9]){re.escape(token)}(?:s|\d+)?(?![a-z])",
-        text.lower(),
+        canonicalize_text(text),
     ) is not None
 
 
@@ -68,16 +134,27 @@ def relevance_score(title: str, summary: str | None, query: str) -> int | None:
     El nombre de la fuente NUNCA cuenta: buscar "Serum" no debe devolver
     todo r/SerumPresets ni "Vital" todo r/VitalSynth.
     """
-    tokens = [t.lower() for t in query.split() if t.strip()]
+    tokens = query_tokens(query)
     if not tokens:
         return None
     if all(_token_in(tok, title or "") for tok in tokens):
         return 0
     body = summary or ""
-    if not all(_token_in(tok, body) for tok in tokens):
+    # Coincidencia solo en descripción: exige que al menos un token esté
+    # en el título y que todos estén entre título+descripción. Sin esto
+    # entraba basura de AudioTools/ofertas que solo mencionan el término
+    # de pasada en el cuerpo ("vital para...", librerías "for Kontakt"
+    # con título de otra cosa).
+    if not any(_token_in(tok, title or "") for tok in tokens):
+        return None
+    if not all(_token_in(tok, f"{title} {body}") for tok in tokens):
         return None
     for tok in tokens:
         if tok in _AMBIGUOUS_TOKENS:
+            # "kit/free/pack" solo bloquean si la búsqueda entera es
+            # ambigua; en "trap drumkit" el resto de tokens ya acota.
+            if tok != "vital" and not all(t in _AMBIGUOUS_TOKENS for t in tokens):
+                continue
             ctx = _AMBIGUOUS_CONTEXT.get(tok)
             if ctx is None or not ctx.search(f"{title} {body}"):
                 return None
@@ -117,8 +194,41 @@ def _title_key(item: dict[str, Any]) -> str:
     return f"{(item.get('source') or '').lower()}|{title}"
 
 
+_NEAR_DUP_STOP = {
+    "free", "demo", "the", "a", "an", "for", "and", "style", "pack",
+    "preset", "presets", "download", "full", "version", "vol", "volume",
+}
+_NUM_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5"}
+
+
+def _near_title_tokens(item: dict[str, Any]) -> set[str]:
+    raw = canonicalize_text(item.get("title") or "")
+    toks = []
+    for tok in re.split(r"[^a-z0-9]+", raw):
+        if not tok or tok in _NEAR_DUP_STOP:
+            continue
+        toks.append(_NUM_WORDS.get(tok, tok))
+    return set(toks)
+
+
+def _is_near_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Casi-duplicado: misma fuente, títulos casi iguales tras quitar
+    [FREE]/demo/style/vol y unificar Vol 1 = Volume One. Si los números
+    difieren (Vol. 1 frente a Vol. 2) NO es duplicado."""
+    if (a.get("source") or "").lower() != (b.get("source") or "").lower():
+        return False
+    ta, tb = _near_title_tokens(a), _near_title_tokens(b)
+    if len(ta) < 3 or len(tb) < 3:
+        return False
+    nums_a = {t for t in ta if t.isdigit()}
+    nums_b = {t for t in tb if t.isdigit()}
+    if nums_a != nums_b:
+        return False
+    return len(ta & tb) / max(1, len(ta | tb)) >= 0.8
+
+
 def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplica por URL normalizada y por título+fuente (mismo post repetido)."""
+    """Deduplica por URL normalizada, título+fuente y casi-duplicados."""
     seen_urls: set[str] = set()
     seen_titles: set[str] = set()
     out: list[dict[str, Any]] = []
@@ -126,6 +236,8 @@ def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         url_key = normalize_radar_url(it.get("url") or "")
         title_key = _title_key(it)
         if url_key in seen_urls or title_key in seen_titles:
+            continue
+        if any(_is_near_duplicate(it, kept) for kept in out):
             continue
         seen_urls.add(url_key)
         seen_titles.add(title_key)
@@ -232,34 +344,40 @@ async def _fetch_single_subreddit(
     client: httpx.AsyncClient, subreddit: str, category: str, limit: int = 45
 ) -> list[dict[str, Any]]:
     """
-    Consulta Arctic Shift con reintentos ante 422 (rate-limit suave),
-    con fallback a PullPush y Reddit JSON. Sin semáforos globales ligados a un loop.
+    Novedades de un subreddit: Arctic Shift una sola vez (sin reintentos
+    ante 422, que es "slow down": insistir alarga el castigo), con
+    fallback a PullPush y Reddit JSON. Si un proveedor limita, entra en
+    enfriamiento y las siguientes consultas ni lo intentan.
     """
     as_url = f"https://arctic-shift.photon-reddit.com/api/posts/search?subreddit={subreddit}&limit={limit}&sort=desc"
-    for attempt in range(3):
+    if not _provider_cooling_down("arctic"):
         try:
-            resp = await client.get(as_url, timeout=14.0)
+            resp = await client.get(as_url, timeout=10.0)
             if resp.status_code == 200:
                 data = resp.json().get("data") or []
                 if isinstance(data, list) and data:
                     return _parse_reddit_posts(data, subreddit, category)
-                break
-            if resp.status_code in (422, 429, 502, 503, 504):
-                await asyncio.sleep(1.6 * (attempt + 1))
-                continue
+            elif resp.status_code in (422, 429):
+                _trip_provider_cooldown("arctic")
         except Exception:
-            await asyncio.sleep(1.2 * (attempt + 1))
+            pass
 
     pp_url = (
         f"https://api.pullpush.io/reddit/search/submission/"
         f"?subreddit={subreddit}&sort=desc&sort_type=created_utc&size={min(limit, 25)}"
     )
     try:
-        resp = await client.get(pp_url, timeout=8.0)
-        if resp.status_code == 200:
+        resp = (
+            None
+            if _provider_cooling_down("pullpush")
+            else await client.get(pp_url, timeout=8.0)
+        )
+        if resp is not None and resp.status_code == 200:
             data = resp.json().get("data") or []
             if isinstance(data, list) and data:
                 return _parse_reddit_posts(data, subreddit, category)
+        elif resp is not None and resp.status_code in (422, 429):
+            _trip_provider_cooldown("pullpush")
     except Exception:
         pass
 
@@ -402,37 +520,104 @@ async def fetch_all_radar_items(limit_per_sub: int = 45) -> list[dict[str, Any]]
 
 
 async def _search_single_subreddit(
-    client: httpx.AsyncClient, subreddit: str, category: str, query: str, limit: int = 25
+    client: httpx.AsyncClient,
+    subreddit: str,
+    category: str,
+    query: str,
+    limit: int = 25,
+    arctic_gate: asyncio.Semaphore | None = None,
 ) -> list[dict[str, Any]]:
-    encoded_q = quote_plus(query)
+    # 1. Arctic Shift por título, probando la variante pegada si la hay
+    #    ("drumkit" además de "drum kit"). Una petición a la vez en toda
+    #    la búsqueda (arctic_gate) y sin reintentos: un 422 es
+    #    "Timeout. Maybe slow down a bit", así que se abre el
+    #    cortocircuito y el resto de subreddits ni lo intentan; pasan
+    #    directos al respaldo en vez de quemar 7 s cada uno y dejar la
+    #    búsqueda en 0 al agotarse el presupuesto.
+    rate_limited = _provider_cooling_down("arctic")
+    if not rate_limited:
+        for variant in search_query_variants(query):
+            if _provider_cooling_down("arctic"):
+                rate_limited = True
+                break
+            as_search_url = (
+                f"https://arctic-shift.photon-reddit.com/api/posts/search"
+                f"?subreddit={subreddit}&title={quote_plus(variant)}&limit={limit}&sort=desc"
+            )
+            try:
+                if arctic_gate is not None:
+                    async with arctic_gate:
+                        # Otro subreddit pudo abrir el cortocircuito
+                        # mientras este esperaba su turno.
+                        if _provider_cooling_down("arctic"):
+                            rate_limited = True
+                            break
+                        resp = await client.get(as_search_url, timeout=6.0)
+                else:
+                    resp = await client.get(as_search_url, timeout=6.0)
+            except Exception:
+                break
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                if isinstance(data, list) and data:
+                    hits = filter_relevant(
+                        _parse_reddit_posts(data, subreddit, category), query
+                    )[:limit]
+                    if hits:
+                        return hits
+                continue
+            if resp.status_code in (422, 429):
+                _trip_provider_cooldown("arctic")
+                rate_limited = True
+            break  # no insistir con Arctic, pasar al respaldo
 
-    # Búsqueda directa por título en Arctic Shift, con timeout corto y sin
-    # reintentos: un 422 es rate-limit y reintentar solo quema presupuesto
-    # (era parte de los 16-23 s por búsqueda).
-    as_search_url = (
-        f"https://arctic-shift.photon-reddit.com/api/posts/search"
-        f"?subreddit={subreddit}&title={encoded_q}&limit={limit}&sort=desc"
-    )
-    try:
-        resp = await client.get(as_search_url, timeout=6.0)
-        if resp.status_code == 200:
-            data = resp.json().get("data") or []
-            if isinstance(data, list) and data:
-                return filter_relevant(
-                    _parse_reddit_posts(data, subreddit, category), query
-                )[:limit]
-            # Sin resultados por título: prueba los recientes del subreddit.
-        else:
-            return []
-    except Exception:
+    # 2. PullPush como respaldo de búsqueda. Antes, si Arctic limitaba
+    #    (422 frecuente), la búsqueda en vivo de Reddit devolvía 0 aunque
+    #    hubiera drum kits de sobra; PullPush ya se usaba para novedades.
+    if not _provider_cooling_down("pullpush"):
+        for variant in search_query_variants(query):
+            if _provider_cooling_down("pullpush"):
+                rate_limited = True
+                break
+            pp_url = (
+                f"https://api.pullpush.io/reddit/search/submission/"
+                f"?subreddit={subreddit}&q={quote_plus(variant)}"
+                f"&sort=desc&sort_type=created_utc&size={min(limit, 25)}"
+            )
+            try:
+                resp = await client.get(pp_url, timeout=4.0)
+            except Exception:
+                break
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                if isinstance(data, list) and data:
+                    hits = filter_relevant(
+                        _parse_reddit_posts(data, subreddit, category), query
+                    )[:limit]
+                    if hits:
+                        return hits
+                continue
+            if resp.status_code in (422, 429):
+                _trip_provider_cooldown("pullpush")
+                rate_limited = True
+            break
+    else:
+        rate_limited = True
+
+    if rate_limited:
+        # Arctic y/o PullPush limitando: pedir además los recientes solo
+        # quema más cuota y alarga la búsqueda sin aportar. Lo que haya
+        # en Neon, AudioTools y el navegador se muestra igual.
         return []
-
+    # 3. Último recurso: recientes del subreddit filtrados en local.
+    if _provider_cooling_down("arctic"):
+        return []
     as_recent_url = (
         f"https://arctic-shift.photon-reddit.com/api/posts/search"
         f"?subreddit={subreddit}&limit=60&sort=desc"
     )
     try:
-        resp = await client.get(as_recent_url, timeout=5.0)
+        resp = await client.get(as_recent_url, timeout=4.0)
         if resp.status_code == 200:
             data = resp.json().get("data") or []
             if isinstance(data, list) and data:
@@ -442,6 +627,7 @@ async def _search_single_subreddit(
     except Exception:
         pass
     return []
+
 
 async def _search_wordpress(
     client: httpx.AsyncClient, source_name: str, feed_url: str, category: str, query: str, limit: int = 25
@@ -504,12 +690,28 @@ async def _search_wordpress(
     return filter_relevant(items, query)[:limit]
 
 
+_SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_SEARCH_CACHE_TTL = 600.0
+# Caché negativa corta: si una búsqueda acaba de dar 0 porque las fuentes
+# limitaban, repetirla al instante solo vuelve a golpearlas. Neon y el
+# navegador siguen respondiendo en pantalla mientras tanto.
+_SEARCH_EMPTY_CACHE: dict[str, float] = {}
+_SEARCH_EMPTY_TTL = 60.0
+
+
 async def search_all_radar_sources(
     query: str, target_source: str = "all", limit_per_source: int = 25
 ) -> list[dict[str, Any]]:
     clean_q = query.strip()
     if not clean_q:
         return []
+    cache_key = f"{target_source}|{canonicalize_text(clean_q)}|{limit_per_source}"
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and time.monotonic() - cached[0] < _SEARCH_CACHE_TTL:
+        return list(cached[1])
+    empty_at = _SEARCH_EMPTY_CACHE.get(cache_key)
+    if empty_at and time.monotonic() - empty_at < _SEARCH_EMPTY_TTL:
+        return list(cached[1]) if cached else []
 
     q_lower = clean_q.lower()
     if target_source.startswith("r/"):
@@ -520,8 +722,27 @@ async def search_all_radar_sources(
         reddit_targets = []
         rss_targets = [s for s in RSS_SOURCES if s["name"].lower() == target_source.lower()]
     else:
+        # Enrutado por categoría: buscar drum kits en r/SerumPresets y
+        # r/VitalSynth solo quema el rate-limit de Arctic/PullPush y era
+        # parte de que la búsqueda en vivo devolviera 0. Neon y el
+        # navegador siguen cubriendo todas las fuentes.
+        canon_q = canonicalize_text(clean_q)
+        if any(k in canon_q for k in ("drum", "808", "snare", "kick", "hi hat", "percussion", "boom bap")):
+            wanted = {"Drumkits", "freedrumkits", "LoopKits"}
+        elif "serum" in canon_q:
+            wanted = {"SerumPresets", "LoopKits", "Drumkits"}
+        elif "vital" in canon_q:
+            wanted = {"VitalSynth", "FreeVST"}
+        else:
+            # Término genérico ("maajins", "opium", "metro boomin"):
+            # en el servidor solo los subreddits de kits/loops, que es
+            # donde viven esos resultados. Buscar los 7 en serie era
+            # quemar el límite de Arctic y agotar el presupuesto antes
+            # de llegar a r/LoopKits. El navegador busca en los 7 a la
+            # vez con una sola petición multi-sub y Neon cubre el resto.
+            wanted = {"Drumkits", "freedrumkits", "LoopKits", "FreeVST"}
         reddit_targets = sorted(
-            REDDIT_SOURCES,
+            [src for src in REDDIT_SOURCES if src["subreddit"] in wanted],
             key=lambda s: 0 if q_lower in s["subreddit"].lower() else 1,
         )
         # Kits4Beats bloquea al servidor con Cloudflare (403 verificado en
@@ -533,16 +754,24 @@ async def search_all_radar_sources(
     collected_reddit: list[dict[str, Any]] = []
 
     async def _parallel_reddit_search(client: httpx.AsyncClient) -> None:
-        # En paralelo con límite de concurrencia: en serie, con consultas de
-        # 5-10 s por subreddit, el presupuesto total se agotaba en el primero
-        # o el segundo y el resto de fuentes ni se llegaban a buscar.
-        semaphore = asyncio.Semaphore(3)
+        # Dos subreddits a la vez, pero Arctic de uno en uno: Arctic se
+        # satura en paralelo (422 "slow down") y, si limita, el
+        # cortocircuito hace que los demás ni lo intenten y pasen
+        # directos a PullPush, que sí va en paralelo. Antes todo iba en
+        # serie con presupuesto de 16 s y la búsqueda se quedaba en 0.
+        semaphore = asyncio.Semaphore(2)
+        arctic_gate = asyncio.Semaphore(1)
 
         async def _one(idx: int, src: dict[str, Any]) -> None:
-            await asyncio.sleep(0.2 * idx)
+            await asyncio.sleep(0.4 * idx)
             async with semaphore:
                 hits = await _search_single_subreddit(
-                    client, src["subreddit"], src["category"], clean_q, limit=limit_per_source
+                    client,
+                    src["subreddit"],
+                    src["category"],
+                    clean_q,
+                    limit=limit_per_source,
+                    arctic_gate=arctic_gate,
                 )
                 collected_reddit.extend(hits)
 
@@ -555,11 +784,11 @@ async def search_all_radar_sources(
         rss_tasks = [
             asyncio.wait_for(
                 _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source),
-                timeout=6.0,
+                timeout=5.0,
             )
             for src in rss_targets
         ]
-        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=8.0)
+        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=12.0)
         results = await asyncio.gather(reddit_bounded, *rss_tasks, return_exceptions=True)
 
     all_items: list[dict[str, Any]] = list(collected_reddit)
@@ -567,4 +796,13 @@ async def search_all_radar_sources(
         if isinstance(res, list):
             all_items.extend(res)
 
-    return dedupe_radar_items(filter_relevant(all_items, clean_q))
+    result = dedupe_radar_items(filter_relevant(all_items, clean_q))
+    if result:
+        _SEARCH_CACHE[cache_key] = (time.monotonic(), list(result))
+        _SEARCH_EMPTY_CACHE.pop(cache_key, None)
+        return result
+    # Sin resultados en vivo (p. ej. Arctic/PullPush limitando): servir
+    # la caché anterior aunque haya caducado antes que un 0, y no volver
+    # a golpear las fuentes con la misma búsqueda durante un minuto.
+    _SEARCH_EMPTY_CACHE[cache_key] = time.monotonic()
+    return list(cached[1]) if cached else []

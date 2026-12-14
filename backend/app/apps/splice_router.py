@@ -28,6 +28,7 @@ from app.core.radar_fetcher import (
     clean_html_summary,
     dedupe_radar_items,
     fetch_all_radar_items,
+    query_tokens,
     relevance_score,
     search_all_radar_sources,
 )
@@ -629,6 +630,20 @@ async def _background_radar_sync() -> None:
         _radar_sync_running = False
 
 
+def _radar_token_conditions(params: list[Any], query: str) -> list[str]:
+    """Condiciones ILIKE por token canónico: buscar "drumkit" encuentra
+    "drum kit" guardado y al revés (query_tokens separa los compuestos,
+    y cada token casa como subcadena: drum+kit están en "Drumkit")."""
+    conditions: list[str] = []
+    for tok in query_tokens(query)[:6]:
+        params.append(f"%{tok}%")
+        p_idx = len(params)
+        conditions.append(
+            f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
+        )
+    return conditions
+
+
 def _radar_rows_relevant_deduped(rows: list[Any], query: str, limit: int) -> list[dict[str, Any]]:
     """Filtra por relevancia real y deduplica filas de Neon ya guardadas."""
     items = [dict(r) for r in rows]
@@ -682,12 +697,7 @@ async def list_radar_items(
             params.append(category)
             conditions.append(f"r.category = ${len(params)}")
         if q.strip():
-            for tok in q.strip().split()[:5]:
-                params.append(f"%{tok}%")
-                p_idx = len(params)
-                conditions.append(
-                    f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
-                )
+            conditions.extend(_radar_token_conditions(params, q))
 
         where_sql = " AND ".join(conditions)
         params.append(500 if q.strip() else limit)
@@ -882,17 +892,8 @@ async def search_radar_sources_live(
             params.append(category)
             conditions.append(f"r.category = ${len(params)}")
 
-        tokens = clean_q.split()[:5]
-        first_token_idx = 0
-        token_conditions: list[str] = []
-        for tok in tokens:
-            params.append(f"%{tok}%")
-            p_idx = len(params)
-            if first_token_idx == 0:
-                first_token_idx = p_idx
-            token_conditions.append(
-                f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
-            )
+        first_token_idx = len(params) + 1
+        token_conditions = _radar_token_conditions(params, clean_q)
         token_sql = " AND ".join(token_conditions) if token_conditions else "1=1"
         # Sin bypass por URL en vivo: los resultados en vivo ya vienen
         # filtrados por relevancia y el bypass metía coincidencias solo
