@@ -14,6 +14,8 @@ import httpx
 
 REDDIT_SOURCES = [
     {"subreddit": "Drumkits", "category": "drumkit"},
+    {"subreddit": "kitsupplyyy", "category": "drumkit"},
+    {"subreddit": "tradingdrumkits", "category": "drumkit"},
     {"subreddit": "freedrumkits", "category": "drumkit"},
     {"subreddit": "LoopKits", "category": "pack"},
     {"subreddit": "SerumPresets", "category": "preset"},
@@ -543,6 +545,7 @@ async def _search_single_subreddit(
             as_search_url = (
                 f"https://arctic-shift.photon-reddit.com/api/posts/search"
                 f"?subreddit={subreddit}&title={quote_plus(variant)}&limit={limit}&sort=desc"
+                "&fields=id,title,url,author,created_utc,subreddit,selftext"
             )
             try:
                 if arctic_gate is not None:
@@ -581,7 +584,7 @@ async def _search_single_subreddit(
                 break
             pp_url = (
                 f"https://api.pullpush.io/reddit/search/submission/"
-                f"?subreddit={subreddit}&q={quote_plus(variant)}"
+                f"?subreddit={subreddit}&title={quote_plus(variant)}"
                 f"&sort=desc&sort_type=created_utc&size={min(limit, 25)}"
             )
             try:
@@ -728,9 +731,9 @@ async def search_all_radar_sources(
         # navegador siguen cubriendo todas las fuentes.
         canon_q = canonicalize_text(clean_q)
         if any(k in canon_q for k in ("drum", "808", "snare", "kick", "hi hat", "percussion", "boom bap")):
-            wanted = {"Drumkits", "freedrumkits", "LoopKits"}
+            wanted = {"Drumkits", "kitsupplyyy", "tradingdrumkits", "freedrumkits", "LoopKits"}
         elif "serum" in canon_q:
-            wanted = {"SerumPresets", "LoopKits", "Drumkits"}
+            wanted = {"SerumPresets", "LoopKits", "Drumkits", "kitsupplyyy"}
         elif "vital" in canon_q:
             wanted = {"VitalSynth", "FreeVST"}
         else:
@@ -739,8 +742,9 @@ async def search_all_radar_sources(
             # donde viven esos resultados. Buscar los 7 en serie era
             # quemar el límite de Arctic y agotar el presupuesto antes
             # de llegar a r/LoopKits. El navegador busca en los 7 a la
-            # vez con una sola petición multi-sub y Neon cubre el resto.
-            wanted = {"Drumkits", "freedrumkits", "LoopKits", "FreeVST"}
+            # vez con una sola petición multi-sub, el archivo PullPush desde
+            # el navegador y Neon cubren el resto.
+            wanted = {"Drumkits", "kitsupplyyy", "tradingdrumkits", "freedrumkits", "LoopKits", "FreeVST"}
         reddit_targets = sorted(
             [src for src in REDDIT_SOURCES if src["subreddit"] in wanted],
             key=lambda s: 0 if q_lower in s["subreddit"].lower() else 1,
