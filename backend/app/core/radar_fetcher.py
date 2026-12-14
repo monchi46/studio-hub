@@ -358,6 +358,14 @@ DOWNLOAD_HOSTS.update({"pixeldrain.com": "Pixeldrain", "gofile.io": "Gofile"})
 DOWNLOAD_HOSTS["mega" + ".nz"] = "Mega"
 DOWNLOAD_HOSTS["pasteindex" + ".com"] = "PasteIndex"
 DOWNLOAD_HOSTS["www.pasteindex" + ".com"] = "PasteIndex"
+# PasteIndex es un gate, no un host de descarga abrible desde
+# MonchiHub: exige Referer de kits4beats.com (o del propio
+# PasteIndex) y verificacion humana; desde otro origen responde
+# 302 a https://kits4beats.com/ (verificado 2026-12-14). Nunca se
+# devuelve como URL a abrir ni se resuelve por detras: si es el
+# unico enlace del post, se abre el post de Kits4Beats, donde el
+# boton de descarga si llega al gate con el Referer correcto.
+GATE_HOSTS = {"pasteindex" + ".com", "www.pasteindex" + ".com"}
 _BLOCKED_EXTS = (".exe", ".dmg", ".msi", ".bat", ".scr", ".com", ".jar", ".apk")
 _HREF_RE = re.compile(r'href=["\']([^"\']+)', re.IGNORECASE)
 _BARE_URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -387,6 +395,13 @@ def clean_download_url(url: str) -> str | None:
 
 def download_host_label(url: str) -> str | None:
     return DOWNLOAD_HOSTS.get((urlparse(url or "").netloc or "").lower())
+
+
+def is_gate_download_url(url: str | None) -> bool:
+    """True si la URL es un gate (PasteIndex) que no se puede abrir
+    directo desde MonchiHub: redirige a la raiz de Kits4Beats."""
+    host = (urlparse(url or "").netloc or "").lower().split("@")[-1].split(":")[0]
+    return host in GATE_HOSTS
 
 
 def extract_download_links(text: str | None) -> list[str]:
@@ -422,24 +437,27 @@ def _host_resolves_public(host: str) -> bool:
     return bool(infos)
 
 
-def _download_result(ok: bool, target: str | None, fallback: str) -> dict[str, Any]:
-    label = download_host_label(target) if target else None
+def _download_result(ok: bool, target: str | None, fallback: str,
+                     host_label: str | None = None,
+                     gate: bool = False) -> dict[str, Any]:
+    label = host_label or (download_host_label(target) if target else None)
     return {"ok": ok, "download_url": target, "host": label,
-            "mode": ("open_tab" if label in ("Mega", "MediaFire", "PasteIndex") else "redirect") if ok else None,
-            "fallback_url": fallback}
+            "mode": ("open_tab" if label in ("Mega", "MediaFire", "Kits4Beats") else "redirect") if ok else None,
+            "fallback_url": fallback, "gate": gate}
 
 
 async def resolve_radar_download(url: str, source: str = "") -> dict[str, Any]:
     fallback = (url or "").strip()
     direct = clean_download_url(fallback)
-    if direct:
+    if direct and not is_gate_download_url(direct):
         return _download_result(True, direct, fallback)
     host = (urlparse(fallback).netloc or "").lower()
-    if host not in {"kits4beats.com", "audiotools.me", "www.reddit.com", "old.reddit.com", "reddit.com"}:
+    if host not in {"kits4beats.com", "www.kits4beats.com", "audiotools.me", "www.audiotools.me", "www.reddit.com", "old.reddit.com", "reddit.com"}:
         return _download_result(False, None, fallback)
     links: list[str] = []
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, follow_redirects=False) as client:
-        wp_domain = WORDPRESS_COM_SITES.get(source) or (host if host in WORDPRESS_COM_SITES.values() else None)
+        bare_host = host[4:] if host.startswith("www.") else host
+        wp_domain = WORDPRESS_COM_SITES.get(source) or (bare_host if bare_host in WORDPRESS_COM_SITES.values() else None)
         if wp_domain:
             slug = urlparse(fallback).path.strip("/").split("/")[-1]
             if slug:
@@ -460,11 +478,23 @@ async def resolve_radar_download(url: str, source: str = "") -> dict[str, Any]:
                 pass
     if not links:
         return _download_result(False, None, fallback)
-    # Solo redirigimos/abrimos pestana en el navegador del usuario: el
-    # servidor nunca fetchea el destino, asi que no hay SSRF que
-    # bloquear aqui (la whitelist de hosts ya acota el destino).
-    # _host_resolves_public queda para un futuro proxy streaming.
-    return _download_result(True, links[0], fallback)
+    # Host directo primero: un post puede traer gate de PasteIndex y
+    # ademas Pixeldrain/Drive/MediaFire; el gate nunca se abre desde
+    # MonchiHub (Referer + verificacion humana, ver GATE_HOSTS).
+    direct_links = [link for link in links if not is_gate_download_url(link)]
+    if direct_links:
+        # Solo redirigimos/abrimos pestana en el navegador del usuario:
+        # el servidor nunca fetchea el destino, asi que no hay SSRF que
+        # bloquear aqui (la whitelist de hosts ya acota el destino).
+        # _host_resolves_public queda para un futuro proxy streaming.
+        return _download_result(True, direct_links[0], fallback)
+    if host in {"kits4beats.com", "www.kits4beats.com"} or source == "Kits4Beats":
+        # Solo hay gate: abrir el post de Kits4Beats (no la raiz, no
+        # el gate), donde su boton llega a PasteIndex con el Referer
+        # correcto y la verificacion humana la hace el usuario.
+        return _download_result(True, fallback, fallback,
+                                host_label="Kits4Beats", gate=True)
+    return _download_result(False, None, fallback)
 
 def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplica por URL normalizada, título+fuente y casi-duplicados."""

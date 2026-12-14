@@ -479,6 +479,19 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     }
   }
 
+  // PasteIndex es un gate con Referer de kits4beats.com +
+  // verificacion humana: abierto desde MonchiHub redirige a la raiz
+  // de Kits4Beats. Nunca se abre el gate; se abre el post, donde su
+  // boton de descarga si llega al gate correctamente.
+  function isGateUrl(url: string) {
+    try {
+      const host = new URL(url).hostname.replace(/^www\./, "");
+      return host === "pasteindex.com";
+    } catch {
+      return false;
+    }
+  }
+
   async function handleDownload(item: RadarItem) {
     // Demo: sin backend que resuelva, se abre el post original.
     if (demoMode || item.id.startsWith("radar-demo-")) {
@@ -486,9 +499,10 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       return;
     }
     // Ya resuelto antes: abrir directo, sin volver a preguntar.
+    // Un gate cacheado de una sesion anterior se sustituye por el post.
     const cached = resolvedDownloads[item.id];
     if (cached) {
-      window.open(cached.url, "_blank", "noopener,noreferrer");
+      window.open(isGateUrl(cached.url) ? item.url : cached.url, "_blank", "noopener,noreferrer");
       return;
     }
     if (downloadingIds.has(item.id)) return;
@@ -509,18 +523,21 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
     try {
       const res = await resolveRadarDownload(item);
       if (res.ok && res.download_url) {
-        target = res.download_url;
-        let host = res.host;
+        // Defensa extra: si un backend viejo devuelve el gate, se
+        // abre el post de Kits4Beats y la etiqueta lo dice.
+        const gate = isGateUrl(res.download_url);
+        target = gate ? item.url : res.download_url;
+        let host = gate ? "Kits4Beats" : res.host;
         if (!host) {
           try {
-            host = new URL(res.download_url).hostname.replace(/^www\./, "");
+            host = new URL(target).hostname.replace(/^www\./, "");
           } catch {
             host = null;
           }
         }
         setResolvedDownloads((prev) => ({
           ...prev,
-          [item.id]: { url: res.download_url as string, host },
+          [item.id]: { url: target, host },
         }));
       } else if (res.fallback_url) {
         target = res.fallback_url;
@@ -862,9 +879,11 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       onClick={() => void handleDownload(item)}
                       disabled={downloadingIds.has(item.id)}
                       title={
-                        resolvedDownloads[item.id]?.host
-                          ? `Descargar desde ${resolvedDownloads[item.id]?.host}`
-                          : "Buscar enlace de descarga directa"
+                        resolvedDownloads[item.id]?.host === "Kits4Beats"
+                          ? "Abrir el post en Kits4Beats para descargar"
+                          : resolvedDownloads[item.id]?.host
+                            ? `Descargar desde ${resolvedDownloads[item.id]?.host}`
+                            : "Buscar enlace de descarga directa"
                       }
                       aria-label="Descargar"
                       className="ml-1 inline-flex h-7 items-center gap-1 rounded-full px-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] disabled:cursor-wait disabled:text-[var(--text-muted)]"
