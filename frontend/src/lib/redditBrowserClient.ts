@@ -96,6 +96,11 @@ export const ARTIST_ALIASES: Record<string, string[]> = {
   slump6s: ["slump"],
   midwxst: ["midwest"],
   ericdoa: ["eric doa"],
+  yeat: ["yeat type"],
+  lucki: ["lucki type"],
+  che: ["che type"],
+  tana: ["tana type"],
+  glaive: ["glaive type"],
   sofaygo: ["faygo"],
   ssgkobe: ["kobe"],
   "d savage": ["dsavage"],
@@ -112,7 +117,10 @@ function queryTermSets(query: string): string[][] {
   const sets = [base];
   for (const alias of aliasSearchTerms(query)) {
     const toks = canonicalizeText(alias).split(/[^a-z0-9]+/).filter(Boolean);
-    if (toks.length && !sets.some((x) => x.join(" ") === toks.join(" "))) sets.push(toks);
+    // "yeat type" como alias de "yeat" solo sirve de consulta; para
+    // relevancia exigiría "type" y descartaría kits válidos.
+    const isSuperset = base.length > 0 && base.every((t) => toks.includes(t)) && toks.length > base.length;
+    if (toks.length && !isSuperset && !sets.some((x) => x.join(" ") === toks.join(" "))) sets.push(toks);
   }
   return sets.filter((t) => t.length);
 }
@@ -342,9 +350,13 @@ export async function searchRedditFromBrowser(
   const subPath = targetSource === "all" ? MULTI_SUB_PATH : targetSource.slice(2);
   // Variantes pegada/separada ("drumkit" y "drum kit") en paralelo: el
   // índice de Reddit no siempre casa una con la otra.
-  const variants = searchQueryVariants(cleanQ);
-  for (const alias of aliasSearchTerms(cleanQ)) {
-    if (!variants.includes(alias) && variants.length < 3) variants.push(alias);
+  // Alias corto primero: es como se titulan los kits ("9vicious",
+  // "carti") y la variante que encuentra los hilos si el resto limita.
+  const variants: string[] = [];
+  for (const cand of [...aliasSearchTerms(cleanQ), ...searchQueryVariants(cleanQ)]) {
+    if (!variants.some((v) => v.toLowerCase() === cand.toLowerCase()) && variants.length < 3) {
+      variants.push(cand);
+    }
   }
   const perVariant = await Promise.all(
     variants.map(async (variant) => {
@@ -405,76 +417,158 @@ export async function searchArchiveFromBrowser(
   }
 
   const out: BrowserRadarCandidate[] = [];
-  // Fuentes principales (Drumkits, kitsupplyyy) con variantes de
-  // cobertura y más tamaño: un artista underground no debe quedarse
-  // en 2 kits si el archivo tiene más con el alias corto o "type".
   const primary = new Set(["drumkits", "kitsupplyyy"]);
-  const jobs: Array<{ sub: string; term: string; size: number }> = [];
-  for (const sub of subs) {
-    jobs.push({ sub, term: cleanQ, size: primary.has(sub.toLowerCase()) ? 50 : 25 });
-    if (primary.has(sub.toLowerCase()) || targetSource !== "all") {
-      for (const alias of aliasSearchTerms(cleanQ).slice(0, 1)) {
-        jobs.push({ sub, term: alias, size: 50 });
-      }
-    }
-  }
-  for (let i = 0; i < jobs.length; i += 3) {
-    const batch = jobs.slice(i, i + 3);
-    const perSub = await Promise.all(
-      batch.map(async ({ sub, term, size }): Promise<BrowserRadarCandidate[]> => {
-        const meta = SUBREDDIT_META[sub.toLowerCase()];
-        if (!meta) return [];
+  const aliases = aliasSearchTerms(cleanQ);
+
+  // Arctic Shift desde el navegador (CORS abierto) para las fuentes
+  // principales, alias corto primero. Causa del fallo "nine vicious"
+  // sin Reddit: en el servidor Arctic agota su timeout (422) con el
+  // nombre completo, se abría el cortocircuito y el alias "9vicious"
+  // nunca se intentaba; desde la IP del usuario y con el alias
+  // primero, los hilos de r/Drumkits sí entran. Igual para
+  // "playboi carti"/"carti", "rexv2"/"rex v2", etc.
+  const arcticSubs = subs.filter(
+    (sub) => primary.has(sub.toLowerCase()) || targetSource !== "all"
+  );
+  const arcticTerms = [...aliases.slice(0, 1), cleanQ].filter(
+    (t, i, arr) => arr.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i
+  );
+  await Promise.all(
+    arcticSubs.map(async (sub) => {
+      const meta = SUBREDDIT_META[sub.toLowerCase()];
+      if (!meta) return;
+      for (const term of arcticTerms) {
         const url =
-          `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}` +
-          `&title=${encodeURIComponent(term)}&sort=desc&sort_type=created_utc&size=${size}`;
+          `https://arctic-shift.photon-reddit.com/api/posts/search` +
+          `?subreddit=${encodeURIComponent(sub)}&title=${encodeURIComponent(term)}` +
+          `&limit=25&sort=desc&fields=id,title,url,author,created_utc,subreddit,selftext,permalink`;
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 8000);
+        const timer = setTimeout(() => ctrl.abort(), 7000);
         try {
           const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
-          if (!resp.ok) return [];
+          if (!resp.ok) continue; // 422 en una variante no impide la siguiente
           const json = (await resp.json()) as { data?: Array<Record<string, unknown>> };
-          if (!Array.isArray(json.data)) return [];
-          const items: BrowserRadarCandidate[] = [];
+          if (!Array.isArray(json.data)) continue;
           for (const post of json.data) {
             const title = String(post.title || "").trim();
             if (!title || title === "[deleted]" || title === "[removed]") continue;
             const permalink = String(post.permalink || "");
-            const rawUrl = String(post.url || "");
+            const id = String(post.id || "");
             const itemUrl = permalink
               ? `https://www.reddit.com${permalink.startsWith("/") ? permalink : `/${permalink}`}`
-              : rawUrl.startsWith("http")
-                ? rawUrl
+              : id
+                ? `https://www.reddit.com/r/${sub}/comments/${id}/`
                 : "";
-            if (!itemUrl) continue;
+            if (!itemUrl || out.some((i) => i.url === itemUrl)) continue;
             const selftext =
               typeof post.selftext === "string" &&
               post.selftext !== "[removed]" &&
               post.selftext !== "[deleted]"
                 ? post.selftext.replace(/\s+/g, " ").trim().slice(0, 320) || null
                 : null;
-            items.push({
+            out.push({
               title: title.slice(0, 300),
               source: meta.canonical,
               category: classifyCategory(title, meta.category),
               url: itemUrl,
               author: typeof post.author === "string" ? post.author : null,
-              thumbnail_url:
-                typeof post.thumbnail === "string" && post.thumbnail.startsWith("http")
-                  ? post.thumbnail
-                  : null,
+              thumbnail_url: null,
               summary: selftext,
               created_utc: typeof post.created_utc === "number" ? post.created_utc : null,
             });
           }
-          return items;
         } catch {
-          return [];
+          // Una variante caída no tira las demás.
         } finally {
           clearTimeout(timer);
         }
-      })
-    );
+      }
+    })
+  );
+
+  // PullPush: trabajos con el alias de las fuentes principales
+  // PRIMERO (antes iban mezclados en tandas de 3 en paralelo y el
+  // rate-limit se llevaba justo el alias), tandas de 2 con pausa y
+  // un reintento por trabajo si responde error.
+  const jobs: Array<{ sub: string; term: string; size: number }> = [];
+  for (const sub of subs) {
+    if (primary.has(sub.toLowerCase()) || targetSource !== "all") {
+      for (const alias of aliases.slice(0, 1)) jobs.push({ sub, term: alias, size: 50 });
+    }
+  }
+  for (const sub of subs) {
+    jobs.push({ sub, term: cleanQ, size: primary.has(sub.toLowerCase()) ? 50 : 25 });
+  }
+  const runJob = async (
+    { sub, term, size }: { sub: string; term: string; size: number },
+    attempt = 0
+  ): Promise<BrowserRadarCandidate[]> => {
+    const meta = SUBREDDIT_META[sub.toLowerCase()];
+    if (!meta) return [];
+    const url =
+      `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}` +
+      `&title=${encodeURIComponent(term)}&sort=desc&sort_type=created_utc&size=${size}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
+      if (!resp.ok) {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1200));
+          return runJob({ sub, term, size }, 1);
+        }
+        return [];
+      }
+      const json = (await resp.json()) as { data?: Array<Record<string, unknown>> };
+      if (!Array.isArray(json.data)) return [];
+      const items: BrowserRadarCandidate[] = [];
+      for (const post of json.data) {
+        const title = String(post.title || "").trim();
+        if (!title || title === "[deleted]" || title === "[removed]") continue;
+        const permalink = String(post.permalink || "");
+        const rawUrl = String(post.url || "");
+        const itemUrl = permalink
+          ? `https://www.reddit.com${permalink.startsWith("/") ? permalink : `/${permalink}`}`
+          : rawUrl.startsWith("http")
+            ? rawUrl
+            : "";
+        if (!itemUrl) continue;
+        const selftext =
+          typeof post.selftext === "string" &&
+          post.selftext !== "[removed]" &&
+          post.selftext !== "[deleted]"
+            ? post.selftext.replace(/\s+/g, " ").trim().slice(0, 320) || null
+            : null;
+        items.push({
+          title: title.slice(0, 300),
+          source: meta.canonical,
+          category: classifyCategory(title, meta.category),
+          url: itemUrl,
+          author: typeof post.author === "string" ? post.author : null,
+          thumbnail_url:
+            typeof post.thumbnail === "string" && post.thumbnail.startsWith("http")
+              ? post.thumbnail
+              : null,
+          summary: selftext,
+          created_utc: typeof post.created_utc === "number" ? post.created_utc : null,
+        });
+      }
+      return items;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return runJob({ sub, term, size }, 1);
+      }
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  for (let i = 0; i < jobs.length; i += 2) {
+    const batch = jobs.slice(i, i + 2);
+    const perSub = await Promise.all(batch.map((job) => runJob(job)));
     out.push(...perSub.flat());
+    if (i + 2 < jobs.length) await new Promise((r) => setTimeout(r, 300));
   }
   return filterRelevant(out, cleanQ);
 }
