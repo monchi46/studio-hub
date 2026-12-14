@@ -497,6 +497,7 @@ async def resolve_radar_download(url: str, source: str = "") -> dict[str, Any]:
     return _download_result(False, None, fallback)
 
 def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items = [it for it in items if not is_dead_radar_item(it)]
     """Deduplica por URL normalizada, título+fuente y casi-duplicados."""
     seen_urls: set[str] = set()
     seen_titles: set[str] = set()
@@ -578,10 +579,82 @@ def _parse_rss_date(raw: str | None) -> datetime:
         return datetime.now(timezone.utc)
 
 
+_DEAD_MARKERS = {"[deleted]", "[removed]", "deleted", "removed"}
+
+
+def is_dead_reddit_post(post: dict[str, Any]) -> bool:
+    """Post de Reddit que ya no existe: autor borrado, cuerpo
+    [removed]/[deleted] o marcas de moderación (PullPush/Reddit JSON
+    traen removed_by_category/banned_by; Arctic no los expone, pero
+    sí author/selftext). Sin esto el Radar enseñaba hilos que al
+    abrirlos están eliminados o baneados."""
+    author = str(post.get("author") or "").strip().lower()
+    if not author or author in _DEAD_MARKERS:
+        return True
+    for key in ("title", "selftext"):
+        if str(post.get(key) or "").strip().lower() in ("[deleted]", "[removed]"):
+            return True
+    for key in ("removed_by_category", "banned_by", "removal_reason"):
+        if post.get(key):
+            return True
+    meta = post.get("_meta") or {}
+    if isinstance(meta, dict) and meta.get("removal_type"):
+        return True
+    return bool(post.get("removed") or post.get("spam"))
+
+
+def is_dead_radar_item(item: dict[str, Any]) -> bool:
+    """Item ya normalizado (Neon/caché/índice) claramente muerto por
+    los metadatos guardados: autor [deleted] o resumen [removed]."""
+    if not str(item.get("source") or "").startswith("r/"):
+        return False
+    author = str(item.get("author") or "").strip().lower()
+    if author in _DEAD_MARKERS:
+        return True
+    return str(item.get("summary") or "").strip().lower() in ("[deleted]", "[removed]")
+
+
+def reddit_post_id_from_url(url: str | None) -> str | None:
+    m = re.search(r"reddit\.com/r/[^/]+/comments/([a-z0-9]+)", url or "", re.I)
+    return m.group(1).lower() if m else None
+
+
+async def verify_reddit_posts_alive(post_ids: list[str]) -> dict[str, bool]:
+    """Verificación en background (nunca en la ruta síncrona): pregunta
+    a Arctic por IDs y devuelve {id: vivo}. Solo marca muerto con
+    evidencia (autor/cuerpo borrado); si Arctic limita o no responde,
+    el ID queda fuera del dict = no tocar. Un post ausente en la
+    respuesta NO se da por muerto: el archivo puede no tenerlo."""
+    ids = [i for i in dict.fromkeys(post_ids) if i][:50]
+    if not ids or _provider_cooling_down("arctic"):
+        return {}
+    url = (
+        "https://arctic-shift.photon-reddit.com/api/posts/ids"
+        f"?ids={','.join(ids)}"
+    )
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}) as client:
+            resp = await client.get(url, timeout=10.0)
+        if resp.status_code != 200:
+            if resp.status_code in (400, 422, 429):
+                _trip_provider_cooldown("arctic")
+            return {}
+        data = resp.json().get("data") or []
+    except Exception:
+        return {}
+    out: dict[str, bool] = {}
+    for post in data if isinstance(data, list) else []:
+        if isinstance(post, dict) and post.get("id"):
+            out[str(post["id"]).lower()] = not is_dead_reddit_post(post)
+    return out
+
+
 def _parse_reddit_posts(posts: list[dict[str, Any]], subreddit: str, category: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for post in posts:
         if not isinstance(post, dict) or post.get("stickied"):
+            continue
+        if is_dead_reddit_post(post):
             continue
         permalink = post.get("permalink", "")
         post_url = post.get("url") or (f"https://www.reddit.com{permalink}" if permalink else "")
@@ -598,8 +671,6 @@ def _parse_reddit_posts(posts: list[dict[str, Any]], subreddit: str, category: s
             else datetime.now(timezone.utc)
         )
         selftext = post.get("selftext")
-        if selftext in ("[deleted]", "[removed]"):
-            selftext = None
         items.append(
             {
                 "title": title,
@@ -842,7 +913,7 @@ async def _search_single_subreddit(
             as_search_url = (
                 f"https://arctic-shift.photon-reddit.com/api/posts/search"
                 f"?subreddit={subreddit}&title={quote_plus(variant)}&limit={limit}&sort=desc"
-                "&fields=id,title,url,author,created_utc,subreddit,selftext,permalink"
+                "&fields=id,title,url,author,created_utc,subreddit,selftext"
             )
             try:
                 if arctic_gate is not None:

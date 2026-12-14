@@ -242,6 +242,16 @@ function classifyCategory(title: string, fallback: string): string {
   return fallback;
 }
 
+
+function isDeadRedditPost(post: Record<string, unknown>): boolean {
+  const author = String(post.author || "").trim().toLowerCase();
+  if (!author || author === "[deleted]" || author === "[removed]") return true;
+  const selftext = String(post.selftext || "").trim().toLowerCase();
+  if (selftext === "[deleted]" || selftext === "[removed]") return true;
+  if (post.removed_by_category || post.banned_by || post.removal_reason) return true;
+  return Boolean(post.removed || post.spam);
+}
+
 function parseListingJson(data: unknown): BrowserRadarCandidate[] {
   const children = (data as { data?: { children?: Array<{ data?: Record<string, unknown> }> } })
     ?.data?.children;
@@ -250,13 +260,13 @@ function parseListingJson(data: unknown): BrowserRadarCandidate[] {
   const out: BrowserRadarCandidate[] = [];
   for (const child of children) {
     const post = child?.data;
-    if (!post || post.stickied) continue;
+    if (!post || post.stickied || isDeadRedditPost(post)) continue;
     const subRaw = String(post.subreddit || "").toLowerCase();
     const meta = SUBREDDIT_META[subRaw];
     if (!meta) continue;
 
     const title = String(post.title || "").trim();
-    if (!title || title === "[deleted]" || title === "[removed]") continue;
+    if (!title || title === "[deleted]" || title === "[removed]" || isDeadRedditPost(post)) continue;
 
     const permalink = String(post.permalink || "");
     const rawUrl = String(post.url || "");
@@ -449,7 +459,7 @@ export async function searchArchiveFromBrowser(
         const url =
           `https://arctic-shift.photon-reddit.com/api/posts/search` +
           `?subreddit=${encodeURIComponent(sub)}&title=${encodeURIComponent(term)}` +
-          `&limit=25&sort=desc&fields=id,title,url,author,created_utc,subreddit,selftext,permalink`;
+          `&limit=25&sort=desc&fields=id,title,url,author,created_utc,subreddit,selftext`;
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 4000);
         try {
@@ -459,7 +469,7 @@ export async function searchArchiveFromBrowser(
           if (!Array.isArray(json.data)) return;
           for (const post of json.data) {
             const title = String(post.title || "").trim();
-            if (!title || title === "[deleted]" || title === "[removed]") continue;
+            if (!title || title === "[deleted]" || title === "[removed]" || isDeadRedditPost(post)) continue;
             const permalink = String(post.permalink || "");
             const id = String(post.id || "");
             const itemUrl = permalink
@@ -534,7 +544,7 @@ export async function searchArchiveFromBrowser(
       const items: BrowserRadarCandidate[] = [];
       for (const post of json.data) {
         const title = String(post.title || "").trim();
-        if (!title || title === "[deleted]" || title === "[removed]") continue;
+        if (!title || title === "[deleted]" || title === "[removed]" || isDeadRedditPost(post)) continue;
         const permalink = String(post.permalink || "");
         const rawUrl = String(post.url || "");
         const itemUrl = permalink

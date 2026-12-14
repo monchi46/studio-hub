@@ -27,6 +27,9 @@ from app.core.radar_fetcher import (
     classify_category,
     clean_html_summary,
     dedupe_radar_items,
+    is_dead_radar_item,
+    reddit_post_id_from_url,
+    verify_reddit_posts_alive,
     fetch_all_radar_items,
     is_gate_download_url,
     query_term_sets,
@@ -575,6 +578,8 @@ async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
         return 0
     deduped: dict[str, dict[str, Any]] = {}
     for it in items:
+        if is_dead_radar_item(it):
+            continue
         u = (it.get("url") or "").strip()
         if u:
             deduped[u] = it
@@ -616,6 +621,44 @@ async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
     return sum(1 for r in inserted_rows if r["inserted"])
 
 
+async def _purge_dead_reddit_items() -> None:
+    """Limpieza en background de posts Reddit muertos ya en Neon:
+    primero los evidentes por metadatos guardados, después verifica
+    por IDs en Arctic los de índice/caché sin autor y borra solo los
+    confirmados muertos. Nunca en la ruta síncrona de búsqueda."""
+    try:
+        pool = get_db_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM splice.radar_items WHERE source LIKE 'r/%' AND ("
+                "lower(coalesce(author,'')) IN ('[deleted]','[removed]') OR "
+                "lower(coalesce(summary,'')) IN ('[deleted]','[removed]'))"
+            )
+            rows = await conn.fetch(
+                "SELECT id, url FROM splice.radar_items "
+                "WHERE source LIKE 'r/%' AND url LIKE '%reddit.com/r/%/comments/%' "
+                "ORDER BY published_at DESC LIMIT 50"
+            )
+        by_post_id = {}
+        for r in rows:
+            pid = reddit_post_id_from_url(r["url"])
+            if pid:
+                by_post_id[pid] = r["id"]
+        alive = await verify_reddit_posts_alive(list(by_post_id))
+        dead_ids = [by_post_id[pid] for pid, ok in alive.items() if not ok and pid in by_post_id]
+        if dead_ids:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "DELETE FROM splice.radar_items WHERE id = ANY($1::uuid[])", dead_ids
+                )
+            # La caché de consultas puede seguir contando muertos:
+            # se invalida para que la próxima búsqueda rebusque.
+            async with pool.acquire() as conn:
+                await conn.execute("DELETE FROM splice.radar_query_cache")
+    except Exception:
+        pass
+
+
 async def _background_radar_sync() -> None:
     global _last_radar_auto_sync, _radar_sync_running
     if _radar_sync_running:
@@ -628,6 +671,7 @@ async def _background_radar_sync() -> None:
             async with pool.acquire() as conn:
                 await _upsert_radar_items(conn, fresh)
             _last_radar_auto_sync = time.monotonic()
+        await _purge_dead_reddit_items()
     except Exception:
         pass
     finally:
@@ -698,7 +742,11 @@ async def list_radar_items(
 
     async with pool.acquire() as conn:
 
-        conditions = ["1=1"]
+        conditions = [
+            "NOT (r.source LIKE 'r/%' AND ("
+            "lower(coalesce(r.author,'')) IN ('[deleted]','[removed]') OR "
+            "lower(coalesce(r.summary,'')) IN ('[deleted]','[removed]')))"
+        ]
         params: list[Any] = [user_id]
 
         if not include_dismissed:
@@ -925,7 +973,11 @@ async def search_radar_sources_live(
         except Exception:
             pass
 
-        conditions = ["1=1"]
+        conditions = [
+            "NOT (r.source LIKE 'r/%' AND ("
+            "lower(coalesce(r.author,'')) IN ('[deleted]','[removed]') OR "
+            "lower(coalesce(r.summary,'')) IN ('[deleted]','[removed]')))"
+        ]
         params: list[Any] = [user_id]
 
         if not include_dismissed:
