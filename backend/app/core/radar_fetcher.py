@@ -764,9 +764,14 @@ def _index_queries(query: str, target_source: str) -> list[str]:
         return [f"site:kits4beats.com {query}"]
     if target_source == "AudioTools":
         return [f"site:audiotools.me {query}"]
+    # Kits4Beats primero: es la fuente que solo entra por el índice
+    # (Cloudflare bloquea su búsqueda directa) y la que más resultados
+    # aporta en términos tipo "metro boomin". Si el índice limita a
+    # mitad de búsqueda, lo ya conseguido de Kits4Beats/Reddit se
+    # devuelve igual en vez de perderse entero.
     return [
-        f"site:reddit.com {query}{context}",
         f"site:kits4beats.com {query}",
+        f"site:reddit.com {query}{context}",
         f"site:audiotools.me {query}",
     ]
 
@@ -886,10 +891,15 @@ async def _resolve_index_redirect(
 
 async def _search_index_brave_html(
     client: httpx.AsyncClient, index_query: str, query: str, target_source: str
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
+    """(items, ok). ok=False si el índice limitó (403/429 en la página
+    de búsqueda o en la mayoría de redirects): ese parcial no debe
+    cachearse como total. Antes los redirects fallidos se descartaban
+    en silencio y la búsqueda se daba por completa con 0 del índice,
+    cacheando el total parcial 10 minutos (metro boomin en 3)."""
     global _INDEX_COOLDOWN_UNTIL
     if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
-        return []
+        return [], False
     status, body = await asyncio.to_thread(
         _fetch_index_text_sync,
         "https://search.brave.com/search?source=web&q=" + quote_plus(index_query),
@@ -897,9 +907,11 @@ async def _search_index_brave_html(
     )
     if status in (403, 429):
         _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
-        return []
+        print(f"[radar-index] limitado {status} en {index_query!r}")
+        return [], False
     if status != 200:
-        return []
+        print(f"[radar-index] estado {status} en {index_query!r}")
+        return [], False
     starts = [
         m for m in re.finditer(r'\{title:"((?:[^"\\]|\\.)*)",url:"(/go/v1/[^"]+)"', body)
     ]
@@ -947,7 +959,7 @@ async def _search_index_brave_html(
     # índice: con 30 por consulta (Kits4Beats) llegaba el 429 a mitad
     # de búsqueda y las fuentes siguientes quedaban fuera (metro
     # boomin se quedó con 3 resultados). Top 12 por consulta basta.
-    candidates = candidates[:12]
+    candidates = candidates[:10]
     gate = asyncio.Semaphore(3)
     resolved = await asyncio.gather(
         *(_resolve_index_redirect(client, r["go_url"], gate) for r in candidates),
@@ -963,7 +975,15 @@ async def _search_index_brave_html(
         )
         if item:
             items.append(item)
-    return items
+    resolved_ok = sum(1 for u in resolved if isinstance(u, str) and u)
+    ok = not candidates or resolved_ok * 2 >= len(candidates)
+    if not ok:
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
+        print(
+            f"[radar-index] redirects fallidos {resolved_ok}/{len(candidates)}"
+            f" en {index_query!r}"
+        )
+    return items, ok
 
 
 async def _search_index_brave_api(
@@ -972,11 +992,11 @@ async def _search_index_brave_api(
     index_query: str,
     query: str,
     target_source: str,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     """API oficial de Brave Search (si hay clave en Render)."""
     global _INDEX_COOLDOWN_UNTIL
     if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
-        return []
+        return [], False
     try:
         resp = await client.get(
             "https://api.search.brave.com/res/v1/web/search",
@@ -985,16 +1005,16 @@ async def _search_index_brave_api(
             timeout=10.0,
         )
     except Exception:
-        return []
+        return [], False
     if resp.status_code in (403, 429):
         _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
-        return []
+        return [], False
     if resp.status_code != 200:
-        return []
+        return [], False
     try:
         results = (resp.json().get("web") or {}).get("results") or []
     except Exception:
-        return []
+        return [], False
     items: list[dict[str, Any]] = []
     for r in results:
         if not isinstance(r, dict):
@@ -1010,7 +1030,7 @@ async def _search_index_brave_api(
         )
         if item:
             items.append(item)
-    return items
+    return items, True
 
 
 async def search_index_sources(
@@ -1037,25 +1057,37 @@ async def search_index_sources(
     # siguientes quedaran fuera de la búsqueda.
     items: list[dict[str, Any]] = []
     complete = True
+    started = time.monotonic()
     for idx, iq in enumerate(queries):
+        # Plazo interno: si una consulta se alarga, se devuelve lo ya
+        # conseguido en vez de que el wait_for del llamante cancele la
+        # vía entera y se pierdan también las fuentes que sí entraron.
+        if idx and time.monotonic() - started > 13.0:
+            complete = False
+            break
         if idx:
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(1.2)
         if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
             complete = False
             break
         try:
             if api_key:
-                res = await _search_index_brave_api(
+                res, ok = await _search_index_brave_api(
                     client, api_key, iq, query, target_source
                 )
             else:
-                res = await _search_index_brave_html(client, iq, query, target_source)
+                res, ok = await _search_index_brave_html(
+                    client, iq, query, target_source
+                )
         except Exception:
-            res = []
-            complete = False
-        if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+            res, ok = [], False
+        if not ok or time.monotonic() < _INDEX_COOLDOWN_UNTIL:
             complete = False
         items.extend(res)
+    print(
+        f"[radar-index] {query!r} -> {len(items)} items"
+        f" completo={complete} en {time.monotonic() - started:.1f}s"
+    )
     # Relevancia de buscador: título primero, descripción después, sin
     # descartar lo que el índice devuelve como relevante para la fuente.
     items = dedupe_radar_items(filter_relevant(items, query))
@@ -1169,7 +1201,7 @@ async def search_all_radar_sources(
         # Arctic y PullPush no alcanzan. Las demás vías complementan.
         index_bounded = asyncio.wait_for(
             search_index_sources(client, clean_q, target_source=target_source),
-            timeout=20.0,
+            timeout=22.0,
         )
         results = await asyncio.gather(
             reddit_bounded, index_bounded, *rss_tasks, return_exceptions=True
