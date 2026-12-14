@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse
 
 import httpx
 
@@ -36,6 +36,101 @@ USER_AGENT = (
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _IMG_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+# Palabras comunes que en el cuerpo de un texto no significan el producto:
+# "vital para tu mezcla" no es el sintetizador Vital.
+_AMBIGUOUS_TOKENS = {"vital", "free", "pack", "bank", "loop", "kit", "pro", "audio"}
+_AMBIGUOUS_CONTEXT = {
+    "vital": re.compile(
+        r"vital\s+(synth|audio|preset|presets|bank|wavetable|wavetables|vst|plugin)"
+        r"|\.vital\b|for vital|vital\s+v?\d",
+        re.IGNORECASE,
+    ),
+}
+
+
+def _token_in(token: str, text: str) -> bool:
+    """Coincidencia de palabra (admite sufijo numérico/plural: Serum2, 808s)."""
+    if not token or not text:
+        return False
+    return re.search(
+        rf"(?<![a-z0-9]){re.escape(token)}(?:s|\d+)?(?![a-z])",
+        text.lower(),
+    ) is not None
+
+
+def relevance_score(title: str, summary: str | None, query: str) -> int | None:
+    """
+    0 = el término está en el título (relevante seguro).
+    1 = solo está en la descripción, pero de forma inequívoca.
+    None = no es un resultado de esta búsqueda.
+    El nombre de la fuente NUNCA cuenta: buscar "Serum" no debe devolver
+    todo r/SerumPresets ni "Vital" todo r/VitalSynth.
+    """
+    tokens = [t.lower() for t in query.split() if t.strip()]
+    if not tokens:
+        return None
+    if all(_token_in(tok, title or "") for tok in tokens):
+        return 0
+    body = summary or ""
+    if not all(_token_in(tok, body) for tok in tokens):
+        return None
+    for tok in tokens:
+        if tok in _AMBIGUOUS_TOKENS:
+            ctx = _AMBIGUOUS_CONTEXT.get(tok)
+            if ctx is None or not ctx.search(f"{title} {body}"):
+                return None
+    return 1
+
+
+def filter_relevant(items: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    scored = []
+    for it in items:
+        score = relevance_score(it.get("title") or "", it.get("summary"), query)
+        if score is not None:
+            scored.append((score, it))
+    scored.sort(key=lambda x: x[1]["published_at"], reverse=True)
+    scored.sort(key=lambda x: x[0])
+    return [it for _, it in scored]
+
+
+def normalize_radar_url(url: str) -> str:
+    try:
+        u = urlparse((url or "").strip())
+    except Exception:
+        return (url or "").strip().lower()
+    host = (u.netloc or "").lower()
+    for prefix in ("www.", "old.", "np.", "m."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    path = re.sub(r"/+$", "", u.path or "")
+    query = urlencode(
+        [(k, v) for k, v in parse_qsl(u.query)
+         if not k.lower().startswith("utm_") and k.lower() not in ("fbclid", "gclid", "ref")]
+    )
+    return f"{host}{path}" + (f"?{query}" if query else "")
+
+
+def _title_key(item: dict[str, Any]) -> str:
+    title = re.sub(r"[^a-z0-9]+", " ", (item.get("title") or "").lower()).strip()
+    return f"{(item.get('source') or '').lower()}|{title}"
+
+
+def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplica por URL normalizada y por título+fuente (mismo post repetido)."""
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for it in items:
+        url_key = normalize_radar_url(it.get("url") or "")
+        title_key = _title_key(it)
+        if url_key in seen_urls or title_key in seen_titles:
+            continue
+        seen_urls.add(url_key)
+        seen_titles.add(title_key)
+        out.append(it)
+    return out
 
 
 def clean_html_summary(raw: str | None, max_len: int = 320) -> str | None:
@@ -160,7 +255,7 @@ async def _fetch_single_subreddit(
         f"?subreddit={subreddit}&sort=desc&sort_type=created_utc&size={min(limit, 25)}"
     )
     try:
-        resp = await client.get(pp_url, timeout=10.0)
+        resp = await client.get(pp_url, timeout=8.0)
         if resp.status_code == 200:
             data = resp.json().get("data") or []
             if isinstance(data, list) and data:
@@ -300,94 +395,70 @@ async def fetch_all_radar_items(limit_per_sub: int = 45) -> list[dict[str, Any]]
         results = await asyncio.gather(reddit_task, *rss_tasks, return_exceptions=True)
 
     all_items: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
     for res in results:
         if isinstance(res, list):
-            for item in res:
-                if item["url"] not in seen_urls:
-                    seen_urls.add(item["url"])
-                    all_items.append(item)
-    return all_items
+            all_items.extend(res)
+    return dedupe_radar_items(all_items)
 
 
 async def _search_single_subreddit(
     client: httpx.AsyncClient, subreddit: str, category: str, query: str, limit: int = 25
 ) -> list[dict[str, Any]]:
     encoded_q = quote_plus(query)
-    tokens = [t.lower() for t in query.split() if t.strip()]
 
-    # 1. Búsqueda directa por título en Arctic Shift. Sin filtro de fecha:
-    #    limitar a 2026 dejaba fuera casi todo el histórico útil, y esta
-    #    consulta tarda de forma habitual 5-10 s, así que el timeout corto
-    #    anterior (4 s) la hacía fallar casi siempre.
+    # Búsqueda directa por título en Arctic Shift, con timeout corto y sin
+    # reintentos: un 422 es rate-limit y reintentar solo quema presupuesto
+    # (era parte de los 16-23 s por búsqueda).
     as_search_url = (
         f"https://arctic-shift.photon-reddit.com/api/posts/search"
         f"?subreddit={subreddit}&title={encoded_q}&limit={limit}&sort=desc"
     )
-    for attempt in range(2):
-        try:
-            resp = await client.get(as_search_url, timeout=12.0)
-            if resp.status_code == 200:
-                data = resp.json().get("data") or []
-                if isinstance(data, list) and data:
-                    parsed = _parse_reddit_posts(data, subreddit, category)
-                    matched = [
-                        it
-                        for it in parsed
-                        if all(
-                            tok in f"{it['title']} {it.get('summary') or ''}".lower()
-                            for tok in tokens
-                        )
-                    ]
-                    if matched:
-                        return matched[:limit]
-                break
-            if resp.status_code in (422, 429, 502, 503, 504) and attempt == 0:
-                await asyncio.sleep(2.0)
-                continue
-            break
-        except Exception:
-            break
+    try:
+        resp = await client.get(as_search_url, timeout=6.0)
+        if resp.status_code == 200:
+            data = resp.json().get("data") or []
+            if isinstance(data, list) and data:
+                return filter_relevant(
+                    _parse_reddit_posts(data, subreddit, category), query
+                )[:limit]
+            # Sin resultados por título: prueba los recientes del subreddit.
+        else:
+            return []
+    except Exception:
+        return []
 
-    # 2. Fallback por índice primario (últimos 60 posts del subreddit) y filtrado local
     as_recent_url = (
         f"https://arctic-shift.photon-reddit.com/api/posts/search"
         f"?subreddit={subreddit}&limit=60&sort=desc"
     )
     try:
-        resp = await client.get(as_recent_url, timeout=6.0)
+        resp = await client.get(as_recent_url, timeout=5.0)
         if resp.status_code == 200:
             data = resp.json().get("data") or []
             if isinstance(data, list) and data:
-                parsed = _parse_reddit_posts(data, subreddit, category)
-                return [
-                    it
-                    for it in parsed
-                    if all(tok in f"{it['title']} {it.get('summary') or ''}".lower() for tok in tokens)
-                ][:limit]
+                return filter_relevant(
+                    _parse_reddit_posts(data, subreddit, category), query
+                )[:limit]
     except Exception:
         pass
-
     return []
-
 
 async def _search_wordpress(
     client: httpx.AsyncClient, source_name: str, feed_url: str, category: str, query: str, limit: int = 25
 ) -> list[dict[str, Any]]:
     base = feed_url.split("/feed")[0].rstrip("/")
     encoded_q = quote_plus(query)
-    tokens = [t.lower() for t in query.split() if t.strip()]
-
     # 1. WP REST con orden por relevancia: el RSS de búsqueda devuelve por
     #    fecha y enterraba el resultado bueno (p. ej. "Serum 2" quedaba fuera
     #    de los primeros y luego el filtro de Neon lo descartaba).
     wp_url = (
         f"{base}/wp-json/wp/v2/posts?search={encoded_q}"
         f"&per_page={limit}&orderby=relevance&_embed=1"
+        f"&_fields=title,link,date_gmt,date,excerpt,_links,_embedded"
     )
     wp_items: list[dict[str, Any]] = []
     try:
-        resp = await client.get(wp_url, timeout=8.0)
+        resp = await client.get(wp_url, timeout=5.0)
         if resp.status_code == 200:
             posts = resp.json()
             if isinstance(posts, list):
@@ -398,16 +469,7 @@ async def _search_wordpress(
                     raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
                     title_clean = html.unescape(_TAG_RE.sub("", raw_title)).replace("\x00", "")[:300]
                     raw_excerpt = (post.get("excerpt") or {}).get("rendered") or ""
-                    # Resumen con el término buscado dentro, para que el
-                    # resultado se entienda y no se pierda al filtrar en Neon.
-                    raw_content = (post.get("content") or {}).get("rendered") or ""
-                    plain = clean_html_summary(raw_content, max_len=4000) or ""
                     summary = clean_html_summary(raw_excerpt)
-                    if tokens and not any(tok in (summary or "").lower() for tok in tokens):
-                        pos = plain.lower().find(tokens[0])
-                        if pos >= 0:
-                            start = max(0, pos - 80)
-                            summary = clean_html_summary(plain[start : pos + 240])
                     thumb = None
                     embedded = post.get("_embedded") or {}
                     media = embedded.get("wp:featuredmedia") or []
@@ -431,28 +493,15 @@ async def _search_wordpress(
         pass
 
     if wp_items:
-        wp_items.sort(
-            key=lambda it: 0
-            if all(tok in it["title"].lower() for tok in tokens)
-            else 1
-        )
-        return wp_items[:limit]
+        # WP busca también en el cuerpo: "vital para..." no es Vital.
+        # Solo quedan título o descripción inequívoca, título primero.
+        return filter_relevant(wp_items, query)[:limit]
 
     # 2. RSS de búsqueda de WordPress (Kits4Beats suele bloquear al servidor
     #    con Cloudflare; en ese caso el navegador del usuario lo intenta).
     rss_search_url = f"{base}/?s={encoded_q}&feed=rss2"
     items = await _fetch_rss_single_page(client, source_name, rss_search_url, category)
-    if items:
-        return items[:limit]
-
-    # 3. Fallback: escanear páginas recientes del feed RSS y filtrar por tokens
-    feed_items = await _fetch_rss_multi_page(client, source_name, feed_url, category, pages=4)
-    matched = [
-        it
-        for it in feed_items
-        if all(tok in f"{it['title']} {it.get('summary') or ''}".lower() for tok in tokens)
-    ]
-    return matched[:limit]
+    return filter_relevant(items, query)[:limit]
 
 
 async def search_all_radar_sources(
@@ -475,7 +524,11 @@ async def search_all_radar_sources(
             REDDIT_SOURCES,
             key=lambda s: 0 if q_lower in s["subreddit"].lower() else 1,
         )
-        rss_targets = list(RSS_SOURCES)
+        # Kits4Beats bloquea al servidor con Cloudflare (403 verificado en
+        # wp-json, RSS y sitemap): buscarlo aquí solo quemaba segundos en
+        # fallbacks. Se intenta desde el navegador del usuario y los ya
+        # guardados en Neon se encuentran igual.
+        rss_targets = [s for s in RSS_SOURCES if s["name"] != "Kits4Beats"]
 
     collected_reddit: list[dict[str, Any]] = []
 
@@ -483,10 +536,10 @@ async def search_all_radar_sources(
         # En paralelo con límite de concurrencia: en serie, con consultas de
         # 5-10 s por subreddit, el presupuesto total se agotaba en el primero
         # o el segundo y el resto de fuentes ni se llegaban a buscar.
-        semaphore = asyncio.Semaphore(2)
+        semaphore = asyncio.Semaphore(3)
 
         async def _one(idx: int, src: dict[str, Any]) -> None:
-            await asyncio.sleep(0.4 * idx)
+            await asyncio.sleep(0.2 * idx)
             async with semaphore:
                 hits = await _search_single_subreddit(
                     client, src["subreddit"], src["category"], clean_q, limit=limit_per_source
@@ -502,11 +555,11 @@ async def search_all_radar_sources(
         rss_tasks = [
             asyncio.wait_for(
                 _search_wordpress(client, src["name"], src["url"], src["category"], clean_q, limit=limit_per_source),
-                timeout=14.0,
+                timeout=6.0,
             )
             for src in rss_targets
         ]
-        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=22.0)
+        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=8.0)
         results = await asyncio.gather(reddit_bounded, *rss_tasks, return_exceptions=True)
 
     all_items: list[dict[str, Any]] = list(collected_reddit)
@@ -514,15 +567,4 @@ async def search_all_radar_sources(
         if isinstance(res, list):
             all_items.extend(res)
 
-    deduped: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    for item in all_items:
-        if item["url"] not in seen_urls:
-            seen_urls.add(item["url"])
-            deduped.append(item)
-    tokens = [t.lower() for t in clean_q.split() if t.strip()]
-    deduped.sort(key=lambda x: x["published_at"], reverse=True)
-    deduped.sort(
-        key=lambda x: 0 if all(tok in x["title"].lower() for tok in tokens) else 1
-    )
-    return deduped
+    return dedupe_radar_items(filter_relevant(all_items, clean_q))
