@@ -1,9 +1,9 @@
 {
-  "version": "1.4.0",
-  "date": "2026-12-13",
+  "version": "1.4.1",
+  "date": "2026-12-14",
   "changes": [
-    "Rediseño completo de la interfaz (estilo Liquid Glass oscuro, más limpio y sobrio).",
-    "Navegación en cápsula renovada, nuevos controles de formato, carpeta y respaldo de SoundCloud.",
-    "Conserva todas las mejoras de pre-escucha integrada, enlace manual y reintento de fallidas."
+    "Eliminado el límite de 100 canciones en playlists de Spotify: ahora lee y descarga playlists completas de cualquier tamaño (200, 500 o más canciones) todas juntas en su carpeta.",
+    "Guardado progresivo pista a pista: en playlists grandes cada canción se guarda al instante en destino y si cancelas o reanudas más tarde salta las ya descargadas.",
+    "Actualizado el empaquetado de spotapi en el instalador de Windows para garantizar la paginación completa."
   ]
 }

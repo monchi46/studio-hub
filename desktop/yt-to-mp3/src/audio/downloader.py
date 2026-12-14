@@ -286,10 +286,10 @@ def fetch_spotify_metadata(url: str, timeout: float = 5.0) -> dict[str, Any]:
     if kind == "playlist":
         try:
             import spotapi
-            info = spotapi.PublicPlaylist(sid).get_playlist_info()
-            pl_v2 = ((info or {}).get("data") or {}).get("playlistV2") or {}
-            title = title or str(pl_v2.get("name") or "").strip() or None
-            tot = (pl_v2.get("content") or {}).get("totalCount")
+            with spotapi.SyncCatalogue() as cat:
+                pl = cat.get_playlist(sid)
+            title = title or str(getattr(pl, "name", "") or "").strip() or None
+            tot = getattr(pl, "total_count", None)
             if isinstance(tot, int) and tot > 0:
                 return {"title": title, "track_count": tot}
         except Exception:
@@ -319,39 +319,44 @@ def resolve_public_spotify_entries(url: str, log_callback: Callable[[str], None]
     if kind == "playlist":
         try:
             import spotapi
-            pl = spotapi.PublicPlaylist(sid)
             entries: list[dict[str, Any]] = []
             seen: set[str] = set()
-            for chunk in pl.paginate_playlist():
-                for item in (chunk.get("items") or []):
-                    tr = ((item or {}).get("itemV2") or {}).get("data") or {}
-                    if tr.get("__typename") not in ("Track", None):
-                        continue
-                    uri = str(tr.get("uri") or "")
-                    tid = uri.split(":")[-1] if uri.startswith("spotify:track:") else ""
-                    if not tid or tid in seen:
-                        continue
-                    seen.add(tid)
-                    title = str(tr.get("name") or "").strip() or "Sin título"
-                    artists = [
-                        str((a.get("profile") or {}).get("name") or "").strip()
-                        for a in ((tr.get("artists") or {}).get("items") or [])
-                        if isinstance(a, dict)
-                    ]
-                    artist = ", ".join(a for a in artists if a) or "Unknown Artist"
-                    dur_ms = int((tr.get("trackDuration") or {}).get("totalMilliseconds") or 0)
-                    cov_sources = (((tr.get("albumOfTrack") or {}).get("coverArt") or {}).get("sources")) or []
-                    cover_url = next((s.get("url") for s in cov_sources if isinstance(s, dict) and s.get("url")), None)
-                    entries.append({
-                        "id": tid, "url": f"https://open.spotify.com/track/{tid}",
-                        "artist": artist, "title": title,
-                        "duration_sec": round(dur_ms / 1000.0, 1) if dur_ms > 0 else None,
-                        "cover_url": str(cover_url) if cover_url else None,
-                    })
+            with spotapi.SyncCatalogue() as cat:
+                for batch in cat.get_playlist_tracks(sid, limit=100):
+                    for tr in batch:
+                        tid = str(getattr(tr, "id", "") or "").strip()
+                        if not tid:
+                            uri = str(getattr(tr, "uri", "") or "")
+                            tid = uri.split(":")[-1] if uri.startswith("spotify:track:") else ""
+                        if not tid or tid in seen:
+                            continue
+                        seen.add(tid)
+                        title = str(getattr(tr, "name", "") or "").strip() or "Sin título"
+                        arts_obj = getattr(tr, "artists", None)
+                        art_items = getattr(arts_obj, "items", None) or []
+                        artists = [
+                            str(getattr(getattr(a, "profile", None), "name", "") or "").strip()
+                            for a in art_items
+                        ]
+                        artist = ", ".join(a for a in artists if a) or "Unknown Artist"
+                        dur_obj = getattr(tr, "duration", None) or getattr(tr, "track_duration", None)
+                        dur_ms = int(getattr(dur_obj, "total_milliseconds", 0) or 0)
+                        alb = getattr(tr, "album_of_track", None)
+                        cov_sources = getattr(getattr(alb, "cover_art", None), "sources", None) or []
+                        cover_url = next((str(getattr(s, "url", "")) for s in cov_sources if getattr(s, "url", None)), None)
+                        entries.append({
+                            "id": tid, "url": f"https://open.spotify.com/track/{tid}",
+                            "artist": artist, "title": title,
+                            "duration_sec": round(dur_ms / 1000.0, 1) if dur_ms > 0 else None,
+                            "cover_url": cover_url,
+                        })
             if entries:
+                if log_callback and len(entries) > 100:
+                    log_callback(f"  Playlist completa leída: {len(entries)} canciones (sin límite de 100).")
                 return entries
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            if log_callback:
+                log_callback(f"  Aviso: paginación completa falló ({exc}); usando lectura básica (máx. 100).")
 
     try:
         req = urllib.request.Request(f"https://open.spotify.com/embed/{kind}/{sid}", headers={"User-Agent": "Mozilla/5.0"})
@@ -715,6 +720,13 @@ def _download_spotify_entries(
             if path is not None:
                 if src != "cache" and quality.clean_metadata:
                     clean_file_tags(path, log_callback)
+                if dest_folder is not None and src != "cache":
+                    dest_folder.mkdir(parents=True, exist_ok=True)
+                    clean_stem = sanitize_filename_stem(strip_track_markers(path.stem), max_len=96)
+                    dest_file = dest_folder / f"{clean_stem}{path.suffix.lower()}"
+                    if not dest_file.exists():
+                        shutil.copy2(path, dest_file)
+                    path = dest_file
                 accepted.append(path)
                 if fallback_tracks_out is not None and src and src not in ("youtube-music", "cache"):
                     fallback_tracks_out.append({

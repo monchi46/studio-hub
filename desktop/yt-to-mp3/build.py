@@ -101,7 +101,7 @@ def main() -> None:
         "ytmusicapi",
         "--collect-all",
         "certifi",
-        "--hidden-import",
+        "--collect-all",
         "spotapi",
         "--hidden-import",
         "mutagen",
