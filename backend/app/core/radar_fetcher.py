@@ -508,6 +508,11 @@ def dedupe_radar_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         title_key = _title_key(it)
         fp = download_fingerprint(it)
         if url_key in seen_urls or title_key in seen_titles or (fp and fp in seen_downloads):
+            for kept in out:
+                if normalize_radar_url(kept.get("url") or "") == url_key or _title_key(kept) == title_key:
+                    if not kept.get("thumbnail_url") and it.get("thumbnail_url"):
+                        kept["thumbnail_url"] = it["thumbnail_url"]
+                    break
             continue
         if any(_is_near_duplicate(it, kept) for kept in out):
             continue
@@ -1073,13 +1078,19 @@ async def _search_wordpress(
                         continue
                     raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
                     title_clean = html.unescape(_TAG_RE.sub("", raw_title)).replace("\x00", "")[:300]
+                    thumb = None
+                    media = ((post.get("_embedded") or {}).get("wp:featuredmedia") or [])
+                    if media and isinstance(media[0], dict):
+                        src = media[0].get("source_url")
+                        if isinstance(src, str) and src.startswith("http"):
+                            thumb = src
                     wp_items.append({
                         "title": title_clean,
                         "source": source_name,
                         "category": classify_category(title_clean, category),
                         "url": link.strip(),
                         "author": source_name,
-                        "thumbnail_url": None,
+                        "thumbnail_url": thumb,
                         "summary": clean_html_summary((post.get("excerpt") or {}).get("rendered") or ""),
                         "published_at": _parse_rss_date(post.get("date_gmt") or post.get("date")),
                     })

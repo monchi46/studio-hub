@@ -155,7 +155,13 @@ function mergeRadarLists(
   for (const item of [...hubItems, ...browserFallback]) {
     const urlKey = normalizeRadarUrl(item.url);
     const titleKey = `${item.source.toLowerCase()}|${item.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`;
-    if (seenUrls.has(urlKey) || seenTitles.has(titleKey)) continue;
+    if (seenUrls.has(urlKey) || seenTitles.has(titleKey)) {
+      const kept = out.find(
+        (k) => normalizeRadarUrl(k.url) === urlKey || `${k.source.toLowerCase()}|${k.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}` === titleKey
+      );
+      if (kept && !kept.thumbnail_url && item.thumbnail_url) kept.thumbnail_url = item.thumbnail_url;
+      continue;
+    }
     if (out.some((kept) => isNearDuplicateTitle(item, kept))) continue;
     if (query && relevanceScore(item.title, item.summary, query) === null) continue;
     seenUrls.add(urlKey);
@@ -792,7 +798,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                 item.is_dismissed ? "opacity-60" : ""
               }`}
             >
-              {item.thumbnail_url && (
+              {item.thumbnail_url ? (
                 <a
                   href={item.url}
                   target="_blank"
@@ -803,9 +809,21 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                     src={item.thumbnail_url}
                     alt=""
                     loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const a = e.currentTarget.closest("a");
+                      if (a) a.style.display = "none";
+                    }}
                     className="h-full w-full object-cover opacity-85 transition-transform duration-300 group-hover:scale-105 group-hover:opacity-100"
                   />
                 </a>
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="flex h-32 w-full items-center justify-center border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] font-mono text-[11px] uppercase tracking-widest text-[var(--text-muted)]"
+                >
+                  {item.source}
+                </div>
               )}
 
               <div className="flex flex-1 flex-col justify-between p-5">
