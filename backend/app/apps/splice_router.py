@@ -605,7 +605,7 @@ async def _upsert_radar_items(conn: Any, items: list[dict[str, Any]]) -> int:
             $5::text[], $6::text[], $7::text[], $8::timestamptz[]
         )
         ON CONFLICT (url) DO UPDATE SET
-            thumbnail_url = COALESCE(splice.radar_items.thumbnail_url, EXCLUDED.thumbnail_url),
+            thumbnail_url = COALESCE(EXCLUDED.thumbnail_url, splice.radar_items.thumbnail_url),
             summary = COALESCE(splice.radar_items.summary, EXCLUDED.summary)
         RETURNING (xmax = 0) AS inserted
         """,
