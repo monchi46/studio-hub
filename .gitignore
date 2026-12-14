@@ -19,3 +19,4 @@ frontend/dist/
 Thumbs.db
 .neon
 desktop/yt-to-mp3/src/audio/_tg_app_creds.py
+desktop/yt-to-mp3/rbxport-bridge/target/

@@ -56,6 +56,21 @@ jobs:
           Expand-Archive -Path "deno.zip" -DestinationPath "bin" -Force
           Remove-Item "deno.zip" -Force
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo (rbxport-bridge)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/yt-to-mp3/rbxport-bridge
+
+      - name: Build rbxport-bridge.exe (rbl-analysis)
+        shell: pwsh
+        working-directory: desktop/yt-to-mp3/rbxport-bridge
+        run: |
+          cargo build --release
+          Copy-Item "target\release\rbxport-bridge.exe" -Destination "..\bin\rbxport-bridge.exe" -Force
+
       - name: Inject Telegram app credentials (if configured)
         shell: pwsh
         working-directory: desktop/yt-to-mp3

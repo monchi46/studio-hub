@@ -25,6 +25,15 @@ from src.audio.downloader import (
     search_soundcloud_candidates,
     strip_track_markers,
 )
+from src.audio.library_store import (
+    analyze_tracks_in_library,
+    create_playlist as lib_create_playlist,
+    get_library_state,
+    get_track_detail,
+    register_downloaded_files,
+    scan_folder_into_library,
+    update_track_grid,
+)
 from src.audio.quality_checker import check_audio_files_batch
 from src.audio.telegram_320 import (
     get_telegram_status,
@@ -41,6 +50,15 @@ from src.core.url_parser import (
 
 GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest"
 _PREVIEW_CACHE: dict[str, bytes] = {}
+_ANALYZE_LOCK = threading.Lock()
+_ANALYZE_STATE: dict[str, Any] = {
+    "busy": False,
+    "done": 0,
+    "total": 0,
+    "current": "",
+    "result": None,
+    "error": None,
+}
 
 
 def _resource_root() -> Path:
@@ -324,6 +342,30 @@ def _run_download_worker(
         if RUNTIME.cancel_event.is_set():
             raise RuntimeError("Descarga cancelada por el usuario.")
 
+        lib_playlist_ids: list[int] = []
+        try:
+            for grp_name, grp_files in grouped.items():
+                if not grp_files:
+                    continue
+                target_dir = (
+                    dest_root / sanitize_filename_stem(grp_name, max_len=64)
+                    if org_mode == "playlist"
+                    else dest_root
+                )
+                saved_paths: list[Path] = []
+                for f in grp_files:
+                    clean_stem = sanitize_filename_stem(strip_track_markers(f.stem), max_len=96)
+                    cand = target_dir / f"{clean_stem}{f.suffix.lower()}"
+                    if cand.is_file():
+                        saved_paths.append(cand)
+                    elif f.is_file():
+                        saved_paths.append(f)
+                reg = register_downloaded_files(grp_name, saved_paths)
+                if reg.get("playlist_id"):
+                    lib_playlist_ids.append(int(reg["playlist_id"]))
+        except Exception:
+            pass
+
         summary = {
             "exported_tracks": copied,
             "folders": folders,
@@ -335,6 +377,7 @@ def _run_download_worker(
             "quality_mode": quality_mode,
             "real_320_count": quality_stats.get("real_320", 0),
             "direct_count": quality_stats.get("direct", 0),
+            "library_playlist_ids": lib_playlist_ids,
         }
         with RUNTIME.lock:
             RUNTIME.progress["status"] = "completed"
@@ -588,6 +631,75 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "private, max-age=300")
             self.end_headers()
             self.wfile.write(data)
+            return
+
+        if path == "/api/library":
+            self._send_json(200, get_library_state())
+            return
+
+        if path == "/api/library/track":
+            qs = parse_qs(urlparse(self.path).query)
+            tid = int((qs.get("id") or ["0"])[0] or 0)
+            detail = get_track_detail(tid)
+            if not detail:
+                self._send_json(404, {"error": "Pista no encontrada."})
+                return
+            self._send_json(200, detail)
+            return
+
+        if path == "/api/library/analyze/status":
+            with _ANALYZE_LOCK:
+                self._send_json(200, dict(_ANALYZE_STATE))
+            return
+
+        if path == "/api/library/audio":
+            qs = parse_qs(urlparse(self.path).query)
+            tid = int((qs.get("id") or ["0"])[0] or 0)
+            detail = get_track_detail(tid)
+            if not detail or not Path(detail["path"]).is_file():
+                self._send_json(404, {"error": "Archivo de audio no encontrado."})
+                return
+            fpath = Path(detail["path"])
+            ext = fpath.suffix.lower()
+            mime = {
+                ".mp3": "audio/mpeg",
+                ".flac": "audio/flac",
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+                ".aiff": "audio/aiff",
+                ".aif": "audio/aiff",
+            }.get(ext, "application/octet-stream")
+            file_size = fpath.stat().st_size
+            rng = self.headers.get("Range")
+            start, end = 0, file_size - 1
+            status_code = 200
+            if rng and rng.startswith("bytes="):
+                parts = rng.replace("bytes=", "").split("-", 1)
+                try:
+                    start = int(parts[0]) if parts[0] else 0
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+                    end = min(end, file_size - 1)
+                    if start <= end < file_size:
+                        status_code = 206
+                except ValueError:
+                    start, end = 0, file_size - 1
+            length = max(0, end - start + 1)
+            self.send_response(status_code)
+            self.send_header("Content-Type", mime)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            if status_code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.end_headers()
+            with fpath.open("rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
             return
 
         self._send_json(404, {"error": "Not found"})
@@ -857,6 +969,85 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True})
             except Exception as exc:  # noqa: BLE001
                 self._send_json(500, {"error": f"No se pudo descargar la actualización: {exc}"})
+            return
+
+        if path == "/api/library/scan-folder":
+            cfg = _load_config()
+            folder = str(body.get("folder") or "").strip()
+            if not folder and body.get("pick"):
+                folder = _pick_folder_dialog(cfg["output_dir"]) or ""
+            if not folder:
+                folder = cfg["output_dir"]
+            res = scan_folder_into_library(folder)
+            self._send_json(200, {"folder": folder, **res})
+            return
+
+        if path == "/api/library/playlists":
+            name = str(body.get("name") or "").strip()
+            if not name:
+                self._send_json(400, {"error": "Escribe un nombre para la playlist."})
+                return
+            tids = [int(x) for x in (body.get("track_ids") or []) if str(x).isdigit()]
+            self._send_json(200, lib_create_playlist(name, tids))
+            return
+
+        if path == "/api/library/track/grid":
+            tid = int(body.get("id") or 0)
+            if tid <= 0:
+                self._send_json(400, {"error": "ID de pista no válido."})
+                return
+            updated = update_track_grid(
+                tid,
+                bpm=float(body["bpm"]) if body.get("bpm") is not None else None,
+                first_downbeat_secs=float(body["first_downbeat_secs"]) if body.get("first_downbeat_secs") is not None else None,
+                verified=bool(body["verified"]) if "verified" in body else None,
+            )
+            if not updated:
+                self._send_json(404, {"error": "Pista no encontrada."})
+                return
+            self._send_json(200, updated)
+            return
+
+        if path == "/api/library/analyze":
+            track_ids = [int(x) for x in (body.get("track_ids") or []) if str(x).isdigit()]
+            mode = str(body.get("mode") or "electronic").strip().lower()
+            if not track_ids:
+                self._send_json(400, {"error": "Selecciona al menos una canción para analizar."})
+                return
+            with _ANALYZE_LOCK:
+                if _ANALYZE_STATE["busy"]:
+                    self._send_json(409, {"error": "Ya hay un análisis en curso."})
+                    return
+                _ANALYZE_STATE.update({
+                    "busy": True,
+                    "done": 0,
+                    "total": len(track_ids),
+                    "current": "Iniciando análisis rbxport…",
+                    "result": None,
+                    "error": None,
+                })
+
+            def _run_an() -> None:
+                try:
+                    def _prog(d: int, t: int, msg: str) -> None:
+                        with _ANALYZE_LOCK:
+                            _ANALYZE_STATE["done"] = d
+                            _ANALYZE_STATE["total"] = t
+                            _ANALYZE_STATE["current"] = msg
+
+                    res = analyze_tracks_in_library(track_ids, mode=mode, progress_cb=_prog)
+                    with _ANALYZE_LOCK:
+                        _ANALYZE_STATE["result"] = res
+                        _ANALYZE_STATE["done"] = res["total"]
+                except Exception as exc:  # noqa: BLE001
+                    with _ANALYZE_LOCK:
+                        _ANALYZE_STATE["error"] = str(exc)
+                finally:
+                    with _ANALYZE_LOCK:
+                        _ANALYZE_STATE["busy"] = False
+
+            threading.Thread(target=_run_an, daemon=True).start()
+            self._send_json(200, {"started": True, "count": len(track_ids), "mode": mode})
             return
 
         self._send_json(404, {"error": "Not found"})

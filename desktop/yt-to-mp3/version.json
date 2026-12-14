@@ -1,9 +1,10 @@
 {
-  "version": "1.6.2",
+  "version": "1.7.0",
   "date": "2026-12-14",
   "changes": [
-    "Nuevas mini-ilustraciones animadas en gris/negro plano en los botones de Modo de descarga (Directo vs 320 real), Onboarding y Chequeador de calidad 320.",
-    "Nuevo botón «Comprobar actualizaciones» dentro de Ajustes junto con la versión instalada.",
-    "Textos actualizados: Modo 320 real («Mejor calidad · pensado para salas o CDJs») y Modo directo («Mejor opción para escuchar y guardar en el móvil, buena relación calidad-peso de archivo»)."
+    "Nueva pestaña Librería impulsada por rbxport (rbl-audio + rbl-analysis, GPL-2.0-or-later): árbol de playlists a la izquierda, tabla DJ (BPM, Key/Camelot, duración, estado) y waveform grande con beatgrid visible.",
+    "Análisis guiado Electrónica (alineado al kick, cambios de tempo, anti half-tempo) vs Normal, con temas dudosos marcados automáticamente.",
+    "Controles de corrección de grid sobre la waveform con reproducción local: Nudge (-10/-2/+2/+10 ms), Downbeat aquí, ÷2 / ×2, Tap BPM y Marcar verificado.",
+    "Al terminar una descarga, las canciones se registran automáticamente en Librería y se ofrece abrirlas para prepararlas para Rekordbox/CDJ."
   ]
 }

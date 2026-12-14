@@ -1,0 +1,15 @@
+YT to MP3 (MonchiHub) — License Notice
+
+This desktop application integrates crates from `rbxport` by Chris Le
+(https://github.com/chrisle/rbxport), licensed under the GNU General Public
+License v2.0 or later (GPL-2.0-or-later).
+
+Accordingly, this desktop application (`desktop/yt-to-mp3`) is distributed under
+the terms of the GNU General Public License, version 2 or (at your option) any
+later version (GPL-2.0-or-later).
+
+Full source code is available at:
+  https://github.com/monchi46/studio-hub/tree/main/desktop/yt-to-mp3
+
+Full text of GPL-2.0:
+  https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt

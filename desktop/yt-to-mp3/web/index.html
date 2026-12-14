@@ -548,6 +548,85 @@
     }
     .toast.show { transform: translate(-50%, 0); opacity: 1; }
 
+    /* Librería / Waveform grande (Fase 3, estilo plano v6) */
+    .wrap.wide { max-width: 1120px; }
+    .cdj-offer {
+      margin-top: 14px; padding: 14px 18px; border-radius: 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      background: #1c1c1e; border: 1px solid var(--border-hi);
+    }
+    .cdj-offer strong { font-size: 14.5px; font-weight: 650; display: block; }
+    .cdj-offer span { font-size: 12.5px; color: var(--label-2); display: block; margin-top: 2px; }
+
+    .wave-card { padding: 14px 16px; margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .wave-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .wave-title { font-size: 15.5px; font-weight: 660; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 440px; }
+    .wave-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+    .wave-meta .pill { padding: 3px 9px; border-radius: 999px; background: var(--fill-2); color: var(--text); font-weight: 620; }
+    .wave-canvas-wrap {
+      position: relative; width: 100%; height: 116px; border-radius: 14px;
+      background: #0d0d0f; border: 1px solid var(--separator); overflow: hidden; cursor: crosshair;
+    }
+    #lib-wave { width: 100%; height: 100%; display: block; }
+    .wave-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .wave-sep { width: 1px; height: 22px; background: var(--separator); margin: 0 4px; }
+    .wave-time { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--label-2); min-width: 92px; }
+    .grid-btn {
+      padding: 0 11px; min-height: 30px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: var(--fill-2); border: 1px solid var(--border); color: var(--text);
+      transition: background 0.14s, border-color 0.14s;
+    }
+    .grid-btn:hover:not(:disabled) { background: #38383b; border-color: var(--border-hi); }
+    .grid-btn:disabled { opacity: 0.35; }
+    .grid-btn.ok { background: #ffffff; color: #000000; border-color: #ffffff; }
+
+    .lib-layout { display: grid; grid-template-columns: 220px 1fr; gap: 12px; margin-top: 12px; align-items: start; }
+    .lib-sidebar { display: flex; flex-direction: column; gap: 8px; }
+    .pl-list { max-height: 360px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; }
+    .pl-item {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 13px; text-align: left; font-size: 13px; color: var(--label-2);
+      transition: background 0.14s, color 0.14s;
+    }
+    .pl-item:hover { background: var(--group-2); color: var(--text); }
+    .pl-item.active { background: #2a2a2e; color: var(--text); font-weight: 620; }
+    .pl-item .pl-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pl-item .pl-cnt { font-size: 11.5px; color: var(--label-3); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+    .lib-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 10px 14px; border-radius: 16px; background: var(--group); border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .an-mode-pills { display: inline-flex; gap: 3px; background: var(--fill); padding: 3px; border-radius: 999px; }
+    .an-pill {
+      padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--label-2);
+      transition: background 0.16s, color 0.16s;
+    }
+    .an-pill.active { background: #ffffff; color: #000000; }
+    .an-hint { font-size: 11.5px; color: var(--label-3); }
+
+    .lib-table-wrap { max-height: 340px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; }
+    .lib-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .lib-table th {
+      position: sticky; top: 0; z-index: 2; background: #18181a;
+      text-align: left; padding: 9px 10px; font-size: 11px; font-weight: 650;
+      text-transform: uppercase; letter-spacing: 0.04em; color: var(--label-3);
+      border-bottom: 1px solid var(--separator);
+    }
+    .lib-table td {
+      padding: 9px 10px; border-bottom: 1px solid var(--separator);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px;
+      font-variant-numeric: tabular-nums;
+    }
+    .lib-table tr.tr-row { cursor: pointer; transition: background 0.12s; }
+    .lib-table tr.tr-row:hover { background: #232326; }
+    .lib-table tr.tr-row.selected { background: #2c2c30; }
+    .lib-empty { padding: 28px 18px; text-align: center; font-size: 13.5px; color: var(--label-2); }
+
+    @media (max-width: 780px) {
+      .lib-layout { grid-template-columns: 1fr; }
+    }
     @media (max-width: 680px) {
       .wrap { padding: 14px 14px 92px; }
       .mode-grid, .org-grid, .tg-grid { grid-template-columns: 1fr; }
@@ -578,10 +657,11 @@
       <symbol id="i-folder-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2"/></symbol>
       <symbol id="i-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h2l2-5 3 10 3-14 3 14 2-5h5"/></symbol>
       <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+      <symbol id="i-library" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3"/></symbol>
     </defs>
   </svg>
 
-  <div class="wrap">
+  <div id="app-wrap" class="wrap">
     <!-- Barra superior discreta -->
     <div class="topbar">
       <button id="tg-corner-pill" class="tg-corner" onclick="openSettings('telegram')" title="Estado de Telegram (clic para configurar)">
@@ -784,6 +864,14 @@
           <div id="issues-list" class="group"></div>
         </div>
 
+        <div id="cdj-offer" class="cdj-offer hidden">
+          <div>
+            <strong>Puedes analizar y preparar estas canciones para Rekordbox/CDJ si quieres</strong>
+            <span>Ya están registradas en tu Librería local para calcular BPM, beatgrid y tonalidad.</span>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="openLibraryFromDownload()"><svg class="icon"><use href="#i-library"/></svg>Abrir en Librería</button>
+        </div>
+
         <div class="actions-row">
           <button class="btn btn-primary" onclick="openOutputFolder()"><svg class="icon"><use href="#i-folder-open"/></svg>Abrir carpeta</button>
           <button id="retry-btn" class="btn hidden" onclick="retryFailed()"><svg class="icon"><use href="#i-refresh"/></svg><span>Reintentar fallidas</span></button>
@@ -853,6 +941,88 @@
         <div id="qc-list" class="group"></div>
       </div>
     </section>
+
+    <!-- PASO 5: LIBRERÍA Y ANÁLISIS RBXPORT -->
+    <section id="step-5" class="step hidden">
+      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div class="eyebrow">Librería local · rbxport</div>
+          <h2>Librería</h2>
+        </div>
+        <div id="lib-bridge-hint" class="an-hint"></div>
+      </div>
+
+      <!-- Waveform grande + controles de beatgrid -->
+      <div class="group wave-card">
+        <div class="wave-head">
+          <div id="wave-title" class="wave-title">Selecciona una canción para ver su waveform y beatgrid</div>
+          <div id="wave-meta" class="wave-meta"></div>
+        </div>
+        <div class="wave-canvas-wrap" id="wave-wrap" title="Haz clic para saltar en la canción">
+          <canvas id="lib-wave"></canvas>
+        </div>
+        <audio id="lib-audio" preload="metadata"></audio>
+        <div class="wave-controls">
+          <button id="lib-play-btn" class="grid-btn" disabled onclick="toggleLibPlay()">Reproducir</button>
+          <span id="lib-time" class="wave-time">00:00 / 00:00</span>
+          <span class="wave-sep"></span>
+          <button id="g-nudge-m10" class="grid-btn" disabled onclick="nudgeGrid(-10)" title="Mover grid -10 ms">-10 ms</button>
+          <button id="g-nudge-m2" class="grid-btn" disabled onclick="nudgeGrid(-2)" title="Mover grid -2 ms">-2 ms</button>
+          <button id="g-nudge-p2" class="grid-btn" disabled onclick="nudgeGrid(2)" title="Mover grid +2 ms">+2 ms</button>
+          <button id="g-nudge-p10" class="grid-btn" disabled onclick="nudgeGrid(10)" title="Mover grid +10 ms">+10 ms</button>
+          <button id="g-downbeat" class="grid-btn" disabled onclick="setDownbeatHere()" title="Fijar el primer tiempo (1) en el punto actual">Downbeat aquí</button>
+          <span class="wave-sep"></span>
+          <button id="g-half" class="grid-btn" disabled onclick="scaleBpm(0.5)" title="Dividir BPM entre 2">÷2</button>
+          <button id="g-double" class="grid-btn" disabled onclick="scaleBpm(2)" title="Multiplicar BPM por 2">×2</button>
+          <button id="g-tap" class="grid-btn" disabled onclick="tapBpm()" title="Pulsa al ritmo para ajustar el BPM">Tap BPM</button>
+          <span style="flex:1"></span>
+          <button id="g-verify" class="grid-btn ok" disabled onclick="saveTrackGrid(true)">Marcar verificado</button>
+        </div>
+      </div>
+
+      <!-- Árbol de playlists + Tabla DJ -->
+      <div class="lib-layout">
+        <aside class="lib-sidebar">
+          <div class="group pl-list" id="lib-pl-list"></div>
+          <button class="btn btn-sm" onclick="libImportFolder(true)"><svg class="icon"><use href="#i-folder-open"/></svg>Importar carpeta…</button>
+          <button class="btn btn-sm" onclick="libImportFolder(false)"><svg class="icon"><use href="#i-refresh"/></svg>Sincronizar descargas</button>
+        </aside>
+
+        <div>
+          <div class="lib-toolbar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div class="an-mode-pills" role="group" aria-label="Modo de análisis">
+                <button id="an-mode-elec" class="an-pill active" onclick="setLibAnalysisMode('electronic')">Electrónica</button>
+                <button id="an-mode-norm" class="an-pill" onclick="setLibAnalysisMode('normal')">Normal</button>
+              </div>
+              <span id="lib-an-hint" class="an-hint">Rango 85–175 BPM · anti half-tempo</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span id="lib-an-status" class="an-hint"></span>
+              <button id="lib-analyze-btn" class="btn btn-primary btn-sm" onclick="startLibraryAnalysis()"><span>Analizar visibles</span></button>
+            </div>
+          </div>
+
+          <div class="group lib-table-wrap">
+            <table class="lib-table">
+              <thead>
+                <tr>
+                  <th>Título</th>
+                  <th>Artista</th>
+                  <th style="width:74px;">BPM</th>
+                  <th style="width:66px;">Key</th>
+                  <th style="width:64px;">Dur.</th>
+                  <th style="width:118px;">Estado</th>
+                </tr>
+              </thead>
+              <tbody id="lib-tbody">
+                <tr><td colspan="6" class="lib-empty">Aún no hay canciones en tu librería. Descarga o importa una carpeta.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- Navegación inferior -->
@@ -861,6 +1031,7 @@
     <button id="pill-2" class="tab" onclick="goStep(2)"><svg class="icon"><use href="#i-folder"/></svg>Carpeta</button>
     <button id="pill-3" class="tab" onclick="goStep(3)"><svg class="icon"><use href="#i-download"/></svg>Descarga</button>
     <button id="pill-4" class="tab" onclick="goStep(4)"><svg class="icon"><use href="#i-wave"/></svg>Calidad</button>
+    <button id="pill-5" class="tab" onclick="goStep(5)"><svg class="icon"><use href="#i-library"/></svg>Librería</button>
   </nav>
 
   <!-- MODAL DE AJUSTES (Engranaje) -->
@@ -1117,6 +1288,20 @@
       etaLastPct: 0,
       etaSmoothed: null,
       issues: [],
+      lastDownloadPlaylistId: null,
+      lib: {
+        playlists: [],
+        tracks: [],
+        bridgeAvailable: false,
+        filter: "all", // "all" | "doubtful" | "unanalyzed" | playlistId (number)
+        analysisMode: "electronic",
+        selectedId: null,
+        selectedDetail: null,
+        analyzing: false,
+        anTimer: null,
+        tapTimes: [],
+        rafId: null,
+      },
     };
 
     const $ = (id) => document.getElementById(id);
@@ -1190,9 +1375,16 @@
     function goStep(n) {
       if (state.running && n !== 3) return;
       if (n === 2 && state.queue.length === 0) return;
+      const prevStep = state.step;
       const dir = n >= state.step ? "enter-next" : "enter-prev";
       state.step = n;
-      [1, 2, 3, 4].forEach((i) => {
+      if (prevStep === 5 && n !== 5) {
+        const la = $("lib-audio");
+        if (la && !la.paused) la.pause();
+      }
+      const appWrap = $("app-wrap");
+      if (appWrap) appWrap.classList.toggle("wide", n === 5);
+      [1, 2, 3, 4, 5].forEach((i) => {
         $("step-" + i).classList.toggle("hidden", i !== n);
         const pill = $("pill-" + i);
         pill.classList.toggle("active", i === n);
@@ -1206,6 +1398,7 @@
       sec.classList.add(dir);
       setTimeout(() => sec.classList.remove(dir), 320);
       updateSummary();
+      if (n === 5) loadLibrary();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
@@ -2068,6 +2261,13 @@
             }
           }
 
+          const cdjOffer = $("cdj-offer");
+          if (cdjOffer) {
+            const plIds = sum.library_playlist_ids || [];
+            state.lastDownloadPlaylistId = plIds.length ? plIds[0] : null;
+            cdjOffer.classList.toggle("hidden", !(p.status === "completed" && (sum.exported_tracks || 0) > 0));
+          }
+
           const toIssue = (f, type, fallbackReason) => ({
             type,
             playlist: f.playlist || "",
@@ -2148,6 +2348,453 @@
           </div>`;
       }).join("");
     }
+
+    /* ===== LIBRERÍA LOCAL Y EDITOR DE WAVEFORM/BEATGRID (RBXPORT) ===== */
+    function openLibraryFromDownload() {
+      if (state.lastDownloadPlaylistId) state.lib.filter = state.lastDownloadPlaylistId;
+      else state.lib.filter = "all";
+      goStep(5);
+    }
+
+    function getVisibleLibTracks() {
+      const f = state.lib.filter;
+      return (state.lib.tracks || []).filter((t) => {
+        if (f === "all") return true;
+        if (f === "doubtful") return !!t.doubtful;
+        if (f === "unanalyzed") return !t.analyzed_at;
+        return Array.isArray(t.playlist_ids) && t.playlist_ids.includes(f);
+      });
+    }
+
+    async function loadLibrary() {
+      try {
+        const res = await fetch("/api/library");
+        const data = await res.json();
+        state.lib.playlists = data.playlists || [];
+        state.lib.tracks = data.tracks || [];
+        state.lib.bridgeAvailable = !!data.bridge_available;
+        const hint = $("lib-bridge-hint");
+        if (hint) {
+          hint.textContent = state.lib.bridgeAvailable
+            ? "Motor rbxport listo · 100% local"
+            : "Motor rbxport no encontrado en esta build";
+        }
+        renderLibrarySidebar();
+        renderLibraryTable();
+        if (state.lib.selectedId) {
+          const exists = state.lib.tracks.some((t) => t.id === state.lib.selectedId);
+          if (exists) await selectLibTrack(state.lib.selectedId, true);
+        }
+      } catch {
+        showToast("No se pudo cargar la librería.");
+      }
+    }
+
+    function setLibFilter(f) {
+      state.lib.filter = f;
+      renderLibrarySidebar();
+      renderLibraryTable();
+    }
+
+    function renderLibrarySidebar() {
+      const tracks = state.lib.tracks || [];
+      const doubtCnt = tracks.filter((t) => t.doubtful).length;
+      const unanCnt = tracks.filter((t) => !t.analyzed_at).length;
+      const rows = [
+        { key: "all", label: "Todas las canciones", count: tracks.length },
+        { key: "doubtful", label: "Dudosos (revisar)", count: doubtCnt },
+        { key: "unanalyzed", label: "Sin analizar", count: unanCnt },
+        ...(state.lib.playlists || []).map((p) => ({ key: p.id, label: p.name, count: p.track_count })),
+      ];
+      $("lib-pl-list").innerHTML = rows.map((r) => {
+        const active = state.lib.filter === r.key;
+        const arg = typeof r.key === "number" ? String(r.key) : `'${r.key}'`;
+        return `
+          <button class="pl-item row-sep no-inset ${active ? "active" : ""}" onclick="setLibFilter(${arg})">
+            <span class="pl-name">${escapeHtml(r.label)}</span>
+            <span class="pl-cnt">${r.count}</span>
+          </button>`;
+      }).join("");
+    }
+
+    function _libStatusBadge(t) {
+      if (!t.analyzed_at) return '<span class="act-pill">Sin analizar</span>';
+      if (t.verified) return '<span class="act-pill ok">Verificado</span>';
+      if (t.doubtful) {
+        const tip = escapeHtml((t.doubtful_reasons || []).join(" · ") || "Revisar en waveform");
+        return `<span class="act-pill warn" title="${tip}">Dudoso</span>`;
+      }
+      return '<span class="act-pill ok">Listo</span>';
+    }
+
+    function renderLibraryTable() {
+      const list = getVisibleLibTracks();
+      const tbody = $("lib-tbody");
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="lib-empty">No hay canciones en esta vista. Importa una carpeta o sincroniza tus descargas.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map((t) => {
+        const bpmStr = t.bpm > 0 ? t.bpm.toFixed(2) : "—";
+        const keyStr = t.key_camelot ? `${t.key_camelot}` : (t.key_name || "—");
+        const keyTitle = t.key_name ? `${t.key_name} (${t.key_camelot || ""})` : "";
+        const durStr = t.duration_sec > 0 ? fmtClock(t.duration_sec) : "—";
+        const sel = state.lib.selectedId === t.id ? "selected" : "";
+        return `
+          <tr class="tr-row ${sel}" onclick="selectLibTrack(${t.id})">
+            <td title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</td>
+            <td title="${escapeHtml(t.artist)}">${escapeHtml(t.artist || "—")}</td>
+            <td>${bpmStr}</td>
+            <td title="${escapeHtml(keyTitle)}">${escapeHtml(keyStr)}</td>
+            <td>${durStr}</td>
+            <td>${_libStatusBadge(t)}</td>
+          </tr>`;
+      }).join("");
+    }
+
+    function _setGridButtonsEnabled(enabled) {
+      ["lib-play-btn", "g-nudge-m10", "g-nudge-m2", "g-nudge-p2", "g-nudge-p10", "g-downbeat", "g-half", "g-double", "g-tap", "g-verify"].forEach((id) => {
+        const el = $(id);
+        if (el) el.disabled = !enabled;
+      });
+    }
+
+    async function selectLibTrack(id, keepAudio = false) {
+      state.lib.selectedId = id;
+      state.lib.tapTimes = [];
+      renderLibraryTable();
+      try {
+        const res = await fetch(`/api/library/track?id=${encodeURIComponent(id)}`);
+        if (!res.ok) return;
+        const d = await res.json();
+        state.lib.selectedDetail = d;
+        $("wave-title").textContent = `${d.artist ? d.artist + " — " : ""}${d.title || d.filename}`;
+        _renderWaveMeta(d);
+        _setGridButtonsEnabled(true);
+        const audio = $("lib-audio");
+        if (!keepAudio) {
+          audio.pause();
+          audio.src = `/api/library/audio?id=${encodeURIComponent(id)}&t=${Date.now()}`;
+          $("lib-play-btn").textContent = "Reproducir";
+          $("lib-time").textContent = `00:00 / ${fmtClock(d.duration_sec || 0)}`;
+        }
+        drawWaveform();
+      } catch {
+        showToast("No se pudo cargar la pista.");
+      }
+    }
+
+    function _renderWaveMeta(d) {
+      const pills = [];
+      if (d.bpm > 0) pills.push(`<span class="pill">${d.bpm.toFixed(2)} BPM</span>`);
+      if (d.key_camelot || d.key_name) pills.push(`<span class="pill">${escapeHtml(d.key_camelot || d.key_name)}${d.key_name && d.key_camelot ? " · " + escapeHtml(d.key_name) : ""}</span>`);
+      if (d.verified) pills.push('<span class="act-pill ok">Verificado</span>');
+      else if (d.doubtful) pills.push(`<span class="act-pill warn" title="${escapeHtml((d.doubtful_reasons || []).join(" · "))}">Dudoso</span>`);
+      else if (d.analyzed_at) pills.push('<span class="act-pill ok">Analizado</span>');
+      else pills.push('<span class="act-pill">Sin analizar</span>');
+      $("wave-meta").innerHTML = pills.join("");
+    }
+
+    function drawWaveform() {
+      const canvas = $("lib-wave");
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const W = Math.round(rect.width * dpr);
+      const H = Math.round(rect.height * dpr);
+      if (canvas.width !== W || canvas.height !== H) {
+        canvas.width = W;
+        canvas.height = H;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = "#0d0d0f";
+      ctx.fillRect(0, 0, W, H);
+
+      const d = state.lib.selectedDetail;
+      const midY = H / 2;
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(W, midY);
+      ctx.stroke();
+
+      if (!d) return;
+      const wf = Array.isArray(d.waveform) ? d.waveform : [];
+      const wfLow = Array.isArray(d.waveform_low) ? d.waveform_low : [];
+      const dur = d.duration_sec || ($("lib-audio").duration || 0);
+
+      // 1. Forma de onda (total en gris + graves/kick en plata claro)
+      if (wf.length > 0) {
+        const barW = W / wf.length;
+        const maxH = H * 0.44;
+        ctx.fillStyle = "#5c5c64";
+        for (let i = 0; i < wf.length; i++) {
+          const v = (wf[i] / 255) * maxH;
+          if (v > 0.5) ctx.fillRect(i * barW, midY - v, Math.max(1, barW - 0.5), v * 2);
+        }
+        if (wfLow.length === wf.length) {
+          ctx.fillStyle = "#d4d4dc";
+          for (let i = 0; i < wfLow.length; i++) {
+            const v = (wfLow[i] / 255) * maxH * 0.85;
+            if (v > 0.5) ctx.fillRect(i * barW, midY - v, Math.max(1, barW - 0.5), v * 2);
+          }
+        }
+      }
+
+      // 2. Beatgrid (downbeats en blanco fuerte, beats en gris sutil)
+      if (d.bpm > 0 && dur > 0) {
+        const stepSec = 60 / d.bpm;
+        let t0 = Number(d.first_downbeat_secs || 0);
+        while (t0 > stepSec * 4) t0 -= stepSec * 4;
+        let beatIdx = 0;
+        for (let t = t0; t < dur; t += stepSec) {
+          if (t >= 0) {
+            const x = (t / dur) * W;
+            const isDown = (beatIdx % 4) === 0;
+            ctx.strokeStyle = isDown ? "rgba(255,255,255,0.82)" : "rgba(255,255,255,0.20)";
+            ctx.lineWidth = isDown ? Math.max(1.4, 1.3 * dpr) : Math.max(1, 0.8 * dpr);
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, H);
+            ctx.stroke();
+            if (isDown) {
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(x - 1.5 * dpr, 0, 3 * dpr, 5 * dpr);
+            }
+          }
+          beatIdx++;
+          if (beatIdx > 4000) break;
+        }
+      }
+
+      // 3. Playhead
+      const audio = $("lib-audio");
+      if (dur > 0 && audio && Number.isFinite(audio.currentTime)) {
+        const px = Math.max(0, Math.min(W, (audio.currentTime / dur) * W));
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(2, 1.8 * dpr);
+        ctx.beginPath();
+        ctx.moveTo(px, 0);
+        ctx.lineTo(px, H);
+        ctx.stroke();
+      }
+    }
+
+    function _libTick() {
+      const audio = $("lib-audio");
+      const d = state.lib.selectedDetail;
+      if (audio && d) {
+        const dur = d.duration_sec || audio.duration || 0;
+        $("lib-time").textContent = `${fmtClock(audio.currentTime || 0)} / ${fmtClock(dur)}`;
+        drawWaveform();
+      }
+      if (audio && !audio.paused) {
+        state.lib.rafId = requestAnimationFrame(_libTick);
+      } else {
+        state.lib.rafId = null;
+      }
+    }
+
+    function toggleLibPlay() {
+      const audio = $("lib-audio");
+      if (!audio || !audio.src) return;
+      if (audio.paused) {
+        audio.play().then(() => {
+          $("lib-play-btn").textContent = "Pausar";
+          cancelAnimationFrame(state.lib.rafId);
+          state.lib.rafId = requestAnimationFrame(_libTick);
+        }).catch(() => showToast("No se pudo reproducir el archivo."));
+      } else {
+        audio.pause();
+        $("lib-play-btn").textContent = "Reproducir";
+      }
+    }
+
+    async function saveTrackGrid(markVerified = false) {
+      const d = state.lib.selectedDetail;
+      if (!d) return;
+      const payload = {
+        id: d.id,
+        bpm: d.bpm,
+        first_downbeat_secs: d.first_downbeat_secs,
+      };
+      if (markVerified) payload.verified = true;
+      try {
+        const res = await fetch("/api/library/track/grid", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error();
+        const updated = await res.json();
+        state.lib.selectedDetail = updated;
+        const idx = state.lib.tracks.findIndex((t) => t.id === updated.id);
+        if (idx >= 0) {
+          state.lib.tracks[idx] = { ...state.lib.tracks[idx], ...updated };
+        }
+        _renderWaveMeta(updated);
+        renderLibrarySidebar();
+        renderLibraryTable();
+        drawWaveform();
+        if (markVerified) showToast("Beatgrid marcado como verificado.");
+      } catch {
+        showToast("No se pudo guardar el ajuste del grid.");
+      }
+    }
+
+    function nudgeGrid(deltaMs) {
+      const d = state.lib.selectedDetail;
+      if (!d) return;
+      d.first_downbeat_secs = Math.max(0, Number(d.first_downbeat_secs || 0) + deltaMs / 1000);
+      drawWaveform();
+      saveTrackGrid(false);
+    }
+
+    function setDownbeatHere() {
+      const d = state.lib.selectedDetail;
+      const audio = $("lib-audio");
+      if (!d || !audio) return;
+      d.first_downbeat_secs = Math.max(0, Number(audio.currentTime || 0));
+      drawWaveform();
+      saveTrackGrid(false);
+      showToast(`Downbeat fijado en ${d.first_downbeat_secs.toFixed(2)} s`);
+    }
+
+    function scaleBpm(factor) {
+      const d = state.lib.selectedDetail;
+      if (!d || !(d.bpm > 0)) return;
+      const next = Math.round(d.bpm * factor * 100) / 100;
+      if (next < 40 || next > 260) { showToast("BPM fuera de rango (40–260)."); return; }
+      d.bpm = next;
+      _renderWaveMeta(d);
+      drawWaveform();
+      saveTrackGrid(false);
+    }
+
+    function tapBpm() {
+      const d = state.lib.selectedDetail;
+      if (!d) return;
+      const now = performance.now();
+      const taps = state.lib.tapTimes;
+      if (taps.length && now - taps[taps.length - 1] > 2200) taps.length = 0;
+      taps.push(now);
+      if (taps.length > 8) taps.shift();
+      if (taps.length >= 3) {
+        let sum = 0;
+        for (let i = 1; i < taps.length; i++) sum += taps[i] - taps[i - 1];
+        const avgMs = sum / (taps.length - 1);
+        const bpm = Math.round((60000 / avgMs) * 100) / 100;
+        if (bpm >= 50 && bpm <= 220) {
+          d.bpm = bpm;
+          _renderWaveMeta(d);
+          drawWaveform();
+          saveTrackGrid(false);
+        }
+      }
+    }
+
+    function setLibAnalysisMode(mode) {
+      state.lib.analysisMode = mode === "normal" ? "normal" : "electronic";
+      $("an-mode-elec").classList.toggle("active", state.lib.analysisMode === "electronic");
+      $("an-mode-norm").classList.toggle("active", state.lib.analysisMode === "normal");
+      $("lib-an-hint").textContent = state.lib.analysisMode === "electronic"
+        ? "Rango 85–175 BPM · anti half-tempo"
+        : "Rango 70–180 BPM · géneros acústicos / pop / urbano";
+    }
+
+    async function startLibraryAnalysis() {
+      const visible = getVisibleLibTracks();
+      if (!visible.length) { showToast("No hay canciones en esta vista."); return; }
+      if (!state.lib.bridgeAvailable) { showToast("Motor rbxport no disponible en esta build."); return; }
+      const ids = visible.map((t) => t.id);
+      const btn = $("lib-analyze-btn");
+      btn.disabled = true;
+      btn.querySelector("span").textContent = "Analizando…";
+      $("lib-an-status").textContent = `0 / ${ids.length}`;
+      try {
+        const res = await fetch("/api/library/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ track_ids: ids, mode: state.lib.analysisMode }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "No se pudo iniciar el análisis.");
+        state.lib.analyzing = true;
+        clearInterval(state.lib.anTimer);
+        state.lib.anTimer = setInterval(pollLibraryAnalysis, 500);
+        pollLibraryAnalysis();
+      } catch (e) {
+        showToast(e.message || "Error al iniciar análisis.");
+        btn.disabled = false;
+        btn.querySelector("span").textContent = "Analizar visibles";
+      }
+    }
+
+    async function pollLibraryAnalysis() {
+      try {
+        const res = await fetch("/api/library/analyze/status");
+        const st = await res.json();
+        $("lib-an-status").textContent = st.busy
+          ? `${st.done || 0} / ${st.total || 0} · ${st.current || ""}`
+          : "";
+        if (!st.busy) {
+          clearInterval(state.lib.anTimer);
+          state.lib.analyzing = false;
+          const btn = $("lib-analyze-btn");
+          btn.disabled = false;
+          btn.querySelector("span").textContent = "Analizar visibles";
+          if (st.error) {
+            showToast(st.error);
+          } else if (st.result) {
+            const r = st.result;
+            showToast(`Análisis completado: ${r.analyzed} analizadas, ${r.doubtful} dudosas${r.errors ? `, ${r.errors} con error` : ""}.`);
+          }
+          await loadLibrary();
+        }
+      } catch {}
+    }
+
+    async function libImportFolder(pick) {
+      try {
+        const res = await fetch("/api/library/scan-folder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pick: !!pick }),
+        });
+        const data = await res.json();
+        if (data.added > 0) {
+          showToast(`Importadas ${data.added} pistas (${data.playlists} playlist${data.playlists === 1 ? "" : "s"}).`);
+        } else {
+          showToast("No se encontraron pistas nuevas en esa carpeta.");
+        }
+        await loadLibrary();
+      } catch {
+        showToast("No se pudo escanear la carpeta.");
+      }
+    }
+
+    $("wave-wrap").addEventListener("click", (e) => {
+      const d = state.lib.selectedDetail;
+      const audio = $("lib-audio");
+      if (!d || !audio) return;
+      const dur = d.duration_sec || audio.duration || 0;
+      if (!(dur > 0)) return;
+      const rect = $("wave-wrap").getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      audio.currentTime = frac * dur;
+      $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
+      drawWaveform();
+    });
+    $("lib-audio").addEventListener("ended", () => {
+      $("lib-play-btn").textContent = "Reproducir";
+      drawWaveform();
+    });
+    window.addEventListener("resize", () => {
+      if (state.step === 5) drawWaveform();
+    });
 
     function resetFlow() {
       stopPreview();
