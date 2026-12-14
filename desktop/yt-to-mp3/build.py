@@ -105,6 +105,8 @@ def main() -> None:
         "spotapi",
         "--collect-all",
         "telethon",
+        "--collect-all",
+        "cryptg",
         "--hidden-import",
         "mutagen",
         "--hidden-import",

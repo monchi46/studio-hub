@@ -698,8 +698,8 @@
     }
 
     function fmtDurationRange(tracks) {
-      const lo = Math.max(10, tracks * 10);
-      const hi = Math.max(15, tracks * 15);
+      const lo = Math.max(4, tracks * 4);
+      const hi = Math.max(6, tracks * 6);
       if (hi < 90) return `${lo}–${hi} segundos`;
       const loMin = Math.max(1, Math.round(lo / 60));
       const hiMin = Math.max(loMin + 1, Math.round(hi / 60));
@@ -727,9 +727,9 @@
       const n = queueTracks();
       if (state.queue.length && n > 0) {
         const est = fmtDurationRange(n);
-        box.innerHTML = `<strong>Puede tardar bastante:</strong> aprox. <strong>${est}</strong> para ${n} pista${n === 1 ? "" : "s"} (~10–15 s por canción por las pausas de Telegram). Si una pista no está en 320 real, se descarga en modo directo y te avisa al terminar.`;
+        box.innerHTML = `<strong>Modo 320 real (más lento que directo):</strong> aprox. <strong>${est}</strong> para ${n} pista${n === 1 ? "" : "s"} (~4–6 s por canción). Si una pista no está en 320 real, se descarga en modo directo y te avisa al terminar.`;
       } else {
-        box.innerHTML = `<strong>Puede tardar bastante:</strong> calcula unos <strong>10–15 s por canción</strong> (~20–30 min por cada 100 pistas) por las pausas de Telegram. Si una pista no está en 320 real, baja en modo directo y te avisa.`;
+        box.innerHTML = `<strong>Modo 320 real (más lento que directo):</strong> calcula unos <strong>4–6 s por canción</strong> (~7–10 min por cada 100 pistas). Si una pista no está en 320 real, baja en modo directo y te avisa.`;
       }
     }
 

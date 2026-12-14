@@ -809,7 +809,7 @@ def _download_spotify_entries(
     accepted: list[Path] = []
     done = 0
     lock = threading.Lock()
-    workers = 1 if quality.quality_mode == "prefer_320" else MAX_DOWNLOAD_WORKERS
+    workers = 3 if quality.quality_mode == "prefer_320" else MAX_DOWNLOAD_WORKERS
 
     def _worker(idx_entry: tuple[int, dict[str, Any]]) -> tuple[dict[str, Any], Path | None, str | None, str]:
         idx, entry = idx_entry

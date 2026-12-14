@@ -1,9 +1,8 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "date": "2026-12-14",
   "changes": [
-    "Inicio de sesión en Telegram simplificado: ahora cada usuario solo tiene que introducir su número de teléfono y el código de verificación (sin crear API ID/Hash).",
-    "Mayor tasa de éxito en Modo 320 real: si @deezload2bot no encuentra una canción por enlace de Spotify, reintenta automáticamente buscando por artista principal y título.",
-    "Chequeador 320 ajustado para no descartar masters oscuros/lo-fi genuinos de Deezer (>=280 kbps reales sin muro seco)."
+    "Modo 320 real hasta 3–4× más rápido: sesión persistente de Telegram (sin reconectar en cada canción), descifrado nativo en C con cryptg y pipeline en paralelo (descarga de audio, chequeador FFT y respaldos corren a la vez que se pide la siguiente pista).",
+    "Reacción instantánea a las respuestas de @deezload2bot (eventos en tiempo real en vez de espera fija) y timeouts más ágiles al reintentar por texto."
   ]
 }
