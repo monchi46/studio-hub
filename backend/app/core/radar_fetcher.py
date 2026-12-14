@@ -35,6 +35,65 @@ RSS_SOURCES = [
 
 ALL_RADAR_SOURCE_NAMES = [f"r/{s['subreddit']}" for s in REDDIT_SOURCES] + [s["name"] for s in RSS_SOURCES]
 
+# Fuentes principales para drum kits de artista: a igualdad de relevancia
+# van primero. El resto de fuentes permitidas sigue entrando detrás.
+SOURCE_PRIORITY = {
+    "r/drumkits": 0,
+    "r/kitsupplyyy": 1,
+    "kits4beats": 2,
+    "audiotools": 3,
+    "r/tradingdrumkits": 4,
+    "r/freedrumkits": 5,
+    "r/loopkits": 6,
+    "r/serumpresets": 7,
+    "r/vitalsynth": 8,
+    "r/freevst": 9,
+    "r/audioproductiondeals": 10,
+}
+
+
+def source_priority(source: str | None) -> int:
+    return SOURCE_PRIORITY.get((source or "").lower(), 50)
+
+
+# Alias de artistas underground/rage: los kits se titulan a menudo solo
+# con el nombre corto ("Carti type drum kit", "Rex type kit") y buscar
+# el nombre completo dejaba fuera la mayoría. Lista abierta: añadir un
+# artista es una línea; sin alias, la búsqueda funciona igual que antes.
+ARTIST_ALIASES: dict[str, list[str]] = {
+    "playboi carti": ["carti"],
+    "carti": ["playboi carti"],
+    "bleood": ["b l e o o d"],
+    "rexv2": ["rex v2", "rex"],
+    "rex v2": ["rexv2", "rex"],
+    "nine vicious": ["9vicious", "9 vicious"],
+    "9vicious": ["nine vicious"],
+    "maajins": ["maajin"],
+    "osamason": ["osama son"],
+    "ken carson": ["kencarson"],
+    "destroy lonely": ["lonely"],
+    "nettspend": ["nett spend"],
+    "prettifun": ["pretty fun"],
+    "izaya tiji": ["tiji"],
+    "homixide gang": ["homixide"],
+    "summrs": ["summrsxo"],
+    "autumn": ["autumnxo", "twinuzis"],
+    "kankan": ["kan kan"],
+    "slump6s": ["slump"],
+    "midwxst": ["midwest"],
+    "ericdoa": ["eric doa"],
+    "yeat": ["yeat type"],
+    "lucki": ["lucki type"],
+    "che": ["che type"],
+    "tana": ["tana type"],
+    "glaive": ["glaive type"],
+    "sofaygo": ["faygo"],
+    "ssgkobe": ["kobe"],
+    "d savage": ["dsavage"],
+    "young nudy": ["nudy"],
+    "metro boomin": ["metro"],
+}
+
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -102,6 +161,30 @@ def query_tokens(query: str) -> list[str]:
     return [t for t in re.split(r"[^a-z0-9]+", canonicalize_text(query)) if t]
 
 
+def query_term_sets(query: str) -> list[list[str]]:
+    """Conjuntos de tokens alternativos: el término tal cual y sus alias
+    de artista conocidos. Un resultado es relevante si casa cualquiera."""
+    canon = canonicalize_text(query)
+    sets = [query_tokens(query)]
+    for alias in ARTIST_ALIASES.get(canon, []):
+        toks = query_tokens(alias)
+        # "yeat type" como alias de "yeat" no aporta tokens nuevos útiles
+        # para relevancia (exigiría "type"); solo sirve de consulta.
+        if toks and toks not in sets and not set(toks) > set(sets[0]):
+            sets.append(toks)
+    return [t for t in sets if t]
+
+
+def alias_search_terms(query: str) -> list[str]:
+    """Formas alternativas de pedirlo a las fuentes (nombre corto)."""
+    canon = canonicalize_text(query)
+    out = []
+    for alias in ARTIST_ALIASES.get(canon, []):
+        if alias != canon and alias not in out:
+            out.append(alias)
+    return out
+
+
 def search_query_variants(query: str) -> list[str]:
     """Formas de pedir lo mismo a la fuente (su índice no siempre casa
     "drum kit" con "drumkit"). Máximo 2 para no quemar rate-limit."""
@@ -133,6 +216,18 @@ def _token_in(token: str, text: str) -> bool:
 
 
 def relevance_score(title: str, summary: str | None, query: str) -> int | None:
+    """Mejor puntuación entre el término y sus alias de artista."""
+    best: int | None = None
+    for tokens in query_term_sets(query):
+        score = _relevance_for_tokens(title, summary, tokens)
+        if score is not None and (best is None or score < best):
+            best = score
+            if best == 0:
+                break
+    return best
+
+
+def _relevance_for_tokens(title: str, summary: str | None, tokens: list[str]) -> int | None:
     """
     0 = el término está en el título (relevante seguro).
     1 = solo está en la descripción, pero de forma inequívoca.
@@ -140,7 +235,6 @@ def relevance_score(title: str, summary: str | None, query: str) -> int | None:
     El nombre de la fuente NUNCA cuenta: buscar "Serum" no debe devolver
     todo r/SerumPresets ni "Vital" todo r/VitalSynth.
     """
-    tokens = query_tokens(query)
     if not tokens:
         return None
     if all(_token_in(tok, title or "") for tok in tokens):
@@ -185,6 +279,7 @@ def filter_relevant(items: list[dict[str, Any]], query: str) -> list[dict[str, A
         if score is not None:
             scored.append((score, it))
     scored.sort(key=lambda x: x[1]["published_at"], reverse=True)
+    scored.sort(key=lambda x: source_priority(x[1].get("source")))
     scored.sort(key=lambda x: x[0])
     return [it for _, it in scored]
 
@@ -276,7 +371,9 @@ def clean_html_summary(raw: str | None, max_len: int = 320) -> str | None:
 
 def classify_category(title: str, default_category: str) -> str:
     t = title.lower()
-    if any(k in t for k in ("drumkit", "drum kit", "808", "oneshot", "one-shot", "snare", "kick")):
+    if any(k in t for k in ("loop kit", "loopkit", "sample pack", "samplepack")):
+        return "pack"
+    if any(k in t for k in ("drumkit", "drum kit", "808", "oneshot", "one-shot", "snare", "kick")) or re.search(r"\bkit\b", t):
         return "drumkit"
     if any(k in t for k in ("serum", "vital", "preset", "wavetable", "bank", "synth patch", "midi")):
         return "preset"
@@ -552,8 +649,12 @@ async def _search_single_subreddit(
     #    directos al respaldo en vez de quemar 7 s cada uno y dejar la
     #    búsqueda en 0 al agotarse el presupuesto.
     rate_limited = _provider_cooling_down("arctic")
+    variants = search_query_variants(query)
+    for alias in alias_search_terms(query):
+        if alias not in variants and len(variants) < 3:
+            variants.append(alias)
     if not rate_limited:
-        for variant in search_query_variants(query):
+        for variant in variants:
             if _provider_cooling_down("arctic"):
                 rate_limited = True
                 break
@@ -593,7 +694,7 @@ async def _search_single_subreddit(
     #    (422 frecuente), la búsqueda en vivo de Reddit devolvía 0 aunque
     #    hubiera drum kits de sobra; PullPush ya se usaba para novedades.
     if not _provider_cooling_down("pullpush"):
-        for variant in search_query_variants(query):
+        for variant in variants:
             if _provider_cooling_down("pullpush"):
                 rate_limited = True
                 break
@@ -699,6 +800,40 @@ async def _search_wordpress(
     if wp_items:
         # WP busca también en el cuerpo: "vital para..." no es Vital.
         # Solo quedan título o descripción inequívoca, título primero.
+        relevant = filter_relevant(wp_items, query)
+        if len(relevant) >= 3 or not _is_generic_term(query):
+            return relevant[:limit]
+        # Artista con pocos resultados: segunda pasada con contexto
+        # "drum kit" y con el alias corto, que es como se titulan.
+        extra_queries = [f"{query} drum kit"] + alias_search_terms(query)[:1]
+        for extra_q in extra_queries:
+            try:
+                resp = await client.get(
+                    f"{base}/wp-json/wp/v2/posts?search={quote_plus(extra_q)}"
+                    f"&per_page={limit}&orderby=relevance&_embed=1"
+                    f"&_fields=title,link,date_gmt,date,excerpt,_links,_embedded",
+                    timeout=5.0,
+                )
+                if resp.status_code != 200:
+                    continue
+                for post in resp.json() or []:
+                    link = post.get("link")
+                    if not link or any(i["url"] == link for i in wp_items):
+                        continue
+                    raw_title = (post.get("title") or {}).get("rendered") or "Untitled"
+                    title_clean = html.unescape(_TAG_RE.sub("", raw_title)).replace("\x00", "")[:300]
+                    wp_items.append({
+                        "title": title_clean,
+                        "source": source_name,
+                        "category": classify_category(title_clean, category),
+                        "url": link.strip(),
+                        "author": source_name,
+                        "thumbnail_url": None,
+                        "summary": clean_html_summary((post.get("excerpt") or {}).get("rendered") or ""),
+                        "published_at": _parse_rss_date(post.get("date_gmt") or post.get("date")),
+                    })
+            except Exception:
+                pass
         return filter_relevant(wp_items, query)[:limit]
 
     # 2. RSS de búsqueda de WordPress (Kits4Beats suele bloquear al servidor
@@ -742,38 +877,61 @@ def _js_unescape(raw: str) -> str:
         return html.unescape(raw.replace('\\"', '"').replace("\\/", "/"))
 
 
-def _index_queries(query: str, target_source: str) -> list[str]:
-    """Consultas site: por fuente. Para Reddit se usa el dominio amplio
-    (site:reddit.com/r/Drumkits devuelve casi nada en el índice) y se
-    filtra después a los subreddits permitidos."""
-    # Término genérico ("maajins", "opium", "metro boomin"): sin
-    # contexto, el índice devuelve música/noticias y los hilos de kits
-    # quedan fuera del top; con "drumkit" salen los hilos antiguos que
-    # el usuario encuentra en Google (AMBIENT STASH KIT 2023, etc.).
+def _is_generic_term(query: str) -> bool:
     canon = canonicalize_text(query)
-    context = ""
-    if not any(
+    return not any(
         k in canon
         for k in ("drum", "kit", "preset", "serum", "vital", "plugin", "vst",
                   "pack", "loop", "808", "snare", "kick", "sample")
-    ):
-        context = " drumkit"
-    if target_source.startswith("r/"):
-        return [f"site:reddit.com {query}{context}"]
+    )
+
+
+def _index_queries(query: str, target_source: str) -> list[tuple[str, str, int]]:
+    """Consultas site: por fuente con (consulta, fuente, tope redirects).
+
+    Orden: fuentes principales primero (Kits4Beats, que solo entra por
+    el índice porque Cloudflare bloquea su búsqueda directa; Reddit,
+    donde viven r/Drumkits y r/kitsupplyyy) y variantes de cobertura
+    (término, término drum kit, término type drum kit, alias corto)
+    para que un artista underground no se quede en 2 resultados si el
+    índice tiene más. Cada consulta extra es una página del índice más
+    sus redirects, así que los topes por consulta son bajos y los
+    candidatos se prefiltran por relevancia antes de resolver.
+    """
+    generic = _is_generic_term(query)
+    ctx = " drumkit" if generic else ""
+    aliases = [a for a in alias_search_terms(query) if a != canonicalize_text(query)]
+    short_alias = aliases[0] if aliases else None
+
     if target_source == "Kits4Beats":
-        return [f"site:kits4beats.com {query}"]
+        qs = [(f"site:kits4beats.com {query} drum kit" if generic else f"site:kits4beats.com {query}", "Kits4Beats", 8)]
+        qs.append((f"site:kits4beats.com {query}", "Kits4Beats", 6))
+        if short_alias:
+            qs.append((f"site:kits4beats.com {short_alias} drum kit", "Kits4Beats", 8))
+        return qs
     if target_source == "AudioTools":
-        return [f"site:audiotools.me {query}"]
-    # Kits4Beats primero: es la fuente que solo entra por el índice
-    # (Cloudflare bloquea su búsqueda directa) y la que más resultados
-    # aporta en términos tipo "metro boomin". Si el índice limita a
-    # mitad de búsqueda, lo ya conseguido de Kits4Beats/Reddit se
-    # devuelve igual en vez de perderse entero.
-    return [
-        f"site:kits4beats.com {query}",
-        f"site:reddit.com {query}{context}",
-        f"site:audiotools.me {query}",
+        return [(f"site:audiotools.me {query}", "AudioTools", 8)]
+    if target_source.startswith("r/"):
+        qs = [(f"site:reddit.com {query}{ctx}", target_source, 10)]
+        if generic:
+            qs.append((f"site:reddit.com {query} type drum kit", target_source, 8))
+        if short_alias:
+            qs.append((f"site:reddit.com {short_alias} drumkit", target_source, 8))
+        return qs
+    # all: principales primero, variantes después, AudioTools al final.
+    qs: list[tuple[str, str, int]] = [
+        (f"site:kits4beats.com {query} drum kit" if generic else f"site:kits4beats.com {query}", "Kits4Beats", 8),
+        (f"site:reddit.com {query}{ctx}", "all", 8),
     ]
+    if generic:
+        qs.append((f"site:kits4beats.com {query}", "Kits4Beats", 6))
+        if short_alias:
+            qs.append((f"site:reddit.com {short_alias} drumkit", "all", 8))
+            qs.append((f"site:kits4beats.com {short_alias} drum kit", "Kits4Beats", 6))
+        else:
+            qs.append((f"site:reddit.com {query} type drum kit", "all", 8))
+    qs.append((f"site:audiotools.me {query}", "AudioTools", 6))
+    return qs
 
 
 def _index_item_from_result(
@@ -881,7 +1039,7 @@ async def _resolve_index_redirect(
     intermedia enlaza el destino con class="destination"."""
     async with gate:
         status, text = await asyncio.to_thread(
-            _fetch_index_text_sync, f"https://search.brave.com{go_url}", 6.0
+            _fetch_index_text_sync, f"https://search.brave.com{go_url}", 4.0
         )
     if status != 200:
         return None
@@ -890,7 +1048,13 @@ async def _resolve_index_redirect(
 
 
 async def _search_index_brave_html(
-    client: httpx.AsyncClient, index_query: str, query: str, target_source: str
+    client: httpx.AsyncClient,
+    index_query: str,
+    query: str,
+    target_source: str,
+    cap: int = 10,
+    seen_title_keys: set[str] | None = None,
+    force: bool = False,
 ) -> tuple[list[dict[str, Any]], bool]:
     """(items, ok). ok=False si el índice limitó (403/429 en la página
     de búsqueda o en la mayoría de redirects): ese parcial no debe
@@ -898,7 +1062,7 @@ async def _search_index_brave_html(
     en silencio y la búsqueda se daba por completa con 0 del índice,
     cacheando el total parcial 10 minutos (metro boomin en 3)."""
     global _INDEX_COOLDOWN_UNTIL
-    if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+    if not force and time.monotonic() < _INDEX_COOLDOWN_UNTIL:
         return [], False
     status, body = await asyncio.to_thread(
         _fetch_index_text_sync,
@@ -906,7 +1070,10 @@ async def _search_index_brave_html(
         10.0,
     )
     if status in (403, 429):
-        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
+        # Enfriamiento corto: el llamante decide si prueba otra fuente o
+        # reintenta; un castigo largo dejaba Kits4Beats invisible en
+        # búsquedas siguientes aunque el límite ya hubiera pasado.
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 45.0
         print(f"[radar-index] limitado {status} en {index_query!r}")
         return [], False
     if status != 200:
@@ -936,8 +1103,11 @@ async def _search_index_brave_html(
             }
         )
 
-    # Filtrar por fuente ANTES de resolver redirects: solo se resuelven
-    # los resultados que pueden entrar en el Radar.
+    # Filtrar por fuente y relevancia ANTES de resolver redirects:
+    # cada redirect es una petición más al índice y resolver resultados
+    # que luego el filtro de relevancia descarta (p. ej. colecciones de
+    # otros artistas en la consulta de Kits4Beats) quemaba el límite y
+    # dejaba fuera las fuentes siguientes. Fuentes principales primero.
     candidates: list[dict[str, Any]] = []
     for r in raw_results:
         host = r["hostname"].removeprefix("www.")
@@ -949,18 +1119,34 @@ async def _search_index_brave_html(
                 f"r/{pm.group(1)}".lower() != target_source.lower()
             ):
                 continue
+            r["source_hint"] = f"r/{_ALLOWED_SUBS[pm.group(1).lower()]['subreddit']}"
         elif host in ("kits4beats.com", "audiotools.me"):
-            pass
+            r["source_hint"] = "Kits4Beats" if host == "kits4beats.com" else "AudioTools"
+            if target_source not in ("all", r["source_hint"]):
+                continue
         else:
             continue
+        clean_title = clean_html_summary(_TAG_RE.sub("", r["title"] or ""), max_len=300) or ""
+        if relevance_score(clean_title, r["description"], query) is None:
+            continue
+        title_key = f"{r['source_hint'].lower()}|{re.sub(r'[^a-z0-9]+', ' ', clean_title.lower()).strip()}"
+        if seen_title_keys is not None and title_key in seen_title_keys:
+            continue
+        r["title_key"] = title_key
         candidates.append(r)
 
-    # Resolver el redirect de cada resultado es una petición más al
-    # índice: con 30 por consulta (Kits4Beats) llegaba el 429 a mitad
-    # de búsqueda y las fuentes siguientes quedaban fuera (metro
-    # boomin se quedó con 3 resultados). Top 12 por consulta basta.
-    candidates = candidates[:10]
-    gate = asyncio.Semaphore(3)
+    # Intercalado por fuente: si se ordena solo por prioridad, el tope
+    # lo llena r/Drumkits y r/kitsupplyyy/trading nunca entran.
+    per_source_idx: dict[str, int] = {}
+    for r in candidates:
+        idx_in_source = per_source_idx.get(r["source_hint"], 0)
+        r["idx_in_source"] = idx_in_source
+        per_source_idx[r["source_hint"]] = idx_in_source + 1
+    candidates.sort(key=lambda r: (r["idx_in_source"], source_priority(r["source_hint"])))
+    candidates = candidates[:cap]
+    if seen_title_keys is not None:
+        seen_title_keys.update(r["title_key"] for r in candidates)
+    gate = asyncio.Semaphore(5)
     resolved = await asyncio.gather(
         *(_resolve_index_redirect(client, r["go_url"], gate) for r in candidates),
         return_exceptions=True,
@@ -978,7 +1164,7 @@ async def _search_index_brave_html(
     resolved_ok = sum(1 for u in resolved if isinstance(u, str) and u)
     ok = not candidates or resolved_ok * 2 >= len(candidates)
     if not ok:
-        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 45.0
         print(
             f"[radar-index] redirects fallidos {resolved_ok}/{len(candidates)}"
             f" en {index_query!r}"
@@ -1007,7 +1193,7 @@ async def _search_index_brave_api(
     except Exception:
         return [], False
     if resp.status_code in (403, 429):
-        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 120.0
+        _INDEX_COOLDOWN_UNTIL = time.monotonic() + 45.0
         return [], False
     if resp.status_code != 200:
         return [], False
@@ -1048,42 +1234,68 @@ async def search_index_sources(
     cached = _INDEX_CACHE.get(cache_key)
     if cached and time.monotonic() - cached[0] < _INDEX_CACHE_TTL:
         return list(cached[1]), True
-    if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
-        return [], False
     api_key = (os.getenv("BRAVE_SEARCH_API_KEY") or "").strip()
     queries = _index_queries(query, target_source)
-    # En serie con pausa: tres consultas site: en paralelo (o con 1 s
-    # entre ellas) hacían que el índice respondiera 429 y las fuentes
-    # siguientes quedaran fuera de la búsqueda.
+    # En serie con pausa: consultas site: en paralelo hacían que el
+    # índice respondiera 429 y las fuentes siguientes quedaran fuera.
+    # Si una consulta limita NO se abandona la búsqueda entera (antes
+    # Kits4Beats, la primera, fallaba y Reddit/AudioTools ni se
+    # intentaban: en pantalla solo quedaba lo del navegador): se
+    # reintenta una vez si aún no hay nada y, si no, se prueba la
+    # siguiente fuente; dos fallos seguidos sí paran.
     items: list[dict[str, Any]] = []
     complete = True
     started = time.monotonic()
-    for idx, iq in enumerate(queries):
+    seen_title_keys: set[str] = set()
+    consecutive_failures = 0
+
+    async def _run(iq: str, src: str, cap: int, force: bool):
+        if api_key:
+            return await _search_index_brave_api(client, api_key, iq, query, src)
+        return await _search_index_brave_html(
+            client, iq, query, src, cap=cap,
+            seen_title_keys=seen_title_keys, force=force,
+        )
+
+    for idx, (iq, src, cap) in enumerate(queries):
         # Plazo interno: si una consulta se alarga, se devuelve lo ya
         # conseguido en vez de que el wait_for del llamante cancele la
         # vía entera y se pierdan también las fuentes que sí entraron.
-        if idx and time.monotonic() - started > 13.0:
+        if idx and time.monotonic() - started > 19.0:
             complete = False
+            break
+        # Con resultados de sobra de las fuentes principales no se
+        # quema más índice en variantes: el total ya es amplio.
+        if idx >= 2 and len(items) >= 40:
             break
         if idx:
-            await asyncio.sleep(1.2)
-        if time.monotonic() < _INDEX_COOLDOWN_UNTIL:
-            complete = False
-            break
+            await asyncio.sleep(0.6)
+        q_started = time.monotonic()
         try:
-            if api_key:
-                res, ok = await _search_index_brave_api(
-                    client, api_key, iq, query, target_source
-                )
-            else:
-                res, ok = await _search_index_brave_html(
-                    client, iq, query, target_source
-                )
+            res, ok = await _run(iq, src, cap, force=idx > 0)
         except Exception:
             res, ok = [], False
-        if not ok or time.monotonic() < _INDEX_COOLDOWN_UNTIL:
+        if not ok and not items and consecutive_failures == 0:
+            # Reintento único tras pausa: un 429 transitorio en la
+            # primera consulta (Kits4Beats) dejaba la búsqueda sin
+            # índice entero.
+            await asyncio.sleep(2.5)
+            try:
+                res, ok = await _run(iq, src, cap, force=True)
+            except Exception:
+                res, ok = [], False
+        if ok:
+            consecutive_failures = 0
+        else:
             complete = False
+            consecutive_failures += 1
+            if consecutive_failures >= 2:
+                break
         items.extend(res)
+        print(
+            f"[radar-index] {iq!r} -> {len(res)} ok={ok}"
+            f" en {time.monotonic() - q_started:.1f}s"
+        )
     print(
         f"[radar-index] {query!r} -> {len(items)} items"
         f" completo={complete} en {time.monotonic() - started:.1f}s"
@@ -1195,13 +1407,13 @@ async def search_all_radar_sources(
             )
             for src in rss_targets
         ]
-        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=12.0)
+        reddit_bounded = asyncio.wait_for(_parallel_reddit_search(client), timeout=14.0)
         # Vía principal tipo Google: índice web con consultas site: por
         # fuente. Es la que encuentra hilos antiguos (2023) que Neon,
         # Arctic y PullPush no alcanzan. Las demás vías complementan.
         index_bounded = asyncio.wait_for(
             search_index_sources(client, clean_q, target_source=target_source),
-            timeout=22.0,
+            timeout=23.0,
         )
         results = await asyncio.gather(
             reddit_bounded, index_bounded, *rss_tasks, return_exceptions=True

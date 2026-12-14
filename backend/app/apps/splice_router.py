@@ -28,8 +28,10 @@ from app.core.radar_fetcher import (
     clean_html_summary,
     dedupe_radar_items,
     fetch_all_radar_items,
+    query_term_sets,
     query_tokens,
     relevance_score,
+    source_priority,
     search_all_radar_sources,
 )
 from app.core.storage_b2 import b2_storage
@@ -633,15 +635,25 @@ async def _background_radar_sync() -> None:
 def _radar_token_conditions(params: list[Any], query: str) -> list[str]:
     """Condiciones ILIKE por token canónico: buscar "drumkit" encuentra
     "drum kit" guardado y al revés (query_tokens separa los compuestos,
-    y cada token casa como subcadena: drum+kit están en "Drumkit")."""
-    conditions: list[str] = []
-    for tok in query_tokens(query)[:6]:
-        params.append(f"%{tok}%")
-        p_idx = len(params)
-        conditions.append(
-            f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
-        )
-    return conditions
+    y cada token casa como subcadena: drum+kit están en "Drumkit").
+    Con alias de artista ("playboi carti" -> "carti") vale cualquiera
+    de los conjuntos: sin esto, lo encontrado en vivo por el alias se
+    guardaba en Neon y la relectura lo descartaba por no contener
+    todos los tokens del nombre completo."""
+    set_conditions: list[str] = []
+    for tokens in query_term_sets(query):
+        conds: list[str] = []
+        for tok in tokens[:6]:
+            params.append(f"%{tok}%")
+            p_idx = len(params)
+            conds.append(
+                f"(r.title ILIKE ${p_idx} OR COALESCE(r.summary, '') ILIKE ${p_idx})"
+            )
+        if conds:
+            set_conditions.append("(" + " AND ".join(conds) + ")")
+    if not set_conditions:
+        return []
+    return ["(" + " OR ".join(set_conditions) + ")"]
 
 
 def _radar_rows_relevant_deduped(rows: list[Any], query: str, limit: int) -> list[dict[str, Any]]:
@@ -654,6 +666,7 @@ def _radar_rows_relevant_deduped(rows: list[Any], query: str, limit: int) -> lis
             if score is not None:
                 scored.append((score, it))
         scored.sort(key=lambda x: x[1]["published_at"], reverse=True)
+        scored.sort(key=lambda x: source_priority(x[1].get("source")))
         scored.sort(key=lambda x: x[0])
         items = [it for _, it in scored]
     return dedupe_radar_items(items)[:limit]
@@ -874,7 +887,7 @@ async def search_radar_sources_live(
     try:
         live_items = await asyncio.wait_for(
             search_all_radar_sources(clean_q, target_source=source, limit_per_source=25),
-            timeout=25.0,
+            timeout=26.0,
         )
     except Exception:
         live_items = []
@@ -911,6 +924,16 @@ async def search_radar_sources_live(
         where_sql = " AND ".join(conditions)
         params.append(500)
         title_boost = f"(CASE WHEN r.title ILIKE ${first_token_idx} THEN 0 ELSE 1 END)," if first_token_idx else ""
+        # Fuentes principales primero también en SQL: con LIMIT 500, un
+        # orden solo por fecha podía dejar fuera Kits4Beats/Drumkits
+        # antiguos si había cientos de LoopKits recientes.
+        source_boost = (
+            "(CASE r.source "
+            "WHEN 'r/Drumkits' THEN 0 WHEN 'r/kitsupplyyy' THEN 1 "
+            "WHEN 'Kits4Beats' THEN 2 WHEN 'AudioTools' THEN 3 "
+            "WHEN 'r/tradingdrumkits' THEN 4 WHEN 'r/freedrumkits' THEN 5 "
+            "WHEN 'r/LoopKits' THEN 6 ELSE 7 END),"
+        )
 
         rows = await conn.fetch(
             f"""
@@ -924,7 +947,7 @@ async def search_radar_sources_live(
             LEFT JOIN splice.radar_saved sv
                    ON sv.radar_item_id = r.id AND sv.user_id = $1::uuid
             WHERE {where_sql}
-            ORDER BY {title_boost} r.published_at DESC
+            ORDER BY {title_boost} {source_boost} r.published_at DESC
             LIMIT ${len(params)}
             """,
             *params,
