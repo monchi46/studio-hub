@@ -13,6 +13,8 @@ export interface BrowserRadarCandidate {
 
 const SUBREDDIT_META: Record<string, { canonical: string; category: string }> = {
   drumkits: { canonical: "r/Drumkits", category: "drumkit" },
+  kitsupplyyy: { canonical: "r/kitsupplyyy", category: "drumkit" },
+  tradingdrumkits: { canonical: "r/tradingdrumkits", category: "drumkit" },
   freedrumkits: { canonical: "r/freedrumkits", category: "drumkit" },
   loopkits: { canonical: "r/LoopKits", category: "pack" },
   serumpresets: { canonical: "r/SerumPresets", category: "preset" },
@@ -22,7 +24,7 @@ const SUBREDDIT_META: Record<string, { canonical: string; category: string }> = 
 };
 
 const MULTI_SUB_PATH =
-  "Drumkits+freedrumkits+LoopKits+SerumPresets+VitalSynth+FreeVST+AudioProductionDeals";
+  "Drumkits+kitsupplyyy+tradingdrumkits+freedrumkits+LoopKits+SerumPresets+VitalSynth+FreeVST+AudioProductionDeals";
 
 
 // Relevancia: el término debe estar en el título, o en la descripción de
@@ -273,6 +275,107 @@ export async function searchRedditFromBrowser(
     })
   );
   return filterRelevant(perVariant.flat(), cleanQ);
+}
+
+
+/**
+ * Búsqueda en el archivo histórico de Reddit (PullPush) desde el navegador
+ * del usuario. Es la vía que encuentra hilos antiguos tipo "maajins"
+ * (2023): la búsqueda en vivo de Arctic Shift por título agota su propio
+ * timeout (422) con términos raros, Reddit bloquea el JSON sin sesión y
+ * Neon solo guarda novedades recientes. PullPush permite CORS y su
+ * archivo cubre esos años; desde la IP del usuario no está limitado como
+ * las IP de servidor/agentes. Solo título, subreddits de kits/loops para
+ * términos genéricos, en tandas pequeñas para respetar su rate-limit.
+ */
+const ARCHIVE_SUBS = [
+  "Drumkits",
+  "kitsupplyyy",
+  "tradingdrumkits",
+  "freedrumkits",
+  "LoopKits",
+  "FreeVST",
+];
+
+export async function searchArchiveFromBrowser(
+  query: string,
+  targetSource = "all"
+): Promise<BrowserRadarCandidate[]> {
+  const cleanQ = query.trim();
+  if (!cleanQ) return [];
+  if (targetSource !== "all" && !targetSource.startsWith("r/")) return [];
+  const canon = canonicalizeText(cleanQ);
+  let subs: string[];
+  if (targetSource !== "all") {
+    subs = [targetSource.slice(2)];
+  } else if (canon.includes("serum")) {
+    subs = ["SerumPresets", "LoopKits", "Drumkits", "kitsupplyyy"];
+  } else if (canon.includes("vital")) {
+    subs = ["VitalSynth", "FreeVST"];
+  } else {
+    subs = ARCHIVE_SUBS;
+  }
+
+  const out: BrowserRadarCandidate[] = [];
+  for (let i = 0; i < subs.length; i += 3) {
+    const batch = subs.slice(i, i + 3);
+    const perSub = await Promise.all(
+      batch.map(async (sub): Promise<BrowserRadarCandidate[]> => {
+        const meta = SUBREDDIT_META[sub.toLowerCase()];
+        if (!meta) return [];
+        const url =
+          `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(sub)}` +
+          `&title=${encodeURIComponent(cleanQ)}&sort=desc&sort_type=created_utc&size=25`;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
+          if (!resp.ok) return [];
+          const json = (await resp.json()) as { data?: Array<Record<string, unknown>> };
+          if (!Array.isArray(json.data)) return [];
+          const items: BrowserRadarCandidate[] = [];
+          for (const post of json.data) {
+            const title = String(post.title || "").trim();
+            if (!title || title === "[deleted]" || title === "[removed]") continue;
+            const permalink = String(post.permalink || "");
+            const rawUrl = String(post.url || "");
+            const itemUrl = permalink
+              ? `https://www.reddit.com${permalink.startsWith("/") ? permalink : `/${permalink}`}`
+              : rawUrl.startsWith("http")
+                ? rawUrl
+                : "";
+            if (!itemUrl) continue;
+            const selftext =
+              typeof post.selftext === "string" &&
+              post.selftext !== "[removed]" &&
+              post.selftext !== "[deleted]"
+                ? post.selftext.replace(/\s+/g, " ").trim().slice(0, 320) || null
+                : null;
+            items.push({
+              title: title.slice(0, 300),
+              source: meta.canonical,
+              category: classifyCategory(title, meta.category),
+              url: itemUrl,
+              author: typeof post.author === "string" ? post.author : null,
+              thumbnail_url:
+                typeof post.thumbnail === "string" && post.thumbnail.startsWith("http")
+                  ? post.thumbnail
+                  : null,
+              summary: selftext,
+              created_utc: typeof post.created_utc === "number" ? post.created_utc : null,
+            });
+          }
+          return items;
+        } catch {
+          return [];
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+    out.push(...perSub.flat());
+  }
+  return filterRelevant(out, cleanQ);
 }
 
 const WORDPRESS_SOURCES: Record<string, { base: string; category: string }> = {

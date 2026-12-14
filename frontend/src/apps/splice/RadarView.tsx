@@ -37,6 +37,7 @@ import {
   isNearDuplicateTitle,
   normalizeRadarUrl,
   relevanceScore,
+  searchArchiveFromBrowser,
   searchRedditFromBrowser,
   searchWordPressFromBrowser,
 } from "../../lib/redditBrowserClient";
@@ -44,6 +45,8 @@ import type { RadarItem, RadarSourceStat } from "../../lib/types";
 
 const DEFAULT_SOURCES = [
   "r/Drumkits",
+  "r/kitsupplyyy",
+  "r/tradingdrumkits",
   "r/freedrumkits",
   "r/LoopKits",
   "r/SerumPresets",
@@ -281,9 +284,10 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           ? Promise.resolve()
           : Promise.all([
               searchRedditFromBrowser(cleanQ, source),
+              searchArchiveFromBrowser(cleanQ, source),
               searchWordPressFromBrowser(cleanQ, source),
-            ]).then(([reddit, wordpress]) => {
-              const candidates = [...reddit, ...wordpress];
+            ]).then(([reddit, archive, wordpress]) => {
+              const candidates = [...reddit, ...archive, ...wordpress];
               if (candidates.length > 0) {
                 void ingestBrowserRadarItems(candidates).catch(() => null);
                 let fallbackItems = candidatesToRadarItems(candidates);
@@ -382,7 +386,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   async function handleLiveSync() {
     if (demoMode) {
       setSyncNotice(
-        "Modo demo activo. Inicia sesión con tu cuenta real para sincronizar las 9 fuentes en vivo."
+        "Modo demo activo. Inicia sesión con tu cuenta real para sincronizar las 11 fuentes en vivo."
       );
       return;
     }
