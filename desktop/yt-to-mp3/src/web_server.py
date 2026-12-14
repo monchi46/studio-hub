@@ -31,6 +31,7 @@ from src.audio.library_store import (
     export_to_usb,
     get_library_state,
     get_track_detail,
+    get_track_waveform_bytes,
     list_usb_drives,
     register_downloaded_files,
     scan_folder_into_library,
@@ -670,6 +671,20 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/library/export/status":
             with _EXPORT_LOCK:
                 self._send_json(200, dict(_EXPORT_STATE))
+            return
+
+        if path == "/api/library/waveform":
+            qs = parse_qs(urlparse(self.path).query)
+            tid = int((qs.get("id") or ["0"])[0] or 0)
+            kind = str((qs.get("kind") or ["detail"])[0] or "detail")
+            data = get_track_waveform_bytes(tid, kind=kind)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if data:
+                self.wfile.write(data)
             return
 
         if path == "/api/library/audio":

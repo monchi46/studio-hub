@@ -617,17 +617,23 @@
     .wave-meta .pill { padding: 3px 10px; border-radius: 999px; background: var(--fill-2); color: var(--text); font-weight: 640; }
 
     .wave-overview-wrap {
-      position: relative; width: 100%; height: 36px; border-radius: 10px;
-      background: #09090b; border: 1px solid var(--separator); overflow: hidden; cursor: pointer;
+      position: relative; width: 100%; height: 46px; border-radius: 10px;
+      background: #000000; border: 1px solid var(--separator); overflow: hidden; cursor: pointer;
     }
     #lib-overview { width: 100%; height: 100%; display: block; }
     .wave-canvas-wrap {
-      position: relative; width: 100%; height: 184px; border-radius: 14px;
-      background: #0a0a0c; border: 1px solid var(--border-hi); overflow: hidden; cursor: grab;
+      position: relative; width: 100%; height: 212px; border-radius: 12px;
+      background: #000000; border: 1px solid var(--border-hi); overflow: hidden; cursor: grab;
       user-select: none;
     }
     .wave-canvas-wrap:active { cursor: grabbing; }
     #lib-wave { width: 100%; height: 100%; display: block; }
+    .compat-desc {
+      margin-top: 8px; padding: 10px 14px; border-radius: 12px;
+      background: var(--group); border: 1px solid var(--separator);
+      font-size: 12.5px; color: var(--label-2); line-height: 1.45;
+    }
+    .compat-desc strong { color: var(--text); }
     .wave-zoom-bar {
       display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
       font-size: 11.5px; color: var(--label-3);
@@ -944,10 +950,10 @@
 
         <div id="cdj-offer" class="cdj-offer hidden">
           <div>
-            <strong>Puedes analizar y preparar estas canciones para Rekordbox/CDJ si quieres</strong>
-            <span>Ya están registradas en tu Librería local para calcular BPM, beatgrid y tonalidad.</span>
+            <strong>Puedes analizar y preparar estas canciones para CDJ / USB en RBXport</strong>
+            <span>Ya están listas en RBXport para calcular BPM, beatgrid, waveform 3Band/RGB y exportar al pen.</span>
           </div>
-          <button class="btn btn-primary btn-sm" onclick="openLibraryFromDownload()"><svg class="icon"><use href="#i-library"/></svg>Abrir en Librería</button>
+          <button class="btn btn-primary btn-sm" onclick="openLibraryFromDownload()"><svg class="icon"><use href="#i-library"/></svg>Abrir en RBXport</button>
         </div>
 
         <div class="actions-row">
@@ -1020,25 +1026,25 @@
       </div>
     </section>
 
-    <!-- PASO 5: LIBRERÍA Y EXPORTACIÓN CDJ (3 PASOS GUIADOS) -->
+    <!-- PASO 5: RBXPORT (3 PASOS GUIADOS) -->
     <section id="step-5" class="step hidden">
       <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
-          <div class="eyebrow">Preparación CDJ · rbxport</div>
-          <h2>Librería y USB</h2>
+          <div class="eyebrow">Análisis y exportación CDJ</div>
+          <h2>RBXport</h2>
         </div>
         <div id="lib-bridge-hint" class="an-hint"></div>
       </div>
 
       <!-- Barra de 3 pasos guiados -->
-      <div class="lib-stepper" role="tablist" aria-label="Pasos de preparación CDJ">
+      <div class="lib-stepper" role="tablist" aria-label="Pasos de RBXport">
         <button id="lib-stbtn-1" class="lib-step-btn active" onclick="goLibSubstep(1)">
           <span class="lib-step-num">1</span>
           <div><strong>Playlists y análisis</strong><small>Elige temas y calcula BPM/Key</small></div>
         </button>
         <button id="lib-stbtn-2" class="lib-step-btn" onclick="goLibSubstep(2)">
           <span class="lib-step-num">2</span>
-          <div><strong>Waveform RGB y Grid</strong><small>Zoom, revisar dudosas y downbeat</small></div>
+          <div><strong>Waveform y Beatgrid</strong><small>3Band / RGB · Espacio para reproducir</small></div>
         </button>
         <button id="lib-stbtn-3" class="lib-step-btn" onclick="goLibSubstep(3)">
           <span class="lib-step-num">3</span>
@@ -1103,46 +1109,47 @@
         </div>
 
         <div class="footer-nav" style="margin-top:16px;">
-          <span id="lib-an-status" class="footer-note">Selecciona tus playlists y pulsa Analizar.</span>
+          <span id="lib-an-status" class="footer-note">Selecciona tus playlists o analiza toda tu biblioteca de golpe.</span>
           <span style="flex:1"></span>
+          <button id="lib-analyze-all-btn" class="btn" onclick="startLibraryAnalysisAll()"><span>Analizar todas</span></button>
           <button id="lib-analyze-btn" class="btn" onclick="startLibraryAnalysis()"><span>Analizar seleccionadas</span></button>
-          <button class="btn btn-primary" onclick="goLibSubstep(2)">Siguiente: Waveform RGB<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+          <button class="btn btn-primary" onclick="goLibSubstep(2)">Siguiente: Waveform<svg class="icon"><use href="#i-arrow-r"/></svg></button>
         </div>
       </div>
 
-      <!-- SUBPASO 2: WAVEFORM RGB PROTAGONISTA + ZOOM + BEATGRID -->
+      <!-- SUBPASO 2: WAVEFORM EXACTA DE RBXPORT (SCROLLING CENTRADO + OVERVIEW + BEATGRID) -->
       <div id="lib-sub-2" class="hidden">
         <div class="group wave-card">
           <div class="wave-head">
-            <div id="wave-title" class="wave-title">Selecciona una canción abajo para ver su waveform RGB</div>
+            <div id="wave-title" class="wave-title">Selecciona una canción abajo para ver su waveform</div>
             <div id="wave-meta" class="wave-meta"></div>
           </div>
 
-          <!-- Minimapa general (toda la canción + ventana de zoom) -->
-          <div class="wave-overview-wrap" id="wave-overview-wrap" title="Vista general · clic para saltar">
+          <!-- Vista general fija (PWV6) -->
+          <div class="wave-overview-wrap" id="wave-overview-wrap" title="Vista general · clic o arrastra para saltar">
             <canvas id="lib-overview"></canvas>
           </div>
 
-          <!-- Waveform RGB principal con zoom y arrastre -->
-          <div class="wave-canvas-wrap" id="wave-wrap" title="Rueda del ratón: zoom · Arrastra: mover · Clic: saltar">
+          <!-- Waveform de detalle RBXport (PWV7 150 cols/s) desplazándose bajo la aguja fija central -->
+          <div class="wave-canvas-wrap" id="wave-wrap" title="Espacio: play/pausa · Rueda: zoom · Arrastra: jog/mover">
             <canvas id="lib-wave"></canvas>
           </div>
 
-          <!-- Barra de zoom y leyenda RGB -->
+          <!-- Barra de paleta RBXport (3Band / RGB / Blue) + Zoom -->
           <div class="wave-zoom-bar">
-            <div class="rgb-legend">
-              <span><i class="rgb-dot" style="background:#ff453a"></i>Graves / Bombo</span>
-              <span><i class="rgb-dot" style="background:#32d74b"></i>Medios / Voces</span>
-              <span><i class="rgb-dot" style="background:#38b6ff"></i>Agudos / Hi-hats</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="an-mode-pills" role="group" aria-label="Paleta de waveform">
+                <button id="pal-3band" class="an-pill active" onclick="setWavePalette('3band')">3Band</button>
+                <button id="pal-rgb" class="an-pill" onclick="setWavePalette('rgb')">RGB</button>
+                <button id="pal-blue" class="an-pill" onclick="setWavePalette('blue')">Blue</button>
+              </div>
+              <span class="an-hint">Espacio: play/pausa · Arrastra: mover · Rueda: zoom</span>
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-              <span id="wave-zoom-label" style="margin-right:4px;">Zoom 1×</span>
-              <button class="grid-btn" onclick="setWaveZoom(state.lib.zoom / 2)" title="Alejar">−</button>
-              <button id="z-btn-1" class="grid-btn active" onclick="setWaveZoom(1)">1×</button>
-              <button id="z-btn-4" class="grid-btn" onclick="setWaveZoom(4)">4×</button>
-              <button id="z-btn-8" class="grid-btn" onclick="setWaveZoom(8)">8×</button>
-              <button id="z-btn-16" class="grid-btn" onclick="setWaveZoom(16)">16×</button>
-              <button class="grid-btn" onclick="setWaveZoom(state.lib.zoom * 2)" title="Acercar">+</button>
+              <span id="wave-zoom-label" style="margin-right:4px;">Ventana 10 s</span>
+              <button class="grid-btn" onclick="zoomWaveSpan(1.4)" title="Alejar (ver más segundos)">−</button>
+              <button class="grid-btn" onclick="setWaveSpanSecs(10)" title="Zoom normal CDJ">Normal</button>
+              <button class="grid-btn" onclick="zoomWaveSpan(1/1.4)" title="Acercar (ver más detalle)">+</button>
             </div>
           </div>
 
@@ -1157,15 +1164,10 @@
 
           <audio id="lib-audio" preload="metadata"></audio>
           <div class="wave-controls">
-            <button id="lib-play-btn" class="grid-btn" disabled onclick="toggleLibPlay()">Reproducir</button>
+            <button id="lib-play-btn" class="grid-btn ok" disabled onclick="toggleLibPlay()">Reproducir (Espacio)</button>
             <span id="lib-time" class="wave-time">00:00 / 00:00</span>
             <span class="wave-sep"></span>
-            <button id="g-nudge-m10" class="grid-btn" disabled onclick="nudgeGrid(-10)" title="Mover grid -10 ms">-10 ms</button>
-            <button id="g-nudge-m2" class="grid-btn" disabled onclick="nudgeGrid(-2)" title="Mover grid -2 ms">-2 ms</button>
-            <button id="g-nudge-p2" class="grid-btn" disabled onclick="nudgeGrid(2)" title="Mover grid +2 ms">+2 ms</button>
-            <button id="g-nudge-p10" class="grid-btn" disabled onclick="nudgeGrid(10)" title="Mover grid +10 ms">+10 ms</button>
-            <button id="g-downbeat" class="grid-btn" disabled onclick="setDownbeatHere()" title="Fijar el primer tiempo (1) en el punto actual">Downbeat aquí</button>
-            <span class="wave-sep"></span>
+            <button id="g-downbeat" class="grid-btn" disabled onclick="setDownbeatHere()" title="Fijar el primer tiempo (1) justo en la aguja roja">Downbeat aquí</button>
             <button id="g-half" class="grid-btn" disabled onclick="scaleBpm(0.5)" title="Dividir BPM entre 2">÷2</button>
             <button id="g-double" class="grid-btn" disabled onclick="scaleBpm(2)" title="Multiplicar BPM por 2">×2</button>
             <button id="g-tap" class="grid-btn" disabled onclick="tapBpm()" title="Pulsa al ritmo para ajustar el BPM">Tap BPM</button>
@@ -1180,7 +1182,7 @@
             <button id="lf-doubtful" class="an-pill" onclick="setLibFilter('doubtful')">Dudosos (<span id="lf-cnt-doubt">0</span>)</button>
             <button id="lf-unanalyzed" class="an-pill" onclick="setLibFilter('unanalyzed')">Sin analizar (<span id="lf-cnt-unan">0</span>)</button>
           </div>
-          <span class="an-hint">Haz clic en cualquier canción para inspeccionar su waveform RGB</span>
+          <span class="an-hint">Haz clic en cualquier canción · ← / → salta 5 s</span>
         </div>
 
         <div class="group lib-table-wrap">
@@ -1196,7 +1198,7 @@
               </tr>
             </thead>
             <tbody id="lib-tbody">
-              <tr><td colspan="6" class="lib-empty">Aún no hay canciones en tu librería.</td></tr>
+              <tr><td colspan="6" class="lib-empty">Aún no hay canciones en RBXport.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1228,7 +1230,7 @@
                   <div class="exp-file">export.pdb + exportLibrary.db</div>
                   <div class="exp-file">+ Playlists nuevas añadidas</div>
                 </div>
-                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>USBANLZ / (RGB + Grid)</span></div>
+                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>USBANLZ / (3Band + RGB + Grid)</span></div>
               </div>
             </div>
           </button>
@@ -1255,11 +1257,14 @@
           </button>
         </div>
 
-        <div class="group-label"><span>2. Compatibilidad de audio (CDJ)</span><span class="hint">Si usas CDJ-2000NXS2 o anteriores con FLAC, elige MP3 o WAV</span></div>
+        <div class="group-label"><span>2. Formato de audio en el USB</span><span class="hint">Elige según los CDJs donde vayas a pinchar</span></div>
         <div class="segmented" id="exp-compat-chips" role="group" aria-label="Compatibilidad de audio">
-          <button class="segment chip active" data-compat="" onclick="setExportCompat(this)">Original<small>Recomendado</small></button>
-          <button class="segment chip" data-compat="mp3" onclick="setExportCompat(this)">MP3 320<small>CDJ clásicos</small></button>
-          <button class="segment chip" data-compat="wav" onclick="setExportCompat(this)">WAV PCM<small>Máx. compatibilidad</small></button>
+          <button class="segment chip active" data-compat="" onclick="setExportCompat(this)">Original<small>Sin reconvertir</small></button>
+          <button class="segment chip" data-compat="mp3" onclick="setExportCompat(this)">MP3 320<small>CDJ antiguos · ligero</small></button>
+          <button class="segment chip" data-compat="wav" onclick="setExportCompat(this)">WAV PCM<small>Sin pérdida · universal</small></button>
+        </div>
+        <div id="exp-compat-desc" class="compat-desc">
+          <strong>Original (Recomendado):</strong> copia tus archivos tal cual sin recodificar (más rápido, cero pérdida). Ideal si tus temas ya son MP3/WAV/AIFF o pinchas en CDJ-3000, CDJ-2000NXS2, XDJ-RX3, XDJ-XZ u Opus Quad (todos leen FLAC).
         </div>
 
         <div class="group-label">
@@ -1278,7 +1283,7 @@
         <div id="usb-export-report" class="usb-report hidden"></div>
 
         <div class="footer-nav" style="margin-top:16px;">
-          <button class="btn" onclick="goLibSubstep(2)"><svg class="icon"><use href="#i-arrow-l"/></svg>Waveform RGB</button>
+          <button class="btn" onclick="goLibSubstep(2)"><svg class="icon"><use href="#i-arrow-l"/></svg>Waveform</button>
           <span id="usb-export-status" class="footer-note"></span>
           <span style="flex:1"></span>
           <button id="usb-export-btn" class="btn btn-primary" onclick="startUsbExport()"><svg class="icon"><use href="#i-download"/></svg><span>Exportar al USB</span></button>
@@ -1293,7 +1298,7 @@
     <button id="pill-2" class="tab" onclick="goStep(2)"><svg class="icon"><use href="#i-folder"/></svg>Carpeta</button>
     <button id="pill-3" class="tab" onclick="goStep(3)"><svg class="icon"><use href="#i-download"/></svg>Descarga</button>
     <button id="pill-4" class="tab" onclick="goStep(4)"><svg class="icon"><use href="#i-wave"/></svg>Calidad</button>
-    <button id="pill-5" class="tab" onclick="goStep(5)"><svg class="icon"><use href="#i-library"/></svg>Librería</button>
+    <button id="pill-5" class="tab" onclick="goStep(5)"><svg class="icon"><use href="#i-library"/></svg>RBXport</button>
   </nav>
 
   <!-- MODAL DE AJUSTES (Engranaje) -->
@@ -1561,12 +1566,14 @@
         analysisMode: "electronic",
         selectedId: null,
         selectedDetail: null,
-        zoom: 1,
-        viewStart: 0, // 0..1 fraction of song
+        palette: "3band", // "3band" | "rgb" | "blue"
+        spanSecs: 10, // segundos visibles en la waveform de detalle (CDJ/RBXport)
+        overviewBytes: null, // Uint8Array PWV6 (3 bytes/col)
+        detailBytes: null, // Uint8Array PWV7 (150 cols/s, 3 bytes/col)
         dragging: false,
-        dragMoved: false,
         dragStartX: 0,
-        dragStartView: 0,
+        dragStartTime: 0,
+        overviewDragging: false,
         analyzing: false,
         anTimer: null,
         tapTimes: [],
@@ -2791,7 +2798,7 @@
     }
 
     function _setGridButtonsEnabled(enabled) {
-      ["lib-play-btn", "g-nudge-m10", "g-nudge-m2", "g-nudge-p2", "g-nudge-p10", "g-downbeat", "g-half", "g-double", "g-tap", "g-verify"].forEach((id) => {
+      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-verify"].forEach((id) => {
         const el = $(id);
         if (el) el.disabled = !enabled;
       });
@@ -2813,7 +2820,7 @@
         box.classList.remove("hidden");
         box.classList.remove("err");
         tit.textContent = "Canción sin analizar";
-        desc.textContent = "Aún no tiene waveform RGB ni beatgrid. Pulsa «Reanalizar pista» para generarla ahora.";
+        desc.textContent = "Aún no tiene waveform ni beatgrid. Pulsa «Reanalizar pista» para generarla ahora.";
         return;
       }
       if (d.doubtful && !d.verified) {
@@ -2821,7 +2828,7 @@
         box.classList.remove("err");
         const reasons = (d.doubtful_reasons || []).join(" · ") || "Confianza de tempo moderada";
         tit.textContent = "¿Por qué sale como «Dudoso»?";
-        desc.textContent = `${reasons}. Haz zoom (4× u 8×), comprueba si las líneas blancas coinciden con los golpes rojos del bombo, ajusta con ÷2 / ×2 / Downbeat aquí y pulsa «Marcar verificado».`;
+        desc.textContent = `${reasons}. Dale a Espacio para escucharla: si las líneas blancas no clavan el golpe, sitúa la aguja roja en el primer tiempo y pulsa «Downbeat aquí» (o ÷2 / ×2) y luego «Marcar verificado».`;
         return;
       }
       box.classList.add("hidden");
@@ -2830,17 +2837,21 @@
     async function selectLibTrack(id, keepAudio = false) {
       state.lib.selectedId = id;
       state.lib.tapTimes = [];
-      if (!keepAudio) {
-        state.lib.zoom = 1;
-        state.lib.viewStart = 0;
-        _updateZoomButtons();
-      }
       renderLibraryTable();
       try {
-        const res = await fetch(`/api/library/track?id=${encodeURIComponent(id)}`);
+        const [res, ovRes, detRes] = await Promise.all([
+          fetch(`/api/library/track?id=${encodeURIComponent(id)}`),
+          fetch(`/api/library/waveform?id=${encodeURIComponent(id)}&kind=overview`),
+          fetch(`/api/library/waveform?id=${encodeURIComponent(id)}&kind=detail`),
+        ]);
         if (!res.ok) return;
         const d = await res.json();
+        const ovBuf = ovRes.ok ? new Uint8Array(await ovRes.arrayBuffer()) : new Uint8Array(0);
+        const detBuf = detRes.ok ? new Uint8Array(await detRes.arrayBuffer()) : new Uint8Array(0);
+        if (state.lib.selectedId !== id) return;
         state.lib.selectedDetail = d;
+        state.lib.overviewBytes = ovBuf;
+        state.lib.detailBytes = detBuf;
         $("wave-title").textContent = `${d.artist ? d.artist + " — " : ""}${d.title || d.filename}`;
         _renderWaveMeta(d);
         _renderTrackAlert(d);
@@ -2849,7 +2860,7 @@
         if (!keepAudio) {
           audio.pause();
           audio.src = `/api/library/audio?id=${encodeURIComponent(id)}&t=${Date.now()}`;
-          $("lib-play-btn").textContent = "Reproducir";
+          $("lib-play-btn").textContent = "Reproducir (Espacio)";
           $("lib-time").textContent = `00:00 / ${fmtClock(d.duration_sec || 0)}`;
         }
         drawWaveform();
@@ -2870,38 +2881,104 @@
       $("wave-meta").innerHTML = pills.join("");
     }
 
-    function _rgbForColumn(low, mid, high) {
-      // Mezcla RGB estilo Rekordbox: graves rojo/naranja, medios verde/ámbar, agudos azul/cian
-      const r = Math.min(255, Math.round(low * 1.12 + mid * 0.28 + high * 0.10));
-      const g = Math.min(255, Math.round(low * 0.24 + mid * 0.92 + high * 0.48));
-      const b = Math.min(255, Math.round(low * 0.14 + mid * 0.24 + high * 1.18));
+    /* ===== MOTOR DE WAVEFORM EXACTO DE RBXPORT (src/canvas/waveform.ts + theme.ts) ===== */
+    const RBX_BAND_SCALE = 127;
+    const RBX_LOW = [0, 85, 225];       // #0055E1
+    const RBX_MID = [255, 166, 0];      // #FFA600
+    const RBX_HIGH = [255, 255, 255];   // #FFFFFF
+    const RBX_LOW_MID = [180, 105, 10]; // #B4690A
+    const RBX_LOW_HIGH = [210, 220, 250]; // #D2DCFA
+    const RBX_MID_HIGH = [255, 240, 215]; // #FFF0D7
+    const RBX_ALL = [245, 235, 215];    // #F5EBD7
+    const RBX_COMBO = [
+      RBX_LOW, RBX_LOW, RBX_MID, RBX_LOW_MID,
+      RBX_HIGH, RBX_LOW_HIGH, RBX_MID_HIGH, RBX_ALL,
+    ].map((c) => `rgb(${c[0]},${c[1]},${c[2]})`);
+    const RBX_SILENCE = RBX_COMBO[5]; // BAND_LOW | BAND_HIGH
+
+    function rbxSegments(low, mid, high, full) {
+      const reachOf = (v) => (v <= 0 ? 0 : Math.max(0.5, (Math.min(v, RBX_BAND_SCALE) / RBX_BAND_SCALE) * full));
+      const arr = [
+        [reachOf(low), 1],
+        [reachOf(mid), 2],
+        [reachOf(high), 4],
+      ];
+      arr.sort((a, b) => b[0] - a[0]);
+      const out = [];
+      let combo = 0;
+      for (let i = 0; i < 3; i++) {
+        const reach = arr[i][0];
+        if (reach <= 0) break;
+        combo |= arr[i][1];
+        if (out.length && out[out.length - 1][0] === reach) out[out.length - 1][1] = combo;
+        else out.push([reach, combo]);
+      }
+      return out;
+    }
+
+    function rbxRgbOf(r, g, b) {
+      const peak = Math.max(r, g, b);
+      if (peak <= 0) return "rgb(0,0,0)";
+      const scale = 255 / peak;
+      return `rgb(${Math.round(r * scale)},${Math.round(g * scale)},${Math.round(b * scale)})`;
+    }
+
+    function rbxBlueColour(low, mid, high) {
+      const total = Math.max(1, low + mid + high);
+      const t = Math.min(1, (mid * 0.55 + high * 1.4) / total);
+      const r = Math.round(RBX_LOW[0] + (RBX_ALL[0] - RBX_LOW[0]) * t);
+      const g = Math.round(RBX_LOW[1] + (RBX_ALL[1] - RBX_LOW[1]) * t);
+      const b = Math.round(RBX_LOW[2] + (RBX_ALL[2] - RBX_LOW[2]) * t);
       return `rgb(${r},${g},${b})`;
     }
 
-    function _updateZoomButtons() {
-      const z = state.lib.zoom;
-      $("wave-zoom-label").textContent = `Zoom ${z >= 10 ? Math.round(z) : Number(z.toFixed(1))}×`;
-      [1, 4, 8, 16].forEach((v) => {
-        const el = $("z-btn-" + v);
-        if (el) el.classList.toggle("active", Math.abs(z - v) < 0.05);
-      });
+    function drawRbxColumn(ctx, x, centre, halfH, low, mid, high, palette) {
+      if (low <= 0 && mid <= 0 && high <= 0) {
+        ctx.fillStyle = RBX_SILENCE;
+        ctx.fillRect(x, centre, 1, 1);
+        return;
+      }
+      if (palette === "3band") {
+        const segs = rbxSegments(low, mid, high, halfH);
+        for (let s = 0; s < segs.length; s++) {
+          const reach = segs[s][0];
+          ctx.fillStyle = RBX_COMBO[segs[s][1] & 7];
+          ctx.fillRect(x, centre - reach, 1, reach * 2);
+        }
+      } else if (palette === "rgb") {
+        const peak = Math.max(low, mid, high);
+        const reach = Math.max(0.5, (Math.min(peak, RBX_BAND_SCALE) / RBX_BAND_SCALE) * halfH);
+        ctx.fillStyle = rbxRgbOf(low, mid, high);
+        ctx.fillRect(x, centre - reach, 1, reach * 2);
+      } else {
+        const peak = Math.max(low, mid, high);
+        const reach = Math.max(0.5, (Math.min(peak, RBX_BAND_SCALE) / RBX_BAND_SCALE) * halfH);
+        ctx.fillStyle = rbxBlueColour(low, mid, high);
+        ctx.fillRect(x, centre - reach, 1, reach * 2);
+      }
     }
 
-    function setWaveZoom(nextZoom, anchorFracInView = 0.5) {
-      const oldZoom = state.lib.zoom;
-      const z = Math.max(1, Math.min(32, nextZoom));
-      const oldSpan = 1 / oldZoom;
-      const newSpan = 1 / z;
-      const anchorSong = state.lib.viewStart + anchorFracInView * oldSpan;
-      let newStart = anchorSong - anchorFracInView * newSpan;
-      newStart = Math.max(0, Math.min(1 - newSpan, newStart));
-      state.lib.zoom = z;
-      state.lib.viewStart = newStart;
-      _updateZoomButtons();
+    function setWavePalette(pal) {
+      state.lib.palette = pal;
+      ["3band", "rgb", "blue"].forEach((p) => {
+        const el = $("pal-" + p);
+        if (el) el.classList.toggle("active", p === pal);
+      });
       drawWaveform();
     }
 
-    function _drawOverview(d, dur) {
+    function setWaveSpanSecs(secs) {
+      state.lib.spanSecs = Math.max(2, Math.min(40, secs));
+      const v = state.lib.spanSecs;
+      $("wave-zoom-label").textContent = `Ventana ${v >= 10 ? Math.round(v) : Number(v.toFixed(1))} s`;
+      drawWaveform();
+    }
+
+    function zoomWaveSpan(factor) {
+      setWaveSpanSecs(state.lib.spanSecs * factor);
+    }
+
+    function _drawOverview(d, dur, curTime) {
       const canvas = $("lib-overview");
       if (!canvas) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2911,52 +2988,47 @@
       const H = Math.round(rect.height * dpr);
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#09090b";
+      ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, W, H);
-      if (!d) return;
 
-      const wf = Array.isArray(d.waveform) ? d.waveform : [];
-      const wfL = Array.isArray(d.waveform_low) ? d.waveform_low : [];
-      const wfM = Array.isArray(d.waveform_mid) ? d.waveform_mid : [];
-      const wfH = Array.isArray(d.waveform_high) ? d.waveform_high : [];
-      const n = wf.length;
-      if (n > 0) {
-        const cols = Math.min(W, 420);
-        const barW = W / cols;
-        const midY = H / 2;
-        const maxH = H * 0.45;
-        for (let i = 0; i < cols; i++) {
-          const idx = Math.floor((i / cols) * n);
-          const pk = wf[idx] || 0;
-          const lo = wfL[idx] != null ? wfL[idx] : pk * 0.6;
-          const mi = wfM[idx] != null ? wfM[idx] : pk * 0.45;
-          const hi = wfH[idx] != null ? wfH[idx] : pk * 0.35;
-          const h = (pk / 255) * maxH;
-          if (h > 0.5) {
-            ctx.fillStyle = _rgbForColumn(lo, mi, hi);
-            ctx.fillRect(i * barW, midY - h, Math.max(1, barW), h * 2);
+      const bytes = state.lib.overviewBytes;
+      const cols = bytes ? Math.floor(bytes.length / 3) : 0;
+      const centre = H / 2;
+      const halfH = Math.max(1, (H - 6 * dpr) / 2);
+      const pal = state.lib.palette;
+
+      if (cols > 0) {
+        const step = cols / W;
+        for (let x = 0; x < W; x++) {
+          const first = Math.floor(x * step);
+          const last = Math.max(first + 1, Math.floor((x + 1) * step));
+          let lo = 0, mi = 0, hi = 0;
+          for (let i = first; i < last && i < cols; i++) {
+            const at = i * 3;
+            if (bytes[at] > lo) lo = bytes[at];
+            if (bytes[at + 1] > mi) mi = bytes[at + 1];
+            if (bytes[at + 2] > hi) hi = bytes[at + 2];
           }
+          drawRbxColumn(ctx, x, centre, halfH, lo, mi, hi, pal);
         }
       }
 
-      // Ventana de zoom actual
-      const span = 1 / state.lib.zoom;
-      const vx = state.lib.viewStart * W;
-      const vw = span * W;
-      if (state.lib.zoom > 1.02) {
-        ctx.fillStyle = "rgba(0,0,0,0.48)";
-        ctx.fillRect(0, 0, vx, H);
-        ctx.fillRect(vx + vw, 0, W - (vx + vw), H);
-        ctx.strokeStyle = "rgba(255,255,255,0.85)";
-        ctx.lineWidth = Math.max(1.5, dpr);
-        ctx.strokeRect(vx, 1, vw, H - 2);
-      }
+      if (dur > 0) {
+        const px = Math.max(0, Math.min(W, (curTime / dur) * W));
+        // Zona ya reproducida sutilmente oscurecida
+        ctx.fillStyle = "rgba(0,0,0,0.34)";
+        ctx.fillRect(0, 0, px, H);
 
-      // Playhead en minimapa
-      const audio = $("lib-audio");
-      if (dur > 0 && audio && Number.isFinite(audio.currentTime)) {
-        const px = Math.max(0, Math.min(W, (audio.currentTime / dur) * W));
-        ctx.strokeStyle = "#ffffff";
+        // Caja de ventana visible de la waveform de detalle
+        const halfSpan = state.lib.spanSecs / 2;
+        const x0 = Math.max(0, ((curTime - halfSpan) / dur) * W);
+        const x1 = Math.min(W, ((curTime + halfSpan) / dur) * W);
+        ctx.strokeStyle = "rgba(255,255,255,0.75)";
+        ctx.lineWidth = Math.max(1.2, dpr);
+        ctx.strokeRect(x0, 1, Math.max(4, x1 - x0), H - 2);
+
+        // Aguja blanca
+        ctx.strokeStyle = "#FFFFFF";
         ctx.lineWidth = Math.max(1.5, 1.5 * dpr);
         ctx.beginPath();
         ctx.moveTo(px, 0);
@@ -2969,7 +3041,8 @@
       const d = state.lib.selectedDetail;
       const audio = $("lib-audio");
       const dur = d ? (d.duration_sec || (audio ? audio.duration : 0) || 0) : 0;
-      _drawOverview(d, dur);
+      const curTime = (audio && Number.isFinite(audio.currentTime)) ? audio.currentTime : 0;
+      _drawOverview(d, dur, curTime);
 
       const canvas = $("lib-wave");
       if (!canvas) return;
@@ -2980,91 +3053,139 @@
       const H = Math.round(rect.height * dpr);
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#0a0a0c";
+      ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, W, H);
 
-      const midY = H / 2;
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      // Franja superior para números de compás y triángulos rojos (idéntica a RBXport)
+      const topInset = Math.round(20 * dpr);
+      const botInset = Math.round(8 * dpr);
+      const usable = Math.max(10, H - topInset - botInset);
+      const centre = topInset + usable / 2;
+      const halfH = usable / 2;
+
+      ctx.fillStyle = "#0d0d0f";
+      ctx.fillRect(0, 0, W, topInset);
+      ctx.strokeStyle = "rgba(255,255,255,0.10)";
       ctx.lineWidth = Math.max(1, dpr);
       ctx.beginPath();
-      ctx.moveTo(0, midY);
-      ctx.lineTo(W, midY);
+      ctx.moveTo(0, topInset);
+      ctx.lineTo(W, topInset);
       ctx.stroke();
 
-      if (!d) return;
+      if (!d || !(dur > 0)) return;
 
-      const span = 1 / state.lib.zoom;
-      const vStart = Math.max(0, Math.min(1 - span, state.lib.viewStart));
-      const vEnd = vStart + span;
+      const spanSecs = state.lib.spanSecs;
+      const tMin = curTime - spanSecs / 2;
+      const tMax = curTime + spanSecs / 2;
 
-      const wf = Array.isArray(d.waveform) ? d.waveform : [];
-      const wfL = Array.isArray(d.waveform_low) ? d.waveform_low : [];
-      const wfM = Array.isArray(d.waveform_mid) ? d.waveform_mid : [];
-      const wfH = Array.isArray(d.waveform_high) ? d.waveform_high : [];
-      const n = wf.length;
-
-      // 1. Forma de onda RGB (graves rojo, medios verde, agudos azul)
-      if (n > 0) {
-        const iStart = Math.floor(vStart * n);
-        const iEnd = Math.min(n, Math.ceil(vEnd * n));
-        const visCount = Math.max(1, iEnd - iStart);
-        const barW = W / visCount;
-        const maxH = H * 0.45;
-        for (let i = iStart; i < iEnd; i++) {
-          const pk = wf[i] || 0;
-          const lo = wfL[i] != null ? wfL[i] : pk * 0.65;
-          const mi = wfM[i] != null ? wfM[i] : pk * 0.45;
-          const hi = wfH[i] != null ? wfH[i] : pk * 0.35;
-          const h = (pk / 255) * maxH;
-          if (h > 0.6) {
-            const x = ((i - iStart) / visCount) * W;
-            ctx.fillStyle = _rgbForColumn(lo, mi, hi);
-            ctx.fillRect(x, midY - h, Math.max(1.2, barW - 0.35), h * 2);
+      // 1. Waveform continua píxel a píxel desde PWV7 (150 cols/s) con interpolación sharpAttack de RBXport
+      const bytes = state.lib.detailBytes;
+      const cols = bytes ? Math.floor(bytes.length / 3) : 0;
+      const pal = state.lib.palette;
+      if (cols > 0) {
+        const colsPerSec = cols / dur;
+        const step = (spanSecs * colsPerSec) / W;
+        for (let x = 0; x < W; x++) {
+          const t = tMin + (x / W) * spanSecs;
+          if (t < 0 || t > dur) continue;
+          const colF = t * colsPerSec;
+          const first = Math.floor(colF);
+          if (first < 0 || first >= cols) continue;
+          let lo = 0, mi = 0, hi = 0;
+          if (step < 1) {
+            const next = Math.min(first + 1, cols - 1);
+            const frac = colF - first;
+            const interp = (ch) => {
+              const a = bytes[first * 3 + ch] || 0;
+              const b = bytes[next * 3 + ch] || a;
+              const sharpAttack = (a === 0 && b > 0) || (b - a >= 16 && b >= a * 2);
+              return sharpAttack ? a : a + (b - a) * frac;
+            };
+            lo = interp(0);
+            mi = interp(1);
+            hi = interp(2);
+          } else {
+            const last = Math.max(first + 1, Math.floor(colF + step));
+            for (let i = first; i < last && i < cols; i++) {
+              const at = i * 3;
+              if (bytes[at] > lo) lo = bytes[at];
+              if (bytes[at + 1] > mi) mi = bytes[at + 1];
+              if (bytes[at + 2] > hi) hi = bytes[at + 2];
+            }
           }
+          drawRbxColumn(ctx, x, centre, halfH, lo, mi, hi, pal);
         }
       }
 
-      // 2. Beatgrid sobre la ventana visible (downbeats en blanco nítido con marcador superior)
-      if (d.bpm > 0 && dur > 0) {
+      // 2. Beatgrid EXACTA de RBXport (blanca + triángulo rojo #EA3323 + número de compás en downbeats)
+      if (d.bpm > 0) {
         const stepSec = 60 / d.bpm;
         let t0 = Number(d.first_downbeat_secs || 0);
         while (t0 > stepSec * 4) t0 -= stepSec * 4;
-        const tMin = vStart * dur;
-        const tMax = vEnd * dur;
-        const firstIdx = Math.max(0, Math.floor((tMin - t0) / stepSec) - 1);
-        for (let beatIdx = firstIdx; beatIdx < firstIdx + 600; beatIdx++) {
+        const firstIdx = Math.floor((tMin - t0) / stepSec) - 1;
+        ctx.font = `600 ${Math.round(10.5 * dpr)}px ui-monospace, Consolas, monospace`;
+        ctx.textBaseline = "middle";
+        const tri = 4.5 * dpr;
+
+        for (let beatIdx = firstIdx; beatIdx < firstIdx + 240; beatIdx++) {
           const t = t0 + beatIdx * stepSec;
           if (t > tMax) break;
-          if (t >= tMin && t >= 0) {
-            const x = ((t - tMin) / (tMax - tMin)) * W;
-            const isDown = (beatIdx % 4) === 0;
-            ctx.strokeStyle = isDown ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.24)";
-            ctx.lineWidth = isDown ? Math.max(1.6, 1.5 * dpr) : Math.max(1, 0.8 * dpr);
+          if (t < tMin || t < 0 || t > dur) continue;
+          const x = Math.round(((t - tMin) / spanSecs) * W) + 0.5;
+          const mod = ((beatIdx % 4) + 4) % 4;
+          const isDown = mod === 0;
+
+          ctx.strokeStyle = isDown ? "#FFFFFF" : "rgba(255,255,255,0.24)";
+          ctx.lineWidth = isDown ? Math.max(1.2, 1.2 * dpr) : Math.max(1, 0.8 * dpr);
+          ctx.beginPath();
+          ctx.moveTo(x, topInset);
+          ctx.lineTo(x, H - botInset);
+          ctx.stroke();
+
+          if (isDown) {
+            // Triángulo rojo superior e inferior (--c-downbeat-head: #EA3323)
+            ctx.fillStyle = "#EA3323";
             ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, H);
-            ctx.stroke();
-            if (isDown) {
-              ctx.fillStyle = "#ffffff";
-              ctx.fillRect(x - 2 * dpr, 0, 4 * dpr, 7 * dpr);
+            ctx.moveTo(x - tri, topInset);
+            ctx.lineTo(x + tri, topInset);
+            ctx.lineTo(x, topInset + tri + 1);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(x - tri, H - botInset);
+            ctx.lineTo(x + tri, H - botInset);
+            ctx.lineTo(x, H - botInset - tri - 1);
+            ctx.closePath();
+            ctx.fill();
+
+            // Número de compás en la franja superior
+            const barNum = Math.floor(beatIdx / 4) + 1;
+            if (barNum >= 1) {
+              ctx.fillStyle = "#D4D4DC";
+              ctx.fillText(String(barNum), x + 4 * dpr, topInset / 2);
             }
           }
         }
       }
 
-      // 3. Playhead
-      if (dur > 0 && audio && Number.isFinite(audio.currentTime)) {
-        const frac = audio.currentTime / dur;
-        if (frac >= vStart && frac <= vEnd) {
-          const px = ((frac - vStart) / span) * W;
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = Math.max(2.2, 2 * dpr);
-          ctx.beginPath();
-          ctx.moveTo(px, 0);
-          ctx.lineTo(px, H);
-          ctx.stroke();
-        }
-      }
+      // 3. Aguja fija en el centro (exacta a CDJ / RBXport)
+      const cx = Math.round(W / 2) + 0.5;
+      ctx.strokeStyle = "#EA3323";
+      ctx.lineWidth = Math.max(2, 2 * dpr);
+      ctx.beginPath();
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, H);
+      ctx.stroke();
+
+      const head = 6 * dpr;
+      ctx.fillStyle = "#EA3323";
+      ctx.beginPath();
+      ctx.moveTo(cx - head, 0);
+      ctx.lineTo(cx + head, 0);
+      ctx.lineTo(cx, head + 2);
+      ctx.closePath();
+      ctx.fill();
     }
 
     function _libTick() {
@@ -3073,14 +3194,6 @@
       if (audio && d) {
         const dur = d.duration_sec || audio.duration || 0;
         $("lib-time").textContent = `${fmtClock(audio.currentTime || 0)} / ${fmtClock(dur)}`;
-        // Auto-seguir el playhead cuando hay zoom activo
-        if (dur > 0 && state.lib.zoom > 1.05 && !state.lib.dragging) {
-          const frac = audio.currentTime / dur;
-          const span = 1 / state.lib.zoom;
-          if (frac > state.lib.viewStart + span * 0.85 || frac < state.lib.viewStart) {
-            state.lib.viewStart = Math.max(0, Math.min(1 - span, frac - span * 0.2));
-          }
-        }
         drawWaveform();
       }
       if (audio && !audio.paused) {
@@ -3095,13 +3208,13 @@
       if (!audio || !audio.src) return;
       if (audio.paused) {
         audio.play().then(() => {
-          $("lib-play-btn").textContent = "Pausar";
+          $("lib-play-btn").textContent = "Pausar (Espacio)";
           cancelAnimationFrame(state.lib.rafId);
           state.lib.rafId = requestAnimationFrame(_libTick);
         }).catch(() => showToast("No se pudo reproducir el archivo."));
       } else {
         audio.pause();
-        $("lib-play-btn").textContent = "Reproducir";
+        $("lib-play-btn").textContent = "Reproducir (Espacio)";
       }
     }
 
@@ -3132,14 +3245,6 @@
       }
     }
 
-    function nudgeGrid(deltaMs) {
-      const d = state.lib.selectedDetail;
-      if (!d) return;
-      d.first_downbeat_secs = Math.max(0, Number(d.first_downbeat_secs || 0) + deltaMs / 1000);
-      drawWaveform();
-      saveTrackGrid(false);
-    }
-
     function setDownbeatHere() {
       const d = state.lib.selectedDetail;
       const audio = $("lib-audio");
@@ -3147,7 +3252,7 @@
       d.first_downbeat_secs = Math.max(0, Number(audio.currentTime || 0));
       drawWaveform();
       saveTrackGrid(false);
-      showToast(`Downbeat fijado en ${d.first_downbeat_secs.toFixed(2)} s`);
+      showToast(`Downbeat (1) fijado en ${d.first_downbeat_secs.toFixed(2)} s`);
     }
 
     function scaleBpm(factor) {
@@ -3192,10 +3297,12 @@
     }
 
     async function _startAnalysisForIds(ids) {
-      if (!ids.length) { showToast("No hay canciones seleccionadas."); return; }
-      if (!state.lib.bridgeAvailable) { showToast("Motor rbxport no disponible en esta build."); return; }
+      if (!ids.length) { showToast("No hay canciones para analizar."); return; }
+      if (!state.lib.bridgeAvailable) { showToast("Motor RBXport no disponible en esta build."); return; }
       const btn = $("lib-analyze-btn");
+      const btnAll = $("lib-analyze-all-btn");
       if (btn) { btn.disabled = true; btn.querySelector("span").textContent = "Analizando…"; }
+      if (btnAll) btnAll.disabled = true;
       $("lib-an-status").textContent = `Analizando 0 / ${ids.length}…`;
       try {
         const res = await fetch("/api/library/analyze", {
@@ -3212,12 +3319,18 @@
       } catch (e) {
         showToast(e.message || "Error al iniciar análisis.");
         if (btn) { btn.disabled = false; btn.querySelector("span").textContent = "Analizar seleccionadas"; }
+        if (btnAll) btnAll.disabled = false;
       }
     }
 
     function startLibraryAnalysis() {
       const tracks = getSelectedPlaylistTracks();
       _startAnalysisForIds(tracks.map((t) => t.id));
+    }
+
+    function startLibraryAnalysisAll() {
+      const allIds = (state.lib.tracks || []).map((t) => t.id);
+      _startAnalysisForIds(allIds);
     }
 
     function reanalyzeSelectedTrack() {
@@ -3236,7 +3349,9 @@
           clearInterval(state.lib.anTimer);
           state.lib.analyzing = false;
           const btn = $("lib-analyze-btn");
+          const btnAll = $("lib-analyze-all-btn");
           if (btn) { btn.disabled = false; btn.querySelector("span").textContent = "Analizar seleccionadas"; }
+          if (btnAll) btnAll.disabled = false;
           if (st.error) {
             showToast(st.error);
           } else if (st.result) {
@@ -3268,7 +3383,13 @@
       }
     }
 
-    /* ===== EXPORTACIÓN AL USB (PASO 3 DE LIBRERÍA) ===== */
+    /* ===== EXPORTACIÓN AL USB (PASO 3 DE RBXPORT) ===== */
+    const COMPAT_HELP = {
+      "": "<strong>Original (Recomendado):</strong> copia tus archivos tal cual sin recodificar (más rápido, cero pérdida). Ideal si tus temas ya son MP3/WAV/AIFF o pinchas en CDJ-3000, CDJ-2000NXS2, XDJ-RX3, XDJ-XZ u Opus Quad (todos leen FLAC).",
+      "mp3": "<strong>MP3 320 kbps CBR:</strong> convierte cualquier FLAC o M4A a MP3 320 y deja intactos los que ya son MP3. Ideal si pinchas en CDJ-2000NXS, XDJ-700 o XDJ-RX antiguos que no leen FLAC y quieres que quepan muchas canciones en el pen (~2,4 MB/min).",
+      "wav": "<strong>WAV PCM sin pérdida (16-bit / 44.1 kHz):</strong> convierte FLAC/M4A a WAV puro sin pérdida de calidad. Lo lee absolutamente cualquier CDJ desde el CDJ-2000 clásico, pero ocupa bastante más espacio (~10 MB/min, unos 40 MB por canción).",
+    };
+
     function setExportKeepUnlisted(keep) {
       state.lib.exportKeepUnlisted = !!keep;
       $("exp-keep-card").classList.toggle("selected", state.lib.exportKeepUnlisted);
@@ -3281,6 +3402,8 @@
       document.querySelectorAll("#exp-compat-chips .chip").forEach((c) => c.classList.remove("active"));
       el.classList.add("active");
       state.lib.exportCompat = el.dataset.compat || "";
+      const desc = $("exp-compat-desc");
+      if (desc) desc.innerHTML = COMPAT_HELP[state.lib.exportCompat] || COMPAT_HELP[""];
     }
 
     function updateUsbExportSummary() {
@@ -3409,77 +3532,87 @@
       } catch {}
     }
 
-    // Interacción del minimapa y waveform RGB (zoom con rueda, arrastre, clic para saltar)
-    $("wave-overview-wrap").addEventListener("click", (e) => {
+    /* ===== INTERACCIÓN DE WAVEFORM RBXPORT (ESPACIO, OVERVIEW, JOG/SCRUB, RUEDA ZOOM) ===== */
+    function _seekFromOverview(clientX) {
       const d = state.lib.selectedDetail;
       const audio = $("lib-audio");
       if (!d || !audio) return;
       const dur = d.duration_sec || audio.duration || 0;
       if (!(dur > 0)) return;
       const rect = $("wave-overview-wrap").getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       audio.currentTime = frac * dur;
-      if (state.lib.zoom > 1.02) {
-        const span = 1 / state.lib.zoom;
-        state.lib.viewStart = Math.max(0, Math.min(1 - span, frac - span * 0.5));
-      }
       $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
       drawWaveform();
+    }
+
+    $("wave-overview-wrap").addEventListener("mousedown", (e) => {
+      state.lib.overviewDragging = true;
+      _seekFromOverview(e.clientX);
     });
 
     $("wave-wrap").addEventListener("wheel", (e) => {
       if (!state.lib.selectedDetail) return;
       e.preventDefault();
-      const rect = $("wave-wrap").getBoundingClientRect();
-      const anchor = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const factor = e.deltaY < 0 ? 1.35 : (1 / 1.35);
-      setWaveZoom(state.lib.zoom * factor, anchor);
+      zoomWaveSpan(e.deltaY < 0 ? (1 / 1.25) : 1.25);
     }, { passive: false });
 
     $("wave-wrap").addEventListener("mousedown", (e) => {
-      if (!state.lib.selectedDetail) return;
+      const audio = $("lib-audio");
+      if (!state.lib.selectedDetail || !audio) return;
       state.lib.dragging = true;
-      state.lib.dragMoved = false;
       state.lib.dragStartX = e.clientX;
-      state.lib.dragStartView = state.lib.viewStart;
+      state.lib.dragStartTime = audio.currentTime || 0;
     });
 
     window.addEventListener("mousemove", (e) => {
-      if (!state.lib.dragging) return;
-      const dx = e.clientX - state.lib.dragStartX;
-      if (Math.abs(dx) > 4) state.lib.dragMoved = true;
-      if (state.lib.zoom > 1.02 && state.lib.dragMoved) {
-        const rect = $("wave-wrap").getBoundingClientRect();
-        const span = 1 / state.lib.zoom;
-        const deltaFrac = -(dx / Math.max(1, rect.width)) * span;
-        state.lib.viewStart = Math.max(0, Math.min(1 - span, state.lib.dragStartView + deltaFrac));
-        drawWaveform();
+      if (state.lib.overviewDragging) {
+        _seekFromOverview(e.clientX);
+        return;
       }
+      if (!state.lib.dragging) return;
+      const d = state.lib.selectedDetail;
+      const audio = $("lib-audio");
+      if (!d || !audio) return;
+      const dur = d.duration_sec || audio.duration || 0;
+      if (!(dur > 0)) return;
+      const rect = $("wave-wrap").getBoundingClientRect();
+      const dx = e.clientX - state.lib.dragStartX;
+      // Arrastrar hacia la izquierda avanza la pista (como mover el jogwheel / arrastrar la waveform en RBXport)
+      const dt = -(dx / Math.max(1, rect.width)) * state.lib.spanSecs;
+      audio.currentTime = Math.max(0, Math.min(dur, state.lib.dragStartTime + dt));
+      $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
+      drawWaveform();
     });
 
-    window.addEventListener("mouseup", (e) => {
-      if (!state.lib.dragging) return;
-      const moved = state.lib.dragMoved;
+    window.addEventListener("mouseup", () => {
       state.lib.dragging = false;
-      state.lib.dragMoved = false;
-      if (!moved) {
-        const d = state.lib.selectedDetail;
+      state.lib.overviewDragging = false;
+    });
+
+    // Atajos de teclado en RBXport: Espacio = Play/Pausa, ← / → = ±5 s
+    document.addEventListener("keydown", (e) => {
+      if (state.step !== 5 || state.lib.substep !== 2) return;
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        toggleLibPlay();
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         const audio = $("lib-audio");
-        if (!d || !audio) return;
+        const d = state.lib.selectedDetail;
+        if (!audio || !d) return;
+        e.preventDefault();
         const dur = d.duration_sec || audio.duration || 0;
-        if (!(dur > 0)) return;
-        const rect = $("wave-wrap").getBoundingClientRect();
-        const rel = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        const span = 1 / state.lib.zoom;
-        const frac = state.lib.viewStart + rel * span;
-        audio.currentTime = Math.max(0, Math.min(dur, frac * dur));
+        const delta = e.key === "ArrowRight" ? 5 : -5;
+        audio.currentTime = Math.max(0, Math.min(dur, (audio.currentTime || 0) + delta));
         $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
         drawWaveform();
       }
     });
 
     $("lib-audio").addEventListener("ended", () => {
-      $("lib-play-btn").textContent = "Reproducir";
+      $("lib-play-btn").textContent = "Reproducir (Espacio)";
       drawWaveform();
     });
     window.addEventListener("resize", () => {

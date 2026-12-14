@@ -9,7 +9,7 @@ use std::process;
 use std::time::Instant;
 
 use rbl_analysis::{analyse_with, AnalysisPreset};
-use rbl_anlz::encode::{author as author_anlz, BandColumn, Existing};
+use rbl_anlz::encode::{author as author_anlz, pwv6, pwv7, BandColumn, Existing};
 use rbl_anlz::Beat as AnlzBeat;
 use rbl_audio::decode_mono;
 use rbl_export::{
@@ -143,7 +143,13 @@ fn collect_dir(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn analyze_one(path: &Path, preset: AnalysisPreset, mode_name: &str) -> TrackAnalysisOut {
+fn analyze_one(
+    path: &Path,
+    preset: AnalysisPreset,
+    mode_name: &str,
+    pwv6_out: Option<&Path>,
+    pwv7_out: Option<&Path>,
+) -> TrackAnalysisOut {
     let t0 = Instant::now();
     let filename = path
         .file_name()
@@ -230,6 +236,28 @@ fn analyze_one(path: &Path, preset: AnalysisPreset, mode_name: &str) -> TrackAna
         .iter()
         .map(|b| [b.time_ms, u32::from(b.beat_number)])
         .collect::<Vec<_>>();
+
+    // Escribir bytes exactos de RBXport/Rekordbox: PWV6 (1200 cols overview) y PWV7 (150 cols/s detail)
+    if pwv6_out.is_some() || pwv7_out.is_some() {
+        let band_cols: Vec<BandColumn> = res
+            .waveform
+            .columns
+            .iter()
+            .map(|c| BandColumn {
+                low: c.low,
+                mid: c.mid,
+                high: c.high,
+                peak: c.peak,
+            })
+            .collect();
+        if let Some(p6) = pwv6_out {
+            let _ = fs::write(p6, pwv6(&band_cols));
+        }
+        if let Some(p7) = pwv7_out {
+            let _ = fs::write(p7, pwv7(&band_cols));
+        }
+    }
+
     let (waveform, waveform_low, waveform_mid, waveform_high) =
         downsample_waveform(&res.waveform.columns, 1600);
 
@@ -587,6 +615,8 @@ fn main() {
 
     let mut mode_name = "electronic".to_string();
     let mut csv_out: Option<PathBuf> = None;
+    let mut pwv6_out: Option<PathBuf> = None;
+    let mut pwv7_out: Option<PathBuf> = None;
     let mut raw_paths: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
@@ -597,6 +627,14 @@ fn main() {
             }
             "--csv" if i + 1 < args.len() => {
                 csv_out = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--pwv6" if i + 1 < args.len() => {
+                pwv6_out = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--pwv7" if i + 1 < args.len() => {
+                pwv7_out = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             other => {
@@ -632,7 +670,13 @@ fn main() {
                 p.file_name().and_then(|s| s.to_str()).unwrap_or("")
             );
         }
-        let r = analyze_one(p, preset, &mode_name);
+        let r = analyze_one(
+            p,
+            preset,
+            &mode_name,
+            if total == 1 { pwv6_out.as_deref() } else { None },
+            if total == 1 { pwv7_out.as_deref() } else { None },
+        );
         total_ms += r.elapsed_ms;
         items.push(r);
     }

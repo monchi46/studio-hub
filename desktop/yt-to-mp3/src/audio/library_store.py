@@ -354,10 +354,58 @@ def _subprocess_kwargs(timeout: int = 90) -> dict[str, Any]:
     return kw
 
 
-def _run_bridge_analyze_one(bridge: Path, fpath: str, mode: str) -> tuple[dict[str, Any] | None, str]:
+def _waveforms_dir() -> Path:
+    d = _data_dir() / "waveforms"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_track_waveform_bytes(track_id: int, kind: str = "detail") -> bytes:
+    """Devuelve los bytes crudos PWV7 (150 cols/s) o PWV6 (1200 cols) para renderizado exacto de RBXport."""
+    ext = "pwv6" if kind == "overview" else "pwv7"
+    p = _waveforms_dir() / f"{int(track_id)}.{ext}"
+    if p.is_file():
+        try:
+            return p.read_bytes()
+        except OSError:
+            pass
+    # Fallback para pistas analizadas antes de v1.9.0: sintetizar 3 bytes/col (0..127) desde SQLite
+    det = get_track_detail(track_id)
+    if not det:
+        return b""
+    wf = det.get("waveform") or []
+    lo = det.get("waveform_low") or []
+    mi = det.get("waveform_mid") or []
+    hi = det.get("waveform_high") or []
+    n = len(wf)
+    if n == 0:
+        return b""
+    out = bytearray(n * 3)
+    for i in range(n):
+        pk = int(wf[i]) if i < len(wf) else 0
+        out[i * 3] = min(127, (int(lo[i]) if i < len(lo) else int(pk * 0.65)) >> 1)
+        out[i * 3 + 1] = min(127, (int(mi[i]) if i < len(mi) else int(pk * 0.45)) >> 1)
+        out[i * 3 + 2] = min(127, (int(hi[i]) if i < len(hi) else int(pk * 0.30)) >> 1)
+    return bytes(out)
+
+
+def _run_bridge_analyze_one(
+    bridge: Path,
+    fpath: str,
+    mode: str,
+    track_id: int | None = None,
+) -> tuple[dict[str, Any] | None, str]:
     """Ejecuta rbxport-bridge sobre un archivo; si falla el decoder, reintenta decodificando a WAV con FFmpeg."""
+    extra_args: list[str] = []
+    if track_id is not None and track_id > 0:
+        wdir = _waveforms_dir()
+        extra_args = ["--pwv6", str(wdir / f"{track_id}.pwv6"), "--pwv7", str(wdir / f"{track_id}.pwv7")]
+
     def _invoke(target: str) -> tuple[dict[str, Any] | None, str]:
-        proc = subprocess.run([str(bridge), "analyze", "--mode", mode, target], **_subprocess_kwargs(90))
+        proc = subprocess.run(
+            [str(bridge), "analyze", "--mode", mode, *extra_args, target],
+            **_subprocess_kwargs(90),
+        )
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or f"código {proc.returncode}").strip()
             return None, err[:240]
@@ -450,7 +498,7 @@ def analyze_tracks_in_library(
                 conn.commit()
             continue
         try:
-            it, err_msg = _run_bridge_analyze_one(bridge, fpath, mode)
+            it, err_msg = _run_bridge_analyze_one(bridge, fpath, mode, tid)
             if it is None:
                 errors += 1
                 with _DB_LOCK, _connect() as conn:

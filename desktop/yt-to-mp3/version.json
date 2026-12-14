@@ -1,10 +1,10 @@
 {
-  "version": "1.8.0",
+  "version": "1.9.0",
   "date": "2026-12-14",
   "changes": [
-    "Waveform RGB protagonista (graves rojo, medios verde, agudos azul) con minimapa general, zoom fluido (1x–32x con botones o rueda del ratón) y arrastre.",
-    "Arreglado el error al analizar ciertas canciones en Windows (encoding UTF-8 + respaldo automático FFmpeg para MP3/M4A conflictivos) y aviso claro explicando qué significa «Dudoso» y cómo corregirlo.",
-    "Flujo guiado de 3 pasos en Librería y USB con tarjetas animadas: 1) Playlists y tipo de análisis, 2) Waveform RGB y Beatgrid, 3) Exportar al USB.",
-    "Exportación completa al pendrive USB para CDJ/Rekordbox vía rbl-export: escribe Device Library (export.pdb), OneLibrary (exportLibrary.db), waveforms RGB/beatgrids (USBANLZ), copia de seguridad automática de PIONEER/ y verificación post-exportación."
+    "Renombrada la pestaña a RBXport con la waveform y beatgrid exactas de RBXport (renderizado continuo píxel a píxel desde PWV6/PWV7 a 150 cols/s, sin cuadritos, con paletas 3Band por defecto, RGB y Blue).",
+    "Reproducción estilo CDJ/RBXport con barra espaciadora (Espacio = Play/Pausa, ←/→ = ±5 s): waveform desplazándose bajo la aguja roja fija en el centro, triángulos rojos y números de compás en los downbeats, overview interactivo arriba, zoom con rueda y arrastre jog.",
+    "Controles limpios en el Paso 2 (quitados -10/-2/+2/+10 ms; queda Downbeat aquí, ÷2, ×2, Tap BPM y Marcar verificado) y nuevo botón «Analizar todas» en el Paso 1.",
+    "Explicación clara en el Paso 3 (Exportar al USB) de las diferencias entre Original, MP3 320 y WAV PCM según el modelo de CDJ."
   ]
 }
