@@ -35,6 +35,7 @@ _BG_CLIENT: Any = None
 _BG_BOT_ENTITY: Any = None
 _BG_SEND_LOCK: asyncio.Lock | None = None
 _BG_LAST_SEND_TS = 0.0
+_BG_SEND_COUNT = 0
 _BG_INIT_LOCK = threading.Lock()
 
 
@@ -355,14 +356,25 @@ def download_track_via_deezload(
             if cancel_event and cancel_event.is_set():
                 return None, "Cancelado por el usuario."
 
-            client, bot = await _ensure_persistent_client(api_id, api_hash)
+            try:
+                client, bot = await _ensure_persistent_client(api_id, api_hash)
+            except (ConnectionError, OSError):
+                _close_bg_client_sync_in_loop = None
+                global _BG_CLIENT, _BG_BOT_ENTITY
+                _BG_CLIENT = None
+                _BG_BOT_ENTITY = None
+                client, bot = await _ensure_persistent_client(api_id, api_hash)
 
-            # Pausa cortés desde el último mensaje enviado (no desde el fin de la descarga)
-            gap = MIN_INTERVAL_SEC - (time.time() - _BG_LAST_SEND_TS)
+            # Pausa cortés desde el último mensaje enviado (+ respiro extra de 4 s cada 25 envíos en lotes largos)
+            global _BG_SEND_COUNT
+            extra_cool = 4.0 if (_BG_SEND_COUNT > 0 and _BG_SEND_COUNT % 25 == 0) else 0.0
+            gap = (MIN_INTERVAL_SEC + extra_cool) - (time.time() - _BG_LAST_SEND_TS)
             if gap > 0:
-                await asyncio.sleep(gap)
-            if cancel_event and cancel_event.is_set():
-                return None, "Cancelado por el usuario."
+                end_g = time.time() + gap
+                while time.time() < end_g:
+                    if cancel_event and cancel_event.is_set():
+                        return None, "Cancelado por el usuario."
+                    await asyncio.sleep(min(0.4, end_g - time.time()))
 
             inbox: asyncio.Queue[Any] = asyncio.Queue()
 
@@ -377,19 +389,34 @@ def download_track_via_deezload(
                 try:
                     sent = await client.send_message(bot, query)
                     _BG_LAST_SEND_TS = time.time()
+                    _BG_SEND_COUNT += 1
                 except FloodWaitError as fw:
                     wait_s = int(getattr(fw, "seconds", 0) or 0)
-                    if wait_s <= 45 and not (cancel_event and cancel_event.is_set()):
+                    if wait_s <= 180 and not (cancel_event and cancel_event.is_set()):
                         if log_callback:
-                            log_callback(f"  Telegram pidió pausa de {wait_s} s (FloodWait)...")
+                            log_callback(f"  ⏳ Telegram pidió pausa de {wait_s} s (FloodWait)...")
                         for _ in range(wait_s):
                             if cancel_event and cancel_event.is_set():
                                 return None, "Cancelado por el usuario."
                             await asyncio.sleep(1.0)
                         sent = await client.send_message(bot, query)
                         _BG_LAST_SEND_TS = time.time()
+                        _BG_SEND_COUNT += 1
                     else:
                         return None, f"Telegram FloodWait ({wait_s} s)."
+                except (ConnectionError, OSError):
+                    # Microcorte de red: reconectar una vez limpiamente
+                    try:
+                        await client.disconnect()
+                    except Exception:
+                        pass
+                    _BG_CLIENT = None
+                    _BG_BOT_ENTITY = None
+                    client, bot = await _ensure_persistent_client(api_id, api_hash)
+                    client.add_event_handler(_on_msg, events.NewMessage(chats=bot))
+                    sent = await client.send_message(bot, query)
+                    _BG_LAST_SEND_TS = time.time()
+                    _BG_SEND_COUNT += 1
 
                 min_id = sent.id
                 deadline = time.time() + timeout_sec
@@ -463,10 +490,14 @@ def download_track_via_deezload(
         if audio_msg is None or client is None:
             return None, last_err
 
-        # Fase B (en paralelo, fuera de _BG_SEND_LOCK): descarga del binario con cryptg + conversión
+        # Fase B (en paralelo, fuera de _BG_SEND_LOCK): descarga del binario con cryptg + timeout + conversión
         ext = (audio_msg.file.ext if audio_msg.file and audio_msg.file.ext else ".mp3").lower()
         raw_dl = work_dir / f"tg_raw{ext}"
-        await client.download_media(audio_msg, file=str(raw_dl))
+        try:
+            await asyncio.wait_for(client.download_media(audio_msg, file=str(raw_dl)), timeout=90.0)
+        except asyncio.TimeoutError:
+            raw_dl.unlink(missing_ok=True)
+            return None, "Tiempo de espera agotado descargando audio de Telegram."
         if not raw_dl.is_file() or raw_dl.stat().st_size < 100 * 1024:
             raw_dl.unlink(missing_ok=True)
             return None, "Archivo de @deezload2bot incompleto."
@@ -479,6 +510,6 @@ def download_track_via_deezload(
     loop = _ensure_bg_loop()
     fut = asyncio.run_coroutine_threadsafe(_fetch(), loop)
     try:
-        return fut.result(timeout=timeout_sec + 90.0)
+        return fut.result(timeout=timeout_sec + 210.0)
     except Exception as exc:  # noqa: BLE001
         return None, f"Error Telegram: {str(exc)[:140]}"

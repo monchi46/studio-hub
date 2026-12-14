@@ -329,7 +329,6 @@
     .activity-empty { padding: 18px 20px; font-size: 13px; color: var(--label-3); }
     .act-row {
       display: flex; align-items: center; gap: 11px; padding: 11px 16px;
-      animation: item-in 0.2s var(--ease);
     }
     .act-main { flex: 1; min-width: 0; }
     .act-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1599,14 +1598,20 @@
           </div>`);
       }
 
+      const sig = rows.length + "|" + (busy ? currentSong : "") + "|" + (items.length ? items[items.length - 1].title + items[items.length - 1].pill : "");
+      if (state._lastActSig === sig) return;
+      state._lastActSig = sig;
+      const prevScroll = feed.scrollTop;
       $("activity-count").textContent = items.length ? `${items.length} evento${items.length === 1 ? "" : "s"}` : "";
       feed.innerHTML = rows.length
         ? rows.join("")
         : '<div class="activity-empty">Aquí verás el estado de cada canción a medida que se descarga.</div>';
+      feed.scrollTop = prevScroll;
     }
 
     function beginRun(title) {
       state.running = true;
+      state._lastActSig = "";
       state.etaStart = 0;
       state.etaLastPct = 0;
       state.etaSmoothed = null;

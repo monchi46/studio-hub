@@ -1,10 +1,8 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.1",
   "date": "2026-12-14",
   "changes": [
-    "Nueva guía de configuración inicial (onboarding) al abrir la app por primera vez: elige Modo 320 real o directo, conecta Telegram paso a paso y define tu carpeta y organización (relanzable desde Ajustes).",
-    "Pantalla principal (Enlaces) simplificada y visible sin scroll: cola de enlaces siempre a la vista, dos botones claros de modo (Directo vs 320 real) e indicador de Telegram discreto en la esquina superior.",
-    "Pestaña Carpeta renovada con dos tarjetas visuales animadas estilo explorador de archivos (Una carpeta por playlist vs Todo junto); el Respaldo en SoundCloud y el formato de salida pasan al engranaje de Ajustes.",
-    "Actividad de descarga visual y reactiva por canción (en vez de terminal), con el registro técnico completo desplegable."
+    "Corregido el parpadeo visual en Actividad en vivo (solo actualiza el listado cuando cambia una pista o estado, preservando el scroll).",
+    "Estabilidad reforzada para playlists grandes (100–500+ canciones): limpieza inmediata de archivos temporales pista a pista (sin llenar %TEMP%), aislamiento de errores por canción, pausa preventiva cada 25 pistas en Telegram, FloodWait hasta 180 s, reconexión automática ante cortes de red y timeout en descarga de media."
   ]
 }
