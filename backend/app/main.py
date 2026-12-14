@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -67,6 +68,10 @@ async def health_check():
     db_ok = await check_db_health()
     return {
         "status": "online",
+        # Diagnóstico de redespliegue (Render inyecta RENDER_GIT_COMMIT):
+        # sin esto no se podía saber si el backend ya ejecutaba el
+        # código nuevo o seguía en el anterior.
+        "commit": (os.getenv("RENDER_GIT_COMMIT") or "")[:12] or None,
         "services": {
             "neon_db": "connected" if db_ok else ("configured_unreachable" if settings.is_db_configured else "not_configured"),
             "backblaze_b2": "configured" if b2_storage.enabled else "not_configured",

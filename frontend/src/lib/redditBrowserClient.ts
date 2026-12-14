@@ -495,10 +495,15 @@ function stripHtml(raw: string): string {
 
 /**
  * Busca en las fuentes WordPress (AudioTools y Kits4Beats) desde el navegador
- * del usuario. Kits4Beats bloquea al servidor con Cloudflare (403), pero desde
- * la IP residencial del usuario la API de WordPress suele responder; si no,
- * devuelve [] y el resto de fuentes sigue funcionando.
+ * del usuario. Vía principal: API pública de WordPress.com (ambas tienen
+ * Jetpack conectado, sin clave y con CORS abierto), que no pasa por el
+ * Cloudflare de kits4beats.com que bloquea servidor y navegador en IP de
+ * centro de datos. La API directa de cada sitio queda como complemento.
  */
+const WORDPRESS_COM_DOMAINS: Record<string, string> = {
+  AudioTools: "audiotools.me",
+  Kits4Beats: "kits4beats.com",
+};
 export async function searchWordPressFromBrowser(
   query: string,
   targetSource = "all"
@@ -526,6 +531,48 @@ export async function searchWordPressFromBrowser(
         if (!terms.includes(alias)) terms.push(alias);
       }
       const out: BrowserRadarCandidate[] = [];
+      // WordPress.com (Jetpack) primero: es la vía que en producción
+      // devuelve Kits4Beats cuando el índice y el dominio directo no.
+      const wpcomDomain = WORDPRESS_COM_DOMAINS[name];
+      if (wpcomDomain) {
+        for (const term of [cleanQ, ...aliasSearchTerms(cleanQ).slice(0, 1)]) {
+          const url =
+            `https://public-api.wordpress.com/rest/v1.1/sites/${wpcomDomain}/posts` +
+            `?search=${encodeURIComponent(term)}&number=50` +
+            `&fields=ID,title,URL,date,excerpt,featured_image`;
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 9000);
+          try {
+            const resp = await fetch(url, { signal: ctrl.signal, credentials: "omit" });
+            if (!resp.ok) continue;
+            const json = (await resp.json()) as { posts?: Array<Record<string, unknown>> };
+            for (const post of json.posts || []) {
+              const title = stripHtml(String(post.title || "")).slice(0, 300);
+              const link = String(post.URL || "");
+              if (!title || !link.startsWith("http") || out.some((i) => i.url === link)) continue;
+              const dateRaw = String(post.date || "");
+              const created = dateRaw ? Math.floor(new Date(dateRaw).getTime() / 1000) : null;
+              out.push({
+                title,
+                source: name,
+                category: classifyCategory(title, meta.category),
+                url: link,
+                author: name,
+                thumbnail_url:
+                  typeof post.featured_image === "string" && post.featured_image.startsWith("http")
+                    ? post.featured_image
+                    : null,
+                summary: stripHtml(String(post.excerpt || "")).slice(0, 320) || null,
+                created_utc: created && Number.isFinite(created) ? created : null,
+              });
+            }
+          } catch {
+            // Una variante caída no tira las demás.
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
       for (const term of terms) {
       const url =
         `${meta.base}/wp-json/wp/v2/posts?search=${encodeURIComponent(term)}` +
