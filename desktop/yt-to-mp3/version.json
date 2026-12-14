@@ -1,10 +1,10 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "date": "2026-12-14",
   "changes": [
-    "Nueva pestaña Librería impulsada por rbxport (rbl-audio + rbl-analysis, GPL-2.0-or-later): árbol de playlists a la izquierda, tabla DJ (BPM, Key/Camelot, duración, estado) y waveform grande con beatgrid visible.",
-    "Análisis guiado Electrónica (alineado al kick, cambios de tempo, anti half-tempo) vs Normal, con temas dudosos marcados automáticamente.",
-    "Controles de corrección de grid sobre la waveform con reproducción local: Nudge (-10/-2/+2/+10 ms), Downbeat aquí, ÷2 / ×2, Tap BPM y Marcar verificado.",
-    "Al terminar una descarga, las canciones se registran automáticamente en Librería y se ofrece abrirlas para prepararlas para Rekordbox/CDJ."
+    "Waveform RGB protagonista (graves rojo, medios verde, agudos azul) con minimapa general, zoom fluido (1x–32x con botones o rueda del ratón) y arrastre.",
+    "Arreglado el error al analizar ciertas canciones en Windows (encoding UTF-8 + respaldo automático FFmpeg para MP3/M4A conflictivos) y aviso claro explicando qué significa «Dudoso» y cómo corregirlo.",
+    "Flujo guiado de 3 pasos en Librería y USB con tarjetas animadas: 1) Playlists y tipo de análisis, 2) Waveform RGB y Beatgrid, 3) Exportar al USB.",
+    "Exportación completa al pendrive USB para CDJ/Rekordbox vía rbl-export: escribe Device Library (export.pdb), OneLibrary (exportLibrary.db), waveforms RGB/beatgrids (USBANLZ), copia de seguridad automática de PIONEER/ y verificación post-exportación."
   ]
 }

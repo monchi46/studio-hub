@@ -548,7 +548,7 @@
     }
     .toast.show { transform: translate(-50%, 0); opacity: 1; }
 
-    /* Librería / Waveform grande (Fase 3, estilo plano v6) */
+    /* Librería / Waveform RGB + Flujo CDJ 3 pasos (estilo plano v6 + animaciones) */
     .wrap.wide { max-width: 1120px; }
     .cdj-offer {
       margin-top: 14px; padding: 14px 18px; border-radius: 18px;
@@ -558,18 +558,84 @@
     .cdj-offer strong { font-size: 14.5px; font-weight: 650; display: block; }
     .cdj-offer span { font-size: 12.5px; color: var(--label-2); display: block; margin-top: 2px; }
 
-    .wave-card { padding: 14px 16px; margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
-    .wave-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-    .wave-title { font-size: 15.5px; font-weight: 660; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 440px; }
-    .wave-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--label-2); font-variant-numeric: tabular-nums; }
-    .wave-meta .pill { padding: 3px 9px; border-radius: 999px; background: var(--fill-2); color: var(--text); font-weight: 620; }
-    .wave-canvas-wrap {
-      position: relative; width: 100%; height: 116px; border-radius: 14px;
-      background: #0d0d0f; border: 1px solid var(--separator); overflow: hidden; cursor: crosshair;
+    /* Stepper interno de Librería */
+    .lib-stepper {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px;
     }
+    .lib-step-btn {
+      display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px;
+      background: var(--group); border: 1px solid var(--border); color: var(--label-2);
+      text-align: left; transition: background 0.16s, border-color 0.16s, color 0.16s;
+    }
+    .lib-step-btn:hover { background: var(--group-2); color: var(--text); }
+    .lib-step-btn.active { background: #26262a; border-color: var(--border-hi); color: var(--text); }
+    .lib-step-num {
+      width: 22px; height: 22px; border-radius: 999px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11.5px; font-weight: 700; background: var(--fill-2); color: var(--label-2);
+    }
+    .lib-step-btn.active .lib-step-num { background: #ffffff; color: #000000; }
+    .lib-step-btn strong { display: block; font-size: 13px; font-weight: 640; }
+    .lib-step-btn small { display: block; font-size: 11px; color: var(--label-3); margin-top: 1px; }
+
+    /* Tarjetas animadas de análisis y exportación USB */
+    .an-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+    .grid-anim {
+      margin-top: 10px; padding: 10px 12px; border-radius: 12px;
+      background: #121214; border: 1px solid var(--separator);
+      display: flex; align-items: flex-end; gap: 5px; height: 42px; overflow: hidden;
+    }
+    .grid-anim .gb {
+      flex: 1; border-radius: 3px; background: rgba(255,255,255,0.22);
+      height: var(--h0, 40%); transition: height 0.25s, background 0.25s;
+    }
+    .grid-anim .gb.down { background: rgba(255,255,255,0.85); }
+    .org-card:hover .grid-anim .gb, .org-card.selected .grid-anim .gb {
+      animation: viz-pulse 1.3s ease-in-out infinite alternate;
+    }
+    .org-card .grid-anim .gb:nth-child(4n+1) { animation-delay: 0s; }
+    .org-card .grid-anim .gb:nth-child(4n+2) { animation-delay: 0.14s; }
+    .org-card .grid-anim .gb:nth-child(4n+3) { animation-delay: 0.28s; }
+    .org-card .grid-anim .gb:nth-child(4n+4) { animation-delay: 0.42s; }
+
+    /* Checklist de playlists (Paso 1) */
+    .pl-check-list { max-height: 240px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; }
+    .pl-check-row {
+      display: flex; align-items: center; gap: 12px; padding: 11px 14px; cursor: pointer;
+      transition: background 0.12s;
+    }
+    .pl-check-row:hover { background: var(--group-2); }
+    .pl-check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #ffffff; cursor: pointer; }
+    .pl-check-name { font-size: 13.5px; font-weight: 560; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pl-check-meta { font-size: 12px; color: var(--label-3); font-variant-numeric: tabular-nums; }
+
+    /* Waveform RGB protagonista + Minimapa + Zoom */
+    .wave-card { padding: 16px 18px; margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .wave-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .wave-title { font-size: 16.5px; font-weight: 680; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 560px; }
+    .wave-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+    .wave-meta .pill { padding: 3px 10px; border-radius: 999px; background: var(--fill-2); color: var(--text); font-weight: 640; }
+
+    .wave-overview-wrap {
+      position: relative; width: 100%; height: 36px; border-radius: 10px;
+      background: #09090b; border: 1px solid var(--separator); overflow: hidden; cursor: pointer;
+    }
+    #lib-overview { width: 100%; height: 100%; display: block; }
+    .wave-canvas-wrap {
+      position: relative; width: 100%; height: 184px; border-radius: 14px;
+      background: #0a0a0c; border: 1px solid var(--border-hi); overflow: hidden; cursor: grab;
+      user-select: none;
+    }
+    .wave-canvas-wrap:active { cursor: grabbing; }
     #lib-wave { width: 100%; height: 100%; display: block; }
+    .wave-zoom-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      font-size: 11.5px; color: var(--label-3);
+    }
+    .rgb-legend { display: inline-flex; align-items: center; gap: 10px; }
+    .rgb-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; margin-right: 4px; vertical-align: middle; }
     .wave-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .wave-sep { width: 1px; height: 22px; background: var(--separator); margin: 0 4px; }
+    .wave-sep { width: 1px; height: 22px; background: var(--separator); margin: 0 3px; }
     .wave-time { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--label-2); min-width: 92px; }
     .grid-btn {
       padding: 0 11px; min-height: 30px; border-radius: 999px; font-size: 12px; font-weight: 600;
@@ -577,27 +643,22 @@
       transition: background 0.14s, border-color 0.14s;
     }
     .grid-btn:hover:not(:disabled) { background: #38383b; border-color: var(--border-hi); }
+    .grid-btn.active { background: #ffffff; color: #000000; border-color: #ffffff; }
     .grid-btn:disabled { opacity: 0.35; }
     .grid-btn.ok { background: #ffffff; color: #000000; border-color: #ffffff; }
 
-    .lib-layout { display: grid; grid-template-columns: 220px 1fr; gap: 12px; margin-top: 12px; align-items: start; }
-    .lib-sidebar { display: flex; flex-direction: column; gap: 8px; }
-    .pl-list { max-height: 360px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; }
-    .pl-item {
-      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 10px 13px; text-align: left; font-size: 13px; color: var(--label-2);
-      transition: background 0.14s, color 0.14s;
+    /* Banner explicativo de pista dudosa o error */
+    .track-alert {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 10px 14px; border-radius: 12px; font-size: 12.5px;
+      background: rgba(255, 180, 60, 0.10); border: 1px solid rgba(255, 180, 60, 0.28); color: #f5d08a;
     }
-    .pl-item:hover { background: var(--group-2); color: var(--text); }
-    .pl-item.active { background: #2a2a2e; color: var(--text); font-weight: 620; }
-    .pl-item .pl-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .pl-item .pl-cnt { font-size: 11.5px; color: var(--label-3); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .track-alert.err {
+      background: rgba(255, 69, 58, 0.12); border-color: rgba(255, 69, 58, 0.32); color: #ff9a94;
+    }
+    .track-alert strong { display: block; font-size: 13px; margin-bottom: 2px; color: var(--text); }
 
-    .lib-toolbar {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-      padding: 10px 14px; border-radius: 16px; background: var(--group); border: 1px solid var(--border);
-      margin-bottom: 10px;
-    }
+    .lib-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
     .an-mode-pills { display: inline-flex; gap: 3px; background: var(--fill); padding: 3px; border-radius: 999px; }
     .an-pill {
       padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--label-2);
@@ -606,7 +667,7 @@
     .an-pill.active { background: #ffffff; color: #000000; }
     .an-hint { font-size: 11.5px; color: var(--label-3); }
 
-    .lib-table-wrap { max-height: 340px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; }
+    .lib-table-wrap { max-height: 290px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; margin-top: 8px; }
     .lib-table { width: 100%; border-collapse: collapse; font-size: 13px; }
     .lib-table th {
       position: sticky; top: 0; z-index: 2; background: #18181a;
@@ -616,16 +677,33 @@
     }
     .lib-table td {
       padding: 9px 10px; border-bottom: 1px solid var(--separator);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;
       font-variant-numeric: tabular-nums;
     }
     .lib-table tr.tr-row { cursor: pointer; transition: background 0.12s; }
     .lib-table tr.tr-row:hover { background: #232326; }
     .lib-table tr.tr-row.selected { background: #2c2c30; }
-    .lib-empty { padding: 28px 18px; text-align: center; font-size: 13.5px; color: var(--label-2); }
+    .lib-empty { padding: 26px 18px; text-align: center; font-size: 13.5px; color: var(--label-2); }
+
+    /* Selector de USB (Paso 3) */
+    .usb-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    .usb-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 12px 14px; border-radius: 14px; background: var(--group); border: 1px solid var(--border);
+      text-align: left; transition: background 0.14s, border-color 0.14s;
+    }
+    .usb-item:hover { background: var(--group-2); }
+    .usb-item.selected { background: #26262a; border-color: #ffffff; }
+    .usb-item strong { font-size: 13.5px; display: block; }
+    .usb-item span { font-size: 12px; color: var(--label-2); }
+    .usb-report {
+      margin-top: 12px; padding: 14px 16px; border-radius: 14px;
+      background: #1a221c; border: 1px solid rgba(50, 215, 75, 0.35); font-size: 13px;
+    }
+    .usb-report strong { display: block; font-size: 14px; color: var(--ok); margin-bottom: 4px; }
 
     @media (max-width: 780px) {
-      .lib-layout { grid-template-columns: 1fr; }
+      .lib-stepper, .an-cards { grid-template-columns: 1fr; }
     }
     @media (max-width: 680px) {
       .wrap { padding: 14px 14px 92px; }
@@ -942,84 +1020,268 @@
       </div>
     </section>
 
-    <!-- PASO 5: LIBRERÍA Y ANÁLISIS RBXPORT -->
+    <!-- PASO 5: LIBRERÍA Y EXPORTACIÓN CDJ (3 PASOS GUIADOS) -->
     <section id="step-5" class="step hidden">
       <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
-          <div class="eyebrow">Librería local · rbxport</div>
-          <h2>Librería</h2>
+          <div class="eyebrow">Preparación CDJ · rbxport</div>
+          <h2>Librería y USB</h2>
         </div>
         <div id="lib-bridge-hint" class="an-hint"></div>
       </div>
 
-      <!-- Waveform grande + controles de beatgrid -->
-      <div class="group wave-card">
-        <div class="wave-head">
-          <div id="wave-title" class="wave-title">Selecciona una canción para ver su waveform y beatgrid</div>
-          <div id="wave-meta" class="wave-meta"></div>
+      <!-- Barra de 3 pasos guiados -->
+      <div class="lib-stepper" role="tablist" aria-label="Pasos de preparación CDJ">
+        <button id="lib-stbtn-1" class="lib-step-btn active" onclick="goLibSubstep(1)">
+          <span class="lib-step-num">1</span>
+          <div><strong>Playlists y análisis</strong><small>Elige temas y calcula BPM/Key</small></div>
+        </button>
+        <button id="lib-stbtn-2" class="lib-step-btn" onclick="goLibSubstep(2)">
+          <span class="lib-step-num">2</span>
+          <div><strong>Waveform RGB y Grid</strong><small>Zoom, revisar dudosas y downbeat</small></div>
+        </button>
+        <button id="lib-stbtn-3" class="lib-step-btn" onclick="goLibSubstep(3)">
+          <span class="lib-step-num">3</span>
+          <div><strong>Exportar al USB</strong><small>Device Library + OneLibrary</small></div>
+        </button>
+      </div>
+
+      <!-- SUBPASO 1: SELECCIONAR PLAYLISTS Y ANALIZAR -->
+      <div id="lib-sub-1">
+        <div class="group-label">
+          <span>1. Playlists a preparar</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" onclick="libImportFolder(true)"><svg class="icon"><use href="#i-folder-open"/></svg>Importar carpeta…</button>
+            <button class="btn btn-sm" onclick="libImportFolder(false)"><svg class="icon"><use href="#i-refresh"/></svg>Sincronizar descargas</button>
+          </div>
         </div>
-        <div class="wave-canvas-wrap" id="wave-wrap" title="Haz clic para saltar en la canción">
-          <canvas id="lib-wave"></canvas>
+        <div class="group pl-check-list" id="lib-pl-checks">
+          <div class="lib-empty">Aún no hay playlists. Descarga música o pulsa «Importar carpeta…».</div>
         </div>
-        <audio id="lib-audio" preload="metadata"></audio>
-        <div class="wave-controls">
-          <button id="lib-play-btn" class="grid-btn" disabled onclick="toggleLibPlay()">Reproducir</button>
-          <span id="lib-time" class="wave-time">00:00 / 00:00</span>
-          <span class="wave-sep"></span>
-          <button id="g-nudge-m10" class="grid-btn" disabled onclick="nudgeGrid(-10)" title="Mover grid -10 ms">-10 ms</button>
-          <button id="g-nudge-m2" class="grid-btn" disabled onclick="nudgeGrid(-2)" title="Mover grid -2 ms">-2 ms</button>
-          <button id="g-nudge-p2" class="grid-btn" disabled onclick="nudgeGrid(2)" title="Mover grid +2 ms">+2 ms</button>
-          <button id="g-nudge-p10" class="grid-btn" disabled onclick="nudgeGrid(10)" title="Mover grid +10 ms">+10 ms</button>
-          <button id="g-downbeat" class="grid-btn" disabled onclick="setDownbeatHere()" title="Fijar el primer tiempo (1) en el punto actual">Downbeat aquí</button>
-          <span class="wave-sep"></span>
-          <button id="g-half" class="grid-btn" disabled onclick="scaleBpm(0.5)" title="Dividir BPM entre 2">÷2</button>
-          <button id="g-double" class="grid-btn" disabled onclick="scaleBpm(2)" title="Multiplicar BPM por 2">×2</button>
-          <button id="g-tap" class="grid-btn" disabled onclick="tapBpm()" title="Pulsa al ritmo para ajustar el BPM">Tap BPM</button>
+
+        <div class="group-label"><span>2. Tipo de análisis (BPM y Beatgrid)</span><span class="hint">Pasa el ratón para ver el comportamiento</span></div>
+        <div class="an-cards">
+          <button id="an-card-elec" class="org-card selected" aria-pressed="true" onclick="setLibAnalysisMode('electronic')">
+            <div class="org-card-head">
+              <div>
+                <strong>Electrónica<span class="badge-rec">Recomendada</span></strong>
+                <span class="detail">Rango 85–175 BPM · anti half-tempo para Techno, House, Tech-House, DnB y Hard.</span>
+              </div>
+              <span class="check"><svg><use href="#i-check"/></svg></span>
+            </div>
+            <div class="grid-anim" aria-hidden="true">
+              <span class="gb down" style="--h0:85%;--h1:100%"></span>
+              <span class="gb" style="--h0:38%;--h1:52%"></span>
+              <span class="gb" style="--h0:44%;--h1:60%"></span>
+              <span class="gb" style="--h0:36%;--h1:48%"></span>
+              <span class="gb down" style="--h0:85%;--h1:100%"></span>
+              <span class="gb" style="--h0:40%;--h1:54%"></span>
+              <span class="gb" style="--h0:46%;--h1:62%"></span>
+              <span class="gb" style="--h0:34%;--h1:48%"></span>
+            </div>
+          </button>
+
+          <button id="an-card-norm" class="org-card" aria-pressed="false" onclick="setLibAnalysisMode('normal')">
+            <div class="org-card-head">
+              <div>
+                <strong>Normal</strong>
+                <span class="detail">Rango 70–180 BPM · ideal para Reggaeton, Urbano, Pop, Hip-Hop o temas acústicos.</span>
+              </div>
+              <span class="check"><svg><use href="#i-check"/></svg></span>
+            </div>
+            <div class="grid-anim" aria-hidden="true">
+              <span class="gb down" style="--h0:70%;--h1:88%"></span>
+              <span class="gb" style="--h0:55%;--h1:74%"></span>
+              <span class="gb" style="--h0:30%;--h1:45%"></span>
+              <span class="gb" style="--h0:62%;--h1:80%"></span>
+              <span class="gb down" style="--h0:72%;--h1:90%"></span>
+              <span class="gb" style="--h0:42%;--h1:58%"></span>
+              <span class="gb" style="--h0:66%;--h1:82%"></span>
+              <span class="gb" style="--h0:38%;--h1:54%"></span>
+            </div>
+          </button>
+        </div>
+
+        <div class="footer-nav" style="margin-top:16px;">
+          <span id="lib-an-status" class="footer-note">Selecciona tus playlists y pulsa Analizar.</span>
           <span style="flex:1"></span>
-          <button id="g-verify" class="grid-btn ok" disabled onclick="saveTrackGrid(true)">Marcar verificado</button>
+          <button id="lib-analyze-btn" class="btn" onclick="startLibraryAnalysis()"><span>Analizar seleccionadas</span></button>
+          <button class="btn btn-primary" onclick="goLibSubstep(2)">Siguiente: Waveform RGB<svg class="icon"><use href="#i-arrow-r"/></svg></button>
         </div>
       </div>
 
-      <!-- Árbol de playlists + Tabla DJ -->
-      <div class="lib-layout">
-        <aside class="lib-sidebar">
-          <div class="group pl-list" id="lib-pl-list"></div>
-          <button class="btn btn-sm" onclick="libImportFolder(true)"><svg class="icon"><use href="#i-folder-open"/></svg>Importar carpeta…</button>
-          <button class="btn btn-sm" onclick="libImportFolder(false)"><svg class="icon"><use href="#i-refresh"/></svg>Sincronizar descargas</button>
-        </aside>
+      <!-- SUBPASO 2: WAVEFORM RGB PROTAGONISTA + ZOOM + BEATGRID -->
+      <div id="lib-sub-2" class="hidden">
+        <div class="group wave-card">
+          <div class="wave-head">
+            <div id="wave-title" class="wave-title">Selecciona una canción abajo para ver su waveform RGB</div>
+            <div id="wave-meta" class="wave-meta"></div>
+          </div>
 
-        <div>
-          <div class="lib-toolbar">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <div class="an-mode-pills" role="group" aria-label="Modo de análisis">
-                <button id="an-mode-elec" class="an-pill active" onclick="setLibAnalysisMode('electronic')">Electrónica</button>
-                <button id="an-mode-norm" class="an-pill" onclick="setLibAnalysisMode('normal')">Normal</button>
+          <!-- Minimapa general (toda la canción + ventana de zoom) -->
+          <div class="wave-overview-wrap" id="wave-overview-wrap" title="Vista general · clic para saltar">
+            <canvas id="lib-overview"></canvas>
+          </div>
+
+          <!-- Waveform RGB principal con zoom y arrastre -->
+          <div class="wave-canvas-wrap" id="wave-wrap" title="Rueda del ratón: zoom · Arrastra: mover · Clic: saltar">
+            <canvas id="lib-wave"></canvas>
+          </div>
+
+          <!-- Barra de zoom y leyenda RGB -->
+          <div class="wave-zoom-bar">
+            <div class="rgb-legend">
+              <span><i class="rgb-dot" style="background:#ff453a"></i>Graves / Bombo</span>
+              <span><i class="rgb-dot" style="background:#32d74b"></i>Medios / Voces</span>
+              <span><i class="rgb-dot" style="background:#38b6ff"></i>Agudos / Hi-hats</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+              <span id="wave-zoom-label" style="margin-right:4px;">Zoom 1×</span>
+              <button class="grid-btn" onclick="setWaveZoom(state.lib.zoom / 2)" title="Alejar">−</button>
+              <button id="z-btn-1" class="grid-btn active" onclick="setWaveZoom(1)">1×</button>
+              <button id="z-btn-4" class="grid-btn" onclick="setWaveZoom(4)">4×</button>
+              <button id="z-btn-8" class="grid-btn" onclick="setWaveZoom(8)">8×</button>
+              <button id="z-btn-16" class="grid-btn" onclick="setWaveZoom(16)">16×</button>
+              <button class="grid-btn" onclick="setWaveZoom(state.lib.zoom * 2)" title="Acercar">+</button>
+            </div>
+          </div>
+
+          <!-- Explicación clara si es Dudosa o dio Error -->
+          <div id="track-alert" class="track-alert hidden">
+            <div>
+              <strong id="track-alert-title"></strong>
+              <span id="track-alert-desc"></span>
+            </div>
+            <button id="track-reanalyze-btn" class="btn btn-sm" onclick="reanalyzeSelectedTrack()">Reanalizar pista</button>
+          </div>
+
+          <audio id="lib-audio" preload="metadata"></audio>
+          <div class="wave-controls">
+            <button id="lib-play-btn" class="grid-btn" disabled onclick="toggleLibPlay()">Reproducir</button>
+            <span id="lib-time" class="wave-time">00:00 / 00:00</span>
+            <span class="wave-sep"></span>
+            <button id="g-nudge-m10" class="grid-btn" disabled onclick="nudgeGrid(-10)" title="Mover grid -10 ms">-10 ms</button>
+            <button id="g-nudge-m2" class="grid-btn" disabled onclick="nudgeGrid(-2)" title="Mover grid -2 ms">-2 ms</button>
+            <button id="g-nudge-p2" class="grid-btn" disabled onclick="nudgeGrid(2)" title="Mover grid +2 ms">+2 ms</button>
+            <button id="g-nudge-p10" class="grid-btn" disabled onclick="nudgeGrid(10)" title="Mover grid +10 ms">+10 ms</button>
+            <button id="g-downbeat" class="grid-btn" disabled onclick="setDownbeatHere()" title="Fijar el primer tiempo (1) en el punto actual">Downbeat aquí</button>
+            <span class="wave-sep"></span>
+            <button id="g-half" class="grid-btn" disabled onclick="scaleBpm(0.5)" title="Dividir BPM entre 2">÷2</button>
+            <button id="g-double" class="grid-btn" disabled onclick="scaleBpm(2)" title="Multiplicar BPM por 2">×2</button>
+            <button id="g-tap" class="grid-btn" disabled onclick="tapBpm()" title="Pulsa al ritmo para ajustar el BPM">Tap BPM</button>
+            <span style="flex:1"></span>
+            <button id="g-verify" class="grid-btn ok" disabled onclick="saveTrackGrid(true)">Marcar verificado</button>
+          </div>
+        </div>
+
+        <div class="lib-filter-bar">
+          <div class="an-mode-pills" role="group" aria-label="Filtrar pistas">
+            <button id="lf-all" class="an-pill active" onclick="setLibFilter('all')">Todas (<span id="lf-cnt-all">0</span>)</button>
+            <button id="lf-doubtful" class="an-pill" onclick="setLibFilter('doubtful')">Dudosos (<span id="lf-cnt-doubt">0</span>)</button>
+            <button id="lf-unanalyzed" class="an-pill" onclick="setLibFilter('unanalyzed')">Sin analizar (<span id="lf-cnt-unan">0</span>)</button>
+          </div>
+          <span class="an-hint">Haz clic en cualquier canción para inspeccionar su waveform RGB</span>
+        </div>
+
+        <div class="group lib-table-wrap">
+          <table class="lib-table">
+            <thead>
+              <tr>
+                <th>Título</th>
+                <th>Artista</th>
+                <th style="width:74px;">BPM</th>
+                <th style="width:66px;">Key</th>
+                <th style="width:64px;">Dur.</th>
+                <th style="width:128px;">Estado</th>
+              </tr>
+            </thead>
+            <tbody id="lib-tbody">
+              <tr><td colspan="6" class="lib-empty">Aún no hay canciones en tu librería.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="footer-nav" style="margin-top:14px;">
+          <button class="btn" onclick="goLibSubstep(1)"><svg class="icon"><use href="#i-arrow-l"/></svg>Playlists y análisis</button>
+          <span style="flex:1"></span>
+          <button class="btn btn-primary" onclick="goLibSubstep(3)">Siguiente: Exportar al USB<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+        </div>
+      </div>
+
+      <!-- SUBPASO 3: EXPORTAR AL USB (CDJ / REKORDBOX) -->
+      <div id="lib-sub-3" class="hidden">
+        <div class="group-label"><span>1. Modo de exportación al USB</span><span class="hint">Escribe Device Library (export.pdb) + OneLibrary (exportLibrary.db)</span></div>
+        <div class="org-grid">
+          <button id="exp-keep-card" class="org-card selected" aria-pressed="true" onclick="setExportKeepUnlisted(true)">
+            <div class="org-card-head">
+              <div>
+                <strong>Añadir al USB<span class="badge-rec">Recomendada</span></strong>
+                <span class="detail">Conserva las playlists que ya tengas en el pendrive y añade las seleccionadas.</span>
               </div>
-              <span id="lib-an-hint" class="an-hint">Rango 85–175 BPM · anti half-tempo</span>
+              <span class="check"><svg><use href="#i-check"/></svg></span>
             </div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <span id="lib-an-status" class="an-hint"></span>
-              <button id="lib-analyze-btn" class="btn btn-primary btn-sm" onclick="startLibraryAnalysis()"><span>Analizar visibles</span></button>
+            <div class="explorer" aria-hidden="true">
+              <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">USB / PIONEER</span></div>
+              <div class="exp-tree">
+                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>rekordbox /</span></div>
+                <div class="exp-sub">
+                  <div class="exp-file">export.pdb + exportLibrary.db</div>
+                  <div class="exp-file">+ Playlists nuevas añadidas</div>
+                </div>
+                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>USBANLZ / (RGB + Grid)</span></div>
+              </div>
             </div>
-          </div>
+          </button>
 
-          <div class="group lib-table-wrap">
-            <table class="lib-table">
-              <thead>
-                <tr>
-                  <th>Título</th>
-                  <th>Artista</th>
-                  <th style="width:74px;">BPM</th>
-                  <th style="width:66px;">Key</th>
-                  <th style="width:64px;">Dur.</th>
-                  <th style="width:118px;">Estado</th>
-                </tr>
-              </thead>
-              <tbody id="lib-tbody">
-                <tr><td colspan="6" class="lib-empty">Aún no hay canciones en tu librería. Descarga o importa una carpeta.</td></tr>
-              </tbody>
-            </table>
+          <button id="exp-sync-card" class="org-card" aria-pressed="false" onclick="setExportKeepUnlisted(false)">
+            <div class="org-card-head">
+              <div>
+                <strong>Sincronizar limpio</strong>
+                <span class="detail">Deja el USB solo con las playlists marcadas. Hace copia de seguridad de PIONEER/ antes.</span>
+              </div>
+              <span class="check"><svg><use href="#i-check"/></svg></span>
+            </div>
+            <div class="explorer" aria-hidden="true">
+              <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">USB / PIONEER</span></div>
+              <div class="exp-tree">
+                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>rekordbox /</span></div>
+                <div class="exp-sub">
+                  <div class="exp-file">Solo playlists seleccionadas</div>
+                  <div class="exp-file">Copia de seguridad automática ✓</div>
+                </div>
+                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>Contents / (Audios)</span></div>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <div class="group-label"><span>2. Compatibilidad de audio (CDJ)</span><span class="hint">Si usas CDJ-2000NXS2 o anteriores con FLAC, elige MP3 o WAV</span></div>
+        <div class="segmented" id="exp-compat-chips" role="group" aria-label="Compatibilidad de audio">
+          <button class="segment chip active" data-compat="" onclick="setExportCompat(this)">Original<small>Recomendado</small></button>
+          <button class="segment chip" data-compat="mp3" onclick="setExportCompat(this)">MP3 320<small>CDJ clásicos</small></button>
+          <button class="segment chip" data-compat="wav" onclick="setExportCompat(this)">WAV PCM<small>Máx. compatibilidad</small></button>
+        </div>
+
+        <div class="group-label">
+          <span>3. Pendrive USB o carpeta destino</span>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" onclick="loadUsbDrives()"><svg class="icon"><use href="#i-refresh"/></svg>Detectar USB</button>
+            <button class="btn btn-sm" onclick="pickUsbFolder()">Elegir carpeta…</button>
           </div>
+        </div>
+        <div id="usb-drives-list" class="usb-list"></div>
+        <div class="field field-mono" style="margin-top:8px;">
+          <svg class="icon"><use href="#i-folder"/></svg>
+          <input id="usb-dest-input" type="text" placeholder="Ej. E:\ (selecciona un USB arriba o elige una carpeta)" autocomplete="off" spellcheck="false" />
+        </div>
+
+        <div id="usb-export-report" class="usb-report hidden"></div>
+
+        <div class="footer-nav" style="margin-top:16px;">
+          <button class="btn" onclick="goLibSubstep(2)"><svg class="icon"><use href="#i-arrow-l"/></svg>Waveform RGB</button>
+          <span id="usb-export-status" class="footer-note"></span>
+          <span style="flex:1"></span>
+          <button id="usb-export-btn" class="btn btn-primary" onclick="startUsbExport()"><svg class="icon"><use href="#i-download"/></svg><span>Exportar al USB</span></button>
         </div>
       </div>
     </section>
@@ -1290,17 +1552,30 @@
       issues: [],
       lastDownloadPlaylistId: null,
       lib: {
+        substep: 1,
         playlists: [],
         tracks: [],
+        selectedPlaylists: [],
         bridgeAvailable: false,
-        filter: "all", // "all" | "doubtful" | "unanalyzed" | playlistId (number)
+        filter: "all", // "all" | "doubtful" | "unanalyzed"
         analysisMode: "electronic",
         selectedId: null,
         selectedDetail: null,
+        zoom: 1,
+        viewStart: 0, // 0..1 fraction of song
+        dragging: false,
+        dragMoved: false,
+        dragStartX: 0,
+        dragStartView: 0,
         analyzing: false,
         anTimer: null,
         tapTimes: [],
         rafId: null,
+        exportKeepUnlisted: true,
+        exportCompat: "",
+        drives: [],
+        exporting: false,
+        expTimer: null,
       },
     };
 
@@ -2349,20 +2624,48 @@
       }).join("");
     }
 
-    /* ===== LIBRERÍA LOCAL Y EDITOR DE WAVEFORM/BEATGRID (RBXPORT) ===== */
+    /* ===== LIBRERÍA LOCAL, WAVEFORM RGB + ZOOM Y EXPORTACIÓN USB (RBXPORT) ===== */
     function openLibraryFromDownload() {
-      if (state.lastDownloadPlaylistId) state.lib.filter = state.lastDownloadPlaylistId;
-      else state.lib.filter = "all";
+      if (state.lastDownloadPlaylistId) {
+        state.lib.selectedPlaylists = [state.lastDownloadPlaylistId];
+      }
       goStep(5);
+      goLibSubstep(1);
+    }
+
+    function goLibSubstep(n) {
+      state.lib.substep = n;
+      [1, 2, 3].forEach((i) => {
+        $("lib-sub-" + i).classList.toggle("hidden", i !== n);
+        $("lib-stbtn-" + i).classList.toggle("active", i === n);
+      });
+      if (n === 2) {
+        const list = getVisibleLibTracks();
+        if (!state.lib.selectedId && list.length) {
+          selectLibTrack(list[0].id);
+        } else {
+          requestAnimationFrame(() => drawWaveform());
+        }
+      } else if (n === 3) {
+        loadUsbDrives();
+        updateUsbExportSummary();
+      }
+    }
+
+    function getSelectedPlaylistTracks() {
+      const sel = state.lib.selectedPlaylists;
+      const all = state.lib.tracks || [];
+      if (!sel || !sel.length) return all;
+      return all.filter((t) => Array.isArray(t.playlist_ids) && t.playlist_ids.some((pid) => sel.includes(pid)));
     }
 
     function getVisibleLibTracks() {
+      const base = getSelectedPlaylistTracks();
       const f = state.lib.filter;
-      return (state.lib.tracks || []).filter((t) => {
-        if (f === "all") return true;
-        if (f === "doubtful") return !!t.doubtful;
-        if (f === "unanalyzed") return !t.analyzed_at;
-        return Array.isArray(t.playlist_ids) && t.playlist_ids.includes(f);
+      return base.filter((t) => {
+        if (f === "doubtful") return !!t.doubtful || !!t.last_error;
+        if (f === "unanalyzed") return !t.analyzed;
+        return true;
       });
     }
 
@@ -2373,52 +2676,82 @@
         state.lib.playlists = data.playlists || [];
         state.lib.tracks = data.tracks || [];
         state.lib.bridgeAvailable = !!data.bridge_available;
+        // Si no hay playlists seleccionadas aún, seleccionar todas por defecto
+        const validIds = new Set(state.lib.playlists.map((p) => p.id));
+        state.lib.selectedPlaylists = state.lib.selectedPlaylists.filter((id) => validIds.has(id));
+        if (!state.lib.selectedPlaylists.length && state.lib.playlists.length) {
+          state.lib.selectedPlaylists = state.lib.playlists.map((p) => p.id);
+        }
         const hint = $("lib-bridge-hint");
         if (hint) {
           hint.textContent = state.lib.bridgeAvailable
             ? "Motor rbxport listo · 100% local"
             : "Motor rbxport no encontrado en esta build";
         }
-        renderLibrarySidebar();
+        renderPlaylistChecklist();
         renderLibraryTable();
-        if (state.lib.selectedId) {
-          const exists = state.lib.tracks.some((t) => t.id === state.lib.selectedId);
-          if (exists) await selectLibTrack(state.lib.selectedId, true);
+        updateUsbExportSummary();
+        if (state.lib.selectedId && state.lib.tracks.some((t) => t.id === state.lib.selectedId)) {
+          await selectLibTrack(state.lib.selectedId, true);
+        } else if (state.lib.substep === 2) {
+          const vis = getVisibleLibTracks();
+          if (vis.length) await selectLibTrack(vis[0].id);
         }
       } catch {
         showToast("No se pudo cargar la librería.");
       }
     }
 
-    function setLibFilter(f) {
-      state.lib.filter = f;
-      renderLibrarySidebar();
+    function togglePlaylistCheck(plId, checked) {
+      const set = new Set(state.lib.selectedPlaylists);
+      if (checked) set.add(plId);
+      else set.delete(plId);
+      state.lib.selectedPlaylists = Array.from(set);
       renderLibraryTable();
+      updateUsbExportSummary();
     }
 
-    function renderLibrarySidebar() {
-      const tracks = state.lib.tracks || [];
-      const doubtCnt = tracks.filter((t) => t.doubtful).length;
-      const unanCnt = tracks.filter((t) => !t.analyzed_at).length;
-      const rows = [
-        { key: "all", label: "Todas las canciones", count: tracks.length },
-        { key: "doubtful", label: "Dudosos (revisar)", count: doubtCnt },
-        { key: "unanalyzed", label: "Sin analizar", count: unanCnt },
-        ...(state.lib.playlists || []).map((p) => ({ key: p.id, label: p.name, count: p.track_count })),
-      ];
-      $("lib-pl-list").innerHTML = rows.map((r) => {
-        const active = state.lib.filter === r.key;
-        const arg = typeof r.key === "number" ? String(r.key) : `'${r.key}'`;
+    function renderPlaylistChecklist() {
+      const box = $("lib-pl-checks");
+      const pls = state.lib.playlists || [];
+      if (!pls.length) {
+        box.innerHTML = '<div class="lib-empty">Aún no hay playlists. Descarga música o pulsa «Importar carpeta…».</div>';
+        return;
+      }
+      const tracksByPl = new Map();
+      (state.lib.tracks || []).forEach((t) => {
+        (t.playlist_ids || []).forEach((pid) => {
+          if (!tracksByPl.has(pid)) tracksByPl.set(pid, []);
+          tracksByPl.get(pid).push(t);
+        });
+      });
+      box.innerHTML = pls.map((p) => {
+        const checked = state.lib.selectedPlaylists.includes(p.id);
+        const list = tracksByPl.get(p.id) || [];
+        const anCnt = list.filter((t) => t.analyzed).length;
+        const doubtCnt = list.filter((t) => t.doubtful || t.last_error).length;
+        const meta = `${p.track_count} pistas · ${anCnt} analizadas${doubtCnt ? ` · ${doubtCnt} revisar` : ""}`;
         return `
-          <button class="pl-item row-sep no-inset ${active ? "active" : ""}" onclick="setLibFilter(${arg})">
-            <span class="pl-name">${escapeHtml(r.label)}</span>
-            <span class="pl-cnt">${r.count}</span>
-          </button>`;
+          <label class="pl-check-row row-sep no-inset">
+            <input type="checkbox" ${checked ? "checked" : ""} onchange="togglePlaylistCheck(${p.id}, this.checked)" />
+            <span class="pl-check-name">${escapeHtml(p.name)}</span>
+            <span class="pl-check-meta">${escapeHtml(meta)}</span>
+          </label>`;
       }).join("");
     }
 
+    function setLibFilter(f) {
+      state.lib.filter = f;
+      ["all", "doubtful", "unanalyzed"].forEach((k) => {
+        const el = $("lf-" + k);
+        if (el) el.classList.toggle("active", k === f);
+      });
+      renderLibraryTable();
+    }
+
     function _libStatusBadge(t) {
-      if (!t.analyzed_at) return '<span class="act-pill">Sin analizar</span>';
+      if (t.last_error) return `<span class="act-pill err" title="${escapeHtml(t.last_error)}">Error</span>`;
+      if (!t.analyzed) return '<span class="act-pill">Sin analizar</span>';
       if (t.verified) return '<span class="act-pill ok">Verificado</span>';
       if (t.doubtful) {
         const tip = escapeHtml((t.doubtful_reasons || []).join(" · ") || "Revisar en waveform");
@@ -2428,10 +2761,15 @@
     }
 
     function renderLibraryTable() {
+      const base = getSelectedPlaylistTracks();
+      $("lf-cnt-all").textContent = String(base.length);
+      $("lf-cnt-doubt").textContent = String(base.filter((t) => t.doubtful || t.last_error).length);
+      $("lf-cnt-unan").textContent = String(base.filter((t) => !t.analyzed).length);
+
       const list = getVisibleLibTracks();
       const tbody = $("lib-tbody");
       if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="lib-empty">No hay canciones en esta vista. Importa una carpeta o sincroniza tus descargas.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="lib-empty">No hay canciones en esta vista.</td></tr>';
         return;
       }
       tbody.innerHTML = list.map((t) => {
@@ -2459,9 +2797,44 @@
       });
     }
 
+    function _renderTrackAlert(d) {
+      const box = $("track-alert");
+      const tit = $("track-alert-title");
+      const desc = $("track-alert-desc");
+      if (!d) { box.classList.add("hidden"); return; }
+      if (d.last_error) {
+        box.classList.remove("hidden");
+        box.classList.add("err");
+        tit.textContent = "Error al analizar esta canción";
+        desc.textContent = `${d.last_error} · Pulsa «Reanalizar pista» para decodificarla con el respaldo FFmpeg.`;
+        return;
+      }
+      if (!d.analyzed) {
+        box.classList.remove("hidden");
+        box.classList.remove("err");
+        tit.textContent = "Canción sin analizar";
+        desc.textContent = "Aún no tiene waveform RGB ni beatgrid. Pulsa «Reanalizar pista» para generarla ahora.";
+        return;
+      }
+      if (d.doubtful && !d.verified) {
+        box.classList.remove("hidden");
+        box.classList.remove("err");
+        const reasons = (d.doubtful_reasons || []).join(" · ") || "Confianza de tempo moderada";
+        tit.textContent = "¿Por qué sale como «Dudoso»?";
+        desc.textContent = `${reasons}. Haz zoom (4× u 8×), comprueba si las líneas blancas coinciden con los golpes rojos del bombo, ajusta con ÷2 / ×2 / Downbeat aquí y pulsa «Marcar verificado».`;
+        return;
+      }
+      box.classList.add("hidden");
+    }
+
     async function selectLibTrack(id, keepAudio = false) {
       state.lib.selectedId = id;
       state.lib.tapTimes = [];
+      if (!keepAudio) {
+        state.lib.zoom = 1;
+        state.lib.viewStart = 0;
+        _updateZoomButtons();
+      }
       renderLibraryTable();
       try {
         const res = await fetch(`/api/library/track?id=${encodeURIComponent(id)}`);
@@ -2470,6 +2843,7 @@
         state.lib.selectedDetail = d;
         $("wave-title").textContent = `${d.artist ? d.artist + " — " : ""}${d.title || d.filename}`;
         _renderWaveMeta(d);
+        _renderTrackAlert(d);
         _setGridButtonsEnabled(true);
         const audio = $("lib-audio");
         if (!keepAudio) {
@@ -2488,14 +2862,115 @@
       const pills = [];
       if (d.bpm > 0) pills.push(`<span class="pill">${d.bpm.toFixed(2)} BPM</span>`);
       if (d.key_camelot || d.key_name) pills.push(`<span class="pill">${escapeHtml(d.key_camelot || d.key_name)}${d.key_name && d.key_camelot ? " · " + escapeHtml(d.key_name) : ""}</span>`);
-      if (d.verified) pills.push('<span class="act-pill ok">Verificado</span>');
-      else if (d.doubtful) pills.push(`<span class="act-pill warn" title="${escapeHtml((d.doubtful_reasons || []).join(" · "))}">Dudoso</span>`);
-      else if (d.analyzed_at) pills.push('<span class="act-pill ok">Analizado</span>');
+      if (d.last_error) pills.push('<span class="act-pill err">Error</span>');
+      else if (d.verified) pills.push('<span class="act-pill ok">Verificado</span>');
+      else if (d.doubtful) pills.push('<span class="act-pill warn">Dudoso</span>');
+      else if (d.analyzed) pills.push('<span class="act-pill ok">Analizado</span>');
       else pills.push('<span class="act-pill">Sin analizar</span>');
       $("wave-meta").innerHTML = pills.join("");
     }
 
+    function _rgbForColumn(low, mid, high) {
+      // Mezcla RGB estilo Rekordbox: graves rojo/naranja, medios verde/ámbar, agudos azul/cian
+      const r = Math.min(255, Math.round(low * 1.12 + mid * 0.28 + high * 0.10));
+      const g = Math.min(255, Math.round(low * 0.24 + mid * 0.92 + high * 0.48));
+      const b = Math.min(255, Math.round(low * 0.14 + mid * 0.24 + high * 1.18));
+      return `rgb(${r},${g},${b})`;
+    }
+
+    function _updateZoomButtons() {
+      const z = state.lib.zoom;
+      $("wave-zoom-label").textContent = `Zoom ${z >= 10 ? Math.round(z) : Number(z.toFixed(1))}×`;
+      [1, 4, 8, 16].forEach((v) => {
+        const el = $("z-btn-" + v);
+        if (el) el.classList.toggle("active", Math.abs(z - v) < 0.05);
+      });
+    }
+
+    function setWaveZoom(nextZoom, anchorFracInView = 0.5) {
+      const oldZoom = state.lib.zoom;
+      const z = Math.max(1, Math.min(32, nextZoom));
+      const oldSpan = 1 / oldZoom;
+      const newSpan = 1 / z;
+      const anchorSong = state.lib.viewStart + anchorFracInView * oldSpan;
+      let newStart = anchorSong - anchorFracInView * newSpan;
+      newStart = Math.max(0, Math.min(1 - newSpan, newStart));
+      state.lib.zoom = z;
+      state.lib.viewStart = newStart;
+      _updateZoomButtons();
+      drawWaveform();
+    }
+
+    function _drawOverview(d, dur) {
+      const canvas = $("lib-overview");
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const W = Math.round(rect.width * dpr);
+      const H = Math.round(rect.height * dpr);
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(0, 0, W, H);
+      if (!d) return;
+
+      const wf = Array.isArray(d.waveform) ? d.waveform : [];
+      const wfL = Array.isArray(d.waveform_low) ? d.waveform_low : [];
+      const wfM = Array.isArray(d.waveform_mid) ? d.waveform_mid : [];
+      const wfH = Array.isArray(d.waveform_high) ? d.waveform_high : [];
+      const n = wf.length;
+      if (n > 0) {
+        const cols = Math.min(W, 420);
+        const barW = W / cols;
+        const midY = H / 2;
+        const maxH = H * 0.45;
+        for (let i = 0; i < cols; i++) {
+          const idx = Math.floor((i / cols) * n);
+          const pk = wf[idx] || 0;
+          const lo = wfL[idx] != null ? wfL[idx] : pk * 0.6;
+          const mi = wfM[idx] != null ? wfM[idx] : pk * 0.45;
+          const hi = wfH[idx] != null ? wfH[idx] : pk * 0.35;
+          const h = (pk / 255) * maxH;
+          if (h > 0.5) {
+            ctx.fillStyle = _rgbForColumn(lo, mi, hi);
+            ctx.fillRect(i * barW, midY - h, Math.max(1, barW), h * 2);
+          }
+        }
+      }
+
+      // Ventana de zoom actual
+      const span = 1 / state.lib.zoom;
+      const vx = state.lib.viewStart * W;
+      const vw = span * W;
+      if (state.lib.zoom > 1.02) {
+        ctx.fillStyle = "rgba(0,0,0,0.48)";
+        ctx.fillRect(0, 0, vx, H);
+        ctx.fillRect(vx + vw, 0, W - (vx + vw), H);
+        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.lineWidth = Math.max(1.5, dpr);
+        ctx.strokeRect(vx, 1, vw, H - 2);
+      }
+
+      // Playhead en minimapa
+      const audio = $("lib-audio");
+      if (dur > 0 && audio && Number.isFinite(audio.currentTime)) {
+        const px = Math.max(0, Math.min(W, (audio.currentTime / dur) * W));
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(1.5, 1.5 * dpr);
+        ctx.beginPath();
+        ctx.moveTo(px, 0);
+        ctx.lineTo(px, H);
+        ctx.stroke();
+      }
+    }
+
     function drawWaveform() {
+      const d = state.lib.selectedDetail;
+      const audio = $("lib-audio");
+      const dur = d ? (d.duration_sec || (audio ? audio.duration : 0) || 0) : 0;
+      _drawOverview(d, dur);
+
       const canvas = $("lib-wave");
       if (!canvas) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2503,16 +2978,11 @@
       if (!rect.width || !rect.height) return;
       const W = Math.round(rect.width * dpr);
       const H = Math.round(rect.height * dpr);
-      if (canvas.width !== W || canvas.height !== H) {
-        canvas.width = W;
-        canvas.height = H;
-      }
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
       const ctx = canvas.getContext("2d");
-      ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = "#0d0d0f";
+      ctx.fillStyle = "#0a0a0c";
       ctx.fillRect(0, 0, W, H);
 
-      const d = state.lib.selectedDetail;
       const midY = H / 2;
       ctx.strokeStyle = "rgba(255,255,255,0.08)";
       ctx.lineWidth = Math.max(1, dpr);
@@ -2522,64 +2992,78 @@
       ctx.stroke();
 
       if (!d) return;
-      const wf = Array.isArray(d.waveform) ? d.waveform : [];
-      const wfLow = Array.isArray(d.waveform_low) ? d.waveform_low : [];
-      const dur = d.duration_sec || ($("lib-audio").duration || 0);
 
-      // 1. Forma de onda (total en gris + graves/kick en plata claro)
-      if (wf.length > 0) {
-        const barW = W / wf.length;
-        const maxH = H * 0.44;
-        ctx.fillStyle = "#5c5c64";
-        for (let i = 0; i < wf.length; i++) {
-          const v = (wf[i] / 255) * maxH;
-          if (v > 0.5) ctx.fillRect(i * barW, midY - v, Math.max(1, barW - 0.5), v * 2);
-        }
-        if (wfLow.length === wf.length) {
-          ctx.fillStyle = "#d4d4dc";
-          for (let i = 0; i < wfLow.length; i++) {
-            const v = (wfLow[i] / 255) * maxH * 0.85;
-            if (v > 0.5) ctx.fillRect(i * barW, midY - v, Math.max(1, barW - 0.5), v * 2);
+      const span = 1 / state.lib.zoom;
+      const vStart = Math.max(0, Math.min(1 - span, state.lib.viewStart));
+      const vEnd = vStart + span;
+
+      const wf = Array.isArray(d.waveform) ? d.waveform : [];
+      const wfL = Array.isArray(d.waveform_low) ? d.waveform_low : [];
+      const wfM = Array.isArray(d.waveform_mid) ? d.waveform_mid : [];
+      const wfH = Array.isArray(d.waveform_high) ? d.waveform_high : [];
+      const n = wf.length;
+
+      // 1. Forma de onda RGB (graves rojo, medios verde, agudos azul)
+      if (n > 0) {
+        const iStart = Math.floor(vStart * n);
+        const iEnd = Math.min(n, Math.ceil(vEnd * n));
+        const visCount = Math.max(1, iEnd - iStart);
+        const barW = W / visCount;
+        const maxH = H * 0.45;
+        for (let i = iStart; i < iEnd; i++) {
+          const pk = wf[i] || 0;
+          const lo = wfL[i] != null ? wfL[i] : pk * 0.65;
+          const mi = wfM[i] != null ? wfM[i] : pk * 0.45;
+          const hi = wfH[i] != null ? wfH[i] : pk * 0.35;
+          const h = (pk / 255) * maxH;
+          if (h > 0.6) {
+            const x = ((i - iStart) / visCount) * W;
+            ctx.fillStyle = _rgbForColumn(lo, mi, hi);
+            ctx.fillRect(x, midY - h, Math.max(1.2, barW - 0.35), h * 2);
           }
         }
       }
 
-      // 2. Beatgrid (downbeats en blanco fuerte, beats en gris sutil)
+      // 2. Beatgrid sobre la ventana visible (downbeats en blanco nítido con marcador superior)
       if (d.bpm > 0 && dur > 0) {
         const stepSec = 60 / d.bpm;
         let t0 = Number(d.first_downbeat_secs || 0);
         while (t0 > stepSec * 4) t0 -= stepSec * 4;
-        let beatIdx = 0;
-        for (let t = t0; t < dur; t += stepSec) {
-          if (t >= 0) {
-            const x = (t / dur) * W;
+        const tMin = vStart * dur;
+        const tMax = vEnd * dur;
+        const firstIdx = Math.max(0, Math.floor((tMin - t0) / stepSec) - 1);
+        for (let beatIdx = firstIdx; beatIdx < firstIdx + 600; beatIdx++) {
+          const t = t0 + beatIdx * stepSec;
+          if (t > tMax) break;
+          if (t >= tMin && t >= 0) {
+            const x = ((t - tMin) / (tMax - tMin)) * W;
             const isDown = (beatIdx % 4) === 0;
-            ctx.strokeStyle = isDown ? "rgba(255,255,255,0.82)" : "rgba(255,255,255,0.20)";
-            ctx.lineWidth = isDown ? Math.max(1.4, 1.3 * dpr) : Math.max(1, 0.8 * dpr);
+            ctx.strokeStyle = isDown ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.24)";
+            ctx.lineWidth = isDown ? Math.max(1.6, 1.5 * dpr) : Math.max(1, 0.8 * dpr);
             ctx.beginPath();
             ctx.moveTo(x, 0);
             ctx.lineTo(x, H);
             ctx.stroke();
             if (isDown) {
               ctx.fillStyle = "#ffffff";
-              ctx.fillRect(x - 1.5 * dpr, 0, 3 * dpr, 5 * dpr);
+              ctx.fillRect(x - 2 * dpr, 0, 4 * dpr, 7 * dpr);
             }
           }
-          beatIdx++;
-          if (beatIdx > 4000) break;
         }
       }
 
       // 3. Playhead
-      const audio = $("lib-audio");
       if (dur > 0 && audio && Number.isFinite(audio.currentTime)) {
-        const px = Math.max(0, Math.min(W, (audio.currentTime / dur) * W));
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = Math.max(2, 1.8 * dpr);
-        ctx.beginPath();
-        ctx.moveTo(px, 0);
-        ctx.lineTo(px, H);
-        ctx.stroke();
+        const frac = audio.currentTime / dur;
+        if (frac >= vStart && frac <= vEnd) {
+          const px = ((frac - vStart) / span) * W;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = Math.max(2.2, 2 * dpr);
+          ctx.beginPath();
+          ctx.moveTo(px, 0);
+          ctx.lineTo(px, H);
+          ctx.stroke();
+        }
       }
     }
 
@@ -2589,6 +3073,14 @@
       if (audio && d) {
         const dur = d.duration_sec || audio.duration || 0;
         $("lib-time").textContent = `${fmtClock(audio.currentTime || 0)} / ${fmtClock(dur)}`;
+        // Auto-seguir el playhead cuando hay zoom activo
+        if (dur > 0 && state.lib.zoom > 1.05 && !state.lib.dragging) {
+          const frac = audio.currentTime / dur;
+          const span = 1 / state.lib.zoom;
+          if (frac > state.lib.viewStart + span * 0.85 || frac < state.lib.viewStart) {
+            state.lib.viewStart = Math.max(0, Math.min(1 - span, frac - span * 0.2));
+          }
+        }
         drawWaveform();
       }
       if (audio && !audio.paused) {
@@ -2616,11 +3108,7 @@
     async function saveTrackGrid(markVerified = false) {
       const d = state.lib.selectedDetail;
       if (!d) return;
-      const payload = {
-        id: d.id,
-        bpm: d.bpm,
-        first_downbeat_secs: d.first_downbeat_secs,
-      };
+      const payload = { id: d.id, bpm: d.bpm, first_downbeat_secs: d.first_downbeat_secs };
       if (markVerified) payload.verified = true;
       try {
         const res = await fetch("/api/library/track/grid", {
@@ -2632,11 +3120,10 @@
         const updated = await res.json();
         state.lib.selectedDetail = updated;
         const idx = state.lib.tracks.findIndex((t) => t.id === updated.id);
-        if (idx >= 0) {
-          state.lib.tracks[idx] = { ...state.lib.tracks[idx], ...updated };
-        }
+        if (idx >= 0) state.lib.tracks[idx] = { ...state.lib.tracks[idx], ...updated };
         _renderWaveMeta(updated);
-        renderLibrarySidebar();
+        _renderTrackAlert(updated);
+        renderPlaylistChecklist();
         renderLibraryTable();
         drawWaveform();
         if (markVerified) showToast("Beatgrid marcado como verificado.");
@@ -2685,8 +3172,7 @@
       if (taps.length >= 3) {
         let sum = 0;
         for (let i = 1; i < taps.length; i++) sum += taps[i] - taps[i - 1];
-        const avgMs = sum / (taps.length - 1);
-        const bpm = Math.round((60000 / avgMs) * 100) / 100;
+        const bpm = Math.round((60000 / (sum / (taps.length - 1))) * 100) / 100;
         if (bpm >= 50 && bpm <= 220) {
           d.bpm = bpm;
           _renderWaveMeta(d);
@@ -2698,22 +3184,19 @@
 
     function setLibAnalysisMode(mode) {
       state.lib.analysisMode = mode === "normal" ? "normal" : "electronic";
-      $("an-mode-elec").classList.toggle("active", state.lib.analysisMode === "electronic");
-      $("an-mode-norm").classList.toggle("active", state.lib.analysisMode === "normal");
-      $("lib-an-hint").textContent = state.lib.analysisMode === "electronic"
-        ? "Rango 85–175 BPM · anti half-tempo"
-        : "Rango 70–180 BPM · géneros acústicos / pop / urbano";
+      const isElec = state.lib.analysisMode === "electronic";
+      $("an-card-elec").classList.toggle("selected", isElec);
+      $("an-card-norm").classList.toggle("selected", !isElec);
+      $("an-card-elec").setAttribute("aria-pressed", String(isElec));
+      $("an-card-norm").setAttribute("aria-pressed", String(!isElec));
     }
 
-    async function startLibraryAnalysis() {
-      const visible = getVisibleLibTracks();
-      if (!visible.length) { showToast("No hay canciones en esta vista."); return; }
+    async function _startAnalysisForIds(ids) {
+      if (!ids.length) { showToast("No hay canciones seleccionadas."); return; }
       if (!state.lib.bridgeAvailable) { showToast("Motor rbxport no disponible en esta build."); return; }
-      const ids = visible.map((t) => t.id);
       const btn = $("lib-analyze-btn");
-      btn.disabled = true;
-      btn.querySelector("span").textContent = "Analizando…";
-      $("lib-an-status").textContent = `0 / ${ids.length}`;
+      if (btn) { btn.disabled = true; btn.querySelector("span").textContent = "Analizando…"; }
+      $("lib-an-status").textContent = `Analizando 0 / ${ids.length}…`;
       try {
         const res = await fetch("/api/library/analyze", {
           method: "POST",
@@ -2724,13 +3207,22 @@
         if (!res.ok) throw new Error(data.error || "No se pudo iniciar el análisis.");
         state.lib.analyzing = true;
         clearInterval(state.lib.anTimer);
-        state.lib.anTimer = setInterval(pollLibraryAnalysis, 500);
+        state.lib.anTimer = setInterval(pollLibraryAnalysis, 450);
         pollLibraryAnalysis();
       } catch (e) {
         showToast(e.message || "Error al iniciar análisis.");
-        btn.disabled = false;
-        btn.querySelector("span").textContent = "Analizar visibles";
+        if (btn) { btn.disabled = false; btn.querySelector("span").textContent = "Analizar seleccionadas"; }
       }
+    }
+
+    function startLibraryAnalysis() {
+      const tracks = getSelectedPlaylistTracks();
+      _startAnalysisForIds(tracks.map((t) => t.id));
+    }
+
+    function reanalyzeSelectedTrack() {
+      if (!state.lib.selectedId) return;
+      _startAnalysisForIds([state.lib.selectedId]);
     }
 
     async function pollLibraryAnalysis() {
@@ -2739,18 +3231,18 @@
         const st = await res.json();
         $("lib-an-status").textContent = st.busy
           ? `${st.done || 0} / ${st.total || 0} · ${st.current || ""}`
-          : "";
+          : "Análisis completado.";
         if (!st.busy) {
           clearInterval(state.lib.anTimer);
           state.lib.analyzing = false;
           const btn = $("lib-analyze-btn");
-          btn.disabled = false;
-          btn.querySelector("span").textContent = "Analizar visibles";
+          if (btn) { btn.disabled = false; btn.querySelector("span").textContent = "Analizar seleccionadas"; }
           if (st.error) {
             showToast(st.error);
           } else if (st.result) {
             const r = st.result;
-            showToast(`Análisis completado: ${r.analyzed} analizadas, ${r.doubtful} dudosas${r.errors ? `, ${r.errors} con error` : ""}.`);
+            const okN = r.analyzed != null ? r.analyzed : (r.ok || 0);
+            showToast(`Listo: ${okN} analizadas, ${r.doubtful || 0} dudosas${r.errors ? `, ${r.errors} con error` : ""}.`);
           }
           await loadLibrary();
         }
@@ -2776,24 +3268,222 @@
       }
     }
 
-    $("wave-wrap").addEventListener("click", (e) => {
+    /* ===== EXPORTACIÓN AL USB (PASO 3 DE LIBRERÍA) ===== */
+    function setExportKeepUnlisted(keep) {
+      state.lib.exportKeepUnlisted = !!keep;
+      $("exp-keep-card").classList.toggle("selected", state.lib.exportKeepUnlisted);
+      $("exp-sync-card").classList.toggle("selected", !state.lib.exportKeepUnlisted);
+      $("exp-keep-card").setAttribute("aria-pressed", String(state.lib.exportKeepUnlisted));
+      $("exp-sync-card").setAttribute("aria-pressed", String(!state.lib.exportKeepUnlisted));
+    }
+
+    function setExportCompat(el) {
+      document.querySelectorAll("#exp-compat-chips .chip").forEach((c) => c.classList.remove("active"));
+      el.classList.add("active");
+      state.lib.exportCompat = el.dataset.compat || "";
+    }
+
+    function updateUsbExportSummary() {
+      const tracks = getSelectedPlaylistTracks();
+      const plCount = state.lib.selectedPlaylists.length;
+      const doubtCnt = tracks.filter((t) => t.doubtful).length;
+      const el = $("usb-export-status");
+      if (el && !state.lib.exporting) {
+        el.textContent = plCount
+          ? `${plCount} playlist${plCount === 1 ? "" : "s"} · ${tracks.length} pistas${doubtCnt ? ` (${doubtCnt} dudosas)` : ""}`
+          : "Selecciona al menos una playlist en el Paso 1.";
+      }
+    }
+
+    async function loadUsbDrives() {
+      try {
+        const res = await fetch("/api/library/drives");
+        const data = await res.json();
+        state.lib.drives = data.drives || [];
+        const box = $("usb-drives-list");
+        if (!state.lib.drives.length) {
+          box.innerHTML = '<div class="an-hint">No se ha detectado ningún pendrive conectado. Conecta tu USB y pulsa «Detectar USB», o usa «Elegir carpeta…».</div>';
+          return;
+        }
+        const cur = $("usb-dest-input").value.trim();
+        box.innerHTML = state.lib.drives.map((d) => {
+          const sel = cur && cur.toUpperCase() === d.path.toUpperCase();
+          const warnFs = !d.cdj_compatible_fs ? " · ⚠ Formateado en " + d.filesystem + " (CDJs requieren FAT32/exFAT)" : ` · ${d.filesystem}`;
+          const pioneer = d.has_pioneer ? " · Ya tiene librería PIONEER (se hará backup)" : "";
+          return `
+            <button class="usb-item ${sel ? "selected" : ""}" onclick="selectUsbDrive('${escapeHtml(d.path.replace(/\\/g, "\\\\"))}')">
+              <div>
+                <strong>${escapeHtml(d.path)} ${escapeHtml(d.label)}</strong>
+                <span>${d.free_gb} GB libres de ${d.size_gb} GB${escapeHtml(warnFs)}${escapeHtml(pioneer)}</span>
+              </div>
+              <span class="act-pill ${d.cdj_compatible_fs ? "ok" : "warn"}">${escapeHtml(d.filesystem || "USB")}</span>
+            </button>`;
+        }).join("");
+      } catch {}
+    }
+
+    function selectUsbDrive(path) {
+      $("usb-dest-input").value = path;
+      loadUsbDrives();
+    }
+
+    async function pickUsbFolder() {
+      try {
+        const res = await fetch("/api/library/pick-usb", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ initial_dir: $("usb-dest-input").value.trim() }),
+        });
+        const data = await res.json();
+        if (data.folder) {
+          $("usb-dest-input").value = data.folder;
+          loadUsbDrives();
+        }
+      } catch {
+        showToast("No se pudo abrir el selector de carpetas.");
+      }
+    }
+
+    async function startUsbExport() {
+      const dest = $("usb-dest-input").value.trim();
+      if (!dest) { showToast("Elige primero un pendrive USB o carpeta destino."); return; }
+      if (!state.lib.selectedPlaylists.length) { showToast("Marca al menos una playlist en el Paso 1."); return; }
+      const btn = $("usb-export-btn");
+      btn.disabled = true;
+      btn.querySelector("span").textContent = "Exportando…";
+      $("usb-export-report").classList.add("hidden");
+      $("usb-export-status").textContent = "Preparando exportación…";
+      try {
+        const res = await fetch("/api/library/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            destination: dest,
+            playlist_ids: state.lib.selectedPlaylists,
+            keep_unlisted: state.lib.exportKeepUnlisted,
+            compatibility: state.lib.exportCompat || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "No se pudo iniciar la exportación.");
+        state.lib.exporting = true;
+        clearInterval(state.lib.expTimer);
+        state.lib.expTimer = setInterval(pollUsbExport, 500);
+        pollUsbExport();
+      } catch (e) {
+        showToast(e.message || "Error al iniciar la exportación.");
+        btn.disabled = false;
+        btn.querySelector("span").textContent = "Exportar al USB";
+      }
+    }
+
+    async function pollUsbExport() {
+      try {
+        const res = await fetch("/api/library/export/status");
+        const st = await res.json();
+        $("usb-export-status").textContent = st.busy
+          ? `${st.current || "Exportando…"} (${st.done || 0}/${st.total || 1})`
+          : "";
+        if (!st.busy) {
+          clearInterval(state.lib.expTimer);
+          state.lib.exporting = false;
+          const btn = $("usb-export-btn");
+          btn.disabled = false;
+          btn.querySelector("span").textContent = "Exportar al USB";
+          if (st.error) {
+            showToast(st.error);
+            $("usb-export-status").textContent = "Error: " + st.error;
+          } else if (st.result) {
+            const r = st.result;
+            const mb = Math.max(0, Math.round((r.bytes_copied || 0) / (1024 * 1024)));
+            const rep = $("usb-export-report");
+            rep.innerHTML = `
+              <strong>USB listo y verificado para CDJ / Rekordbox</strong>
+              <div>${r.tracks || 0} pistas · ${r.playlists || 0} playlists · ${mb} MB copiados${r.reused ? ` (${r.reused} reutilizadas)` : ""} · Device Library (export.pdb) ✓ · OneLibrary (exportLibrary.db) ${r.one_library ? "✓" : "—"} · Verificación ${r.verified ? "OK ✓" : "—"}</div>
+              ${r.backup_path ? `<div style="margin-top:4px;color:var(--label-2);font-size:12px;">Copia de seguridad guardada en: ${escapeHtml(r.backup_path)}</div>` : ""}`;
+            rep.classList.remove("hidden");
+            showToast("¡Exportación al USB completada y verificada!");
+            await loadLibrary();
+          }
+        }
+      } catch {}
+    }
+
+    // Interacción del minimapa y waveform RGB (zoom con rueda, arrastre, clic para saltar)
+    $("wave-overview-wrap").addEventListener("click", (e) => {
       const d = state.lib.selectedDetail;
       const audio = $("lib-audio");
       if (!d || !audio) return;
       const dur = d.duration_sec || audio.duration || 0;
       if (!(dur > 0)) return;
-      const rect = $("wave-wrap").getBoundingClientRect();
+      const rect = $("wave-overview-wrap").getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       audio.currentTime = frac * dur;
+      if (state.lib.zoom > 1.02) {
+        const span = 1 / state.lib.zoom;
+        state.lib.viewStart = Math.max(0, Math.min(1 - span, frac - span * 0.5));
+      }
       $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
       drawWaveform();
     });
+
+    $("wave-wrap").addEventListener("wheel", (e) => {
+      if (!state.lib.selectedDetail) return;
+      e.preventDefault();
+      const rect = $("wave-wrap").getBoundingClientRect();
+      const anchor = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const factor = e.deltaY < 0 ? 1.35 : (1 / 1.35);
+      setWaveZoom(state.lib.zoom * factor, anchor);
+    }, { passive: false });
+
+    $("wave-wrap").addEventListener("mousedown", (e) => {
+      if (!state.lib.selectedDetail) return;
+      state.lib.dragging = true;
+      state.lib.dragMoved = false;
+      state.lib.dragStartX = e.clientX;
+      state.lib.dragStartView = state.lib.viewStart;
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!state.lib.dragging) return;
+      const dx = e.clientX - state.lib.dragStartX;
+      if (Math.abs(dx) > 4) state.lib.dragMoved = true;
+      if (state.lib.zoom > 1.02 && state.lib.dragMoved) {
+        const rect = $("wave-wrap").getBoundingClientRect();
+        const span = 1 / state.lib.zoom;
+        const deltaFrac = -(dx / Math.max(1, rect.width)) * span;
+        state.lib.viewStart = Math.max(0, Math.min(1 - span, state.lib.dragStartView + deltaFrac));
+        drawWaveform();
+      }
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (!state.lib.dragging) return;
+      const moved = state.lib.dragMoved;
+      state.lib.dragging = false;
+      state.lib.dragMoved = false;
+      if (!moved) {
+        const d = state.lib.selectedDetail;
+        const audio = $("lib-audio");
+        if (!d || !audio) return;
+        const dur = d.duration_sec || audio.duration || 0;
+        if (!(dur > 0)) return;
+        const rect = $("wave-wrap").getBoundingClientRect();
+        const rel = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const span = 1 / state.lib.zoom;
+        const frac = state.lib.viewStart + rel * span;
+        audio.currentTime = Math.max(0, Math.min(dur, frac * dur));
+        $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
+        drawWaveform();
+      }
+    });
+
     $("lib-audio").addEventListener("ended", () => {
       $("lib-play-btn").textContent = "Reproducir";
       drawWaveform();
     });
     window.addEventListener("resize", () => {
-      if (state.step === 5) drawWaveform();
+      if (state.step === 5 && state.lib.substep === 2) drawWaveform();
     });
 
     function resetFlow() {

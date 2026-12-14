@@ -9,8 +9,13 @@ use std::process;
 use std::time::Instant;
 
 use rbl_analysis::{analyse_with, AnalysisPreset};
+use rbl_anlz::encode::{author as author_anlz, BandColumn, Existing};
+use rbl_anlz::Beat as AnlzBeat;
 use rbl_audio::decode_mono;
-use serde::Serialize;
+use rbl_export::{
+    export_with_options, CompatibilityFormat, ExportOptions, SourcePlaylist, SourceTrack,
+};
+use serde::{Deserialize, Serialize};
 
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "wav", "aiff", "aif", "m4a"];
 
@@ -42,6 +47,8 @@ struct TrackAnalysisOut {
     beats: Vec<[u32; 2]>,
     waveform: Vec<u8>,
     waveform_low: Vec<u8>,
+    waveform_mid: Vec<u8>,
+    waveform_high: Vec<u8>,
     peak: f32,
     rms: f32,
     doubtful: bool,
@@ -60,19 +67,26 @@ struct BatchSummaryOut {
     items: Vec<TrackAnalysisOut>,
 }
 
-fn downsample_waveform(cols: &[rbl_analysis::WaveformColumn], target: usize) -> (Vec<u8>, Vec<u8>) {
+fn downsample_waveform(
+    cols: &[rbl_analysis::WaveformColumn],
+    target: usize,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     if cols.is_empty() || target == 0 {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     }
     let n = cols.len();
     let out_len = target.min(n);
     let mut peaks = Vec::with_capacity(out_len);
     let mut lows = Vec::with_capacity(out_len);
+    let mut mids = Vec::with_capacity(out_len);
+    let mut highs = Vec::with_capacity(out_len);
     for i in 0..out_len {
         let start = i * n / out_len;
         let end = ((i + 1) * n / out_len).max(start + 1).min(n);
         let mut p_max = 0u8;
         let mut l_max = 0u8;
+        let mut m_max = 0u8;
+        let mut h_max = 0u8;
         for c in &cols[start..end] {
             if c.peak > p_max {
                 p_max = c.peak;
@@ -80,11 +94,19 @@ fn downsample_waveform(cols: &[rbl_analysis::WaveformColumn], target: usize) -> 
             if c.low > l_max {
                 l_max = c.low;
             }
+            if c.mid > m_max {
+                m_max = c.mid;
+            }
+            if c.high > h_max {
+                h_max = c.high;
+            }
         }
         peaks.push(p_max);
         lows.push(l_max);
+        mids.push(m_max);
+        highs.push(h_max);
     }
-    (peaks, lows)
+    (peaks, lows, mids, highs)
 }
 
 fn is_audio_file(p: &Path) -> bool {
@@ -151,6 +173,8 @@ fn analyze_one(path: &Path, preset: AnalysisPreset, mode_name: &str) -> TrackAna
                 beats: Vec::new(),
                 waveform: Vec::new(),
                 waveform_low: Vec::new(),
+                waveform_mid: Vec::new(),
+                waveform_high: Vec::new(),
                 peak: 0.0,
                 rms: 0.0,
                 doubtful: true,
@@ -206,7 +230,8 @@ fn analyze_one(path: &Path, preset: AnalysisPreset, mode_name: &str) -> TrackAna
         .iter()
         .map(|b| [b.time_ms, u32::from(b.beat_number)])
         .collect::<Vec<_>>();
-    let (waveform, waveform_low) = downsample_waveform(&res.waveform.columns, 600);
+    let (waveform, waveform_low, waveform_mid, waveform_high) =
+        downsample_waveform(&res.waveform.columns, 1600);
 
     TrackAnalysisOut {
         path: path.display().to_string(),
@@ -227,11 +252,273 @@ fn analyze_one(path: &Path, preset: AnalysisPreset, mode_name: &str) -> TrackAna
         beats,
         waveform,
         waveform_low,
+        waveform_mid,
+        waveform_high,
         peak: res.peak,
         rms: res.rms,
         doubtful: !reasons.is_empty(),
         doubtful_reasons: reasons,
         elapsed_ms: t0.elapsed().as_millis(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ExportTrackSpec {
+    id: u64,
+    source_path: String,
+    title: String,
+    artist: String,
+    #[serde(default)]
+    album: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    bpm: f64,
+    #[serde(default)]
+    duration_sec: f64,
+    #[serde(default)]
+    beats: Vec<[u32; 2]>,
+    #[serde(default)]
+    waveform: Vec<u8>,
+    #[serde(default)]
+    waveform_low: Vec<u8>,
+    #[serde(default)]
+    waveform_mid: Vec<u8>,
+    #[serde(default)]
+    waveform_high: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+struct ExportPlaylistSpec {
+    id: u64,
+    name: String,
+    track_indices: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct ExportUsbSpec {
+    destination: String,
+    #[serde(default = "default_true")]
+    keep_unlisted: bool,
+    #[serde(default)]
+    compatibility: Option<String>,
+    tracks: Vec<ExportTrackSpec>,
+    playlists: Vec<ExportPlaylistSpec>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+struct ExportUsbOut {
+    ok: bool,
+    error: Option<String>,
+    verified: bool,
+    one_library: bool,
+    tracks: usize,
+    playlists: usize,
+    bytes_copied: u64,
+    reused: usize,
+    converted: usize,
+    analysis_files: usize,
+    pdb_bytes: usize,
+    elapsed_ms: u64,
+    skipped: Vec<String>,
+    failed: Vec<String>,
+    warnings: Vec<String>,
+}
+
+fn build_band_columns(t: &ExportTrackSpec) -> Vec<BandColumn> {
+    let n = t.waveform.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    // CDJ scroll waveforms expect ~150 cols/sec; upscale/interpolate our 1600-pt RGB bands cleanly.
+    let target = ((t.duration_sec.max(1.0) * 150.0).round() as usize).clamp(400, 90_000);
+    let mut out = Vec::with_capacity(target);
+    for i in 0..target {
+        let src_idx = (i * n / target).min(n - 1);
+        let peak = t.waveform[src_idx];
+        let low = t.waveform_low.get(src_idx).copied().unwrap_or(peak / 2);
+        let mid = t.waveform_mid.get(src_idx).copied().unwrap_or(peak / 2);
+        let high = t.waveform_high.get(src_idx).copied().unwrap_or(peak / 3);
+        out.push(BandColumn { low, mid, high, peak });
+    }
+    out
+}
+
+fn run_export_usb(spec_path: &Path) {
+    let raw = match fs::read_to_string(spec_path) {
+        Ok(s) => s,
+        Err(e) => {
+            let out = ExportUsbOut {
+                ok: false,
+                error: Some(format!("No se pudo leer el archivo de exportación: {e}")),
+                verified: false,
+                one_library: false,
+                tracks: 0,
+                playlists: 0,
+                bytes_copied: 0,
+                reused: 0,
+                converted: 0,
+                analysis_files: 0,
+                pdb_bytes: 0,
+                elapsed_ms: 0,
+                skipped: Vec::new(),
+                failed: Vec::new(),
+                warnings: Vec::new(),
+            };
+            println!("{}", serde_json::to_string(&out).unwrap_or_default());
+            process::exit(1);
+        }
+    };
+    let spec: ExportUsbSpec = match serde_json::from_str(&raw) {
+        Ok(s) => s,
+        Err(e) => {
+            let out = ExportUsbOut {
+                ok: false,
+                error: Some(format!("JSON de exportación inválido: {e}")),
+                verified: false,
+                one_library: false,
+                tracks: 0,
+                playlists: 0,
+                bytes_copied: 0,
+                reused: 0,
+                converted: 0,
+                analysis_files: 0,
+                pdb_bytes: 0,
+                elapsed_ms: 0,
+                skipped: Vec::new(),
+                failed: Vec::new(),
+                warnings: Vec::new(),
+            };
+            println!("{}", serde_json::to_string(&out).unwrap_or_default());
+            process::exit(1);
+        }
+    };
+
+    let dest = PathBuf::from(&spec.destination);
+    let mut src_tracks = Vec::with_capacity(spec.tracks.len());
+    for t in &spec.tracks {
+        let tempo_x100 = (t.bpm.max(0.0) * 100.0).round().clamp(0.0, 65000.0) as u16;
+        let anlz_beats: Vec<AnlzBeat> = t
+            .beats
+            .iter()
+            .map(|b| AnlzBeat {
+                beat_number: (b[1].clamp(1, 4)) as u16,
+                tempo_x100: tempo_x100.max(1),
+                time_ms: b[0],
+            })
+            .collect();
+        let cols = build_band_columns(t);
+        let analysis = if !cols.is_empty() || !anlz_beats.is_empty() {
+            let af = author_anlz("", &anlz_beats, &cols, Existing::default());
+            vec![
+                ("DAT".to_string(), af.dat),
+                ("EXT".to_string(), af.ext),
+                ("2EX".to_string(), af.two_ex),
+            ]
+        } else {
+            Vec::new()
+        };
+
+        let fsize = fs::metadata(&t.source_path).map(|m| m.len()).unwrap_or(0);
+        src_tracks.push(SourceTrack {
+            id: t.id,
+            source_path: PathBuf::from(&t.source_path),
+            title: t.title.clone(),
+            artist: if t.artist.trim().is_empty() {
+                "Unknown Artist".to_string()
+            } else {
+                t.artist.clone()
+            },
+            album: t.album.clone(),
+            key: t.key.clone(),
+            bpm_x100: u32::from(tempo_x100),
+            duration_sec: t.duration_sec.round().clamp(0.0, 65535.0) as u16,
+            file_size: fsize,
+            analysis,
+            ..SourceTrack::default()
+        });
+    }
+
+    let src_playlists: Vec<SourcePlaylist> = spec
+        .playlists
+        .iter()
+        .map(|p| SourcePlaylist {
+            id: p.id,
+            name: p.name.clone(),
+            track_indices: p.track_indices.clone(),
+            ..SourcePlaylist::default()
+        })
+        .collect();
+
+    let compat = match spec.compatibility.as_deref() {
+        Some("mp3") => Some(CompatibilityFormat::Mp3),
+        Some("wav") => Some(CompatibilityFormat::Wav),
+        Some("aiff") => Some(CompatibilityFormat::Aiff),
+        _ => None,
+    };
+    let opts = ExportOptions {
+        keep_unlisted: spec.keep_unlisted,
+        compatibility: compat,
+        ..ExportOptions::default()
+    };
+
+    let mut on_prog = |p: &rbl_export::ExportProgress| {
+        eprintln!(
+            "PROGRESS|{}|{}|{}|{}",
+            p.stage, p.done, p.total, p.title
+        );
+    };
+
+    match export_with_options(&dest, &src_tracks, &src_playlists, &[], &opts, &mut on_prog) {
+        Ok(rep) => {
+            let out = ExportUsbOut {
+                ok: true,
+                error: None,
+                verified: rep.verified,
+                one_library: rep.one_library,
+                tracks: rep.tracks,
+                playlists: rep.playlists,
+                bytes_copied: rep.bytes_copied,
+                reused: rep.reused,
+                converted: rep.converted,
+                analysis_files: rep.analysis_files,
+                pdb_bytes: rep.pdb_bytes,
+                elapsed_ms: rep.elapsed_ms,
+                skipped: rep.skipped,
+                failed: rep.failed,
+                warnings: rep
+                    .warnings
+                    .into_iter()
+                    .map(|w| format!("{}: {}", w.title, w.reason))
+                    .collect(),
+            };
+            println!("{}", serde_json::to_string(&out).unwrap_or_default());
+        }
+        Err(e) => {
+            let out = ExportUsbOut {
+                ok: false,
+                error: Some(e.to_string()),
+                verified: false,
+                one_library: false,
+                tracks: 0,
+                playlists: 0,
+                bytes_copied: 0,
+                reused: 0,
+                converted: 0,
+                analysis_files: 0,
+                pdb_bytes: 0,
+                elapsed_ms: 0,
+                skipped: Vec::new(),
+                failed: Vec::new(),
+                warnings: Vec::new(),
+            };
+            println!("{}", serde_json::to_string(&out).unwrap_or_default());
+            process::exit(1);
+        }
     }
 }
 
@@ -266,12 +553,33 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         eprintln!(
-            "Uso:\n  rbxport-bridge analyze [--mode electronic|normal] [--csv salida.csv] <archivo_o_carpeta...>"
+            "Uso:\n  rbxport-bridge analyze [--mode electronic|normal] [--csv salida.csv] <archivo_o_carpeta...>\n  rbxport-bridge export-usb --spec <export.json>"
         );
         process::exit(0);
     }
 
     let cmd = args[0].as_str();
+    if cmd == "export-usb" {
+        let mut spec_path: Option<PathBuf> = None;
+        let mut i = 1;
+        while i < args.len() {
+            if args[i] == "--spec" && i + 1 < args.len() {
+                spec_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        match spec_path {
+            Some(p) => run_export_usb(&p),
+            None => {
+                eprintln!("Falta --spec <export.json>");
+                process::exit(2);
+            }
+        }
+        return;
+    }
+
     if cmd != "analyze" && cmd != "benchmark" {
         eprintln!("Subcomando no reconocido: {cmd}");
         process::exit(2);

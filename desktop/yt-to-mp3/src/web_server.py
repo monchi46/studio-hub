@@ -28,8 +28,10 @@ from src.audio.downloader import (
 from src.audio.library_store import (
     analyze_tracks_in_library,
     create_playlist as lib_create_playlist,
+    export_to_usb,
     get_library_state,
     get_track_detail,
+    list_usb_drives,
     register_downloaded_files,
     scan_folder_into_library,
     update_track_grid,
@@ -52,6 +54,15 @@ GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/re
 _PREVIEW_CACHE: dict[str, bytes] = {}
 _ANALYZE_LOCK = threading.Lock()
 _ANALYZE_STATE: dict[str, Any] = {
+    "busy": False,
+    "done": 0,
+    "total": 0,
+    "current": "",
+    "result": None,
+    "error": None,
+}
+_EXPORT_LOCK = threading.Lock()
+_EXPORT_STATE: dict[str, Any] = {
     "busy": False,
     "done": 0,
     "total": 0,
@@ -652,6 +663,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, dict(_ANALYZE_STATE))
             return
 
+        if path == "/api/library/drives":
+            self._send_json(200, {"drives": list_usb_drives()})
+            return
+
+        if path == "/api/library/export/status":
+            with _EXPORT_LOCK:
+                self._send_json(200, dict(_EXPORT_STATE))
+            return
+
         if path == "/api/library/audio":
             qs = parse_qs(urlparse(self.path).query)
             tid = int((qs.get("id") or ["0"])[0] or 0)
@@ -1048,6 +1068,62 @@ class _Handler(BaseHTTPRequestHandler):
 
             threading.Thread(target=_run_an, daemon=True).start()
             self._send_json(200, {"started": True, "count": len(track_ids), "mode": mode})
+            return
+
+        if path == "/api/library/pick-usb":
+            chosen = _pick_folder_dialog(str(body.get("initial_dir") or ""))
+            self._send_json(200, {"folder": chosen})
+            return
+
+        if path == "/api/library/export":
+            dest = str(body.get("destination") or "").strip()
+            pl_ids = [int(x) for x in (body.get("playlist_ids") or []) if str(x).isdigit()]
+            keep_unlisted = bool(body.get("keep_unlisted", True))
+            compatibility = str(body.get("compatibility") or "").strip().lower() or None
+            if not dest:
+                self._send_json(400, {"error": "Elige primero un pendrive o carpeta de destino."})
+                return
+            with _EXPORT_LOCK:
+                if _EXPORT_STATE["busy"]:
+                    self._send_json(409, {"error": "Ya hay una exportación al USB en curso."})
+                    return
+                _EXPORT_STATE.update({
+                    "busy": True,
+                    "done": 0,
+                    "total": 1,
+                    "current": "Preparando exportación CDJ…",
+                    "result": None,
+                    "error": None,
+                })
+
+            def _run_exp() -> None:
+                try:
+                    def _prog(d: int, t: int, msg: str) -> None:
+                        with _EXPORT_LOCK:
+                            _EXPORT_STATE["done"] = d
+                            _EXPORT_STATE["total"] = max(1, t)
+                            _EXPORT_STATE["current"] = msg
+
+                    res = export_to_usb(
+                        dest,
+                        pl_ids,
+                        keep_unlisted=keep_unlisted,
+                        compatibility=compatibility,
+                        progress_cb=_prog,
+                    )
+                    with _EXPORT_LOCK:
+                        _EXPORT_STATE["result"] = res
+                        _EXPORT_STATE["done"] = _EXPORT_STATE["total"]
+                        _EXPORT_STATE["current"] = "Exportación verificada y completada."
+                except Exception as exc:  # noqa: BLE001
+                    with _EXPORT_LOCK:
+                        _EXPORT_STATE["error"] = str(exc)
+                finally:
+                    with _EXPORT_LOCK:
+                        _EXPORT_STATE["busy"] = False
+
+            threading.Thread(target=_run_exp, daemon=True).start()
+            self._send_json(200, {"started": True})
             return
 
         self._send_json(404, {"error": "Not found"})

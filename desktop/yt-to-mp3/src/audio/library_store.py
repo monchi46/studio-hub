@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable
@@ -23,10 +25,14 @@ AUDIO_EXTS = {".mp3", ".flac", ".wav", ".aiff", ".aif", ".m4a"}
 _DB_LOCK = threading.Lock()
 
 
-def _db_path() -> Path:
+def _data_dir() -> Path:
     base = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "YTtoMP3"
     base.mkdir(parents=True, exist_ok=True)
-    return base / "library.db"
+    return base
+
+
+def _db_path() -> Path:
+    return _data_dir() / "library.db"
 
 
 def find_bridge_binary() -> Path | None:
@@ -46,6 +52,21 @@ def find_bridge_binary() -> Path | None:
         if c.is_file():
             return c
     return None
+
+
+def _find_ffmpeg() -> str | None:
+    exe_name = "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        for base in (exe_dir, Path(getattr(sys, "_MEIPASS", exe_dir))):
+            cand = base / "bin" / exe_name
+            if cand.is_file():
+                return str(cand)
+    root = Path(__file__).resolve().parents[2]
+    cand = root / "bin" / exe_name
+    if cand.is_file():
+        return str(cand)
+    return shutil.which("ffmpeg")
 
 
 def _connect() -> sqlite3.Connection:
@@ -76,8 +97,11 @@ def _connect() -> sqlite3.Connection:
             beats_json TEXT DEFAULT '[]',
             waveform_json TEXT DEFAULT '[]',
             waveform_low_json TEXT DEFAULT '[]',
+            waveform_mid_json TEXT DEFAULT '[]',
+            waveform_high_json TEXT DEFAULT '[]',
             doubtful INTEGER DEFAULT 0,
             doubtful_reasons TEXT DEFAULT '[]',
+            last_error TEXT DEFAULT '',
             verified INTEGER DEFAULT 0,
             exported INTEGER DEFAULT 0,
             analyzed_at REAL DEFAULT 0,
@@ -91,6 +115,14 @@ def _connect() -> sqlite3.Connection:
         );
         """
     )
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(tracks)").fetchall()}
+    for col, ddl in (
+        ("waveform_mid_json", "TEXT DEFAULT '[]'"),
+        ("waveform_high_json", "TEXT DEFAULT '[]'"),
+        ("last_error", "TEXT DEFAULT ''"),
+    ):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {ddl}")
     return conn
 
 
@@ -232,7 +264,7 @@ def get_library_state() -> dict[str, Any]:
             """
             SELECT id, path, filename, title, artist, duration_sec, bpm, confidence,
                    key_name, key_camelot, analysis_mode, first_beat_secs, first_downbeat_secs,
-                   doubtful, doubtful_reasons, verified, exported, analyzed_at
+                   doubtful, doubtful_reasons, last_error, verified, exported, analyzed_at
             FROM tracks
             ORDER BY updated_at DESC, id DESC
             """
@@ -242,6 +274,7 @@ def get_library_state() -> dict[str, Any]:
                 reasons = json.loads(r["doubtful_reasons"] or "[]")
             except Exception:
                 reasons = []
+            an_at = float(r["analyzed_at"] or 0.0)
             tracks.append({
                 "id": tid,
                 "path": str(r["path"]),
@@ -259,9 +292,11 @@ def get_library_state() -> dict[str, Any]:
                 "first_downbeat_secs": float(r["first_downbeat_secs"] or 0.0),
                 "doubtful": bool(r["doubtful"]) and not bool(r["verified"]),
                 "doubtful_reasons": reasons,
+                "last_error": str(r["last_error"] or ""),
                 "verified": bool(r["verified"]),
                 "exported": bool(r["exported"]),
-                "analyzed": float(r["analyzed_at"] or 0.0) > 0.0,
+                "analyzed": an_at > 0.0,
+                "analyzed_at": an_at,
                 "playlist_ids": pl_map.get(tid, []),
             })
     return {
@@ -276,6 +311,7 @@ def get_track_detail(track_id: int) -> dict[str, Any] | None:
         r = conn.execute("SELECT * FROM tracks WHERE id = ?", (int(track_id),)).fetchone()
         if not r:
             return None
+        an_at = float(r["analyzed_at"] or 0.0)
         return {
             "id": int(r["id"]),
             "path": str(r["path"]),
@@ -293,12 +329,85 @@ def get_track_detail(track_id: int) -> dict[str, Any] | None:
             "beats": json.loads(r["beats_json"] or "[]"),
             "waveform": json.loads(r["waveform_json"] or "[]"),
             "waveform_low": json.loads(r["waveform_low_json"] or "[]"),
+            "waveform_mid": json.loads(r["waveform_mid_json"] or "[]"),
+            "waveform_high": json.loads(r["waveform_high_json"] or "[]"),
             "doubtful": bool(r["doubtful"]) and not bool(r["verified"]),
             "doubtful_reasons": json.loads(r["doubtful_reasons"] or "[]"),
+            "last_error": str(r["last_error"] or ""),
             "verified": bool(r["verified"]),
             "exported": bool(r["exported"]),
-            "analyzed": float(r["analyzed_at"] or 0.0) > 0.0,
+            "analyzed": an_at > 0.0,
+            "analyzed_at": an_at,
         }
+
+
+def _subprocess_kwargs(timeout: int = 90) -> dict[str, Any]:
+    kw: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+    }
+    if sys.platform == "win32":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return kw
+
+
+def _run_bridge_analyze_one(bridge: Path, fpath: str, mode: str) -> tuple[dict[str, Any] | None, str]:
+    """Ejecuta rbxport-bridge sobre un archivo; si falla el decoder, reintenta decodificando a WAV con FFmpeg."""
+    def _invoke(target: str) -> tuple[dict[str, Any] | None, str]:
+        proc = subprocess.run([str(bridge), "analyze", "--mode", mode, target], **_subprocess_kwargs(90))
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or f"código {proc.returncode}").strip()
+            return None, err[:240]
+        try:
+            payload = json.loads(proc.stdout)
+        except Exception as exc:  # noqa: BLE001
+            return None, f"Respuesta inválida del motor: {exc}"
+        items = payload.get("items") or []
+        if not items:
+            return None, "El motor no devolvió resultados."
+        it = items[0]
+        if not it.get("ok"):
+            return None, str(it.get("error") or "No se pudo decodificar el audio.")
+        return it, ""
+
+    it, err = _invoke(fpath)
+    if it is not None:
+        return it, ""
+
+    # Fallback automático con FFmpeg -> WAV PCM limpio (arregla MP3 con tags corruptos, M4A, Opus, etc.)
+    ffmpeg = _find_ffmpeg()
+    if not ffmpeg:
+        return None, err
+    tmp_wav: Path | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix="rbx_dec_", suffix=".wav")
+        os.close(fd)
+        tmp_wav = Path(tmp_name)
+        ff = subprocess.run(
+            [
+                ffmpeg, "-y", "-v", "error", "-i", fpath,
+                "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le",
+                str(tmp_wav),
+            ],
+            **_subprocess_kwargs(60),
+        )
+        if ff.returncode == 0 and tmp_wav.is_file() and tmp_wav.stat().st_size > 4096:
+            it2, err2 = _invoke(str(tmp_wav))
+            if it2 is not None:
+                return it2, ""
+            return None, err2 or err
+        return None, err
+    except Exception as exc:  # noqa: BLE001
+        return None, f"{err} (fallback FFmpeg: {exc})"
+    finally:
+        if tmp_wav and tmp_wav.exists():
+            try:
+                tmp_wav.unlink()
+            except OSError:
+                pass
 
 
 def analyze_tracks_in_library(
@@ -333,22 +442,24 @@ def analyze_tracks_in_library(
             progress_cb(idx - 1, total, f"Analizando ({idx}/{total}): {fname}")
         if not Path(fpath).is_file():
             errors += 1
+            with _DB_LOCK, _connect() as conn:
+                conn.execute(
+                    "UPDATE tracks SET last_error = ?, updated_at = ? WHERE id = ?",
+                    ("Archivo no encontrado en disco.", time.time(), tid),
+                )
+                conn.commit()
             continue
-        cmd = [str(bridge), "analyze", "--mode", mode, fpath]
-        kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": 90}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            proc = subprocess.run(cmd, **kwargs)
-            if proc.returncode != 0:
+            it, err_msg = _run_bridge_analyze_one(bridge, fpath, mode)
+            if it is None:
                 errors += 1
+                with _DB_LOCK, _connect() as conn:
+                    conn.execute(
+                        "UPDATE tracks SET last_error = ?, updated_at = ? WHERE id = ?",
+                        (err_msg or "No se pudo analizar la pista.", time.time(), tid),
+                    )
+                    conn.commit()
                 continue
-            payload = json.loads(proc.stdout)
-            items = payload.get("items") or []
-            if not items or not items[0].get("ok"):
-                errors += 1
-                continue
-            it = items[0]
             ok_count += 1
             if it.get("doubtful"):
                 doubt_count += 1
@@ -360,7 +471,8 @@ def analyze_tracks_in_library(
                         bpm = ?, confidence = ?, key_name = ?, key_camelot = ?,
                         analysis_mode = ?, first_beat_secs = ?, first_downbeat_secs = ?,
                         beats_json = ?, waveform_json = ?, waveform_low_json = ?,
-                        doubtful = ?, doubtful_reasons = ?, verified = 0,
+                        waveform_mid_json = ?, waveform_high_json = ?,
+                        doubtful = ?, doubtful_reasons = ?, last_error = '', verified = 0,
                         analyzed_at = ?, updated_at = ?
                     WHERE id = ?
                     """,
@@ -377,6 +489,8 @@ def analyze_tracks_in_library(
                         json.dumps(it.get("beats") or []),
                         json.dumps(it.get("waveform") or []),
                         json.dumps(it.get("waveform_low") or []),
+                        json.dumps(it.get("waveform_mid") or []),
+                        json.dumps(it.get("waveform_high") or []),
                         1 if it.get("doubtful") else 0,
                         json.dumps(it.get("doubtful_reasons") or [], ensure_ascii=False),
                         time.time(),
@@ -385,12 +499,25 @@ def analyze_tracks_in_library(
                     ),
                 )
                 conn.commit()
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
             errors += 1
+            with _DB_LOCK, _connect() as conn:
+                conn.execute(
+                    "UPDATE tracks SET last_error = ?, updated_at = ? WHERE id = ?",
+                    (str(exc)[:240], time.time(), tid),
+                )
+                conn.commit()
         if progress_cb:
             progress_cb(idx, total, f"({idx}/{total}) {fname}")
 
-    return {"total": total, "ok": ok_count, "doubtful": doubt_count, "errors": errors, "mode": mode}
+    return {
+        "total": total,
+        "ok": ok_count,
+        "analyzed": ok_count,
+        "doubtful": doubt_count,
+        "errors": errors,
+        "mode": mode,
+    }
 
 
 def update_track_grid(
@@ -410,7 +537,6 @@ def update_track_grid(
     beats: list[list[int]] = []
     if new_bpm > 20.0 and dur > 0.0:
         period = 60.0 / new_bpm
-        # Retroceder hasta antes de t=0 para numerar correctamente 1..4 con downbeat exacto en new_db
         k_start = int(-(new_db // period))
         t = new_db + k_start * period
         beat_idx = k_start
@@ -420,7 +546,7 @@ def update_track_grid(
                 beats.append([int(round(t * 1000.0)), beat_num])
             beat_idx += 1
             t = new_db + beat_idx * period
-    is_ver = bool(verified) if verified is not None else True
+    is_ver = bool(verified) if verified is not None else False
     with _DB_LOCK, _connect() as conn:
         conn.execute(
             """
@@ -437,7 +563,7 @@ def update_track_grid(
                 new_db,
                 json.dumps(beats),
                 0 if is_ver else (1 if detail["doubtful"] else 0),
-                1 if is_ver else 0,
+                1 if is_ver else (1 if detail["verified"] else 0),
                 time.time(),
                 time.time(),
                 int(track_id),
@@ -445,3 +571,222 @@ def update_track_grid(
         )
         conn.commit()
     return get_track_detail(track_id)
+
+
+def list_usb_drives() -> list[dict[str, Any]]:
+    """Detecta unidades USB extraíbles en Windows (con sistema de archivos y espacio libre)."""
+    if sys.platform != "win32":
+        return []
+    ps = (
+        "Get-CimInstance Win32_LogicalDisk -Filter \"DriveType=2\" | "
+        "Select-Object DeviceID,VolumeName,FileSystem,FreeSpace,Size | ConvertTo-Json -Compress"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            **_subprocess_kwargs(10),
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return []
+        raw = json.loads(proc.stdout)
+        items = raw if isinstance(raw, list) else [raw]
+        drives = []
+        for d in items:
+            dev = str(d.get("DeviceID") or "").strip()
+            if not dev:
+                continue
+            root = dev + "\\"
+            fs = str(d.get("FileSystem") or "").upper()
+            free_b = int(d.get("FreeSpace") or 0)
+            size_b = int(d.get("Size") or 0)
+            drives.append({
+                "path": root,
+                "label": str(d.get("VolumeName") or "USB").strip() or "USB",
+                "filesystem": fs,
+                "free_gb": round(free_b / (1024 ** 3), 2),
+                "size_gb": round(size_b / (1024 ** 3), 2),
+                "cdj_compatible_fs": fs in ("FAT32", "EXFAT", "FAT"),
+                "has_pioneer": (Path(root) / "PIONEER").is_dir(),
+            })
+        return drives
+    except Exception:
+        return []
+
+
+def backup_pioneer_folder(destination: Path) -> str | None:
+    """Guarda copia de seguridad de PIONEER/rekordbox antes de modificar un USB existente."""
+    rb_dir = destination / "PIONEER" / "rekordbox"
+    if not rb_dir.is_dir():
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bkp_root = _data_dir() / "usb_backups" / f"backup-{stamp}" / "PIONEER"
+    try:
+        bkp_root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(rb_dir, bkp_root / "rekordbox", dirs_exist_ok=True)
+        devset = destination / "PIONEER" / "DEVSETTING.DAT"
+        if devset.is_file():
+            shutil.copy2(devset, bkp_root / "DEVSETTING.DAT")
+        return str(bkp_root.parent)
+    except Exception:
+        return None
+
+
+def export_to_usb(
+    destination: str,
+    playlist_ids: list[int],
+    *,
+    keep_unlisted: bool = True,
+    compatibility: str | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
+    """Exporta las playlists seleccionadas a un USB/carpeta compatible con CDJ/Rekordbox vía rbl-export."""
+    bridge = find_bridge_binary()
+    if bridge is None:
+        raise RuntimeError("No se encontró el motor rbxport-bridge.")
+    dest = Path(destination).expanduser()
+    if not dest.is_dir():
+        raise RuntimeError(f"La carpeta o USB de destino no existe: {destination}")
+
+    with _DB_LOCK, _connect() as conn:
+        if playlist_ids:
+            q_marks = ",".join("?" for _ in playlist_ids)
+            pls = conn.execute(
+                f"SELECT id, name FROM playlists WHERE id IN ({q_marks}) ORDER BY id",
+                [int(x) for x in playlist_ids],
+            ).fetchall()
+        else:
+            pls = conn.execute("SELECT id, name FROM playlists ORDER BY id").fetchall()
+        if not pls:
+            raise RuntimeError("Selecciona al menos una playlist con canciones.")
+
+        track_index: dict[int, int] = {}
+        spec_tracks: list[dict[str, Any]] = []
+        spec_playlists: list[dict[str, Any]] = []
+
+        for pl in pls:
+            pl_id = int(pl["id"])
+            rows = conn.execute(
+                """
+                SELECT t.*
+                FROM playlist_tracks pt
+                JOIN tracks t ON t.id = pt.track_id
+                WHERE pt.playlist_id = ?
+                ORDER BY pt.position ASC, pt.track_id ASC
+                """,
+                (pl_id,),
+            ).fetchall()
+            indices: list[int] = []
+            for r in rows:
+                p = Path(str(r["path"]))
+                if not p.is_file():
+                    continue
+                tid = int(r["id"])
+                if tid not in track_index:
+                    track_index[tid] = len(spec_tracks)
+                    spec_tracks.append({
+                        "id": tid,
+                        "source_path": str(p),
+                        "title": str(r["title"] or p.stem),
+                        "artist": str(r["artist"] or "Unknown Artist"),
+                        "album": str(pl["name"] or ""),
+                        "key": str(r["key_name"] or ""),
+                        "bpm": float(r["bpm"] or 0.0),
+                        "duration_sec": float(r["duration_sec"] or 0.0),
+                        "beats": json.loads(r["beats_json"] or "[]"),
+                        "waveform": json.loads(r["waveform_json"] or "[]"),
+                        "waveform_low": json.loads(r["waveform_low_json"] or "[]"),
+                        "waveform_mid": json.loads(r["waveform_mid_json"] or "[]"),
+                        "waveform_high": json.loads(r["waveform_high_json"] or "[]"),
+                    })
+                indices.append(track_index[tid])
+            if indices:
+                spec_playlists.append({
+                    "id": pl_id,
+                    "name": str(pl["name"]),
+                    "track_indices": indices,
+                })
+
+    if not spec_tracks:
+        raise RuntimeError("No hay archivos de audio válidos en las playlists seleccionadas.")
+
+    if progress_cb:
+        progress_cb(0, len(spec_tracks), "Creando copia de seguridad de seguridad (si aplica)…")
+    backup_path = backup_pioneer_folder(dest)
+
+    spec_obj = {
+        "destination": str(dest),
+        "keep_unlisted": bool(keep_unlisted),
+        "compatibility": compatibility if compatibility in ("mp3", "wav", "aiff") else None,
+        "tracks": spec_tracks,
+        "playlists": spec_playlists,
+    }
+
+    fd, spec_file = tempfile.mkstemp(prefix="rbx_export_", suffix=".json")
+    os.close(fd)
+    spec_path = Path(spec_file)
+    try:
+        spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
+        if progress_cb:
+            progress_cb(0, len(spec_tracks), "Exportando audios, waveforms y bases CDJ (export.pdb + OneLibrary)…")
+
+        kw = _subprocess_kwargs(600)
+        kw.pop("capture_output", None)
+        kw.pop("timeout", None)
+        proc = subprocess.Popen(
+            [str(bridge), "export-usb", "--spec", str(spec_path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **kw,
+        )
+
+        # Leer progreso desde stderr en tiempo real
+        stderr_lines: list[str] = []
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            s = line.strip()
+            if s.startswith("PROGRESS|"):
+                parts = s.split("|", 4)
+                if len(parts) == 5 and progress_cb:
+                    stage, done_s, tot_s, title = parts[1], parts[2], parts[3], parts[4]
+                    stage_es = {
+                        "checking": "Comprobando USB",
+                        "copying": "Copiando audio",
+                        "database": "Escribiendo export.pdb y OneLibrary",
+                        "verifying": "Verificando integridad",
+                        "publishing": "Publicando cambios",
+                    }.get(stage, stage)
+                    try:
+                        progress_cb(int(done_s), max(1, int(tot_s)), f"{stage_es}: {title}" if title else stage_es)
+                    except ValueError:
+                        pass
+            elif s:
+                stderr_lines.append(s)
+
+        stdout_text = proc.stdout.read() if proc.stdout else ""
+        ret = proc.wait(timeout=600)
+        try:
+            rep = json.loads(stdout_text.strip().splitlines()[-1]) if stdout_text.strip() else {}
+        except Exception:
+            rep = {}
+
+        if ret != 0 or not rep.get("ok"):
+            err = rep.get("error") or (" ".join(stderr_lines[-3:])) or f"Error al exportar (código {ret})."
+            raise RuntimeError(err)
+
+        exported_ids = list(track_index.keys())
+        with _DB_LOCK, _connect() as conn:
+            conn.executemany(
+                "UPDATE tracks SET exported = 1, updated_at = ? WHERE id = ?",
+                [(time.time(), tid) for tid in exported_ids],
+            )
+            conn.commit()
+
+        rep["backup_path"] = backup_path
+        rep["destination"] = str(dest)
+        return rep
+    finally:
+        if spec_path.exists():
+            try:
+                spec_path.unlink()
+            except OSError:
+                pass
