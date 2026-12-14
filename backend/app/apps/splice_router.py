@@ -28,6 +28,7 @@ from app.core.radar_fetcher import (
     clean_html_summary,
     dedupe_radar_items,
     fetch_all_radar_items,
+    is_gate_download_url,
     query_term_sets,
     query_tokens,
     relevance_score,
@@ -1030,11 +1031,18 @@ async def resolve_radar_download_endpoint(
                     "FROM splice.radar_items WHERE id = $1::uuid", payload.item_id)
             if row:
                 item_uuid = row["id"]
-                if row["download_url"]:
+                # Cache anterior a PR #24: un gate de PasteIndex
+                # guardado como download_url abre la raiz de
+                # Kits4Beats desde MonchiHub (Referer + verificacion
+                # humana). Se descarta, se re-resuelve y el UPDATE de
+                # abajo sobrescribe la fila con el post/host directo.
+                if row["download_url"] and not is_gate_download_url(row["download_url"]) \
+                        and row["download_host"] != "PasteIndex":
                     return {"ok": True, "download_url": row["download_url"],
                             "host": row["download_host"],
-                            "mode": "open_tab" if row["download_host"] in ("Mega", "MediaFire", "PasteIndex") else "redirect",
-                            "fallback_url": row["url"]}
+                            "mode": "open_tab" if row["download_host"] in ("Mega", "MediaFire", "Kits4Beats") else "redirect",
+                            "fallback_url": row["url"],
+                            "gate": row["download_host"] == "Kits4Beats"}
         except Exception:
             item_uuid = None
     result = await resolve_radar_download(payload.url, payload.source)
