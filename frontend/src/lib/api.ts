@@ -39,7 +39,27 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs?: number
+): Promise<T> {
+  // Timeout duro opcional: sin él, una petición colgada dejaba la UI
+  // en "buscando…" para siempre.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (timeoutMs && !init.signal) {
+    const ctrl = new AbortController();
+    timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    init = { ...init, signal: ctrl.signal };
+  }
+  try {
+    return await apiFetchInner<T>(path, init);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function apiFetchInner<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(init.headers);
   if (token) {
@@ -75,7 +95,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
       }
       return (await resp.json()) as T;
     } catch (err) {
-      if (attempt < maxAttempts && err instanceof TypeError) {
+      if (attempt < maxAttempts && err instanceof TypeError && !init.signal?.aborted) {
         await sleep(1400);
         continue;
       }
@@ -319,7 +339,7 @@ export async function fetchRadarItems(params: {
   if (params.q) sp.set("q", params.q);
   if (params.includeDismissed) sp.set("include_dismissed", "true");
   if (params.savedOnly) sp.set("saved_only", "true");
-  return apiFetch(`/api/splice/radar?${sp.toString()}`);
+  return apiFetch(`/api/splice/radar?${sp.toString()}`, {}, 15000);
 }
 
 export async function fetchRadarSources(): Promise<{ sources: RadarSourceStat[] }> {
@@ -366,7 +386,9 @@ export async function searchRadarSourcesLive(params: {
   if (params.category && params.category !== "all") sp.set("category", params.category);
   if (params.includeDismissed) sp.set("include_dismissed", "true");
   if (params.savedOnly) sp.set("saved_only", "true");
-  return apiFetch(`/api/splice/radar/search?${sp.toString()}`);
+  // El backend acota la búsqueda en vivo a ~24 s; 30 s aquí es el
+  // plazo duro para que la UI nunca se quede colgada.
+  return apiFetch(`/api/splice/radar/search?${sp.toString()}`, {}, 30000);
 }
 
 export async function fetchRecommendedRadarItems(

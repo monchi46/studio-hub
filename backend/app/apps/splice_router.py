@@ -869,7 +869,15 @@ async def search_radar_sources_live(
     guarda los resultados nuevos en Neon y devuelve todos los resultados combinados.
     """
     clean_q = q.strip()
-    live_items = await search_all_radar_sources(clean_q, target_source=source, limit_per_source=25)
+    # Plazo duro: la búsqueda en vivo nunca cuelga la petición; si se
+    # pasa, se responde con lo ya guardado en Neon.
+    try:
+        live_items = await asyncio.wait_for(
+            search_all_radar_sources(clean_q, target_source=source, limit_per_source=25),
+            timeout=24.0,
+        )
+    except Exception:
+        live_items = []
 
     pool = get_db_pool()
     user_id = user["sub"]

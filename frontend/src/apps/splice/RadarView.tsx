@@ -251,7 +251,13 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
         // cuanto cada vía responde. Nada de 16-23 s de esqueletos.
         setLiveSearchInfo(`Buscando "${cleanQ}" en las fuentes…`);
         let current: RadarItem[] = [];
+        // Una vía lenta puede responder DESPUÉS del plazo: sin esta
+        // bandera, su show(..., false) volvía a poner "buscando en el
+        // resto de fuentes" y ya nadie lo cerraba (cuelgue de maajins).
+        let finished = false;
         const show = (items: RadarItem[], done: boolean) => {
+          if (done) finished = true;
+          done = done || finished;
           if (seq !== loadSeqRef.current) return;
           current = mergeRadarLists(current, items, cleanQ);
           setItems(current);
@@ -314,9 +320,12 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             hubError = err;
           });
 
+        // Plazo duro alineado con el backend (índice hasta 20 s): a los
+        // 28 s la búsqueda se marca completada con lo que haya, y lo
+        // que llegue tarde se suma sin reabrir el "buscando…".
         await Promise.race([
           Promise.allSettled([neonPromise, browserPromise, hubPromise]),
-          new Promise((resolve) => setTimeout(resolve, 12000)),
+          new Promise((resolve) => setTimeout(resolve, 28000)),
         ]);
         if (seq !== loadSeqRef.current) return;
         if (hubError && current.length === 0) throw hubError;
