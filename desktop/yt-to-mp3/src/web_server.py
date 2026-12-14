@@ -111,21 +111,36 @@ def _download_and_run_installer(download_url: str, asset_name: str) -> None:
     with urllib.request.urlopen(req, timeout=180.0) as resp, dest.open("wb") as f:
         shutil.copyfileobj(resp, f)
     if sys.platform == "win32":
+        pid = os.getpid()
         exe_path = Path(sys.executable) if getattr(sys, "frozen", False) else None
-        relaunch_line = f'start "" "{exe_path}"\r\n' if (exe_path and exe_path.is_file()) else ""
-        launcher = Path(tempfile.gettempdir()) / "yttomp3_auto_update.cmd"
-        script = (
-            "@echo off\r\n"
-            "timeout /t 1 /nobreak >nul\r\n"
-            f'"{dest}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS\r\n'
-            f'del /f /q "{dest}" >nul 2>&1\r\n'
-            + relaunch_line
-            + 'del /f /q "%~f0" >nul 2>&1\r\n'
+        ps_dest = str(dest).replace("'", "''")
+        ps_exe = str(exe_path).replace("'", "''") if (exe_path and exe_path.is_file()) else ""
+        relaunch_block = (
+            "Start-Sleep -Milliseconds 700\n"
+            "if (-not (Get-Process -Name 'YTtoMP3' -ErrorAction SilentlyContinue)) {\n"
+            f"  Start-Process -FilePath '{ps_exe}'\n"
+            "}\n"
+            if ps_exe
+            else ""
         )
-        launcher.write_text(script, encoding="utf-8")
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-        subprocess.Popen(["cmd.exe", "/c", str(launcher)], creationflags=flags, close_fds=True)
-        threading.Timer(0.4, lambda: os._exit(0)).start()
+        ps_script = (
+            "$ErrorActionPreference = 'SilentlyContinue'\n"
+            f"Wait-Process -Id {pid} -Timeout 12\n"
+            "Start-Sleep -Milliseconds 600\n"
+            f"Start-Process -FilePath '{ps_dest}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS' -Wait\n"
+            f"Remove-Item -LiteralPath '{ps_dest}' -Force\n"
+            + relaunch_block
+            + "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force\n"
+        )
+        launcher = Path(tempfile.gettempdir()) / "yttomp3_auto_update.ps1"
+        launcher.write_text(ps_script, encoding="utf-8-sig")
+        ps_bin = shutil.which("powershell.exe") or "powershell.exe"
+        subprocess.Popen(
+            [ps_bin, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", str(launcher)],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            close_fds=True,
+        )
+        threading.Timer(0.8, lambda: os._exit(0)).start()
 
 
 def _config_path() -> Path:

@@ -1,8 +1,7 @@
 {
-  "version": "1.5.6",
+  "version": "1.5.7",
   "date": "2026-12-14",
   "changes": [
-    "Reintento automático en 320 al final de la playlist: si una pista da tiempo de espera agotado con @deezload2bot, se reintenta automáticamente al terminar la cola antes de caer a Modo directo.",
-    "Nuevo botón «Reintentar en 320» en el informe final para volver a intentar mejorar a 320 real cualquier pista que haya bajado en Modo directo."
+    "Corregida la actualización silenciosa en 1 clic: reemplaza el lanzador cmd.exe por PowerShell oculto (Wait-Process + Start-Process -Wait) y añade reinicio nativo en Inno Setup para que la app cierre, se actualice sin asistente y se reabra sola ya actualizada."
   ]
 }
