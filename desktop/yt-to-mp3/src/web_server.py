@@ -164,6 +164,7 @@ def _load_config() -> dict[str, Any]:
         "org_mode": "playlist",
         "allow_soundcloud_fallback": True,
         "quality_mode": "direct",
+        "onboarding_done": False,
     }
     p = _config_path()
     if p.exists():
@@ -605,6 +606,8 @@ class _Handler(BaseHTTPRequestHandler):
                     cfg[k] = str(body[k]).strip()
             if "allow_soundcloud_fallback" in body and body["allow_soundcloud_fallback"] is not None:
                 cfg["allow_soundcloud_fallback"] = bool(body["allow_soundcloud_fallback"])
+            if "onboarding_done" in body and body["onboarding_done"] is not None:
+                cfg["onboarding_done"] = bool(body["onboarding_done"])
             _save_config(cfg)
             self._send_json(200, cfg)
             return

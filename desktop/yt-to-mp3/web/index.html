@@ -7,404 +7,508 @@
   <style>
     :root {
       --bg: #000000;
-      --group: rgba(28, 28, 30, 0.78);
-      --group-2: rgba(44, 44, 46, 0.72);
-      --separator: rgba(255, 255, 255, 0.09);
+      --surface: #161618;
+      --group: #1c1c1e;
+      --group-2: #242426;
+      --separator: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.10);
+      --border-hi: rgba(255, 255, 255, 0.28);
       --text: #ffffff;
-      --label-2: rgba(235, 235, 245, 0.62);
-      --label-3: rgba(235, 235, 245, 0.34);
-      --fill: rgba(118, 118, 128, 0.24);
-      --fill-2: rgba(118, 118, 128, 0.16);
-      --glass: rgba(32, 32, 34, 0.55);
-      --glass-border: rgba(255, 255, 255, 0.16);
+      --label-2: rgba(235, 235, 245, 0.64);
+      --label-3: rgba(235, 235, 245, 0.38);
+      --fill: #262629;
+      --fill-2: #2c2c2e;
       --ok: #8fd6a4;
-      --warn: #e0c084;
+      --warn: #d4b88a;
       --err: #ff8a80;
-      --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --spring: cubic-bezier(0.34, 1.25, 0.64, 1);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scrollbar-width: thin; scrollbar-color: #3a3a3c transparent; }
     body {
       font-family: -apple-system, "SF Pro Text", Inter, "Segoe UI", sans-serif;
-      background:
-        radial-gradient(720px 460px at 12% -6%, rgba(255,255,255,0.13), transparent 62%),
-        radial-gradient(820px 520px at 96% 4%, rgba(255,255,255,0.08), transparent 60%),
-        radial-gradient(900px 700px at 50% 118%, rgba(255,255,255,0.07), transparent 62%),
-        var(--bg);
-      background-attachment: fixed;
+      background: var(--bg);
       color: var(--text);
       min-height: 100vh;
       -webkit-font-smoothing: antialiased;
     }
     button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
     button:disabled { cursor: not-allowed; }
-    :focus-visible { outline: 2px solid rgba(255,255,255,0.85); outline-offset: 3px; border-radius: 12px; }
-    .icon { width: 20px; height: 20px; flex-shrink: 0; }
+    :focus-visible { outline: 2px solid rgba(255,255,255,0.85); outline-offset: 2px; border-radius: 12px; }
+    .icon { width: 18px; height: 18px; flex-shrink: 0; }
     .hidden { display: none !important; }
-    ::selection { background: rgba(255,255,255,0.85); color: #000; }
+    ::selection { background: #ffffff; color: #000000; }
 
-    .glass {
-      background: #1c1c1e;
-      border: 1px solid rgba(255,255,255,0.1);
-      box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    /* Contenedor principal optimizado para 980x760 */
+    .wrap { max-width: 820px; margin: 0 auto; padding: 16px 22px 96px; }
+
+    /* Barra superior discreta: indicador Telegram en esquina + engranaje de Ajustes */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 12px;
     }
-
-    body::after {
-      content: ""; position: fixed; left: 0; right: 0; bottom: 0; height: 118px; z-index: 25;
-      pointer-events: none;
-      background: linear-gradient(180deg, transparent, rgba(0,0,0,0.55) 72%);
+    .tg-corner {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--group); border: 1px solid var(--border);
+      font-size: 12.5px; font-weight: 550; color: var(--label-2);
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s;
     }
-    .wrap { max-width: 780px; margin: 0 auto; padding: 30px 22px 138px; }
+    .tg-corner:hover { background: var(--fill-2); border-color: var(--border-hi); color: var(--text); }
+    .gear-btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--group); border: 1px solid var(--border);
+      font-size: 12.5px; font-weight: 550; color: var(--label-2);
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s;
+    }
+    .gear-btn:hover { background: var(--fill-2); border-color: var(--border-hi); color: var(--text); }
+    .gear-btn .icon { width: 15px; height: 15px; }
 
-    section.step { margin-top: 8px; }
-    @keyframes step-in { from { opacity: 0; transform: translateY(14px) scale(0.99); } to { opacity: 1; transform: none; } }
-    section.step.enter-next { animation: step-next 0.52s var(--spring); }
-    section.step.enter-prev { animation: step-prev 0.52s var(--spring); }
-    @keyframes step-next { from { opacity: 0; transform: translateX(44px) scale(0.992); } to { opacity: 1; transform: none; } }
-    @keyframes step-prev { from { opacity: 0; transform: translateX(-44px) scale(0.992); } to { opacity: 1; transform: none; } }
-    section.step.enter-next > *, section.step.enter-prev > * { animation: rise-in 0.55s var(--spring) both; }
-    section.step.enter-next > *:nth-child(2), section.step.enter-prev > *:nth-child(2) { animation-delay: 0.03s; }
-    section.step.enter-next > *:nth-child(3), section.step.enter-prev > *:nth-child(3) { animation-delay: 0.06s; }
-    section.step.enter-next > *:nth-child(4), section.step.enter-prev > *:nth-child(4) { animation-delay: 0.09s; }
-    section.step.enter-next > *:nth-child(5), section.step.enter-prev > *:nth-child(5) { animation-delay: 0.12s; }
-    section.step.enter-next > *:nth-child(6), section.step.enter-prev > *:nth-child(6) { animation-delay: 0.15s; }
-    section.step.enter-next > *:nth-child(7), section.step.enter-prev > *:nth-child(7) { animation-delay: 0.18s; }
-    section.step.enter-next > *:nth-child(8), section.step.enter-prev > *:nth-child(8) { animation-delay: 0.21s; }
-    @keyframes rise-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    /* Transiciones de paso */
+    section.step { margin-top: 2px; }
+    section.step.enter-next { animation: step-next 0.28s var(--ease); }
+    section.step.enter-prev { animation: step-prev 0.28s var(--ease); }
+    @keyframes step-next { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+    @keyframes step-prev { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
 
-    .eyebrow { font-size: 13px; font-weight: 600; color: var(--label-2); letter-spacing: 0.01em; }
-    h2 { font-size: clamp(34px, 5vw, 44px); font-weight: 780; letter-spacing: -0.03em; line-height: 1.04; margin-top: 6px; text-wrap: balance; }
-    .sub { font-size: 16px; color: var(--label-2); margin-top: 10px; line-height: 1.5; max-width: 52ch; }
+    .eyebrow { font-size: 12px; font-weight: 600; color: var(--label-3); letter-spacing: 0.03em; text-transform: uppercase; }
+    h2 { font-size: clamp(26px, 3.6vw, 32px); font-weight: 760; letter-spacing: -0.025em; line-height: 1.08; margin-top: 3px; }
+    .sub { font-size: 14px; color: var(--label-2); margin-top: 6px; line-height: 1.45; max-width: 58ch; }
     .group-label {
-      font-size: 13px; font-weight: 600; color: var(--label-2);
+      font-size: 12px; font-weight: 600; color: var(--label-2);
       text-transform: uppercase; letter-spacing: 0.04em;
-      margin: 30px 6px 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      margin: 16px 4px 7px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
     }
     .group-label .hint { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--label-3); }
 
-    /* Grupos tipo lista iOS */
+    /* Superficies planas v6 */
     .group {
       background: var(--group);
-      border: 1px solid rgba(255,255,255,0.07);
-      border-radius: 26px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
       overflow: hidden;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.07), 0 12px 34px rgba(0,0,0,0.38);
     }
     .row-sep { position: relative; }
     .row-sep + .row-sep::before {
-      content: ""; position: absolute; top: 0; left: 62px; right: 0; height: 1px;
+      content: ""; position: absolute; top: 0; left: 56px; right: 0; height: 1px;
       background: var(--separator);
     }
-    .row-sep.no-inset + .row-sep.no-inset::before { left: 20px; }
+    .row-sep.no-inset + .row-sep.no-inset::before { left: 18px; }
 
-    /* Campo de texto iOS */
-    .field .btn { align-self: center; height: 44px; min-height: 44px; padding: 0 20px; line-height: 1; font-size: 16px; }
-    .field .btn .icon { width: 16px; height: 16px; }
+    /* Campo de texto */
     .field {
       display: flex; align-items: center; gap: 10px;
-      background: var(--fill); border: 1px solid transparent;
-      border-radius: 18px; padding: 6px 6px 6px 16px;
-      transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
+      background: var(--fill); border: 1px solid var(--border);
+      border-radius: 16px; padding: 5px 6px 5px 14px;
+      transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
     }
-    .field:focus-within { border-color: rgba(255,255,255,0.45); background: rgba(118,118,128,0.3); }
-    .field > .icon { color: var(--label-3); width: 18px; height: 18px; }
-    .field .btn .icon { color: inherit; }
+    .field:focus-within { border-color: rgba(255,255,255,0.42); background: var(--fill-2); }
+    .field > .icon { color: var(--label-3); width: 17px; height: 17px; }
     .field input {
       flex: 1; min-width: 0; background: none; border: 0; outline: none;
-      color: var(--text); font: inherit; font-size: 16px; padding: 12px 0; line-height: 1.2;
+      color: var(--text); font: inherit; font-size: 15px; padding: 9px 0; line-height: 1.2;
     }
     .field input::placeholder { color: var(--label-3); }
     .field-mono input { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+    .field .btn { height: 38px; min-height: 38px; padding: 0 16px; font-size: 14.5px; }
+    .field .btn .icon { width: 15px; height: 15px; color: inherit; }
 
-    /* Botones Liquid Glass */
+    /* Botones planos v6 */
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      border-radius: 999px; padding: 0 24px; min-height: 50px;
-      font-size: 17px; font-weight: 500; letter-spacing: -0.43px; white-space: nowrap; color: var(--text);
-      background: #2c2c2e;
-      border: 1px solid rgba(255,255,255,0.08);
-      box-shadow: none;
-      transition: transform 0.22s var(--spring), background 0.18s var(--ease), opacity 0.18s;
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      border-radius: 999px; padding: 0 20px; min-height: 44px;
+      font-size: 15px; font-weight: 560; letter-spacing: -0.01em; white-space: nowrap; color: var(--text);
+      background: var(--fill-2); border: 1px solid var(--border);
+      transition: transform 0.16s var(--ease), background 0.14s var(--ease), opacity 0.14s;
     }
-    .btn .icon { width: 17px; height: 17px; }
-    .btn:hover:not(:disabled) { background: #3a3a3c; }
-    .btn:active:not(:disabled) { transform: scale(0.97); opacity: 0.85; }
+    .btn .icon { width: 16px; height: 16px; }
+    .btn:hover:not(:disabled) { background: #363638; }
+    .btn:active:not(:disabled) { transform: scale(0.98); opacity: 0.88; }
     .btn:disabled { opacity: 0.38; }
-    .btn-primary {
-      background: #ffffff;
-      color: #000;
-      border: 1px solid #ffffff;
-      box-shadow: none;
-    }
+    .btn-primary { background: #ffffff; color: #000000; border-color: #ffffff; }
     .btn-primary:hover:not(:disabled) { background: #e5e5ea; border-color: #e5e5ea; }
-    .btn-primary:disabled { background: rgba(255,255,255,0.14); color: var(--label-3); border-color: transparent; box-shadow: none; opacity: 1; }
+    .btn-primary:disabled { background: #262629; color: var(--label-3); border-color: transparent; opacity: 1; }
     .btn-danger { color: var(--err); }
-    .btn-sm { padding: 0 16px; min-height: 34px; font-size: 15px; }
+    .btn-sm { padding: 0 14px; min-height: 32px; font-size: 13.5px; }
     .icon-btn {
-      width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
-      background: rgba(255,255,255,0.12); color: var(--label-2); flex-shrink: 0;
-      transition: transform 0.22s var(--spring), color 0.15s, background 0.15s;
+      width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+      background: #2c2c2e; color: var(--label-2); flex-shrink: 0;
+      transition: transform 0.16s var(--ease), color 0.14s, background 0.14s;
     }
-    .icon-btn:hover { color: var(--err); }
-    .icon-btn:active { transform: scale(0.9); }
-    .icon-btn .icon { width: 14px; height: 14px; }
+    .icon-btn:hover { color: var(--err); background: #363638; }
+    .icon-btn .icon { width: 13px; height: 13px; }
 
-    .footer-nav { display: flex; align-items: center; gap: 12px; margin-top: 26px; }
-    .footer-note { font-size: 13px; color: var(--label-3); font-variant-numeric: tabular-nums; }
+    .footer-nav { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+    .footer-note { font-size: 13px; color: var(--label-2); font-variant-numeric: tabular-nums; }
 
-    /* Filas de selección con check */
-    .select-row {
-      width: 100%; display: flex; align-items: center; gap: 14px; text-align: left;
-      padding: 15px 20px; min-height: 56px;
-      transition: background 0.15s var(--ease);
+    /* Cola compacta con scroll interno: siempre visible sin hacer scroll de página */
+    .queue-scroll {
+      max-height: 205px; overflow-y: auto;
+      scrollbar-width: thin; scrollbar-color: #3a3a3c transparent;
     }
-    .select-row:hover { background: rgba(255,255,255,0.045); }
-    .select-row:active { background: rgba(255,255,255,0.08); }
-    .select-row .texts { flex: 1; min-width: 0; }
-    .select-row strong { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; display: block; }
-    .select-row .detail { font-size: 13px; color: var(--label-2); margin-top: 2px; display: block; line-height: 1.45; }
+    .queue-empty { padding: 24px 18px; text-align: center; }
+    .queue-empty .icon { width: 26px; height: 26px; color: var(--label-3); margin: 0 auto 8px; display: block; }
+    .queue-empty strong { display: block; font-size: 15px; font-weight: 620; }
+    .queue-empty span { font-size: 13px; color: var(--label-2); display: block; margin-top: 2px; }
+    .queue-item {
+      display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 16px; min-height: 54px;
+      animation: item-in 0.22s var(--ease);
+    }
+    @keyframes item-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    .platform-badge {
+      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+      display: grid; place-items: center;
+      background: #262629; border: 1px solid var(--border); color: var(--text);
+    }
+    .platform-badge svg { width: 19px; height: 19px; display: block; }
+    .q-main { flex: 1; min-width: 0; }
+    .q-title { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .q-url { font-size: 12px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .tracks-pill {
+      font-size: 12px; color: var(--label-2); background: var(--fill);
+      border-radius: 999px; padding: 3px 9px; white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+
+    /* Dos botones claros de modo (Directo vs 320 real) */
+    .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .mode-card {
+      text-align: left; padding: 14px 16px; border-radius: 18px;
+      background: var(--group); border: 1.5px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease), transform 0.16s var(--ease);
+    }
+    .mode-card:hover { background: var(--group-2); border-color: var(--border-hi); }
+    .mode-card:active { transform: scale(0.99); }
+    .mode-card.selected { background: #232326; border-color: #ffffff; }
+    .mode-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .mode-top strong { font-size: 15.5px; font-weight: 660; letter-spacing: -0.01em; }
+    .mode-tag {
+      font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 999px;
+      background: var(--fill-2); color: var(--label-2);
+    }
+    .mode-card.selected .mode-tag { background: #ffffff; color: #000000; }
+    .mode-desc { font-size: 12.5px; color: var(--label-2); line-height: 1.42; }
+    .mode-eta { font-size: 11.5px; color: var(--label-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    /* Check circular */
     .check {
-      width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
+      width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
       display: grid; place-items: center; color: transparent;
       border: 1.5px solid rgba(255,255,255,0.22);
-      transition: all 0.24s var(--spring);
+      transition: all 0.2s var(--ease);
     }
-    .check svg { width: 13px; height: 13px; }
-    .select-row.active .check, .option-row.selected .check {
-      background: #fff; border-color: #fff; color: #000; transform: scale(1.06);
+    .check svg { width: 12px; height: 12px; }
+    .selected .check { background: #ffffff; border-color: #ffffff; color: #000000; }
+
+    /* Paso 2: Dos tarjetas visuales de organización con mini-explorador animado */
+    .org-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .org-card {
+      text-align: left; padding: 16px; border-radius: 20px;
+      background: var(--group); border: 1.5px solid var(--border);
+      display: flex; flex-direction: column; gap: 12px;
+      transition: background 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.18s var(--ease);
     }
+    .org-card:hover { background: var(--group-2); border-color: var(--border-hi); }
+    .org-card.selected { background: #222225; border-color: #ffffff; }
+    .org-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .org-card-head strong { font-size: 15.5px; font-weight: 660; display: block; }
+    .org-card-head .detail { font-size: 12.5px; color: var(--label-2); margin-top: 3px; line-height: 1.4; display: block; }
     .badge-rec {
-      font-size: 11px; font-weight: 700; color: #000; background: #fff;
-      border-radius: 999px; padding: 2px 8px; margin-left: 9px; vertical-align: 2px;
+      font-size: 10.5px; font-weight: 700; color: #000; background: #ffffff;
+      border-radius: 999px; padding: 2px 7px; margin-left: 7px; vertical-align: 1px;
     }
 
-    /* Formato: control segmentado iOS */
+    /* Mini explorador de archivos animado (gris/negro plano, sin bucle mareante) */
+    .explorer {
+      background: #101012; border: 1px solid var(--separator); border-radius: 14px;
+      padding: 10px 12px; font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+      color: var(--label-2); overflow: hidden;
+    }
+    .exp-bar {
+      display: flex; align-items: center; gap: 5px;
+      padding-bottom: 7px; margin-bottom: 8px; border-bottom: 1px solid var(--separator);
+      color: var(--label-3); font-size: 10.5px;
+    }
+    .exp-dot { width: 6px; height: 6px; border-radius: 50%; background: #3a3a3c; }
+    .exp-path { margin-left: 4px; color: var(--label-2); }
+    .exp-tree { display: flex; flex-direction: column; gap: 5px; }
+    .exp-folder {
+      display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+      border-radius: 8px; background: #1c1c1e; border: 1px solid rgba(255,255,255,0.06);
+      color: var(--text); font-weight: 600;
+      transition: transform 0.28s var(--ease), background 0.22s var(--ease), border-color 0.22s;
+    }
+    .exp-folder svg { width: 13px; height: 13px; color: var(--label-2); flex-shrink: 0; }
+    .exp-sub {
+      padding-left: 16px; display: flex; flex-direction: column; gap: 3px;
+      max-height: 52px; opacity: 0.72; transform: translateY(-2px);
+      transition: opacity 0.28s var(--ease), transform 0.28s var(--ease);
+    }
+    .exp-file {
+      display: flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 6px;
+      background: #171719; color: var(--label-2);
+      transform: translateX(0); opacity: 0.78;
+      transition: transform 0.28s var(--ease), opacity 0.24s var(--ease), background 0.2s, color 0.2s;
+    }
+    .exp-file::before { content: "♪"; font-size: 10px; color: var(--label-3); }
+    .org-card:hover .exp-folder, .org-card.selected .exp-folder {
+      background: #262629; border-color: rgba(255,255,255,0.16); transform: translateX(3px);
+    }
+    .org-card:hover .exp-sub, .org-card.selected .exp-sub {
+      opacity: 1; transform: translateY(0);
+    }
+    .org-card:hover .exp-file, .org-card.selected .exp-file {
+      opacity: 1; color: var(--text); background: #202023; transform: translateX(4px);
+    }
+    .org-card:hover .exp-file:nth-child(2), .org-card.selected .exp-file:nth-child(2) { transition-delay: 0.04s; }
+    .org-card:hover .exp-file:nth-child(3), .org-card.selected .exp-file:nth-child(3) { transition-delay: 0.08s; }
+    .org-card:hover .exp-file:nth-child(4), .org-card.selected .exp-file:nth-child(4) { transition-delay: 0.12s; }
+
+    /* Control segmentado (en Ajustes) */
     .segmented {
       display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
-      background: var(--fill); border-radius: 999px; padding: 4px;
+      background: var(--fill); border-radius: 999px; padding: 3px;
     }
     .segment {
-      padding: 10px 4px; border-radius: 999px; text-align: center;
-      font-size: 13.5px; font-weight: 620; color: var(--label-2);
-      transition: background 0.28s var(--spring), color 0.18s var(--ease), transform 0.22s var(--spring);
-      font-variant-numeric: tabular-nums; white-space: nowrap;
+      padding: 8px 4px; border-radius: 999px; text-align: center;
+      font-size: 12.5px; font-weight: 600; color: var(--label-2);
+      transition: background 0.2s var(--ease), color 0.16s;
+      white-space: nowrap;
     }
-    .segment small { display: block; font-size: 10.5px; font-weight: 600; color: var(--label-3); margin-top: 1px; transition: color 0.18s; }
-    .segment.active small { color: rgba(0,0,0,0.55); }
-    .segment:hover { color: var(--text); }
-    .segment:active { transform: scale(0.97); opacity: 0.85; }
-    .segment.active {
-      background: #ffffff; color: #000;
-      box-shadow: none;
-    }
+    .segment small { display: block; font-size: 10px; color: var(--label-3); margin-top: 1px; }
+    .segment.active { background: #ffffff; color: #000000; }
+    .segment.active small { color: rgba(0,0,0,0.58); }
 
-    /* Cola */
-    .queue-empty { padding: 38px 24px; text-align: center; }
-    .queue-empty .icon { width: 34px; height: 34px; color: var(--label-3); margin: 0 auto 12px; display: block; }
-    .queue-empty strong { display: block; font-size: 17px; font-weight: 650; }
-    .queue-empty span { font-size: 14px; color: var(--label-2); }
-    .queue-item {
-      display: flex; align-items: center; gap: 14px; padding: 13px 16px 13px 20px; min-height: 66px;
-      animation: item-in 0.4s var(--spring);
-    }
-    @keyframes item-in { from { opacity: 0; transform: translateY(8px) scale(0.99); } to { opacity: 1; transform: none; } }
-    .platform-badge {
-      width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
-      display: grid; place-items: center;
-      background: rgba(255,255,255,0.1);
-      border: 1px solid rgba(255,255,255,0.14);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.28);
-      color: var(--text);
-    }
-    .platform-badge svg { width: 23px; height: 23px; display: block; }
-    .q-main { flex: 1; min-width: 0; }
-    .q-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .q-url { font-size: 13px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
-    .tracks-pill { font-size: 13px; color: var(--label-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-
-    /* Switch iOS monocromo */
-    .switch-row { display: flex; align-items: center; gap: 16px; cursor: pointer; padding: 16px 20px; min-height: 64px; }
+    /* Switch monocromo (en Ajustes) */
+    .switch-row { display: flex; align-items: center; gap: 14px; cursor: pointer; padding: 14px 16px; }
     .switch-row .texts { flex: 1; }
-    .switch-row strong { font-size: 16px; font-weight: 600; display: block; }
-    .switch-row p { font-size: 13px; color: var(--label-2); line-height: 1.5; margin-top: 3px; }
+    .switch-row strong { font-size: 14.5px; font-weight: 600; display: block; }
+    .switch-row p { font-size: 12.5px; color: var(--label-2); line-height: 1.45; margin-top: 2px; }
     .switch-row input { position: absolute; opacity: 0; pointer-events: none; }
     .switch {
-      width: 64px; height: 28px; border-radius: 999px; flex-shrink: 0;
-      background: rgba(120,120,128,0.36); position: relative;
-      transition: background 0.28s var(--ease);
+      width: 50px; height: 26px; border-radius: 999px; flex-shrink: 0;
+      background: #3a3a3c; position: relative; transition: background 0.2s var(--ease);
     }
     .switch::after {
-      content: ""; position: absolute; top: 2px; left: 2px; width: 39px; height: 24px; border-radius: 100px;
-      background: rgba(255,255,255,0.92);
-      border: 1px solid rgba(0,0,0,0.28);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), inset 0 -1px 0 rgba(255,255,255,0.4), 0 3px 8px rgba(0,0,0,0.35);
-      transition: transform 0.32s var(--spring), background 0.28s var(--ease);
+      content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+      background: #ffffff; transition: transform 0.22s var(--ease), background 0.2s;
     }
-    .switch-row input:checked + .switch { background: #f2f2f2; }
-    .switch-row input:checked + .switch::after { transform: translateX(21px); background: #1c1c1e; }
-    .switch-row input:focus-visible + .switch { outline: 2px solid #fff; outline-offset: 2px; }
+    .switch-row input:checked + .switch { background: #e5e5ea; }
+    .switch-row input:checked + .switch::after { transform: translateX(24px); background: #000000; }
 
-    /* Paso 3 */
-    .run-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-    .progress-card { padding: 26px 24px; margin-top: 28px; display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
-    .ring-wrap { position: relative; width: 128px; height: 128px; flex-shrink: 0; }
-    .ring-wrap svg { transform: rotate(-90deg); }
-    .ring-bg { fill: none; stroke: rgba(255,255,255,0.1); stroke-width: 10; }
+    /* Paso 3: Progreso + Actividad visual reactiva */
+    .run-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+    .progress-card { padding: 20px 22px; margin-top: 16px; display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+    .ring-wrap { position: relative; width: 96px; height: 96px; flex-shrink: 0; }
+    .ring-wrap svg { transform: rotate(-90deg); width: 96px; height: 96px; }
+    .ring-bg { fill: none; stroke: #2c2c2e; stroke-width: 8; }
     .ring-fg {
-      fill: none; stroke: #fff; stroke-width: 10; stroke-linecap: round;
-      stroke-dasharray: 339.3; stroke-dashoffset: 339.3;
-      transition: stroke-dashoffset 0.55s var(--ease);
-      filter: drop-shadow(0 0 6px rgba(255,255,255,0.35));
+      fill: none; stroke: #ffffff; stroke-width: 8; stroke-linecap: round;
+      stroke-dasharray: 263.9; stroke-dashoffset: 263.9;
+      transition: stroke-dashoffset 0.45s var(--ease);
     }
     .run-pct {
       position: absolute; inset: 0; display: grid; place-items: center;
-      font-size: 27px; font-weight: 750; letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
+      font-size: 22px; font-weight: 740; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
     }
     .progress-side { flex: 1; min-width: 220px; }
     .eta-pill {
-      display: inline-block; font-size: 13px; font-weight: 600; color: var(--label-2);
-      background: var(--fill-2); border-radius: 999px; padding: 6px 13px; font-variant-numeric: tabular-nums;
+      display: inline-block; font-size: 12.5px; font-weight: 600; color: var(--label-2);
+      background: var(--fill); border-radius: 999px; padding: 4px 11px; font-variant-numeric: tabular-nums;
     }
-    .bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; margin-top: 16px; }
-    .bar > div { height: 100%; width: 0%; border-radius: 999px; background: #ffffff; transition: width 0.5s var(--ease); }
+    .bar { height: 7px; border-radius: 999px; background: #2c2c2e; overflow: hidden; margin-top: 12px; }
+    .bar > div { height: 100%; width: 0%; border-radius: 999px; background: #ffffff; transition: width 0.4s var(--ease); }
 
-    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 22px; }
-    .stat { padding: 18px; border-radius: 22px; }
-    .stat-label { font-size: 12px; font-weight: 600; color: var(--label-2); text-transform: uppercase; letter-spacing: 0.04em; }
-    .stat-val { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; margin-top: 6px; font-variant-numeric: tabular-nums; }
-    .stat-val.warn { color: var(--warn); }
-    .stat-val.err { color: var(--err); }
+    /* Feed de actividad visual (en vez de terminal CMD) */
+    .activity-feed {
+      max-height: 220px; overflow-y: auto;
+      scrollbar-width: thin; scrollbar-color: #3a3a3c transparent;
+    }
+    .activity-empty { padding: 18px 20px; font-size: 13px; color: var(--label-3); }
+    .act-row {
+      display: flex; align-items: center; gap: 11px; padding: 11px 16px;
+      animation: item-in 0.2s var(--ease);
+    }
+    .act-main { flex: 1; min-width: 0; }
+    .act-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .act-sub { font-size: 12px; color: var(--label-2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .act-pill {
+      font-size: 11px; font-weight: 650; padding: 3px 9px; border-radius: 999px;
+      background: var(--fill-2); color: var(--label-2); white-space: nowrap; flex-shrink: 0;
+    }
+    .act-pill.ok { color: var(--ok); background: rgba(143, 214, 164, 0.13); }
+    .act-pill.warn { color: var(--warn); background: rgba(212, 184, 138, 0.14); }
+    .act-pill.err { color: var(--err); background: rgba(255, 138, 128, 0.14); }
+    .act-pill.live { color: #ffffff; background: #363638; }
 
-    .preview-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px 20px; margin-top: 20px; border-radius: 26px; }
-    .preview-label { font-size: 14px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
-    .preview-bar audio { flex: 1; min-width: 200px; height: 34px; filter: grayscale(1) invert(0.92); }
-
-    .issue { padding: 15px 20px; }
-    .issue-head { display: flex; align-items: center; gap: 12px; }
-    .status-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--label-3); }
     .status-err { background: var(--err); }
     .status-warn { background: var(--warn); }
     .status-ok { background: var(--ok); }
-    .issue-main { flex: 1; min-width: 0; }
-    .issue-title { font-size: 15.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .issue-reason { font-size: 13px; color: var(--label-2); margin-top: 2px; line-height: 1.5; }
-    .manual-box { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
-    .manual-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .candidates { display: flex; flex-direction: column; }
-    .candidate { display: flex; align-items: center; gap: 12px; padding: 11px 4px; }
-    .candidate + .candidate { border-top: 1px solid var(--separator); }
-    .candidate-main { flex: 1; min-width: 0; }
-    .candidate-title { font-size: 14.5px; font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .candidate-meta { font-size: 12.5px; color: var(--label-2); margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .status-live { background: #ffffff; animation: pulse-dot 1.2s ease-in-out infinite; }
+    @keyframes pulse-dot { 0%,100% { opacity: 0.35; } 50% { opacity: 1; } }
 
-    .actions-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 24px; }
+    /* Registro técnico desplegable (secundario) */
+    details.log-details { margin-top: 12px; }
+    details.log-details summary {
+      cursor: pointer; list-style: none; font-size: 12.5px; font-weight: 600; color: var(--label-3);
+      padding: 6px 4px; display: inline-flex; align-items: center; gap: 6px;
+    }
+    details.log-details summary::-webkit-details-marker { display: none; }
+    details.log-details summary:hover { color: var(--label-2); }
     .log-box {
-      padding: 16px 18px; max-height: 196px; overflow-y: auto; border-radius: 22px;
-      font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; line-height: 1.7; color: var(--label-2);
+      margin-top: 6px; padding: 12px 14px; max-height: 160px; overflow-y: auto; border-radius: 16px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.6; color: var(--label-2);
       scrollbar-width: thin; scrollbar-color: #3a3a3c transparent;
     }
-    .log-box:empty::before { content: "La actividad aparecerá aquí."; color: var(--label-3); }
+    .log-box:empty::before { content: "Sin eventos registrados todavía."; color: var(--label-3); }
     .l-ok { color: var(--ok); }
     .l-warn { color: var(--warn); }
     .l-err { color: var(--err); }
 
-    .update-banner { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; border-radius: 26px; padding: 18px 22px; margin-top: 22px; }
-    .update-title { font-size: 15.5px; font-weight: 680; margin-top: 3px; }
-    .update-notes { font-size: 13px; color: var(--label-2); margin-top: 4px; line-height: 1.55; }
+    /* Estadísticas e incidencias */
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; }
+    .stat { padding: 14px 16px; border-radius: 18px; }
+    .stat-label { font-size: 11px; font-weight: 600; color: var(--label-2); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 24px; font-weight: 740; letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .stat-val.warn { color: var(--warn); }
+    .stat-val.err { color: var(--err); }
 
-
-    /* Tab bar flotante Liquid Glass */
-    .tabbar {
-      position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 30;
-      display: flex; gap: 4px; padding: 4px; border-radius: 999px; align-items: stretch;
-    }
-    .tab {
-      display: flex; flex-direction: column; align-items: center; gap: 1px;
-      min-width: 92px; padding: 6px 18px 7px; border-radius: 999px; justify-content: center;
-      font-size: 10px; font-weight: 590; line-height: 12px; color: var(--label-2);
-      transition: background 0.3s var(--spring), color 0.2s var(--ease), transform 0.22s var(--spring);
-    }
-    .tab .icon { width: 18px; height: 18px; margin: 5px 0; }
-    .tab:hover:not(:disabled) { color: var(--text); }
-    .tab:active:not(:disabled) { transform: scale(0.94); }
-    .tab.active {
-      color: var(--text);
-      background: rgba(255,255,255,0.16);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.3), inset 0 -1px 0 rgba(255,255,255,0.08);
-    }
-    .tab:disabled { opacity: 0.38; }
-
-    .toast {
-      position: fixed; left: 50%; bottom: 108px; z-index: 50;
-      transform: translate(-50%, 14px) scale(0.97); opacity: 0; pointer-events: none;
-      padding: 12px 20px; border-radius: 999px; font-size: 13.5px; font-weight: 620;
-      max-width: min(560px, 90vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      transition: transform 0.38s var(--spring), opacity 0.28s var(--ease);
-    }
-    .toast.show { transform: translate(-50%, 0) scale(1); opacity: 1; }
-
-    /* Modo 320 real & Chequeador */
-    .notice-card {
-      margin-top: 12px; padding: 14px 18px; border-radius: 20px;
-      background: var(--group); border: 1px solid rgba(224, 192, 132, 0.28);
-      font-size: 13.5px; line-height: 1.5; color: var(--label-2);
-    }
-    .notice-card strong { color: var(--warn); font-weight: 650; }
-    .tg-box { padding: 18px 20px; margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
-    .tg-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .tg-head .texts { flex: 1; min-width: 180px; }
-    .tg-head strong { font-size: 15px; font-weight: 620; display: block; }
-    .tg-head span { font-size: 12.5px; color: var(--label-2); display: block; margin-top: 2px; line-height: 1.45; }
-    .tg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .tg-grid .field { padding: 4px 14px; border-radius: 14px; }
-    .tg-grid .field input, .tg-row-field input { font-size: 14px; padding: 10px 0; }
-    .tg-row-field { padding: 4px 6px 4px 14px; border-radius: 14px; }
-    .tg-row-field .btn { height: 36px; min-height: 36px; font-size: 14px; padding: 0 16px; }
     .q-summary-bar {
-      margin-top: 14px; padding: 14px 20px; border-radius: 20px;
+      margin-top: 10px; padding: 11px 16px; border-radius: 16px;
       display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
-      font-size: 13.5px; color: var(--label-2);
+      font-size: 13px; color: var(--label-2);
     }
     .q-summary-bar b { color: var(--text); font-weight: 680; font-variant-numeric: tabular-nums; }
     .q-summary-bar .ok { color: var(--ok); }
     .q-summary-bar .warn { color: var(--warn); }
-    .qc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 20px; }
-    .qc-row { display: flex; align-items: center; gap: 12px; padding: 14px 20px; }
+
+    .preview-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; margin-top: 14px; border-radius: 18px; }
+    .preview-label { font-size: 13.5px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+    .preview-bar audio { flex: 1; min-width: 180px; height: 32px; filter: grayscale(1) invert(0.92); }
+
+    .issue { padding: 13px 16px; }
+    .issue-head { display: flex; align-items: center; gap: 10px; }
+    .issue-main { flex: 1; min-width: 0; }
+    .issue-title { font-size: 14.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .issue-reason { font-size: 12.5px; color: var(--label-2); margin-top: 2px; line-height: 1.4; }
+    .manual-box { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .manual-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .candidates { display: flex; flex-direction: column; }
+    .candidate { display: flex; align-items: center; gap: 10px; padding: 9px 2px; }
+    .candidate + .candidate { border-top: 1px solid var(--separator); }
+    .candidate-main { flex: 1; min-width: 0; }
+    .candidate-title { font-size: 13.5px; font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .candidate-meta { font-size: 12px; color: var(--label-2); margin-top: 1px; font-variant-numeric: tabular-nums; }
+
+    .actions-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+
+    /* Banner de actualización */
+    .update-banner { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; border-radius: 18px; padding: 14px 18px; margin-bottom: 12px; }
+    .update-title { font-size: 14.5px; font-weight: 660; margin-top: 2px; }
+    .update-notes { font-size: 12.5px; color: var(--label-2); margin-top: 3px; line-height: 1.45; }
+
+    /* Chequeador 320 (Paso 4) */
+    .qc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
+    .qc-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
     .qc-main { flex: 1; min-width: 0; }
-    .qc-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .qc-reason { font-size: 12.5px; color: var(--label-2); margin-top: 2px; line-height: 1.45; }
+    .qc-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .qc-reason { font-size: 12px; color: var(--label-2); margin-top: 2px; line-height: 1.4; }
     .qc-meta { text-align: right; flex-shrink: 0; font-variant-numeric: tabular-nums; }
     .qc-pill {
-      display: inline-block; font-size: 11.5px; font-weight: 680; padding: 3px 10px; border-radius: 999px;
-      background: var(--fill); color: var(--text);
+      display: inline-block; font-size: 11px; font-weight: 660; padding: 3px 9px; border-radius: 999px;
+      background: var(--fill-2); color: var(--text);
     }
     .qc-pill.ok { color: var(--ok); background: rgba(143, 214, 164, 0.14); }
     .qc-pill.err { color: var(--err); background: rgba(255, 138, 128, 0.14); }
-    .qc-pill.warn { color: var(--warn); background: rgba(224, 192, 132, 0.14); }
-    .qc-khz { font-size: 12px; color: var(--label-2); margin-top: 4px; }
+    .qc-pill.warn { color: var(--warn); background: rgba(212, 184, 138, 0.14); }
+    .qc-khz { font-size: 11.5px; color: var(--label-2); margin-top: 3px; }
 
-    @media (max-width: 640px) {
-      .wrap { padding: 22px 14px 132px; }
+    /* Tab bar flotante plana */
+    .tabbar {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 30;
+      display: flex; gap: 4px; padding: 4px; border-radius: 999px;
+      background: #1c1c1e; border: 1px solid var(--border);
+    }
+    .tab {
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      min-width: 82px; padding: 6px 14px; border-radius: 999px; justify-content: center;
+      font-size: 10.5px; font-weight: 590; color: var(--label-2);
+      transition: background 0.18s var(--ease), color 0.16s;
+    }
+    .tab .icon { width: 17px; height: 17px; margin: 2px 0; }
+    .tab:hover:not(:disabled) { color: var(--text); }
+    .tab.active { color: var(--text); background: #2e2e32; }
+    .tab:disabled { opacity: 0.35; }
+
+    /* Modales (Onboarding & Ajustes) */
+    .overlay {
+      position: fixed; inset: 0; z-index: 60;
+      background: rgba(0, 0, 0, 0.86);
+      display: grid; place-items: center; padding: 20px;
+      animation: fade-in 0.2s var(--ease);
+    }
+    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+    .modal {
+      width: 100%; max-width: 600px; max-height: calc(100vh - 40px); overflow-y: auto;
+      background: #141416; border: 1px solid var(--border-hi); border-radius: 24px;
+      padding: 24px 26px;
+      scrollbar-width: thin; scrollbar-color: #3a3a3c transparent;
+    }
+    .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .modal-head h3 { font-size: 22px; font-weight: 740; letter-spacing: -0.02em; margin-top: 3px; }
+    .modal-sub { font-size: 13.5px; color: var(--label-2); margin-top: 6px; line-height: 1.5; }
+
+    /* Barra de progreso del onboarding */
+    .ob-steps { display: flex; gap: 6px; margin-bottom: 18px; }
+    .ob-bar { flex: 1; height: 3px; border-radius: 999px; background: #2c2c2e; transition: background 0.24s var(--ease); }
+    .ob-bar.done { background: #ffffff; }
+    .ob-choices { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+    .ob-choice {
+      width: 100%; text-align: left; padding: 16px 18px; border-radius: 18px;
+      background: var(--group); border: 1.5px solid var(--border);
+      display: flex; align-items: center; gap: 14px;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .ob-choice:hover { background: var(--group-2); border-color: var(--border-hi); }
+    .ob-choice.selected { background: #232326; border-color: #ffffff; }
+    .ob-choice .texts { flex: 1; }
+    .ob-choice strong { font-size: 15.5px; font-weight: 650; display: block; }
+    .ob-choice span { font-size: 13px; color: var(--label-2); display: block; margin-top: 3px; line-height: 1.4; }
+    .ob-summary { display: flex; flex-direction: column; margin-top: 14px; }
+    .ob-sum-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; font-size: 13.5px; }
+    .ob-sum-row span:first-child { color: var(--label-2); }
+    .ob-sum-row strong { color: var(--text); text-align: right; font-weight: 620; }
+    .modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 20px; }
+
+    /* Campos Telegram compartidos (Onboarding y Ajustes) */
+    .tg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tg-status-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+    .tg-status-card .texts { flex: 1; min-width: 0; }
+    .tg-status-card strong { font-size: 14.5px; font-weight: 620; display: block; }
+    .tg-status-card span { font-size: 12.5px; color: var(--label-2); display: block; margin-top: 2px; line-height: 1.4; }
+
+    .toast {
+      position: fixed; left: 50%; bottom: 84px; z-index: 80;
+      transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
+      padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      background: #242426; border: 1px solid var(--border-hi);
+      max-width: min(560px, 90vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      transition: transform 0.24s var(--ease), opacity 0.2s var(--ease);
+    }
+    .toast.show { transform: translate(-50%, 0); opacity: 1; }
+
+    @media (max-width: 680px) {
+      .wrap { padding: 14px 14px 92px; }
+      .mode-grid, .org-grid, .tg-grid { grid-template-columns: 1fr; }
       .stats { grid-template-columns: repeat(2, 1fr); }
-      .tg-grid { grid-template-columns: 1fr; }
       .qc-stats { grid-template-columns: 1fr; }
-      .tab { min-width: 72px; padding: 8px 10px 7px; }
-      .field { flex-wrap: wrap; }
-      .field input { flex: 1 1 calc(100% - 34px); }
-      .field .btn { width: 100%; }
-      .actions-row .btn, .manual-actions .btn { flex: 1; }
-      .preview-bar audio { min-width: 100%; }
-      .progress-card { justify-content: center; text-align: center; }
-      .progress-side { min-width: 100%; }
+      .tab { min-width: 68px; padding: 6px 10px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
-    }
-    @media (prefers-reduced-transparency: reduce) {
-      .glass, .group { -webkit-backdrop-filter: none; backdrop-filter: none; background: #1c1c1e; }
-      .btn { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(255,255,255,0.16); }
-      .btn-primary { background: #ffffff; }
     }
   </style>
 </head>
@@ -425,10 +529,22 @@
       <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.36 6.36L3 16"/><path d="M3 21v-5h5"/></symbol>
       <symbol id="i-folder-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2"/></symbol>
       <symbol id="i-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h2l2-5 3 10 3-14 3 14 2-5h5"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
     </defs>
   </svg>
 
   <div class="wrap">
+    <!-- Barra superior discreta -->
+    <div class="topbar">
+      <button id="tg-corner-pill" class="tg-corner" onclick="openSettings('telegram')" title="Estado de Telegram (clic para configurar)">
+        <span id="tg-corner-dot" class="status-dot"></span>
+        <span id="tg-corner-text">Telegram · Sin conectar</span>
+      </button>
+      <button id="settings-btn" class="gear-btn" onclick="openSettings()" aria-label="Abrir ajustes">
+        <svg class="icon"><use href="#i-settings"/></svg>
+        <span>Ajustes</span>
+      </button>
+    </div>
 
     <div id="update-banner" class="update-banner group hidden">
       <div style="min-width:220px;flex:1;">
@@ -436,81 +552,41 @@
         <div id="update-title" class="update-title"></div>
         <div id="update-notes" class="update-notes"></div>
       </div>
-      <button id="update-btn" class="btn btn-primary" onclick="installUpdate()">Actualizar ahora</button>
+      <button id="update-btn" class="btn btn-primary btn-sm" onclick="installUpdate()">Actualizar ahora</button>
     </div>
 
-    <!-- PASO 1 -->
+    <!-- PASO 1: ENLACES (simple, todo visible sin scroll) -->
     <section id="step-1" class="step">
       <div class="eyebrow">Paso 1 de 3</div>
       <h2>Enlaces</h2>
-      <label class="group-label" for="url-input">Añadir enlace</label>
-      <div class="field">
+
+      <div style="margin-top:12px;" class="field">
         <svg class="icon"><use href="#i-link"/></svg>
-        <input id="url-input" type="url" placeholder="Pega aquí tu enlace…" autocomplete="off" spellcheck="false" />
+        <input id="url-input" type="url" placeholder="Pega un enlace de Spotify, SoundCloud o YouTube…" autocomplete="off" spellcheck="false" />
         <button id="add-btn" class="btn btn-primary btn-sm" onclick="addUrl()"><svg class="icon"><use href="#i-plus"/></svg><span>Añadir</span></button>
       </div>
 
-      <div class="group-label"><span>Modo de calidad</span><span class="hint" id="qmode-hint">Directo · Rápido</span></div>
-      <div class="group">
-        <button id="qmode-direct" class="select-row row-sep option-row selected" aria-pressed="true" onclick="setQualityMode('direct')">
-          <span class="texts">
-            <strong>Modo directo</strong>
-            <span class="detail">Descarga rápida desde YouTube / SoundCloud en la mejor calidad disponible (~160–192 kbps reales).</span>
-          </span>
-          <span class="check"><svg><use href="#i-check"/></svg></span>
-        </button>
-        <button id="qmode-320" class="select-row row-sep option-row" aria-pressed="false" onclick="setQualityMode('prefer_320')">
-          <span class="texts">
-            <strong>320 real preferible<span class="badge-rec">Telegram</span></strong>
-            <span class="detail">Intenta descargar 320 kbps / FLAC reales vía @deezload2bot y verifica el espectro. Si falla, baja en modo directo y te avisa.</span>
-          </span>
-          <span class="check"><svg><use href="#i-check"/></svg></span>
-        </button>
-      </div>
-
-      <div id="tg-eta-warn" class="notice-card hidden"></div>
-
-      <div id="tg-panel" class="group tg-box hidden">
-        <div class="tg-head">
-          <span id="tg-dot" class="status-dot status-warn"></span>
-          <div class="texts">
-            <strong id="tg-status-title">Telegram no conectado</strong>
-            <span id="tg-status-sub">Conecta tu cuenta una sola vez (sesión 100% local en tu PC). Obtén API ID y API Hash gratis en my.telegram.org → API development tools.</span>
-          </div>
-          <button id="tg-logout-btn" class="btn btn-sm btn-danger hidden" onclick="tgLogout()">Desconectar</button>
-        </div>
-        <div id="tg-form-wrap">
-          <div id="tg-api-wrap" class="tg-grid" style="margin-bottom:10px;">
-            <div class="field"><input id="tg-api-id" type="text" inputmode="numeric" placeholder="API ID (ej. 12345678)" autocomplete="off" /></div>
-            <div class="field"><input id="tg-api-hash" type="password" placeholder="API Hash" autocomplete="off" /></div>
-          </div>
-          <div class="field tg-row-field">
-            <input id="tg-phone" type="tel" placeholder="Teléfono con prefijo (ej. +34600112233)" autocomplete="off" />
-            <button id="tg-send-btn" class="btn btn-primary btn-sm" onclick="tgSendCode()">Enviar código</button>
-          </div>
-          <div id="tg-code-wrap" class="hidden" style="margin-top:10px;">
-            <div class="tg-grid">
-              <div class="field"><input id="tg-code" type="text" inputmode="numeric" placeholder="Código de Telegram" autocomplete="off" /></div>
-              <div class="field"><input id="tg-2fa" type="password" placeholder="Contraseña 2FA (solo si tienes)" autocomplete="off" /></div>
-            </div>
-            <div style="margin-top:10px;display:flex;justify-content:flex-end;">
-              <button id="tg-verify-btn" class="btn btn-primary btn-sm" onclick="tgVerifyCode()">Conectar Telegram</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="group-label"><span>Formato de salida</span><span class="hint" id="format-hint">MP3 · Mejor calidad (~192k)</span></div>
-      <div class="segmented" id="format-chips" role="group" aria-label="Formato de salida">
-        <button id="chip-mp3-best" class="segment chip active" data-fmt="mp3" data-br="320" data-label="MP3 · Mejor calidad (~192k)" aria-pressed="true" onclick="pickFormat(this)">MP3<small id="chip-mp3-best-sub">Mejor (~192k)</small></button>
-        <button class="segment chip" data-fmt="mp3" data-br="192" data-label="MP3 · 192 kbps" aria-pressed="false" onclick="pickFormat(this)">MP3<small>192 kbps</small></button>
-        <button class="segment chip" data-fmt="m4a" data-br="320" data-label="M4A · AAC" aria-pressed="false" onclick="pickFormat(this)">M4A<small>AAC</small></button>
-        <button class="segment chip" data-fmt="flac" data-br="320" data-label="FLAC · Sin pérdida" aria-pressed="false" onclick="pickFormat(this)">FLAC<small>Sin pérdida</small></button>
-        <button class="segment chip" data-fmt="wav" data-br="320" data-label="WAV · PCM" aria-pressed="false" onclick="pickFormat(this)">WAV<small>PCM</small></button>
-      </div>
-
       <div class="group-label"><span id="queue-title">Cola de descarga</span><span class="hint" id="queue-count"></span></div>
-      <div id="queue-list" class="group"></div>
+      <div id="queue-list" class="group queue-scroll"></div>
+
+      <div class="group-label"><span>Modo de descarga</span><span class="hint" id="mode-hint">Directo · Rápido</span></div>
+      <div class="mode-grid" role="group" aria-label="Modo de descarga">
+        <button id="qmode-direct" class="mode-card selected" aria-pressed="true" onclick="onPickMode('direct')">
+          <div class="mode-top">
+            <strong>Modo directo</strong>
+            <span class="mode-tag">Rápido</span>
+          </div>
+          <div class="mode-desc">Hasta ~192 kbps según la fuente · descarga más rápida · la mejor para escuchar.</div>
+        </button>
+        <button id="qmode-320" class="mode-card" aria-pressed="false" onclick="onPickMode('prefer_320')">
+          <div class="mode-top">
+            <strong>Modo 320 real</strong>
+            <span class="mode-tag">Para DJs</span>
+          </div>
+          <div class="mode-desc">320 kbps FLAC/MP3 vía Telegram · más lento · la mejor para pinchar. Si una pista no existe en 320, baja en directo y avisa.</div>
+          <div id="mode-320-eta" class="mode-eta hidden"></div>
+        </button>
+      </div>
 
       <div class="footer-nav">
         <span class="footer-note" id="step1-note">Añade al menos un enlace.</span>
@@ -519,11 +595,11 @@
       </div>
     </section>
 
-    <!-- PASO 2 -->
+    <!-- PASO 2: CARPETA (dos opciones visuales animadas, sin SoundCloud aquí) -->
     <section id="step-2" class="step hidden">
       <div class="eyebrow">Paso 2 de 3</div>
       <h2>Carpeta</h2>
-      <p class="sub">Elige dónde guardar la música y cómo organizarla en tu ordenador.</p>
+      <p class="sub">Elige dónde guardar la música y cómo quieres que queden los archivos.</p>
 
       <label class="group-label" for="output-dir">Carpeta destino</label>
       <div class="field field-mono">
@@ -532,24 +608,47 @@
         <button class="btn btn-sm" onclick="pickFolder()">Examinar…</button>
       </div>
 
-      <div class="group-label">Organización</div>
-      <div class="group">
-        <button id="opt-playlist" class="select-row row-sep option-row selected" aria-pressed="true" onclick="setOrg('playlist')">
-          <span class="texts"><strong>Una carpeta por playlist<span class="badge-rec">Recomendada</span></strong><span class="detail">Crea una subcarpeta con el nombre de cada playlist o enlace.</span></span>
-          <span class="check"><svg><use href="#i-check"/></svg></span>
+      <div class="group-label"><span>Organización</span><span class="hint">Pasa el ratón para ver el resultado</span></div>
+      <div class="org-grid">
+        <button id="opt-playlist" class="org-card selected" aria-pressed="true" onclick="setOrg('playlist')">
+          <div class="org-card-head">
+            <div>
+              <strong>Una carpeta por playlist<span class="badge-rec">Recomendada</span></strong>
+              <span class="detail">Crea una subcarpeta con el nombre de cada playlist.</span>
+            </div>
+            <span class="check"><svg><use href="#i-check"/></svg></span>
+          </div>
+          <div class="explorer" aria-hidden="true">
+            <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">Música / YT to MP3</span></div>
+            <div class="exp-tree">
+              <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>Set Techno /</span></div>
+              <div class="exp-sub">
+                <div class="exp-file">01 - Track A.mp3</div>
+                <div class="exp-file">02 - Track B.mp3</div>
+              </div>
+              <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>Warm Up /</span></div>
+            </div>
+          </div>
         </button>
-        <button id="opt-single" class="select-row row-sep option-row" aria-pressed="false" onclick="setOrg('single')">
-          <span class="texts"><strong>Todo junto</strong><span class="detail">Todas las canciones directamente en la carpeta elegida.</span></span>
-          <span class="check"><svg><use href="#i-check"/></svg></span>
+
+        <button id="opt-single" class="org-card" aria-pressed="false" onclick="setOrg('single')">
+          <div class="org-card-head">
+            <div>
+              <strong>Todo junto</strong>
+              <span class="detail">Todas las canciones directamente en la carpeta elegida.</span>
+            </div>
+            <span class="check"><svg><use href="#i-check"/></svg></span>
+          </div>
+          <div class="explorer" aria-hidden="true">
+            <div class="exp-bar"><span class="exp-dot"></span><span class="exp-dot"></span><span class="exp-path">Música / YT to MP3</span></div>
+            <div class="exp-tree">
+              <div class="exp-file">01 - Track A.mp3</div>
+              <div class="exp-file">02 - Track B.mp3</div>
+              <div class="exp-file">03 - Track C.mp3</div>
+              <div class="exp-file">04 - Track D.mp3</div>
+            </div>
+          </div>
         </button>
-        <label class="switch-row row-sep no-inset">
-          <span class="texts">
-            <strong>Respaldo en SoundCloud</strong>
-            <p>Si una canción no está en YouTube, se busca sola en SoundCloud. Desactívalo si prefieres elegir tú el enlace al terminar.</p>
-          </span>
-          <input id="opt-sc-fallback" type="checkbox" checked onchange="setScFallback(this.checked)" />
-          <span class="switch" aria-hidden="true"></span>
-        </label>
       </div>
 
       <div class="footer-nav">
@@ -560,7 +659,7 @@
       </div>
     </section>
 
-    <!-- PASO 3 -->
+    <!-- PASO 3: DESCARGA (actividad visual reactiva + registro técnico desplegable) -->
     <section id="step-3" class="step hidden">
       <div class="run-head">
         <div>
@@ -568,21 +667,21 @@
           <h2 id="run-title">Descargando…</h2>
           <p class="sub" id="run-sub">Preparando cola…</p>
         </div>
-        <button id="cancel-btn" class="btn btn-danger" onclick="cancelDownload()">Cancelar</button>
+        <button id="cancel-btn" class="btn btn-danger btn-sm" onclick="cancelDownload()">Cancelar</button>
       </div>
 
       <div id="progress-wrap" class="group progress-card">
         <div class="ring-wrap">
-          <svg width="128" height="128" viewBox="0 0 128 128" aria-hidden="true">
-            <circle class="ring-bg" cx="64" cy="64" r="54"></circle>
-            <circle class="ring-fg" id="ring-fg" cx="64" cy="64" r="54"></circle>
+          <svg viewBox="0 0 96 96" aria-hidden="true">
+            <circle class="ring-bg" cx="48" cy="48" r="42"></circle>
+            <circle class="ring-fg" id="ring-fg" cx="48" cy="48" r="42"></circle>
           </svg>
           <div class="run-pct" id="run-pct">0%</div>
         </div>
         <div class="progress-side">
           <span class="eta-pill" id="run-eta">Quedan Calculando…</span>
           <div class="bar" role="progressbar" aria-label="Progreso de la descarga" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="run-bar-wrap"><div id="run-bar"></div></div>
-          <p class="sub" style="font-size:14px;margin-top:14px;">Puedes dejar la app trabajando; te avisará aquí cuando termine.</p>
+          <p class="sub" style="font-size:13px;margin-top:10px;" id="run-current-line">Esperando inicio…</p>
         </div>
       </div>
 
@@ -621,8 +720,15 @@
         </div>
       </div>
 
-      <div class="group-label">Actividad</div>
-      <div class="log-box group" id="log-box" aria-live="polite"></div>
+      <div class="group-label"><span>Actividad en vivo</span><span class="hint" id="activity-count"></span></div>
+      <div class="group activity-feed" id="activity-feed" aria-live="polite">
+        <div class="activity-empty">Aquí verás el estado de cada canción a medida que se descarga.</div>
+      </div>
+
+      <details class="log-details">
+        <summary>▸ Ver registro técnico completo</summary>
+        <div class="log-box group" id="log-box"></div>
+      </details>
     </section>
 
     <!-- PASO 4: CHEQUEADOR 320 -->
@@ -646,17 +752,231 @@
         <div id="qc-list" class="group"></div>
       </div>
     </section>
-
   </div>
 
-  <nav class="tabbar glass" aria-label="Pasos">
+  <!-- Navegación inferior -->
+  <nav class="tabbar" aria-label="Pasos">
     <button id="pill-1" class="tab active" onclick="goStep(1)" aria-current="step"><svg class="icon"><use href="#i-link"/></svg>Enlaces</button>
     <button id="pill-2" class="tab" onclick="goStep(2)"><svg class="icon"><use href="#i-folder"/></svg>Carpeta</button>
     <button id="pill-3" class="tab" onclick="goStep(3)"><svg class="icon"><use href="#i-download"/></svg>Descarga</button>
     <button id="pill-4" class="tab" onclick="goStep(4)"><svg class="icon"><use href="#i-wave"/></svg>Calidad</button>
   </nav>
 
-  <div id="toast" class="toast glass" role="status"></div>
+  <!-- MODAL DE AJUSTES (Engranaje) -->
+  <div id="settings-overlay" class="overlay hidden" onclick="if(event.target===this)closeSettings()">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-head">
+        <div>
+          <div class="eyebrow">Preferencias</div>
+          <h3 id="settings-title">Ajustes</h3>
+        </div>
+        <button class="icon-btn" aria-label="Cerrar ajustes" onclick="closeSettings()"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+
+      <div class="group-label" style="margin-top:4px;"><span>Formato de salida</span><span class="hint" id="format-hint">MP3 · Mejor calidad (~192k)</span></div>
+      <div class="segmented" id="format-chips" role="group" aria-label="Formato de salida">
+        <button id="chip-mp3-best" class="segment chip active" data-fmt="mp3" data-br="320" data-label="MP3 · Mejor calidad (~192k)" aria-pressed="true" onclick="pickFormat(this)">MP3<small id="chip-mp3-best-sub">Mejor (~192k)</small></button>
+        <button class="segment chip" data-fmt="mp3" data-br="192" data-label="MP3 · 192 kbps" aria-pressed="false" onclick="pickFormat(this)">MP3<small>192 kbps</small></button>
+        <button class="segment chip" data-fmt="m4a" data-br="320" data-label="M4A · AAC" aria-pressed="false" onclick="pickFormat(this)">M4A<small>AAC</small></button>
+        <button class="segment chip" data-fmt="flac" data-br="320" data-label="FLAC · Sin pérdida" aria-pressed="false" onclick="pickFormat(this)">FLAC<small>Sin pérdida</small></button>
+        <button class="segment chip" data-fmt="wav" data-br="320" data-label="WAV · PCM" aria-pressed="false" onclick="pickFormat(this)">WAV<small>PCM</small></button>
+      </div>
+
+      <div class="group-label">Respaldo</div>
+      <div class="group">
+        <label class="switch-row">
+          <span class="texts">
+            <strong>Respaldo automático en SoundCloud</strong>
+            <p>Si una canción no aparece en YouTube, se busca sola en SoundCloud. Desactívalo si prefieres elegir tú el enlace al terminar.</p>
+          </span>
+          <input id="opt-sc-fallback" type="checkbox" checked onchange="setScFallback(this.checked)" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="group-label"><span>Telegram (Modo 320 real)</span><span class="hint">@deezload2bot</span></div>
+      <div id="set-tg-box" class="group">
+        <div class="tg-status-card">
+          <span id="tg-dot" class="status-dot status-warn"></span>
+          <div class="texts">
+            <strong id="tg-status-title">Telegram no conectado</strong>
+            <span id="tg-status-sub">Conecta tu cuenta en local para descargar en 320 kbps / FLAC reales.</span>
+          </div>
+          <button id="tg-logout-btn" class="btn btn-sm btn-danger hidden" onclick="tgLogout()">Desconectar</button>
+        </div>
+        <div id="tg-form-wrap" style="padding:0 16px 16px;">
+          <div id="tg-api-wrap" class="tg-grid" style="margin-bottom:10px;">
+            <div class="field"><input id="tg-api-id" type="text" inputmode="numeric" placeholder="API ID" autocomplete="off" /></div>
+            <div class="field"><input id="tg-api-hash" type="password" placeholder="API Hash" autocomplete="off" /></div>
+          </div>
+          <div class="field">
+            <input id="tg-phone" type="tel" placeholder="Teléfono con prefijo (ej. +34600112233)" autocomplete="off" />
+            <button id="tg-send-btn" class="btn btn-primary btn-sm" onclick="tgSendCode('set')">Enviar código</button>
+          </div>
+          <div id="tg-code-wrap" class="hidden" style="margin-top:10px;">
+            <div class="tg-grid">
+              <div class="field"><input id="tg-code" type="text" inputmode="numeric" placeholder="Código de Telegram" autocomplete="off" /></div>
+              <div class="field"><input id="tg-2fa" type="password" placeholder="Contraseña 2FA (opcional)" autocomplete="off" /></div>
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+              <button id="tg-verify-btn" class="btn btn-primary btn-sm" onclick="tgVerifyCode('set')">Conectar Telegram</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn btn-sm" onclick="relaunchOnboarding()">Volver a ver guía inicial</button>
+        <button class="btn btn-primary btn-sm" onclick="closeSettings()">Listo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GUÍA DE CONFIGURACIÓN INICIAL (ONBOARDING) -->
+  <div id="onboarding-overlay" class="overlay hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ob-title">
+      <div class="ob-steps" aria-hidden="true">
+        <div id="ob-bar-1" class="ob-bar done"></div>
+        <div id="ob-bar-2" class="ob-bar"></div>
+        <div id="ob-bar-3" class="ob-bar"></div>
+        <div id="ob-bar-4" class="ob-bar"></div>
+      </div>
+
+      <!-- Pantalla 1: ¿Modo 320 o directo? -->
+      <div id="ob-step-1">
+        <div class="eyebrow">Bienvenida · 1 de 4</div>
+        <h3 id="ob-title">¿Quieres descargar en 320 kbps reales?</h3>
+        <p class="modal-sub">Elige cómo prefieres descargar por defecto. Podrás cambiarlo en cualquier momento desde la pantalla principal.</p>
+        <div class="ob-choices">
+          <button id="ob-pick-320" class="ob-choice" onclick="obChooseMode('prefer_320')">
+            <div class="texts">
+              <strong>Sí, modo 320 real (para pinchar / DJs)</strong>
+              <span>320 kbps FLAC/MP3 reales vía Telegram (@deezload2bot). Más lento; si una canción no existe en 320, baja en directo y te avisa.</span>
+            </div>
+            <span class="check"><svg><use href="#i-check"/></svg></span>
+          </button>
+          <button id="ob-pick-direct" class="ob-choice selected" onclick="obChooseMode('direct')">
+            <div class="texts">
+              <strong>No, modo directo rápido (para escuchar)</strong>
+              <span>Hasta ~192 kbps según la fuente (YouTube/SoundCloud). Sin cuentas ni esperas; puedes activar 320 más tarde en Ajustes.</span>
+            </div>
+            <span class="check"><svg><use href="#i-check"/></svg></span>
+          </button>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-sm" onclick="finishOnboarding(true)">Saltar guía</button>
+          <button class="btn btn-primary btn-sm" onclick="obNextFrom1()">Continuar<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+        </div>
+      </div>
+
+      <!-- Pantalla 2: Conectar Telegram -->
+      <div id="ob-step-2" class="hidden">
+        <div class="eyebrow">Telegram · 2 de 4</div>
+        <h3>Conecta tu Telegram en local</h3>
+        <p class="modal-sub" id="ob-tg-sub">Solo necesitas tu número de teléfono y el código que te llegará a Telegram. Tu sesión se guarda únicamente en tu ordenador.</p>
+
+        <div id="ob-tg-connected" class="group tg-status-card hidden" style="margin-top:14px;">
+          <span class="status-dot status-ok"></span>
+          <div class="texts">
+            <strong id="ob-tg-conn-title">Telegram conectado</strong>
+            <span>Listo para descargar en 320 kbps / FLAC reales vía @deezload2bot.</span>
+          </div>
+        </div>
+
+        <div id="ob-tg-form" style="margin-top:14px;">
+          <div id="ob-tg-api-wrap" class="tg-grid" style="margin-bottom:10px;">
+            <div class="field"><input id="ob-tg-api-id" type="text" inputmode="numeric" placeholder="API ID (my.telegram.org)" autocomplete="off" /></div>
+            <div class="field"><input id="ob-tg-api-hash" type="password" placeholder="API Hash" autocomplete="off" /></div>
+          </div>
+          <div class="field">
+            <input id="ob-tg-phone" type="tel" placeholder="Teléfono con prefijo (ej. +34600112233)" autocomplete="off" />
+            <button id="ob-tg-send-btn" class="btn btn-primary btn-sm" onclick="tgSendCode('ob')">Enviar código</button>
+          </div>
+          <div id="ob-tg-code-wrap" class="hidden" style="margin-top:10px;">
+            <div class="tg-grid">
+              <div class="field"><input id="ob-tg-code" type="text" inputmode="numeric" placeholder="Código de Telegram" autocomplete="off" /></div>
+              <div class="field"><input id="ob-tg-2fa" type="password" placeholder="Contraseña 2FA (opcional)" autocomplete="off" /></div>
+            </div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+              <button id="ob-tg-verify-btn" class="btn btn-primary btn-sm" onclick="tgVerifyCode('ob')">Conectar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn btn-sm" onclick="obBackFrom2()"><svg class="icon"><use href="#i-arrow-l"/></svg>Atrás</button>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" onclick="obSkipTelegram()">Usar modo directo</button>
+            <button id="ob-tg-next-btn" class="btn btn-primary btn-sm hidden" onclick="obAfterTelegram()">Continuar<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pantalla 3: Carpeta y organización -->
+      <div id="ob-step-3" class="hidden">
+        <div class="eyebrow">Carpeta · 3 de 4</div>
+        <h3>Dónde y cómo guardar tu música</h3>
+        <p class="modal-sub">Puedes cambiar esta carpeta en cualquier descarga.</p>
+
+        <div class="field field-mono" style="margin-top:14px;">
+          <svg class="icon"><use href="#i-folder"/></svg>
+          <input id="ob-output-dir" type="text" placeholder="C:\Users\…\Music\YT to MP3" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-sm" onclick="pickFolder(true)">Examinar…</button>
+        </div>
+
+        <div class="org-grid" style="margin-top:12px;">
+          <button id="ob-org-playlist" class="org-card selected" onclick="obPickOrg('playlist')">
+            <div class="org-card-head">
+              <div><strong>Una carpeta por playlist</strong><span class="detail">Subcarpetas separadas.</span></div>
+              <span class="check"><svg><use href="#i-check"/></svg></span>
+            </div>
+            <div class="explorer" aria-hidden="true">
+              <div class="exp-tree">
+                <div class="exp-folder"><svg><use href="#i-folder"/></svg><span>Playlist 1 /</span></div>
+                <div class="exp-sub"><div class="exp-file">01 - Track.mp3</div></div>
+              </div>
+            </div>
+          </button>
+          <button id="ob-org-single" class="org-card" onclick="obPickOrg('single')">
+            <div class="org-card-head">
+              <div><strong>Todo junto</strong><span class="detail">Sin subcarpetas.</span></div>
+              <span class="check"><svg><use href="#i-check"/></svg></span>
+            </div>
+            <div class="explorer" aria-hidden="true">
+              <div class="exp-tree">
+                <div class="exp-file">01 - Track A.mp3</div>
+                <div class="exp-file">02 - Track B.mp3</div>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn btn-sm" onclick="obShow(1)"><svg class="icon"><use href="#i-arrow-l"/></svg>Atrás</button>
+          <button class="btn btn-primary btn-sm" onclick="obShow(4)">Continuar<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+        </div>
+      </div>
+
+      <!-- Pantalla 4: Resumen -->
+      <div id="ob-step-4" class="hidden">
+        <div class="eyebrow">Resumen · 4 de 4</div>
+        <h3>Todo listo para empezar</h3>
+        <p class="modal-sub">Así queda configurada tu app. Puedes ajustarlo cuando quieras desde el engranaje.</p>
+        <div class="group ob-summary">
+          <div class="ob-sum-row row-sep no-inset"><span>Modo por defecto</span><strong id="ob-sum-mode">Modo directo</strong></div>
+          <div class="ob-sum-row row-sep no-inset"><span>Telegram (320 real)</span><strong id="ob-sum-tg">Sin conectar</strong></div>
+          <div class="ob-sum-row row-sep no-inset"><span>Carpeta destino</span><strong id="ob-sum-dir" style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">—</strong></div>
+          <div class="ob-sum-row row-sep no-inset"><span>Organización</span><strong id="ob-sum-org">Una carpeta por playlist</strong></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-sm" onclick="obShow(3)"><svg class="icon"><use href="#i-arrow-l"/></svg>Atrás</button>
+          <button class="btn btn-primary" onclick="finishOnboarding(false)">Empezar<svg class="icon"><use href="#i-arrow-r"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
 
   <script>
     const state = {
@@ -667,9 +987,14 @@
       fmtLabel: "MP3 · Mejor calidad (~192k)",
       qualityMode: "direct",
       tgAuthorized: false,
+      tgHasDefaultApp: false,
+      tgPhoneMasked: "",
       orgMode: "playlist",
       allowSoundcloud: true,
       outputDir: "",
+      onboardingDone: false,
+      obMode: "direct",
+      obQuickTgOnly: false,
       running: false,
       pollTimer: null,
       etaStart: 0,
@@ -679,7 +1004,7 @@
     };
 
     const $ = (id) => document.getElementById(id);
-        const PLATFORM_ICON = {
+    const PLATFORM_ICON = {
       spotify: '<svg viewBox="0 0 24 24" fill="#1ed760" aria-hidden="true"><path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"/></svg>',
       soundcloud: '<svg viewBox="0 0 24 24" fill="#ff5500" aria-hidden="true"><path d="M23.999 14.165c-.052 1.796-1.612 3.169-3.4 3.169h-8.18a.68.68 0 0 1-.675-.683V7.862a.747.747 0 0 1 .452-.724s.75-.513 2.333-.513a5.364 5.364 0 0 1 2.763.755 5.433 5.433 0 0 1 2.57 3.54c.282-.08.574-.121.868-.12.884 0 1.73.358 2.347.992s.948 1.49.922 2.373ZM10.721 8.421c.247 2.98.427 5.697 0 8.672a.264.264 0 0 1-.53 0c-.395-2.946-.22-5.718 0-8.672a.264.264 0 0 1 .53 0ZM9.072 9.448c.285 2.659.37 4.986-.006 7.655a.277.277 0 0 1-.55 0c-.331-2.63-.256-5.02 0-7.655a.277.277 0 0 1 .556 0Zm-1.663-.257c.27 2.726.39 5.171 0 7.904a.266.266 0 0 1-.532 0c-.38-2.69-.257-5.21 0-7.904a.266.266 0 0 1 .532 0Zm-1.647.77a26.108 26.108 0 0 1-.008 7.147.272.272 0 0 1-.542 0 27.955 27.955 0 0 1 0-7.147.275.275 0 0 1 .55 0Zm-1.67 1.769c.421 1.865.228 3.5-.029 5.388a.257.257 0 0 1-.514 0c-.21-1.858-.398-3.549 0-5.389a.272.272 0 0 1 .543 0Zm-1.655-.273c.388 1.897.26 3.508-.01 5.412-.026.28-.514.283-.54 0-.244-1.878-.347-3.54-.01-5.412a.283.283 0 0 1 .56 0Zm-1.668.911c.4 1.268.257 2.292-.026 3.572a.257.257 0 0 1-.514 0c-.241-1.262-.354-2.312-.023-3.572a.283.283 0 0 1 .563 0Z"/></svg>',
       youtube: '<svg viewBox="0 0 24 24" fill="#ff0000" aria-hidden="true"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>',
@@ -701,10 +1026,10 @@
     function fmtDurationRange(tracks) {
       const lo = Math.max(4, tracks * 4);
       const hi = Math.max(6, tracks * 6);
-      if (hi < 90) return `${lo}–${hi} segundos`;
+      if (hi < 90) return `${lo}–${hi} s`;
       const loMin = Math.max(1, Math.round(lo / 60));
       const hiMin = Math.max(loMin + 1, Math.round(hi / 60));
-      if (hiMin < 90) return `${loMin}–${hiMin} minutos`;
+      if (hiMin < 90) return `${loMin}–${hiMin} min`;
       const fmtH = (m) => `${Math.floor(m / 60)} h ${m % 60} min`;
       return `${fmtH(loMin)} – ${fmtH(hiMin)}`;
     }
@@ -717,30 +1042,33 @@
       return state.queue.reduce((a, q) => a + (q.track_count || 1), 0);
     }
 
-    function updateTgEtaWarning() {
-      const box = $("tg-eta-warn");
-      if (!box) return;
-      if (state.qualityMode !== "prefer_320") {
-        box.classList.add("hidden");
-        return;
-      }
-      box.classList.remove("hidden");
-      const n = queueTracks();
-      if (state.queue.length && n > 0) {
-        const est = fmtDurationRange(n);
-        box.innerHTML = `<strong>Modo 320 real (más lento que directo):</strong> aprox. <strong>${est}</strong> para ${n} pista${n === 1 ? "" : "s"} (~4–6 s por canción). Si una pista no está en 320 real, se descarga en modo directo y te avisa al terminar.`;
-      } else {
-        box.innerHTML = `<strong>Modo 320 real (más lento que directo):</strong> calcula unos <strong>4–6 s por canción</strong> (~7–10 min por cada 100 pistas). Si una pista no está en 320 real, baja en modo directo y te avisa.`;
-      }
+    function saveConfigPatch(patch) {
+      return fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      }).catch(() => {});
     }
 
     function updateSummary() {
       const n = queueTracks();
-      const modeTag = state.qualityMode === "prefer_320" ? "320 real preferible" : "Modo directo";
+      const is320 = state.qualityMode === "prefer_320";
+      const modeTag = is320 ? "320 real" : "Modo directo";
+      $("step1-note").textContent = state.queue.length
+        ? `~${n} pista${n === 1 ? "" : "s"} · ${modeTag}`
+        : "Añade al menos un enlace.";
       $("step2-note").textContent = state.queue.length
         ? `~${n} pista${n === 1 ? "" : "s"} · ${modeTag} (${state.fmtLabel})`
         : "";
-      updateTgEtaWarning();
+      const etaEl = $("mode-320-eta");
+      if (etaEl) {
+        if (state.queue.length && n > 0) {
+          etaEl.textContent = `Estimado para tu cola (${n} pistas): ~${fmtDurationRange(n)}`;
+          etaEl.classList.remove("hidden");
+        } else {
+          etaEl.classList.add("hidden");
+        }
+      }
     }
 
     function goStep(n) {
@@ -752,7 +1080,6 @@
         $("step-" + i).classList.toggle("hidden", i !== n);
         const pill = $("pill-" + i);
         pill.classList.toggle("active", i === n);
-        pill.classList.toggle("done", i < n && i <= 3);
         if (i === n) pill.setAttribute("aria-current", "step");
         else pill.removeAttribute("aria-current");
         pill.disabled = state.running && i !== 3;
@@ -761,9 +1088,22 @@
       sec.classList.remove("enter-next", "enter-prev");
       void sec.offsetWidth;
       sec.classList.add(dir);
-      setTimeout(() => sec.classList.remove(dir), 950);
+      setTimeout(() => sec.classList.remove(dir), 320);
       updateSummary();
       window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    /* ===== MODO DE CALIDAD ===== */
+    function onPickMode(mode) {
+      if (mode === "prefer_320" && !state.tgAuthorized) {
+        // Llevar a la guía de Telegram (paso 2) en vez de fallar
+        state.obQuickTgOnly = true;
+        state.obMode = "prefer_320";
+        $("onboarding-overlay").classList.remove("hidden");
+        obShow(2);
+        return;
+      }
+      setQualityMode(mode, true);
     }
 
     function setQualityMode(mode, persist = true) {
@@ -773,10 +1113,8 @@
       $("qmode-320").classList.toggle("selected", is320);
       $("qmode-direct").setAttribute("aria-pressed", String(!is320));
       $("qmode-320").setAttribute("aria-pressed", String(is320));
-      $("qmode-hint").textContent = is320 ? "320 real · Telegram" : "Directo · Rápido";
-      $("tg-panel").classList.toggle("hidden", !is320);
+      $("mode-hint").textContent = is320 ? "320 real · Telegram" : "Directo · Rápido";
 
-      // Etiqueta honesta del chip principal de MP3 según el modo activo
       const bestChip = $("chip-mp3-best");
       const bestSub = $("chip-mp3-best-sub");
       if (bestChip && bestSub) {
@@ -788,59 +1126,72 @@
         }
       }
       updateSummary();
-      renderQueue();
-      if (is320) loadTelegramStatus();
-      if (persist) {
-        fetch("/api/config", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quality_mode: state.qualityMode }),
-        }).catch(() => {});
-      }
+      if (persist) saveConfigPatch({ quality_mode: state.qualityMode });
     }
 
+    /* ===== TELEGRAM (Esquina + Ajustes + Onboarding) ===== */
     async function loadTelegramStatus() {
       try {
         const res = await fetch("/api/telegram/status");
         const st = await res.json();
         state.tgAuthorized = !!st.authorized;
         state.tgHasDefaultApp = !!st.has_default_app;
-        const dot = $("tg-dot");
-        const title = $("tg-status-title");
-        const sub = $("tg-status-sub");
-        const form = $("tg-form-wrap");
+        state.tgPhoneMasked = st.phone_masked || "";
+
+        // Esquina superior
+        const cDot = $("tg-corner-dot");
+        const cTxt = $("tg-corner-text");
+        cDot.className = "status-dot " + (state.tgAuthorized ? "status-ok" : "status-warn");
+        cTxt.textContent = state.tgAuthorized
+          ? `Telegram · Conectado`
+          : "Telegram · Sin conectar";
+
+        // Ajustes
         const apiWrap = $("tg-api-wrap");
-        const logoutBtn = $("tg-logout-btn");
         if (apiWrap) apiWrap.classList.toggle("hidden", state.tgHasDefaultApp);
-        if (st.authorized) {
-          dot.className = "status-dot status-ok";
-          title.textContent = `Telegram conectado (${st.phone_masked || "cuenta local"})`;
-          sub.textContent = `Listo para pedir 320 kbps / FLAC reales a ${st.bot || "@deezload2bot"} desde tu PC.`;
-          form.classList.add("hidden");
-          logoutBtn.classList.remove("hidden");
+        if (state.tgAuthorized) {
+          $("tg-dot").className = "status-dot status-ok";
+          $("tg-status-title").textContent = `Conectado (${state.tgPhoneMasked || "sesión local"})`;
+          $("tg-status-sub").textContent = `Listo para descargar 320 kbps / FLAC reales vía ${st.bot || "@deezload2bot"}.`;
+          $("tg-form-wrap").classList.add("hidden");
+          $("tg-logout-btn").classList.remove("hidden");
         } else {
-          dot.className = "status-dot status-warn";
-          title.textContent = "Telegram no conectado";
-          sub.textContent = state.tgHasDefaultApp
-            ? "Conecta tu Telegram una sola vez con tu número y código de verificación (sesión 100% local en tu PC)."
-            : "Conecta tu cuenta una sola vez (sesión 100% local en tu PC). Obtén API ID y API Hash gratis en my.telegram.org → API development tools.";
-          form.classList.remove("hidden");
-          logoutBtn.classList.add("hidden");
+          $("tg-dot").className = "status-dot status-warn";
+          $("tg-status-title").textContent = "Telegram no conectado";
+          $("tg-status-sub").textContent = state.tgHasDefaultApp
+            ? "Introduce tu teléfono y el código de verificación (sesión 100% local)."
+            : "Introduce API ID, API Hash (my.telegram.org) y tu teléfono.";
+          $("tg-form-wrap").classList.remove("hidden");
+          $("tg-logout-btn").classList.add("hidden");
+        }
+
+        // Onboarding paso 2
+        const obApiWrap = $("ob-tg-api-wrap");
+        if (obApiWrap) obApiWrap.classList.toggle("hidden", state.tgHasDefaultApp);
+        $("ob-tg-sub").textContent = state.tgHasDefaultApp
+          ? "Solo necesitas tu número de teléfono y el código que te llegará a Telegram. Tu sesión se guarda únicamente en tu ordenador."
+          : "Introduce tu API ID, API Hash (my.telegram.org) y teléfono. Tu sesión se guarda únicamente en tu ordenador.";
+        $("ob-tg-connected").classList.toggle("hidden", !state.tgAuthorized);
+        $("ob-tg-form").classList.toggle("hidden", state.tgAuthorized);
+        $("ob-tg-next-btn").classList.toggle("hidden", !state.tgAuthorized);
+        if (state.tgAuthorized) {
+          $("ob-tg-conn-title").textContent = `Telegram conectado (${state.tgPhoneMasked || "cuenta local"})`;
         }
       } catch {}
     }
 
-    async function tgSendCode() {
-      const api_id = parseInt(($("tg-api-id").value || "").trim(), 10) || 0;
-      const api_hash = ($("tg-api-hash").value || "").trim();
-      const phone = ($("tg-phone").value || "").trim();
+    async function tgSendCode(ctx) {
+      const pfx = ctx === "ob" ? "ob-tg-" : "tg-";
+      const api_id = parseInt(($(pfx + "api-id").value || "").trim(), 10) || 0;
+      const api_hash = ($(pfx + "api-hash").value || "").trim();
+      const phone = ($(pfx + "phone").value || "").trim();
       if (!phone || (!state.tgHasDefaultApp && (!api_id || !api_hash))) {
         showToast(state.tgHasDefaultApp
           ? "Introduce tu número de teléfono con prefijo (ej. +34600112233)."
           : "Rellena API ID, API Hash y teléfono con prefijo (+34…).");
         return;
       }
-      const btn = $("tg-send-btn");
+      const btn = $(pfx + "send-btn");
       btn.disabled = true;
       btn.textContent = "Enviando…";
       try {
@@ -854,9 +1205,10 @@
         if (data.already_authorized) {
           showToast("Telegram ya estaba conectado.");
           await loadTelegramStatus();
+          if (ctx === "ob") obAfterTelegram();
         } else {
-          $("tg-code-wrap").classList.remove("hidden");
-          $("tg-code").focus();
+          $(pfx + "code-wrap").classList.remove("hidden");
+          $(pfx + "code").focus();
           showToast("Código enviado a tu app de Telegram.");
         }
       } catch (e) {
@@ -867,14 +1219,15 @@
       }
     }
 
-    async function tgVerifyCode() {
-      const code = ($("tg-code").value || "").trim();
-      const password = ($("tg-2fa").value || "").trim();
+    async function tgVerifyCode(ctx) {
+      const pfx = ctx === "ob" ? "ob-tg-" : "tg-";
+      const code = ($(pfx + "code").value || "").trim();
+      const password = ($(pfx + "2fa").value || "").trim();
       if (!code && !password) {
         showToast("Introduce el código que te llegó a Telegram.");
         return;
       }
-      const btn = $("tg-verify-btn");
+      const btn = $(pfx + "verify-btn");
       btn.disabled = true;
       btn.textContent = "Conectando…";
       try {
@@ -885,21 +1238,22 @@
         });
         const data = await res.json();
         if (data.needs_password) {
-          showToast("Tu cuenta tiene 2FA: introduce la contraseña 2FA y pulsa Conectar.");
-          $("tg-2fa").focus();
+          showToast("Tu cuenta tiene 2FA: escribe tu contraseña 2FA y pulsa Conectar.");
+          $(pfx + "2fa").focus();
           return;
         }
         if (!res.ok || !data.ok) throw new Error(data.error || "Código incorrecto.");
-        $("tg-code").value = "";
-        $("tg-2fa").value = "";
-        $("tg-code-wrap").classList.add("hidden");
+        $(pfx + "code").value = "";
+        $(pfx + "2fa").value = "";
+        $(pfx + "code-wrap").classList.add("hidden");
         showToast("Telegram conectado correctamente.");
         await loadTelegramStatus();
+        if (ctx === "ob") obAfterTelegram();
       } catch (e) {
         showToast(e.message || "No se pudo verificar el código.");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Conectar Telegram";
+        btn.textContent = ctx === "ob" ? "Conectar" : "Conectar Telegram";
       }
     }
 
@@ -907,8 +1261,130 @@
       await fetch("/api/telegram/logout", { method: "POST" }).catch(() => {});
       showToast("Sesión de Telegram desconectada.");
       await loadTelegramStatus();
+      if (state.qualityMode === "prefer_320") setQualityMode("direct", true);
     }
 
+    /* ===== AJUSTES (MODAL) ===== */
+    function openSettings(focus) {
+      loadTelegramStatus();
+      $("settings-overlay").classList.remove("hidden");
+      if (focus === "telegram") {
+        setTimeout(() => {
+          const box = $("set-tg-box");
+          if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 60);
+      }
+    }
+    function closeSettings() {
+      $("settings-overlay").classList.add("hidden");
+    }
+
+    /* ===== ONBOARDING (GUÍA INICIAL) ===== */
+    function openOnboarding() {
+      state.obQuickTgOnly = false;
+      state.obMode = state.qualityMode || "direct";
+      $("ob-output-dir").value = $("output-dir").value || state.outputDir || "";
+      obChooseMode(state.obMode);
+      obPickOrg(state.orgMode || "playlist");
+      loadTelegramStatus();
+      $("onboarding-overlay").classList.remove("hidden");
+      obShow(1);
+    }
+
+    function relaunchOnboarding() {
+      closeSettings();
+      openOnboarding();
+    }
+
+    function obShow(n) {
+      [1, 2, 3, 4].forEach((i) => {
+        $("ob-step-" + i).classList.toggle("hidden", i !== n);
+        $("ob-bar-" + i).classList.toggle("done", i <= n);
+      });
+      if (n === 4) {
+        const use320 = state.obMode === "prefer_320" && state.tgAuthorized;
+        $("ob-sum-mode").textContent = use320 ? "320 real (para DJs)" : "Modo directo rápido";
+        $("ob-sum-tg").textContent = state.tgAuthorized ? `Conectado (${state.tgPhoneMasked || "local"})` : "Sin conectar";
+        const dir = ($("ob-output-dir").value || state.outputDir || "").trim() || "Por defecto";
+        $("ob-sum-dir").textContent = dir;
+        $("ob-sum-dir").title = dir;
+        $("ob-sum-org").textContent = state.orgMode === "single" ? "Todo junto en una carpeta" : "Una carpeta por playlist";
+      }
+    }
+
+    function obChooseMode(mode) {
+      state.obMode = mode === "prefer_320" ? "prefer_320" : "direct";
+      $("ob-pick-320").classList.toggle("selected", state.obMode === "prefer_320");
+      $("ob-pick-direct").classList.toggle("selected", state.obMode === "direct");
+    }
+
+    function obNextFrom1() {
+      if (state.obMode === "prefer_320") {
+        loadTelegramStatus();
+        obShow(2);
+      } else {
+        obShow(3);
+      }
+    }
+
+    function obBackFrom2() {
+      if (state.obQuickTgOnly) {
+        $("onboarding-overlay").classList.add("hidden");
+        state.obQuickTgOnly = false;
+        return;
+      }
+      obShow(1);
+    }
+
+    function obSkipTelegram() {
+      state.obMode = "direct";
+      if (state.obQuickTgOnly) {
+        $("onboarding-overlay").classList.add("hidden");
+        state.obQuickTgOnly = false;
+        setQualityMode("direct", true);
+        return;
+      }
+      obShow(3);
+    }
+
+    function obAfterTelegram() {
+      if (state.obQuickTgOnly) {
+        $("onboarding-overlay").classList.add("hidden");
+        state.obQuickTgOnly = false;
+        setQualityMode("prefer_320", true);
+        return;
+      }
+      obShow(3);
+    }
+
+    function obPickOrg(mode) {
+      state.orgMode = mode === "single" ? "single" : "playlist";
+      $("ob-org-playlist").classList.toggle("selected", state.orgMode === "playlist");
+      $("ob-org-single").classList.toggle("selected", state.orgMode === "single");
+      setOrg(state.orgMode, false);
+    }
+
+    async function finishOnboarding(skipped) {
+      const dir = ($("ob-output-dir").value || $("output-dir").value || state.outputDir || "").trim();
+      if (dir) {
+        state.outputDir = dir;
+        $("output-dir").value = dir;
+      }
+      const finalMode = (!skipped && state.obMode === "prefer_320" && state.tgAuthorized) ? "prefer_320" : (skipped ? state.qualityMode : "direct");
+      state.onboardingDone = true;
+      setQualityMode(finalMode, false);
+      setOrg(state.orgMode, false);
+      await saveConfigPatch({
+        output_dir: state.outputDir,
+        org_mode: state.orgMode,
+        quality_mode: state.qualityMode,
+        onboarding_done: true,
+      });
+      $("onboarding-overlay").classList.add("hidden");
+      showToast("Configuración guardada.");
+    }
+
+    /* ===== FORMATO, ORGANIZACIÓN Y COLA ===== */
     function pickFormat(el) {
       document.querySelectorAll("#format-chips .chip").forEach((c) => {
         c.classList.remove("active");
@@ -921,35 +1397,23 @@
       state.fmtLabel = el.dataset.label;
       $("format-hint").textContent = el.dataset.label;
       updateSummary();
-      fetch("/api/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ audio_format: state.fmt, mp3_bitrate: state.bitrate }),
-      }).catch(() => {});
+      saveConfigPatch({ audio_format: state.fmt, mp3_bitrate: state.bitrate });
     }
 
-    function setOrg(mode) {
-      state.orgMode = mode;
-      $("opt-playlist").classList.toggle("selected", mode === "playlist");
-      $("opt-single").classList.toggle("selected", mode === "single");
-      $("opt-playlist").setAttribute("aria-pressed", String(mode === "playlist"));
-      $("opt-single").setAttribute("aria-pressed", String(mode === "single"));
-      fetch("/api/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ org_mode: mode }),
-      }).catch(() => {});
+    function setOrg(mode, persist = true) {
+      state.orgMode = mode === "single" ? "single" : "playlist";
+      $("opt-playlist").classList.toggle("selected", state.orgMode === "playlist");
+      $("opt-single").classList.toggle("selected", state.orgMode === "single");
+      $("opt-playlist").setAttribute("aria-pressed", String(state.orgMode === "playlist"));
+      $("opt-single").setAttribute("aria-pressed", String(state.orgMode === "single"));
+      if (persist) saveConfigPatch({ org_mode: state.orgMode });
     }
 
     function setScFallback(enabled) {
       state.allowSoundcloud = !!enabled;
       const box = $("opt-sc-fallback");
       if (box) box.checked = state.allowSoundcloud;
-      fetch("/api/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow_soundcloud_fallback: state.allowSoundcloud }),
-      }).catch(() => {});
+      saveConfigPatch({ allow_soundcloud_fallback: state.allowSoundcloud });
     }
 
     function renderQueue() {
@@ -960,16 +1424,12 @@
         : "Cola de descarga";
       $("queue-count").textContent = state.queue.length ? `~${est} pista${est === 1 ? "" : "s"}` : "";
       $("next-1").disabled = state.queue.length === 0;
-      $("step1-note").textContent = state.queue.length
-        ? `~${est} pista${est === 1 ? "" : "s"} en ${state.fmtLabel}`
-        : "Añade al menos un enlace.";
       if (!state.queue.length) {
         list.innerHTML = `
           <div class="queue-empty">
             <svg class="icon"><use href="#i-music"/></svg>
             <strong>Tu cola está vacía</strong>
             <span>Pega un enlace arriba para empezar.</span>
-            <div style="margin-top:18px;"><button class="btn btn-sm" onclick="document.getElementById('url-input').focus()">Pegar un enlace</button></div>
           </div>`;
         updateSummary();
         return;
@@ -1029,16 +1489,18 @@
       }
     }
 
-    async function pickFolder() {
+    async function pickFolder(fromOnboarding = false) {
       try {
+        const initDir = (fromOnboarding ? $("ob-output-dir").value : $("output-dir").value).trim();
         const res = await fetch("/api/pick-folder", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ initial_dir: $("output-dir").value.trim() }),
+          body: JSON.stringify({ initial_dir: initDir }),
         });
         const data = await res.json();
         if (data.folder) {
           $("output-dir").value = data.folder;
+          $("ob-output-dir").value = data.folder;
           state.outputDir = data.folder;
           updateSummary();
         }
@@ -1055,6 +1517,7 @@
       }).catch(() => {});
     }
 
+    /* ===== PROGRESO Y ACTIVIDAD VISUAL ===== */
     function updateEta(pct) {
       if (pct < 0.06) return "Calculando…";
       const now = Date.now();
@@ -1082,7 +1545,64 @@
       $("run-pct").textContent = value + "%";
       $("run-bar").style.width = value + "%";
       $("run-bar-wrap").setAttribute("aria-valuenow", String(value));
-      $("ring-fg").style.strokeDashoffset = String(339.3 * (1 - pct));
+      $("ring-fg").style.strokeDashoffset = String(263.9 * (1 - pct));
+    }
+
+    function buildVisualActivity(logs, currentSong, busy) {
+      const items = [];
+      const add = (dot, title, sub, pill, pillCls) => items.push({ dot, title, sub, pill, pillCls });
+
+      for (const l of (logs || [])) {
+        const m = String(l.msg || "").trim();
+        if (!m) continue;
+        let match;
+        if ((match = m.match(/✓\s*(320 real|Deezer [^()]+)\s*\(([^)]+)\)\s*->\s*(.+)$/i))) {
+          add("status-ok", match[3], match[2], match[1], "ok");
+        } else if ((match = m.match(/✓\s*Ya existe en carpeta \(omitida\):\s*(.+)$/i))) {
+          add("status-ok", match[1], "Ya estaba descargada en tu carpeta", "Omitida", "");
+        } else if ((match = m.match(/✓\s*(YouTube[^->]*|SoundCloud[^->]*)\s*->\s*(.+)$/i))) {
+          const isDirectFallback = state.qualityMode === "prefer_320";
+          add(isDirectFallback ? "status-warn" : "status-ok", match[2], match[1].trim(), isDirectFallback ? "Directo" : "Hecha", isDirectFallback ? "warn" : "ok");
+        } else if ((match = m.match(/⏳\s*(.+?)\s+para\s+'([^']+)'/i))) {
+          add("status-warn", match[2], match[1] + " · se reintentará al final", "En cola 320", "warn");
+        } else if ((match = m.match(/⚠\s*320 real no disponible para\s+'([^']+)'\s*\(([^)]+)\)/i))) {
+          add("status-warn", match[1], match[2] + " · bajando en modo directo", "Fallback", "warn");
+        } else if ((match = m.match(/✗\s*(?:Falló|Sigue fallando)\s+'([^']+)':\s*(.+)$/i))) {
+          add("status-err", match[1], match[2], "Error", "err");
+        } else if (/^↻\s*Reintentando/i.test(m)) {
+          add("status-live", m.replace(/^↻\s*/, ""), "Segunda pasada automática en @deezload2bot", "Reintento", "live");
+        }
+      }
+
+      const feed = $("activity-feed");
+      const rows = [];
+      if (busy && currentSong) {
+        rows.push(`
+          <div class="act-row row-sep no-inset">
+            <span class="status-dot status-live"></span>
+            <div class="act-main">
+              <div class="act-title">${escapeHtml(currentSong)}</div>
+              <div class="act-sub">${state.qualityMode === "prefer_320" ? "Descargando y verificando calidad 320…" : "Descargando audio…"}</div>
+            </div>
+            <span class="act-pill live">En curso</span>
+          </div>`);
+      }
+      for (const it of items.slice(-40).reverse()) {
+        rows.push(`
+          <div class="act-row row-sep no-inset">
+            <span class="status-dot ${it.dot}"></span>
+            <div class="act-main">
+              <div class="act-title">${escapeHtml(it.title)}</div>
+              <div class="act-sub">${escapeHtml(it.sub)}</div>
+            </div>
+            <span class="act-pill ${it.pillCls}">${escapeHtml(it.pill)}</span>
+          </div>`);
+      }
+
+      $("activity-count").textContent = items.length ? `${items.length} evento${items.length === 1 ? "" : "s"}` : "";
+      feed.innerHTML = rows.length
+        ? rows.join("")
+        : '<div class="activity-empty">Aquí verás el estado de cada canción a medida que se descarga.</div>';
     }
 
     function beginRun(title) {
@@ -1097,6 +1617,7 @@
       $("run-eta").classList.remove("hidden");
       $("run-title").textContent = title;
       $("run-eta").textContent = "Quedan Calculando…";
+      $("run-current-line").textContent = "Preparando motor de descarga…";
     }
 
     async function startDownload() {
@@ -1115,6 +1636,7 @@
       $("run-sub").textContent = "Iniciando motor…";
       setProgress(0.03);
       $("log-box").innerHTML = "";
+      $("activity-feed").innerHTML = '<div class="activity-empty">Conectando…</div>';
 
       const res = await fetch("/api/download/start", {
         method: "POST",
@@ -1145,6 +1667,7 @@
       showToast("Cancelando descarga…");
     }
 
+    /* ===== PRE-ESCUCHA E INCIDENCIAS ===== */
     function playPreview(url, label) {
       if (!url) { showToast("Pega primero un enlace para pre-escuchar."); return; }
       const audio = $("preview-audio");
@@ -1157,18 +1680,15 @@
       audio.play().catch(() => {});
       $("preview-bar").scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
-
     function playManualPreview(idx) {
       const it = state.issues[idx];
       const inp = $("manual-url-" + idx);
       playPreview(inp ? inp.value.trim() : "", it ? `${it.artist} — ${it.title}` : "");
     }
-
     function playCandidate(idx, candIdx) {
       const c = (state.issues[idx].candidates || [])[candIdx];
       if (c) playPreview(c.url, c.title);
     }
-
     function stopPreview() {
       const audio = $("preview-audio");
       audio.pause();
@@ -1184,9 +1704,7 @@
         if (pending.length) {
           btn.querySelector("span").textContent = `Reintentar fallidas (${pending.length})`;
           btn.classList.remove("hidden");
-        } else {
-          btn.classList.add("hidden");
-        }
+        } else btn.classList.add("hidden");
       }
       const non320 = state.issues.filter((it) => it.type === "warn" && !it.resolved && state.qualityMode === "prefer_320");
       const btn320 = $("retry-320-btn");
@@ -1194,9 +1712,7 @@
         if (non320.length) {
           btn320.querySelector("span").textContent = `Reintentar en 320 (${non320.length})`;
           btn320.classList.remove("hidden");
-        } else {
-          btn320.classList.add("hidden");
-        }
+        } else btn320.classList.add("hidden");
       }
     }
 
@@ -1236,13 +1752,10 @@
     }
 
     async function retryFailed() {
-      const pending = state.issues.filter((it) => it.type === "err" && !it.resolved);
-      await _startRetry(pending, false);
+      await _startRetry(state.issues.filter((it) => it.type === "err" && !it.resolved), false);
     }
-
     async function retryNon320() {
-      const non320 = state.issues.filter((it) => it.type === "warn" && !it.resolved);
-      await _startRetry(non320, true);
+      await _startRetry(state.issues.filter((it) => it.type === "warn" && !it.resolved), true);
     }
 
     function renderIssues() {
@@ -1281,7 +1794,7 @@
                     <div class="candidate-title">${escapeHtml(c.title)}</div>
                     <div class="candidate-meta">${escapeHtml(c.uploader)}${c.duration_sec ? " · " + fmtClock(c.duration_sec) : ""}</div>
                   </div>
-                  <button class="btn btn-sm btn-ghost" onclick="playCandidate(${idx}, ${candIdx})"><svg class="icon"><use href="#i-play"/></svg>Escuchar</button>
+                  <button class="btn btn-sm" onclick="playCandidate(${idx}, ${candIdx})"><svg class="icon"><use href="#i-play"/></svg>Escuchar</button>
                   <button class="btn btn-sm btn-primary" onclick="pickCandidate(${idx}, ${candIdx})">Usar este</button>
                 </div>
               `).join("")}
@@ -1384,13 +1897,17 @@
         const p = data.progress || {};
         const pct = Math.max(0.03, Math.min(1, p.fraction || 0));
         setProgress(pct);
-        $("run-sub").textContent = (p.playlist ? p.playlist + " · " : "") + (p.song || "");
+        const currentLine = (p.playlist ? p.playlist + " · " : "") + (p.song || "");
+        $("run-sub").textContent = currentLine;
+        $("run-current-line").textContent = p.song || "Trabajando…";
         $("run-eta").textContent = "Quedan " + updateEta(pct);
+
+        buildVisualActivity(data.logs || [], p.song || "", !!data.busy);
 
         const logBox = $("log-box");
         logBox.innerHTML = (data.logs || []).map((l) => {
           const m = l.msg || "";
-          const cls = /✗|error|fall[óo]/i.test(m) ? "l-err" : /⚠|aviso|respaldo|soundcloud/i.test(m) ? "l-warn" : /✓|listo/i.test(m) ? "l-ok" : "";
+          const cls = /✗|error|fall[óo]/i.test(m) ? "l-err" : /⚠|⏳|aviso|respaldo|soundcloud/i.test(m) ? "l-warn" : /✓|listo/i.test(m) ? "l-ok" : "";
           return `<div class="${cls}">${escapeHtml(m)}</div>`;
         }).join("");
         logBox.scrollTop = logBox.scrollHeight;
@@ -1401,6 +1918,7 @@
           goStep(3);
           $("cancel-btn").classList.add("hidden");
           $("run-eta").classList.add("hidden");
+          $("progress-wrap").classList.add("hidden");
           $("report-wrap").classList.remove("hidden");
           if (p.status === "completed") setProgress(1);
 
@@ -1449,6 +1967,7 @@
       } catch {}
     }
 
+    /* ===== CHEQUEADOR 320 EN LOTE ===== */
     async function pickQualityFiles() {
       const btn = $("qc-pick-btn");
       btn.disabled = true;
@@ -1558,17 +2077,23 @@
         const res = await fetch("/api/config");
         const cfg = await res.json();
         $("output-dir").value = cfg.output_dir || "";
+        $("ob-output-dir").value = cfg.output_dir || "";
         state.outputDir = cfg.output_dir || "";
-        setOrg(cfg.org_mode === "single" ? "single" : "playlist");
+        state.onboardingDone = !!cfg.onboarding_done;
+        setOrg(cfg.org_mode === "single" ? "single" : "playlist", false);
         setScFallback(cfg.allow_soundcloud_fallback !== false);
         setQualityMode(cfg.quality_mode === "prefer_320" ? "prefer_320" : "direct", false);
         const match = document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"][data-br="${cfg.mp3_bitrate}"]`)
           || document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"]`);
         if (match) pickFormat(match);
       } catch {}
+      await loadTelegramStatus();
       renderQueue();
       updateSummary();
       checkForUpdates();
+      if (!state.onboardingDone) {
+        openOnboarding();
+      }
     })();
   </script>
 </body>
