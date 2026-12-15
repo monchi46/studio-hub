@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
-import { FloatingPlayer, fallbackCoverForId } from "../../untitled-ui-kit";
+import { FloatingPlayer } from "../../untitled-ui-kit";
+import { resolveBeatCoverUrl } from "./mascotCovers";
 
 interface BeatsMiniPlayerProps {
   hasBottomNav?: boolean;
@@ -61,8 +62,11 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
     : currentSample.tags[0]
       ? ` · ${currentSample.tags[0]}`
       : "";
-  const coverUrl =
-    beatMeta?.coverUrl || fallbackCoverForId(beatMeta?.projectId || projectTitle);
+  const coverUrl = resolveBeatCoverUrl({
+    cover_url: beatMeta?.coverUrl,
+    cover_finish: beatMeta?.coverFinish,
+    seed: beatMeta?.projectId || projectTitle,
+  });
 
   return (
     <div

@@ -1,5 +1,8 @@
 import React from "react";
 
+/** GIF preset del gato (/mascot/*.gif): entero y sin girar como un disco. */
+const isMascotCover = (url: string) => /\/mascot\/[^/]+\.gif($|\?)/.test(url);
+
 export interface FloatingPlayerProps {
   coverUrl: string;
   trackTitle: string;
@@ -46,6 +49,7 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
 
   return (
     <div
+      className="yt-floating-player"
       style={{
         height: 60,
         maxWidth: "calc(100vw - 20px)",
@@ -80,14 +84,21 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
             width: 40,
             height: 40,
             borderRadius: 999,
-            objectFit: "cover",
+            objectFit: isMascotCover(coverUrl) ? "contain" : "cover",
+            imageRendering: isMascotCover(coverUrl) ? "pixelated" : undefined,
+            background: isMascotCover(coverUrl) ? "#000000" : undefined,
             flexShrink: 0,
-            animation: "untitledSpinDisc 9s linear infinite",
+            animation: isMascotCover(coverUrl)
+              ? undefined
+              : "untitledSpinDisc 9s linear infinite",
             animationPlayState: isPlaying ? "running" : "paused",
           }}
         />
 
-        <div style={{ minWidth: 84, maxWidth: 160, overflow: "hidden" }}>
+        <div
+          className="yt-floating-title"
+          style={{ minWidth: 84, maxWidth: 160, overflow: "hidden" }}
+        >
           <div
             style={{
               fontSize: 13,
@@ -116,6 +127,7 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
       </div>
 
       <div
+        className="yt-floating-wave"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           onSeek(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));

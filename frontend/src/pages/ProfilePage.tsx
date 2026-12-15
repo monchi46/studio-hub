@@ -77,20 +77,20 @@ export function ProfilePage({
   }
 
   return (
-    <main className="yt-enter mx-auto max-w-[760px] px-4 pt-4 pb-10 sm:px-6">
+    <main className="yt-enter yt-safe-x mx-auto w-full max-w-[760px] px-4 pt-4 pb-10 sm:px-6">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <div className="yt-eyebrow">Tu cuenta · @{user.username}</div>
+        <div className="min-w-0">
+          <div className="yt-eyebrow break-all">Tu cuenta · @{user.username}</div>
           <h1 className="yt-h1 mt-1">Perfil</h1>
           <p className="yt-sub mt-1.5">
             Misma cuenta en todo MonchiHub · Rol: {user.role || "producer"}
           </p>
         </div>
-        <CatMascot variant="idle" size={68} />
+        <CatMascot variant="idle" size={68} className="shrink-0" />
       </div>
 
       {/* Almacenamiento */}
-      <div className="yt-group-label mt-6 mb-2 px-1">
+      <div className="yt-group-label mt-6 mb-2 flex-wrap px-1">
         <span>Almacenamiento en la nube</span>
         <span className="yt-hint tabular-nums">
           {formatBytes(used)} / {formatBytes(quota)} ({pct}%)
@@ -155,13 +155,13 @@ export function ProfilePage({
             onChange={(e) => setYoutube(e.target.value)}
             placeholder="https://youtube.com/@..."
           />
-          <div className="flex items-center justify-end gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
             {savedOk && (
               <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[var(--ok)]">
                 <Check className="h-3.5 w-3.5" /> Guardado
               </span>
             )}
-            <Button type="submit" variant="primary" size="md" loading={saving}>
+            <Button type="submit" variant="primary" size="md" loading={saving} className="w-full sm:w-auto">
               {saving ? "Guardando..." : "Guardar perfil"}
             </Button>
           </div>
@@ -196,7 +196,7 @@ export function ProfilePage({
             />
           </div>
           <div className="flex justify-end pt-1">
-            <Button type="submit" variant="secondary" size="md" loading={savingPw}>
+            <Button type="submit" variant="secondary" size="md" loading={savingPw} className="w-full sm:w-auto">
               {savingPw ? "Actualizando..." : "Actualizar contraseña"}
             </Button>
           </div>

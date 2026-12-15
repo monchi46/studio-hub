@@ -92,9 +92,9 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
   }[backendStatus];
 
   return (
-    <div className="flex min-h-screen flex-col justify-between bg-[var(--bg)] text-[var(--text)]">
+    <div className="flex min-h-dvh flex-col justify-between bg-[var(--bg)] text-[var(--text)]">
       {/* Topbar discreta tipo YT to MP3 */}
-      <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 pt-5 pb-2 sm:px-6">
+      <header className="yt-shell-header mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-5 pb-2 sm:px-6">
         <button
           type="button"
           onClick={onRetryHealth}
@@ -113,7 +113,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
       </header>
 
       {/* Cuerpo principal */}
-      <main className="yt-enter mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:py-12">
+      <main className="yt-enter yt-safe-x mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:py-12">
         {/* Columna izquierda */}
         <section className="lg:col-span-7">
           <div className="flex items-center justify-between gap-4">
@@ -271,13 +271,13 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
         </section>
       </main>
 
-      <footer className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-[12px] text-[var(--label-3)] sm:px-6">
+      <footer className="yt-safe-x mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] text-[12px] text-[var(--label-3)] sm:px-6">
         <span>MonchiHub · Acceso privado con cuenta única</span>
         <div className="flex items-center gap-4">
-          <Link to="/privacidad" className="hover:text-[var(--text)]">
+          <Link to="/privacidad" className="inline-flex min-h-[44px] items-center hover:text-[var(--text)] md:min-h-0">
             Privacidad
           </Link>
-          <Link to="/terminos" className="hover:text-[var(--text)]">
+          <Link to="/terminos" className="inline-flex min-h-[44px] items-center hover:text-[var(--text)] md:min-h-0">
             Términos
           </Link>
         </div>

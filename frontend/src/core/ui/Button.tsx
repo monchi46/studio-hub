@@ -25,10 +25,11 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "min-h-[32px] px-3.5 text-[12.5px] gap-1.5 rounded-full",
-  md: "min-h-[38px] px-4 text-[13.5px] gap-2 rounded-full",
-  lg: "min-h-[44px] px-5 text-[14.5px] gap-2 rounded-full",
-  icon: "h-8 w-8 p-0 rounded-full justify-center",
+  // En móvil (<768px) todo botón es táctil >=44px; en escritorio, como siempre.
+  sm: "min-h-[44px] px-3.5 text-[12.5px] gap-1.5 rounded-full md:min-h-[32px]",
+  md: "min-h-[44px] px-4 text-[13.5px] gap-2 rounded-full md:min-h-[38px]",
+  lg: "min-h-[48px] px-5 text-[14.5px] gap-2 rounded-full md:min-h-[44px]",
+  icon: "h-11 w-11 p-0 rounded-full justify-center md:h-8 md:w-8",
 };
 
 export function Button({

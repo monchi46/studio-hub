@@ -31,7 +31,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 transition-opacity duration-200 ease-out"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 transition-opacity duration-200 ease-out sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="studio-modal-title"
@@ -40,7 +40,7 @@ export function Modal({
       }}
     >
       <div
-        className={`yt-enter max-h-[calc(100vh-32px)] w-full ${maxWidthClass} overflow-y-auto rounded-[24px] border border-[var(--border-hi)] bg-[#141416] p-6`}
+        className={`yt-enter max-h-[calc(100dvh-24px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full ${maxWidthClass} overflow-y-auto rounded-[24px] border border-[var(--border-hi)] bg-[#141416] p-5 sm:max-h-[calc(100dvh-32px)] sm:p-6`}
       >
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -58,7 +58,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Cerrar ventana"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] transition-colors hover:bg-[#38383b] hover:text-[var(--text)]"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] transition-colors hover:bg-[#38383b] hover:text-[var(--text)] md:h-8 md:w-8"
           >
             <X className="h-4 w-4" />
           </button>

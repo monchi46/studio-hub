@@ -1,5 +1,8 @@
 import React from "react";
 
+/** GIF preset del gato (/mascot/*.gif): se pinta entero, sin recortar. */
+const isMascotCover = (url: string) => /\/mascot\/[^/]+\.gif($|\?)/.test(url);
+
 export interface ProjectCoverDiscProps {
   coverUrl: string;
   discUrl: string;
@@ -59,13 +62,19 @@ export const ProjectCoverDisc: React.FC<ProjectCoverDiscProps> = ({
           overflow: "hidden",
           boxShadow: "0 18px 42px rgba(0, 0, 0, 0.45)",
           cursor: onClick ? "pointer" : "default",
-          background: "var(--untitled-bg-surface)",
+          background: isMascotCover(coverUrl) ? "#000000" : "var(--untitled-bg-surface)",
         }}
       >
         <img
           src={coverUrl}
           alt="Project cover"
-          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: isMascotCover(coverUrl) ? "contain" : "cover",
+            imageRendering: isMascotCover(coverUrl) ? "pixelated" : undefined,
+            display: "block",
+          }}
         />
       </div>
     </div>

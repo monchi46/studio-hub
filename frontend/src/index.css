@@ -592,3 +592,199 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Slider propio MonchiHub (volumen / velocidad del reproductor Beats):
+   pista fina gris con relleno blanco hasta el thumb, thumb circular blanco
+   que crece en hover/arrastre. Sin accent amarillo. El relleno lo marca
+   --range-fill (0%-100%), calculado en el componente según el valor. */
+.monchi-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+  --range-fill: 50%;
+}
+.monchi-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(255, 255, 255, 0.95) var(--range-fill),
+    rgba(255, 255, 255, 0.18) var(--range-fill),
+    rgba(255, 255, 255, 0.18) 100%
+  );
+}
+.monchi-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  border: none;
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 150ms var(--ease);
+}
+.monchi-range:hover::-webkit-slider-thumb,
+.monchi-range:active::-webkit-slider-thumb {
+  transform: scale(1.25);
+}
+.monchi-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.monchi-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.95);
+}
+.monchi-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: none;
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 150ms var(--ease);
+}
+.monchi-range:hover::-moz-range-thumb,
+.monchi-range:active::-moz-range-thumb {
+  transform: scale(1.25);
+}
+.monchi-range:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 2px;
+  border-radius: 9999px;
+}
+
+/* ============================================================================
+ * Móvil (<768px) — capa responsive básica
+ * Solo ajustes seguros: táctiles >=44px, safe areas, sin desbordes y sin
+ * zoom automático de iOS al enfocar inputs. Escritorio intacto.
+ * ============================================================================ */
+@media (max-width: 767px) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  label {
+    touch-action: manipulation;
+  }
+
+  img,
+  video,
+  canvas,
+  svg {
+    max-width: 100%;
+  }
+
+  pre {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  /* iOS hace zoom si el input tiene <16px: en móvil, 16px siempre */
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .yt-pill-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+
+  .yt-pill-tab {
+    min-height: 44px;
+  }
+
+  .yt-field {
+    min-height: 44px;
+  }
+
+  .yt-field input {
+    padding: 10px 0;
+  }
+
+  /* Barra inferior: respeta notch lateral e inferior, pestañas >=48px */
+  .yt-tabbar {
+    width: calc(
+      100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    );
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .yt-tab {
+    min-width: 0;
+    min-height: 48px;
+    flex: 1;
+    padding: 6px 4px;
+  }
+
+  /* Cabecera y contenido del shell con safe areas */
+  .yt-shell-header {
+    padding-top: max(16px, env(safe-area-inset-top, 0px));
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  .yt-shell-content {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .yt-safe-x {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  .yt-module-card {
+    padding: 16px;
+  }
+
+  /* Botones de Beats a tamaño táctil */
+  .beats-pill-blue,
+  .beats-pill-outline,
+  .beats-btn-blue,
+  .beats-btn-ghost {
+    min-height: 44px;
+  }
+
+  /* Mini reproductor flotante: botones y onda táctiles, sin desbordar */
+  .yt-floating-player {
+    max-width: calc(
+      100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+    ) !important;
+  }
+
+  .yt-floating-player button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .yt-floating-title {
+    min-width: 0 !important;
+    max-width: 96px !important;
+  }
+
+  .yt-floating-wave {
+    width: 84px !important;
+    height: 44px !important;
+  }
+}

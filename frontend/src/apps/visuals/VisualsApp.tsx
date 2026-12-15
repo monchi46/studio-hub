@@ -32,6 +32,13 @@ import {
 } from "../../lib/api";
 import type { BeatProject, BeatTrack } from "../../lib/types";
 import { exportAlwaysMp4 } from "./mp4Exporter";
+import {
+  MASCOT_ANIMATIONS,
+  drawMascotFrame,
+  isMascotVariant,
+  loadMascotSprite,
+} from "./mascotSprites";
+import type { MascotVariant } from "../../core/ui/CatMascot";
 
 interface BeatPresetPayload {
   trackId: string;
@@ -42,7 +49,7 @@ interface BeatPresetPayload {
   coverUrl?: string | null;
 }
 
-type TemplateId = "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player" | "preview-movil";
+type TemplateId = "gatito" | "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player" | "preview-movil";
 type FontPresetId = "untitled" | "jetbrains" | "inter" | "space" | "plex" | "serif" | "system";
 type ClipDuration = number;
 type ExportFps = 30 | 60;
@@ -83,7 +90,7 @@ const LAYOUT_STORAGE_KEY = "monchihub-visuals-layout-v1";
 const LAYOUT_ELEMENTS: { id: LayoutElementId; label: string }[] = [
   { id: "title", label: "Título" },
   { id: "handle", label: "@handle" },
-  { id: "cover", label: "Portada" },
+  { id: "cover", label: "Portada / gatito" },
   { id: "wave", label: "Onda / barras" },
   { id: "timecode", label: "Minutero" },
   { id: "pill", label: "Píldora" },
@@ -95,6 +102,13 @@ const LAYOUT_ANCHORS: Record<
   TemplateId,
   Partial<Record<LayoutElementId, { x: number; y: number }>>
 > = {
+  gatito: {
+    title: { x: 540, y: 330 },
+    cover: { x: 540, y: 940 },
+    wave: { x: 540, y: 1510 },
+    timecode: { x: 540, y: 1610 },
+    handle: { x: 540, y: 1730 },
+  },
   "untitled-light": {
     handle: { x: 992, y: 138 },
     cover: { x: 540, y: 330 },
@@ -346,7 +360,17 @@ export default function VisualsApp() {
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
   const [handle, setHandle] = useState("@monchihub");
-  const [template, setTemplate] = useState<TemplateId>("untitled-light");
+  const [template, setTemplate] = useState<TemplateId>("gatito");
+  const [mascotAnim, setMascotAnim] = useState<MascotVariant>(() => {
+    try {
+      const saved = window.localStorage.getItem("monchihub-visuals-mascot-anim");
+      return isMascotVariant(saved) ? saved : "cascos";
+    } catch {
+      return "cascos";
+    }
+  });
+  const [showGatitoWave, setShowGatitoWave] = useState<boolean>(true);
+  const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
   const [coverGlowRgb, setCoverGlowRgb] = useState<string>("245, 158, 11");
 
@@ -661,7 +685,27 @@ export default function VisualsApp() {
     bg.height = CANVAS_H;
     const bctx = bg.getContext("2d")!;
 
-    if (template === "untitled-light" || template === "untitled-dark") {
+    if (template === "gatito") {
+      // Minimalista estilo página: negro/gris plano, título y @handle
+      // mínimos. El gatito y la onda fina se pintan por frame en drawFrame.
+      bctx.fillStyle = customBg || "#0a0a0b";
+      bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+      bctx.textAlign = "center";
+      bctx.fillStyle = "#f4f4f6";
+      bctx.font = `600 52px ${activeFont}`;
+      bctx.fillText(title.slice(0, 32), CANVAS_W / 2 + layoutOff("title").x, 330 + layoutOff("title").y);
+
+      if (showWatermark) {
+        bctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+        bctx.font = `500 30px ${activeFont}`;
+        bctx.fillText(
+          handle.slice(0, 32) || "@monchihub",
+          CANVAS_W / 2 + layoutOff("handle").x,
+          1730 + layoutOff("handle").y
+        );
+      }
+    } else if (template === "untitled-light" || template === "untitled-dark") {
       const isLight = template === "untitled-light";
       const cardColor = customBg || (isLight ? "#F5F5F7" : "#121215");
       const outerColor = isLight ? "#141416" : "#050507";
@@ -817,6 +861,71 @@ export default function VisualsApp() {
       if (!ctx) return;
 
       const analyser = analyserRef.current;
+
+      if (template === "gatito") {
+        ctx.drawImage(getStaticBackground(), 0, 0);
+
+        // Gatito protagonista: frame de la sprite sheet según el tiempo del
+        // clip (mismo cálculo en preview y en export MP4). 640 = 10×64,
+        // múltiplo exacto para que el pixel art no se deforme.
+        const catCx = CANVAS_W / 2 + layoutOff("cover").x;
+        const catCy = 940 + layoutOff("cover").y;
+        const painted = drawMascotFrame(ctx, mascotAnim, timeSec, catCx, catCy, 640);
+        if (!painted) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(catCx - 320, catCy - 320, 640, 640, 24);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (showGatitoWave) {
+          // Onda fina con los picos reales del beat; lo ya sonado en blanco
+          // (o en el acento elegido) y el resto apagado.
+          const barCount = 64;
+          const barW = 6;
+          const gap = 5;
+          const totalW = barCount * (barW + gap) - gap;
+          const startX = (CANVAS_W - totalW) / 2 + layoutOff("wave").x;
+          const centerY = 1510 + layoutOff("wave").y;
+          const progress = Math.min(1, Math.max(0, timeSec / Math.max(1, clipDuration)));
+          for (let i = 0; i < barCount; i++) {
+            const peak =
+              waveformPeaks.length > 0
+                ? waveformPeaks[
+                    Math.min(
+                      waveformPeaks.length - 1,
+                      Math.floor((i / barCount) * waveformPeaks.length)
+                    )
+                  ]
+                : 0.2 + 0.4 * Math.abs(Math.sin(i * 0.45));
+            const barH = Math.max(6, peak * 72 * intensity);
+            ctx.fillStyle =
+              i / barCount <= progress
+                ? customAccent || "rgba(255, 255, 255, 0.92)"
+                : "rgba(255, 255, 255, 0.25)";
+            ctx.beginPath();
+            ctx.roundRect(startX + i * (barW + gap), centerY - barH / 2, barW, barH, barW / 2);
+            ctx.fill();
+          }
+        }
+
+        if (showTimecode) {
+          const currentTotalSec = startOffset + Math.max(0, timeSec);
+          const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+          ctx.textAlign = "center";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.font = `500 28px ${activeFont}`;
+          ctx.fillText(
+            `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+            CANVAS_W / 2 + layoutOff("timecode").x,
+            1610 + layoutOff("timecode").y
+          );
+        }
+        return;
+      }
 
       if (template === "untitled-light" || template === "untitled-dark") {
         const isLight = template === "untitled-light";
@@ -1274,13 +1383,16 @@ export default function VisualsApp() {
       customBg,
       getStaticBackground,
       intensity,
+      mascotAnim,
       showCoverInWave,
+      showGatitoWave,
       showTimecode,
       startOffset,
       layout,
       strokeScale,
       template,
       title,
+      waveformPeaks,
     ]
   );
 
@@ -1291,6 +1403,44 @@ export default function VisualsApp() {
       drawFrame(0);
     }
   }, [drawFrame, isPreviewing]);
+
+  // Gatito: precargar la sprite sheet al elegir animación (y recordar la
+  // elección), para que la preview pinte desde el primer frame.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("monchihub-visuals-mascot-anim", mascotAnim);
+    } catch {
+      /* almacenamiento no disponible */
+    }
+    let active = true;
+    void loadMascotSprite(mascotAnim)
+      .then(() => {
+        if (active) drawFrameRef.current(0);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [mascotAnim]);
+
+  // Gatito en reposo: animar la preview aunque no suene el beat (a ~30 fps,
+  // suficiente para frames de 50-750 ms). Al previsualizar con audio o al
+  // exportar manda el tiempo del clip, no este bucle.
+  useEffect(() => {
+    if (template !== "gatito" || isPreviewing || isExporting) return;
+    let raf = 0;
+    let lastDraw = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      if (now - lastDraw >= 33) {
+        lastDraw = now;
+        drawFrameRef.current((now - start) / 1000);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [template, isPreviewing, isExporting]);
 
   function stopPlayback() {
     if (rafRef.current) {
@@ -1342,7 +1492,15 @@ export default function VisualsApp() {
     setExportStage("Inicializando motor MP4...");
 
     try {
-      const needsFft = template !== "untitled-light" && template !== "untitled-dark";
+      // Gatito: esperar a la sprite sheet para que ningún frame exportado
+      // salga sin gato. Si falla la carga, el error se muestra y no se
+      // genera un MP4 a medias.
+      if (template === "gatito") {
+        setExportStage("Cargando animación del gatito...");
+        await loadMascotSprite(mascotAnim);
+      }
+      const needsFft =
+        template !== "gatito" && template !== "untitled-light" && template !== "untitled-dark";
       const videoBitrate =
         exportFps === 60
           ? needsFft
@@ -1457,6 +1615,7 @@ export default function VisualsApp() {
       : 0;
 
   const MOBILE_TEMPLATES: { id: TemplateId; label: string }[] = [
+    { id: "gatito", label: "Gatito" },
     { id: "untitled-light", label: "Onda Claro" },
     { id: "untitled-dark", label: "Onda Oscuro" },
     { id: "untitled-player", label: "Desplegable Beat" },
@@ -1690,6 +1849,52 @@ export default function VisualsApp() {
     </div>
   );
 
+  // Selector de animación del gatito: los 11 GIF como miniaturas animadas.
+  const mascotSelector = template === "gatito" && (
+    <div className="mt-4">
+      <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+        Animación del gatito
+      </span>
+      <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+        {MASCOT_ANIMATIONS.map((anim) => (
+          <button
+            key={anim.id}
+            type="button"
+            aria-pressed={mascotAnim === anim.id}
+            onClick={() => setMascotAnim(anim.id)}
+            className={`flex flex-col items-center gap-1 rounded-[14px] border px-1 py-2 transition-colors ${
+              mascotAnim === anim.id
+                ? "border-white bg-white/10"
+                : "border-[var(--border-subtle)] hover:border-white/40"
+            }`}
+          >
+            <img
+              src={anim.gifSrc}
+              alt=""
+              width={48}
+              height={48}
+              draggable={false}
+              style={{ imageRendering: "pixelated" }}
+              className="h-12 w-12 object-contain select-none"
+            />
+            <span className="text-[10px] leading-none text-[var(--text-secondary)]">
+              {anim.label}
+            </span>
+          </button>
+        ))}
+      </div>
+      <label className="mt-3 flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+        <span>Onda fina bajo el gatito</span>
+        <input
+          type="checkbox"
+          checked={showGatitoWave}
+          onChange={(e) => setShowGatitoWave(e.target.checked)}
+          className="accent-[#f5c518]"
+        />
+      </label>
+    </div>
+  );
+
   return (
     <>
       <audio
@@ -1762,7 +1967,16 @@ export default function VisualsApp() {
             </div>
           </header>
 
-          {/* 2. Carrusel horizontal deslizable de plantillas 9:16 */}
+          {/* Pasos: 1 Beat · 2 Estilo/animación · 3 Exportar */}
+          <div className="flex items-center justify-center gap-2 px-4 pt-1 text-[11px] font-medium text-white/45">
+            <span>1 · Beat</span>
+            <span aria-hidden="true">→</span>
+            <span className="text-white">2 · Estilo / animación</span>
+            <span aria-hidden="true">→</span>
+            <span>3 · Exportar</span>
+          </div>
+
+          {/* Paso 2. Carrusel horizontal deslizable de plantillas 9:16 */}
           <div className="mt-1">
             <div
               ref={mobileCarouselRef}
@@ -1815,7 +2029,18 @@ export default function VisualsApp() {
                             <p className="text-[9px] opacity-50">{handle || "@monchihub"}</p>
                           </div>
 
-                          {item.id === "aura-side" ? (
+                          {item.id === "gatito" ? (
+                            <img
+                              src={
+                                MASCOT_ANIMATIONS.find((a) => a.id === mascotAnim)?.gifSrc ||
+                                "/mascot/cascos_musica.gif"
+                              }
+                              alt=""
+                              draggable={false}
+                              style={{ imageRendering: "pixelated" }}
+                              className="h-28 w-28 object-contain select-none"
+                            />
+                          ) : item.id === "aura-side" ? (
                             <div className="relative flex items-center justify-center">
                               <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-[var(--accent)]/40 to-zinc-800 shadow-[0_0_32px_rgba(245,197,24,0.45)]" />
                             </div>
@@ -1893,7 +2118,9 @@ export default function VisualsApp() {
             </div>
           </div>
 
-          {/* 3. Selector de rango temporal sobre waveform */}
+          {template === "gatito" && <section className="px-4">{mascotSelector}</section>}
+
+          {/* Paso 1 (recorte). Selector de rango temporal sobre waveform */}
           <section className="mt-3 px-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/80">
@@ -2043,8 +2270,11 @@ export default function VisualsApp() {
             </div>
           )}
 
-          {/* 4. Selector de Beat (Proyectos de Beats o Beat Externo) */}
+          {/* Paso 1. Selector de Beat (Proyectos de Beats o Beat Externo) */}
           <section className="mt-4 space-y-2.5 px-4">
+            <h2 className="text-xs font-semibold tracking-wider text-white/55 uppercase">
+              1 · Beat
+            </h2>
             <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
@@ -2169,7 +2399,7 @@ export default function VisualsApp() {
               >
                 <span className="inline-flex items-center gap-2">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-white/60" />
-                  Personalizar texto, fuente y colores
+                  Ajustes
                 </span>
                 <span className="text-[11px] text-white/45">
                   {mobileSettingsOpen ? "Ocultar" : "Abrir"}
@@ -2249,6 +2479,33 @@ export default function VisualsApp() {
               )}
             </div>
           </section>
+
+          {/* Paso 3. Exportar */}
+          <section className="mt-4 space-y-2.5 px-4">
+            <h2 className="text-xs font-semibold tracking-wider text-white/55 uppercase">
+              3 · Exportar
+            </h2>
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => void togglePreview()}
+                disabled={!audioUrl || isExporting}
+                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/10 text-sm font-medium text-white transition-opacity disabled:opacity-35"
+              >
+                {isPreviewing ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                {isPreviewing ? "Detener" : "Previsualizar"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportReelVideo()}
+                disabled={!audioFile || isExporting}
+                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white text-sm font-semibold text-black transition-opacity disabled:opacity-35"
+              >
+                <Download className="h-4 w-4" />
+                {isExporting ? `MP4 ${Math.round(exportProgress)}%` : "Exportar MP4"}
+              </button>
+            </div>
+          </section>
         </main>
       ) : (
         <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
@@ -2269,10 +2526,10 @@ export default function VisualsApp() {
           {/* Split View: Controles a la izquierda, Lienzo 9:16 empotrado a la derecha */}
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
             <SurfaceCard padding="lg" className="space-y-6">
-              {/* 1. Archivos de entrada */}
+              {/* Paso 1. Beat: fuentes y recorte */}
               <div>
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  1. Fuentes locales
+                  1 · Beat
                 </h2>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label
@@ -2379,29 +2636,13 @@ export default function VisualsApp() {
             )}
           </div>
 
-          {/* 2. Recorte temporal viendo la onda real */}
+          {/* Paso 1 (cont.). Recorte temporal viendo la onda real */}
           <div className="border-t border-[var(--border-subtle)] pt-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                2. Recorte temporal
-              </h2>
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                Recorte del clip
+              </span>
               <div className="flex flex-wrap items-center gap-2">
-                <OledDisplay className="flex items-center gap-1 p-1">
-                  {([30, 60] as ExportFps[]).map((fps) => (
-                    <button
-                      key={fps}
-                      type="button"
-                      onClick={() => setExportFps(fps)}
-                      className={`h-7 rounded-full px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
-                        exportFps === fps
-                          ? "studio-control text-[var(--accent)]"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {fps} FPS
-                    </button>
-                  ))}
-                </OledDisplay>
                 <OledDisplay className="flex items-center gap-1 p-1">
                   {[15, 30, 60].map((sec) => (
                     <button
@@ -2526,11 +2767,11 @@ export default function VisualsApp() {
             </OledDisplay>
           </div>
 
-          {/* 3. Metadatos, plantilla y personalización */}
+          {/* Paso 2. Estilo / animación */}
           <div className="border-t border-[var(--border-subtle)] pt-5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                3. Estilo, créditos y personalización
+                2 · Estilo / animación
               </h2>
               {(customAccent ||
                 customBg ||
@@ -2579,9 +2820,10 @@ export default function VisualsApp() {
               <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                 Plantilla visual
               </span>
-              <OledDisplay className="grid grid-cols-2 gap-1 p-1 sm:grid-cols-6">
+              <OledDisplay className="flex flex-wrap gap-1 p-1">
                 {(
                   [
+                    { id: "gatito", label: "Gatito" },
                     { id: "untitled-light", label: "Onda Claro" },
                     { id: "untitled-dark", label: "Onda Oscuro" },
                     { id: "untitled-player", label: "Desplegable" },
@@ -2594,7 +2836,7 @@ export default function VisualsApp() {
                     key={tpl.id}
                     type="button"
                     onClick={() => setTemplate(tpl.id)}
-                    className={`h-8 rounded-full px-2 text-xs font-medium transition-colors ${
+                    className={`h-8 rounded-full px-3 text-xs font-medium transition-colors ${
                       template === tpl.id
                         ? "studio-control text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -2606,8 +2848,25 @@ export default function VisualsApp() {
               </OledDisplay>
             </div>
 
-            {/* Controles de personalización */}
-            <div className="mt-4 grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3.5 sm:grid-cols-2">
+            {mascotSelector}
+
+            {/* Ajustes finos: escondidos tras «Ajustes» */}
+            <button
+              type="button"
+              onClick={() => setDesktopSettingsOpen((v) => !v)}
+              aria-expanded={desktopSettingsOpen}
+              className="mt-4 flex w-full items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3.5 py-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Ajustes
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {desktopSettingsOpen ? "Ocultar" : "Abrir"}
+              </span>
+            </button>
+            {desktopSettingsOpen && (
+            <div className="mt-3 grid gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3.5 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
                   Tipografía minimalista
@@ -2767,10 +3026,31 @@ export default function VisualsApp() {
                 </label>
               )}
             </div>
+            )}
           </div>
 
-          {/* 4. Barra de transporte y exportación MP4 */}
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-5">
+          {/* Paso 3. Exportar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              3 · Exportar
+            </h2>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+            <OledDisplay className="flex items-center gap-1 p-1">
+              {([30, 60] as ExportFps[]).map((fps) => (
+                <button
+                  key={fps}
+                  type="button"
+                  onClick={() => setExportFps(fps)}
+                  className={`h-7 rounded-full px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
+                    exportFps === fps
+                      ? "studio-control text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {fps} FPS
+                </button>
+              ))}
+            </OledDisplay>
             <Button
               id="visuals-preview-btn"
               variant="secondary"
@@ -2797,6 +3077,7 @@ export default function VisualsApp() {
             >
               {isExporting ? `MP4 ${exportProgress}%` : "Exportar MP4 9:16"}
             </Button>
+            </div>
           </div>
 
           {isExporting && (

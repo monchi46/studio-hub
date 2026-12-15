@@ -1,0 +1,225 @@
+{
+  "idle": {
+    "file": "idle_sentado",
+    "sheet": "idle_sentado.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 17,
+    "durationsMs": [
+      750,
+      110,
+      170,
+      110,
+      110,
+      170,
+      550,
+      60,
+      130,
+      60,
+      800,
+      110,
+      160,
+      110,
+      110,
+      160,
+      350
+    ],
+    "totalMs": 4020,
+    "sheetBytes": 2534
+  },
+  "cascos": {
+    "file": "cascos_musica",
+    "sheet": "cascos_musica.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      130,
+      130,
+      130,
+      130,
+      130,
+      130,
+      130,
+      130
+    ],
+    "totalMs": 1040,
+    "sheetBytes": 2810
+  },
+  "ovillo": {
+    "file": "ovillo_lana",
+    "sheet": "ovillo_lana.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      120,
+      120,
+      120,
+      120,
+      120,
+      120,
+      120,
+      120
+    ],
+    "totalMs": 960,
+    "sheetBytes": 3046
+  },
+  "vinilo": {
+    "file": "oliendo_vinilo",
+    "sheet": "oliendo_vinilo.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 10,
+    "durationsMs": [
+      420,
+      140,
+      140,
+      130,
+      140,
+      130,
+      220,
+      320,
+      130,
+      380
+    ],
+    "totalMs": 2150,
+    "sheetBytes": 2917
+  },
+  "vueltas": {
+    "file": "dando_vueltas",
+    "sheet": "dando_vueltas.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      150,
+      120,
+      150,
+      120,
+      130,
+      120,
+      150,
+      120
+    ],
+    "totalMs": 1060,
+    "sheetBytes": 3164
+  },
+  "mosca": {
+    "file": "persiguiendo_mosca",
+    "sheet": "persiguiendo_mosca.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 12,
+    "durationsMs": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "totalMs": 1200,
+    "sheetBytes": 3260
+  },
+  "cansado": {
+    "file": "tirado_cansado",
+    "sheet": "tirado_cansado.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 7,
+    "durationsMs": [
+      550,
+      380,
+      420,
+      240,
+      260,
+      260,
+      500
+    ],
+    "totalMs": 2610,
+    "sheetBytes": 1304
+  },
+  "loading": {
+    "file": "meme_dando_vueltas",
+    "sheet": "meme_dando_vueltas.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 12,
+    "durationsMs": [
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80
+    ],
+    "totalMs": 960,
+    "sheetBytes": 3250
+  },
+  "lengua": {
+    "file": "meme_lengua",
+    "sheet": "meme_lengua.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 6,
+    "durationsMs": [
+      50,
+      50,
+      50,
+      50,
+      50,
+      50
+    ],
+    "totalMs": 300,
+    "sheetBytes": 2148
+  },
+  "error": {
+    "file": "meme_muyapenado",
+    "sheet": "meme_muyapenado.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 6,
+    "durationsMs": [
+      120,
+      80,
+      120,
+      80,
+      260,
+      180
+    ],
+    "totalMs": 840,
+    "sheetBytes": 2547
+  },
+  "sorprendido": {
+    "file": "meme_sorprendido",
+    "sheet": "meme_sorprendido.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      110,
+      80,
+      80,
+      80,
+      80,
+      160,
+      90,
+      220
+    ],
+    "totalMs": 900,
+    "sheetBytes": 2797
+  }
+}
