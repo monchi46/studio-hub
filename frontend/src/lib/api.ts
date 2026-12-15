@@ -478,8 +478,44 @@ export async function changeUserPassword(
 // ---------------------------------------------------------------------------
 // Beats & Masters Studio
 // ---------------------------------------------------------------------------
-export async function fetchBeatProjects(): Promise<{ items: BeatProject[]; count: number }> {
-  return apiFetch("/api/beats/projects");
+type BeatProjectsResponse = { items: BeatProject[]; count: number };
+
+// Caché en memoria de la librería de Beats: entrar en el apartado no
+// debe esperar a Render/Neon si ya se cargó en esta sesión. La página
+// pinta lo cacheado al instante y revalida en segundo plano.
+let beatProjectsCache: { data: BeatProjectsResponse; at: number } | null = null;
+let beatProjectsInFlight: Promise<BeatProjectsResponse> | null = null;
+export const BEAT_PROJECTS_CACHE_TTL_MS = 60_000;
+
+export function peekBeatProjectsCache(): BeatProjectsResponse | null {
+  return beatProjectsCache?.data ?? null;
+}
+
+export function invalidateBeatProjectsCache(): void {
+  beatProjectsCache = null;
+}
+
+export async function fetchBeatProjects(
+  options: { force?: boolean } = {}
+): Promise<BeatProjectsResponse> {
+  if (
+    !options.force &&
+    beatProjectsCache &&
+    Date.now() - beatProjectsCache.at < BEAT_PROJECTS_CACHE_TTL_MS
+  ) {
+    return beatProjectsCache.data;
+  }
+  if (!beatProjectsInFlight) {
+    beatProjectsInFlight = apiFetch<BeatProjectsResponse>("/api/beats/projects")
+      .then((data) => {
+        beatProjectsCache = { data, at: Date.now() };
+        return data;
+      })
+      .finally(() => {
+        beatProjectsInFlight = null;
+      });
+  }
+  return beatProjectsInFlight;
 }
 
 export async function createBeatProject(payload: {

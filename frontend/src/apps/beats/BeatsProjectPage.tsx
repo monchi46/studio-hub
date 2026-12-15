@@ -950,7 +950,9 @@ export default function BeatsProjectPage() {
                       >
                         {isError
                           ? ver?.error_message || "Audio processing error"
-                          : isProcessing
+                          : ver?.error_message
+                            ? ver.error_message
+                            : isProcessing
                             ? "Generating waveform…"
                             : `${formatDuration(ver?.duration_ms ?? 0)}${
                                 track.bpm ? ` · ${track.bpm} BPM` : ""

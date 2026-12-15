@@ -7,9 +7,10 @@ import { ThemeProvider } from "./core/ThemeContext";
 import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, Skeleton } from "./core/ui";
-import { fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
+import { fetchBeatProjects, fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
 import type { BackendStatus, User } from "./lib/types";
 import { HubSelector } from "./pages/HubSelector";
+import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { WelcomePage } from "./pages/WelcomePage";
 
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
@@ -155,6 +156,22 @@ export function App() {
       .catch(() => setToken(null))
       .finally(() => setAuthChecking(false));
   }, []);
+
+  // Prefetch en idle: al entrar en Beats el chunk y los proyectos ya
+  // están, sin waterfall clic -> chunk -> skeleton -> API.
+  useEffect(() => {
+    if (!user || user.id === "demo-producer") return;
+    const run = () => {
+      void import("./apps/beats/BeatsLibraryPage");
+      void fetchBeatProjects().catch(() => undefined);
+    };
+    const idle = window.requestIdleCallback?.(run, { timeout: 3000 });
+    const timer = idle === undefined ? window.setTimeout(run, 1200) : undefined;
+    return () => {
+      if (idle !== undefined) window.cancelIdleCallback?.(idle);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [user]);
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -344,6 +361,9 @@ export function App() {
               user ? <ProfilePage user={user} onUserUpdated={handleAuthSuccess} /> : null
             )}
           />
+          {/* Páginas legales públicas, accesibles sin login (OAuth de Google) */}
+          <Route path="/privacidad" element={<PrivacyPage />} />
+          <Route path="/terminos" element={<TermsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </PlayerProvider>
