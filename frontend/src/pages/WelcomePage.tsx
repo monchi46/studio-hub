@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import {
   Disc,
-  Disc3,
   Film,
   KeyRound,
   MessageSquare,
@@ -12,7 +11,7 @@ import {
   ShieldCheck,
   User as UserIcon,
 } from "lucide-react";
-import { AlertBanner, Button, Input, OledDisplay, SurfaceCard } from "../core/ui";
+import { AlertBanner, Button, Input, SurfaceCard } from "../core/ui";
 import { loginUser, requestAccess, setToken } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 
@@ -24,24 +23,32 @@ interface WelcomePageProps {
 
 const SUITE_MODULES = [
   {
-    icon: Music2,
-    title: "Librería de Sonidos",
-    desc: "Tu colección privada de samples, loops y presets con detección automática de BPM y tonalidad.",
-  },
-  {
     icon: Disc,
     title: "Mis Beats",
-    desc: "Proyectos con versiones, onda interactiva, notas en el minuto exacto y enlaces para compartir.",
+    tag: "Versiones",
+    desc: "Maquetas con control de versiones, onda interactiva, notas y enlaces privados.",
+    bars: ["36%", "78%", "54%", "92%", "48%", "68%"],
   },
   {
     icon: Radar,
-    title: "Buscador de Packs",
-    desc: "Encuentra nuevos drumkits y presets actualizados cada día en un solo lugar.",
+    title: "Radar de Packs",
+    tag: "11 fuentes",
+    desc: "Drumkits y presets actualizados cada 6 h con búsqueda exacta y descarga directa.",
+    bars: ["44%", "64%", "90%", "52%", "76%", "42%"],
+  },
+  {
+    icon: Music2,
+    title: "Librería de Sonidos",
+    tag: "BPM / Key",
+    desc: "Colección privada de samples, loops y presets con análisis automático.",
+    bars: ["58%", "40%", "84%", "62%", "94%", "50%"],
   },
   {
     icon: Film,
-    title: "Visuales para Reels",
-    desc: "Crea vídeos verticales para Instagram con tu portada y la onda del beat listos para subir.",
+    title: "Visuales 9:16",
+    tag: "60 FPS",
+    desc: "Vídeos verticales para Reels con tu portada y onda real listos para subir.",
+    bars: ["42%", "88%", "66%", "48%", "80%", "58%"],
   },
 ];
 
@@ -79,102 +86,98 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
   }
 
   const statusMeta = {
-    waking: {
-      led: "led-dot led-waking animate-pulse",
-      label: "Activando servidor...",
-    },
-    online: {
-      led: "led-dot led-online",
-      label: "Servidor listo",
-    },
-    offline: {
-      led: "led-dot led-offline",
-      label: "Servidor en reposo",
-    },
+    waking: { led: "led-dot led-waking", label: "Servidor · Activando…" },
+    online: { led: "led-dot led-online", label: "Servidor · Online" },
+    offline: { led: "led-dot led-offline", label: "Servidor · En reposo" },
   }[backendStatus];
 
   return (
-    <div className="flex min-h-screen flex-col justify-between bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Cabecera minimalista de bienvenida */}
-      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5 text-sm font-medium tracking-tight">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
-              <Disc3 className="h-4 w-4" />
-            </span>
-            <span>MonchiHub</span>
-          </div>
+    <div className="flex min-h-screen flex-col justify-between bg-[var(--bg)] text-[var(--text)]">
+      {/* Topbar discreta tipo YT to MP3 */}
+      <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 pt-5 pb-2 sm:px-6">
+        <button
+          type="button"
+          onClick={onRetryHealth}
+          title="Estado del servidor (clic para comprobar)"
+          className="yt-pill-btn"
+        >
+          <span className={statusMeta.led} />
+          <span>{statusMeta.label}</span>
+          {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
+        </button>
 
-          <button
-            type="button"
-            onClick={onRetryHealth}
-            title="Estado del servidor cloud (clic para reintentar)"
-            className="oled-well inline-flex h-8 items-center gap-2 rounded-full px-3 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          >
-            <span className={statusMeta.led} />
-            <span>{statusMeta.label}</span>
-            {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
-          </button>
-        </div>
+        <Link to="/admin" className="yt-pill-btn">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>Consola Admin</span>
+        </Link>
       </header>
 
-      {/* Cuerpo principal en dos columnas equilibradas */}
-      <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-10 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:py-16">
-        {/* Columna izquierda: Identidad editorial y ecosistema */}
+      {/* Cuerpo principal */}
+      <main className="yt-enter mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:py-12">
+        {/* Columna izquierda */}
         <section className="lg:col-span-7">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-            Estudio Privado Cloud
-          </div>
-
-          <h1 className="mt-4 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
+          <div className="yt-eyebrow">MonchiHub · Estudio Privado Cloud</div>
+          <h1 className="yt-h1 mt-2 !text-[clamp(30px,4.5vw,42px)]">
             Bienvenido a MonchiHub.
           </h1>
-          <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
+          <p className="yt-sub mt-3">
             Tu espacio centralizado de producción musical: librería privada de samples, maquetas con
-            control de versiones, descubrimiento de packs y herramientas visuales. Inicia sesión con
-            tu cuenta o solicita acceso al administrador.
+            control de versiones, buscador de packs y herramientas visuales.
           </p>
 
-          <div className="mt-8 grid gap-3 sm:grid-cols-2">
+          <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-2">
             {SUITE_MODULES.map((mod) => {
               const Icon = mod.icon;
               return (
-                <div
-                  key={mod.title}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
-                      <Icon className="h-4 w-4" />
+                <div key={mod.title} className="yt-module-card !cursor-default">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <strong className="text-[14.5px] font-[640] text-[var(--text)]">
+                        {mod.title}
+                      </strong>
+                    </div>
+                    <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--label-2)]">
+                      {mod.tag}
                     </span>
-                    <h2 className="text-sm font-medium text-[var(--text-primary)]">{mod.title}</h2>
                   </div>
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {mod.desc}
-                  </p>
+                  <p className="text-[12.5px] leading-relaxed text-[var(--label-2)]">{mod.desc}</p>
+                  <div className="yt-mini-viz !h-[34px] !py-1.5">
+                    <div className="yt-viz-bars !h-[18px]">
+                      {mod.bars.map((h, i) => (
+                        <span
+                          key={i}
+                          className={`yt-viz-bar ${i % 2 === 1 ? "hi" : ""}`}
+                          style={{ "--h0": h, "--h1": h } as CSSProperties}
+                        />
+                      ))}
+                    </div>
+                    <span className="font-mono text-[10px] text-[var(--label-3)]">Incluido</span>
+                  </div>
                 </div>
               );
             })}
           </div>
         </section>
 
-        {/* Columna derecha: Tarjeta de Acceso / Solicitud */}
+        {/* Columna derecha: Acceso / Solicitud */}
         <section className="lg:col-span-5">
           <SurfaceCard padding="lg">
             <div className="mb-5">
-              <h2 className="text-lg font-medium tracking-tight text-[var(--text-primary)]">
+              <div className="yt-eyebrow">Acceso</div>
+              <h2 className="mt-1 text-[20px] font-[720] tracking-[-0.02em] text-[var(--text)]">
                 {mode === "login" ? "Entrar con tu usuario" : "Solicitar acceso al Hub"}
               </h2>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              <p className="mt-1 text-[13px] text-[var(--label-2)]">
                 {mode === "login"
                   ? "Introduce tus credenciales para acceder a todos los módulos."
                   : "Elige tu usuario y contraseña; podrás entrar en cuanto el admin apruebe tu solicitud."}
               </p>
             </div>
 
-            {/* Selector segmentado */}
-            <OledDisplay className="mb-5 grid grid-cols-2 gap-1 p-1">
+            <div className="yt-pill-strip mb-5 grid w-full grid-cols-2">
               <button
                 id="welcome-tab-login"
                 type="button"
@@ -183,11 +186,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                   setError(null);
                   setSuccessMsg(null);
                 }}
-                className={`h-9 rounded-full text-xs font-medium transition-colors ${
-                  mode === "login"
-                    ? "studio-control text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
+                className={`yt-pill-tab py-2 ${mode === "login" ? "active" : ""}`}
               >
                 Iniciar sesión
               </button>
@@ -199,15 +198,11 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                   setError(null);
                   setSuccessMsg(null);
                 }}
-                className={`h-9 rounded-full text-xs font-medium transition-colors ${
-                  mode === "request"
-                    ? "studio-control text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
+                className={`yt-pill-tab py-2 ${mode === "request" ? "active" : ""}`}
               >
                 Pedir acceso
               </button>
-            </OledDisplay>
+            </div>
 
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <Input
@@ -220,7 +215,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                 placeholder="Tu nombre de productor"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                leftIcon={<UserIcon className="h-3.5 w-3.5" />}
+                leftIcon={<UserIcon className="h-4 w-4" />}
               />
 
               <Input
@@ -233,7 +228,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                 placeholder="Mínimo 4 caracteres"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+                leftIcon={<KeyRound className="h-4 w-4" />}
               />
 
               {mode === "request" && (
@@ -245,7 +240,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                   placeholder="Ej. Soy colaborador / productor invitado"
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
+                  leftIcon={<MessageSquare className="h-4 w-4" />}
                 />
               )}
 
@@ -267,16 +262,14 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
         </section>
       </main>
 
-      {/* Pie discreto */}
-      <footer className="border-t border-[var(--border-subtle)] py-4">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-[var(--text-muted)] sm:px-6">
-          <span>MonchiHub · Acceso privado con cuenta única</span>
-          <Link
-            to="/admin"
-            className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] transition-colors hover:text-[var(--accent)]"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Consola Admin</span>
+      <footer className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-[12px] text-[var(--label-3)] sm:px-6">
+        <span>MonchiHub · Acceso privado con cuenta única</span>
+        <div className="flex items-center gap-4">
+          <Link to="/privacidad" className="hover:text-[var(--text)]">
+            Privacidad
+          </Link>
+          <Link to="/terminos" className="hover:text-[var(--text)]">
+            Términos
           </Link>
         </div>
       </footer>

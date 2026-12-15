@@ -291,7 +291,7 @@ export default function BeatsSharedPage() {
       >
         <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-4 sm:px-6">
           <span className="text-[15px] font-medium text-[var(--untitled-label-primary)]">
-            [untitled]
+            MonchiHub · Beats
           </span>
           <div className="flex items-center gap-2">
             <button

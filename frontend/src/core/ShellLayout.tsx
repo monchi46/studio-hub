@@ -4,18 +4,24 @@ import {
   Bug,
   CheckCircle2,
   Code2,
-  Disc3,
+  Disc,
+  Download,
+  Film,
+  Home,
   Lightbulb,
   LogIn,
   LogOut,
   MessageSquarePlus,
-  MonitorDown,
+  Music2,
+  Radar,
   RefreshCw,
   Send,
+  ShieldCheck,
   Sparkles,
+  User as UserIcon,
   Wrench,
 } from "lucide-react";
-import { DESKTOP_APP_DOWNLOAD_URL, submitFeedback } from "../lib/api";
+import { submitFeedback } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 import { HUB_CHANGELOG } from "./changelog";
 import { useDevView } from "./DevViewContext";
@@ -29,19 +35,16 @@ interface ShellLayoutProps {
   onOpenAuth: () => void;
   onLogout: () => void;
   children: ReactNode;
-  // Solo en la ruta "/" (hub): la barra superior pasa a ser parte del
-  // menú PS3 (transparente sobre el fondo rojo, botones blancos) y no
-  // se muestra el estado del servidor en ningún sitio.
   hubMode?: boolean;
 }
 
-const NAV_LINKS = [
-  { id: "hub", to: "/", label: "Inicio", devLabel: "Hub" },
-  { id: "splice", to: "/splice", label: "Sonidos", devLabel: "Splice Vault" },
-  { id: "radar", to: "/splice/radar", label: "Packs", devLabel: "Radar" },
-  { id: "beats", to: "/beats", label: "Beats", devLabel: "Beats" },
-  { id: "visuals", to: "/visuals", label: "Visuales", devLabel: "Visuals 9:16" },
-  { id: "rekordbox", to: "/yt-to-mp3", label: "YT to MP3", devLabel: "YT to MP3" },
+const NAV_ITEMS = [
+  { id: "hub", to: "/", label: "Inicio", shortLabel: "Inicio", devLabel: "Hub", icon: Home },
+  { id: "beats", to: "/beats", label: "Beats", shortLabel: "Beats", devLabel: "Beats", icon: Disc },
+  { id: "radar", to: "/splice/radar", label: "Radar", shortLabel: "Radar", devLabel: "Radar", icon: Radar },
+  { id: "splice", to: "/splice", label: "Sonidos", shortLabel: "Sonidos", devLabel: "Splice", icon: Music2 },
+  { id: "visuals", to: "/visuals", label: "Visuales", shortLabel: "Visuales", devLabel: "Visuals", icon: Film },
+  { id: "rekordbox", to: "/yt-to-mp3", label: "YT to MP3", shortLabel: "MP3", devLabel: "YT·MP3", icon: Download },
 ];
 
 export function ShellLayout({
@@ -52,7 +55,6 @@ export function ShellLayout({
   onOpenAuth,
   onLogout,
   children,
-  hubMode = false,
 }: ShellLayoutProps) {
   const location = useLocation();
   const { isDevView, canToggleDevView, toggleDevView } = useDevView();
@@ -67,8 +69,7 @@ export function ShellLayout({
   const isAdmin = user?.role === "admin";
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  const visibleLinks = NAV_LINKS.filter((item) => showAllInUi || !hiddenSet.has(item.id));
-  const showDesktopDownload = showAllInUi || !hiddenSet.has("desktop");
+  const visibleLinks = NAV_ITEMS.filter((item) => showAllInUi || !hiddenSet.has(item.id));
 
   async function handleSendFeedback(e: React.FormEvent) {
     e.preventDefault();
@@ -97,296 +98,165 @@ export function ShellLayout({
 
   const statusMeta = {
     waking: {
-      led: "led-dot led-waking animate-pulse",
-      label: "Activando...",
+      led: "led-dot led-waking",
+      label: "Servidor · Activando…",
+      short: "Activando…",
     },
     online: {
       led: "led-dot led-online",
-      label: "Online",
+      label: "Servidor · Online",
+      short: "Online",
     },
     offline: {
       led: "led-dot led-offline",
-      label: "En reposo",
+      label: "Servidor · En reposo",
+      short: "En reposo",
     },
   }[backendStatus];
 
-  // Estilos de la barra en modo hub (PS3): botones blancos
-  // translúcidos sobre el fondo rojo, en vez de las superficies
-  // oscuras del resto de módulos.
-  const hubBtn =
-    "border-white/25 bg-white/10 text-white/85 hover:border-white/50 hover:text-white";
-  const hubNavActive = "bg-white/25 text-white";
-  const hubNavIdle = "text-white/70 hover:bg-white/10 hover:text-white";
-
   return (
-    <div
-      className={
-        hubMode
-          ? "min-h-screen overflow-x-hidden text-white"
-          : "min-h-screen overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
-      }
-    >
-      {/* Barra superior compartida (en el hub, parte del menú PS3) */}
-      <header
-        className={
-          hubMode
-            ? "fixed inset-x-0 top-0 z-30"
-            : "sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur"
-        }
-      >
-        <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
-          <div className="flex items-center gap-6">
-            <Link
-              id="nav-brand-link"
-              to="/"
-              className={`flex shrink-0 items-center gap-2 text-sm font-medium tracking-tight ${
-                hubMode ? "xmb-glow text-white" : "text-[var(--text-primary)]"
-              }`}
-            >
-              <span
-                className={`flex h-8 w-8 items-center justify-center rounded-full border ${
-                  hubMode
-                    ? "border-white/30 bg-white/10 text-white"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]"
-                }`}
-              >
-                <Disc3 className="h-4 w-4" />
-              </span>
-              <span className="hidden xs:inline sm:inline">MonchiHub</span>
-            </Link>
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] overflow-x-clip">
+      {/* Barra superior discreta tipo YT to MP3 escritorio */}
+      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
+        <div className="flex items-center gap-2">
+          <button
+            id="hf-health-pill"
+            type="button"
+            onClick={onRetryHealth}
+            title="Estado del servidor (clic para comprobar)"
+            className="yt-pill-btn"
+          >
+            <span className={statusMeta.led} />
+            <span className="hidden sm:inline">{statusMeta.label}</span>
+            <span className="sm:hidden">{statusMeta.short}</span>
+            {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
+          </button>
 
-            {/* Navegación Desktop */}
-            <nav
-              aria-label="Módulos del estudio"
-              className="hidden items-center gap-1 md:flex"
-            >
-              {visibleLinks.map((item) => {
-                const isActive =
-                  item.to === "/"
-                    ? location.pathname === "/"
-                    : location.pathname === item.to ||
-                      (item.to === "/beats" && location.pathname.startsWith("/beats/"));
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                      hubMode
-                        ? isActive
-                          ? hubNavActive
-                          : hubNavIdle
-                        : isActive
-                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {isDevView ? item.devLabel : item.label}
-                  </Link>
-                );
-              })}
-              {isAdmin && (
-                <Link
-                  to="/admin"
-                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                    hubMode
-                      ? location.pathname === "/admin"
-                        ? hubNavActive
-                        : hubNavIdle
-                      : location.pathname === "/admin"
-                        ? "bg-[var(--bg-surface)] text-[var(--accent)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)]"
-                  }`}
-                >
-                  Admin
-                </Link>
-              )}
-            </nav>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {canToggleDevView && (
             <button
-              id="nav-changelog-btn"
+              id="nav-dev-view-toggle"
               type="button"
-              onClick={() => setChangelogOpen(true)}
-              title="Ver novedades y correcciones"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors sm:px-2.5 ${
-                hubMode
-                  ? hubBtn
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+              onClick={toggleDevView}
+              title={isDevView ? "Cambiar a Vista Usuario normal" : "Cambiar a Vista Desarrollador"}
+              className={`yt-pill-btn font-mono ${
+                isDevView ? "!border-white !bg-[#232326] !text-white" : ""
               }`}
             >
-              <Sparkles className={`h-3.5 w-3.5 ${hubMode ? "text-white" : "text-[var(--accent)]"}`} />
-              <span className="hidden lg:inline">Novedades</span>
+              <Code2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{isDevView ? "Vista Dev" : "Vista Usuario"}</span>
             </button>
-
-
-            {canToggleDevView && (
-              <button
-                id="nav-dev-view-toggle"
-                type="button"
-                onClick={toggleDevView}
-                title={isDevView ? "Cambiar a Vista Usuario normal" : "Cambiar a Vista Desarrollador"}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2 font-mono text-[11px] font-medium transition-colors sm:px-2.5 ${
-                  hubMode
-                    ? isDevView
-                      ? "border-white bg-white/25 text-white"
-                      : hubBtn
-                    : isDevView
-                      ? "border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent)]"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Code2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{isDevView ? "Vista Dev" : "Vista Usuario"}</span>
-              </button>
-            )}
-
-            {user && (
-              <button
-                id="nav-feedback-btn"
-                type="button"
-                onClick={() => {
-                  setFeedbackError(null);
-                  setFeedbackSuccess(null);
-                  setFeedbackOpen(true);
-                }}
-                title="Enviar sugerencia o reportar un bug"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors sm:px-2.5 ${
-                  hubMode
-                    ? hubBtn
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
-                }`}
-              >
-                <MessageSquarePlus className={`h-3.5 w-3.5 ${hubMode ? "text-white" : "text-[var(--accent)]"}`} />
-                <span className="hidden sm:inline">Feedback</span>
-              </button>
-            )}
-
-            {showDesktopDownload && (
-              <a
-                id="nav-desktop-download-link"
-                href={DESKTOP_APP_DOWNLOAD_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Descargar App de Escritorio"
-                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors md:inline-flex ${
-                  hubMode
-                    ? hubBtn
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
-                }`}
-              >
-                <MonitorDown className={`h-3.5 w-3.5 ${hubMode ? "text-white" : "text-[var(--accent)]"}`} />
-                <span className="hidden lg:inline">App Escritorio</span>
-              </a>
-            )}
-
-            {/* Sin píldora de estado en el hub: al usuario no le interesa. */}
-            {!hubMode && (
-              <button
-                id="hf-health-pill"
-                type="button"
-                onClick={onRetryHealth}
-                title="Estado del servidor (clic para comprobar)"
-                className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center gap-2 rounded-full px-2.5 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
-              >
-                <span className={statusMeta.led} />
-                <span className="hidden md:inline">{statusMeta.label}</span>
-                {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
-              </button>
-            )}
-
-            {user ? (
-              <div className="flex items-center gap-2">
-                {!hubMode && (
-                  <Link
-                    to="/profile"
-                    title="Ver perfil y cuota"
-                    className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] hidden h-8 items-center rounded-full px-2.5 font-mono text-[11px] text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] lg:inline-flex"
-                  >
-                    {user.username}
-                  </Link>
-                )}
-                {hubMode ? (
-                  <button
-                    id="nav-logout-btn"
-                    type="button"
-                    onClick={onLogout}
-                    title="Cerrar sesión"
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${hubBtn}`}
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Salir</span>
-                  </button>
-                ) : (
-                  <Button
-                    id="nav-logout-btn"
-                    variant="secondary"
-                    size="sm"
-                    onClick={onLogout}
-                    leftIcon={<LogOut className="h-3.5 w-3.5" />}
-                  >
-                    Salir
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <Button
-                id="nav-login-btn"
-                variant="primary"
-                size="sm"
-                onClick={onOpenAuth}
-                leftIcon={<LogIn className="h-3.5 w-3.5" />}
-              >
-                Acceder
-              </Button>
-            )}
-          </div>
+          )}
         </div>
 
-        {/* Barra de pestañas Mobile (< md): no en el hub, la fila XMB ya es la navegación */}
-        {!hubMode && (
-          <nav
-            aria-label="Módulos móvil"
-            className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 whitespace-nowrap md:hidden"
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            id="nav-changelog-btn"
+            type="button"
+            onClick={() => setChangelogOpen(true)}
+            title="Ver novedades y correcciones"
+            className="yt-pill-btn"
           >
-            {visibleLinks.map((item) => {
-              const isActive =
-                item.to === "/"
-                  ? location.pathname === "/"
-                  : location.pathname === item.to ||
-                    (item.to === "/beats" && location.pathname.startsWith("/beats/"));
-              return (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                    isActive
-                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {isDevView ? item.devLabel : item.label}
-                </Link>
-              );
-            })}
-            {isAdmin && (
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Novedades</span>
+          </button>
+
+          {user && (
+            <button
+              id="nav-feedback-btn"
+              type="button"
+              onClick={() => {
+                setFeedbackError(null);
+                setFeedbackSuccess(null);
+                setFeedbackOpen(true);
+              }}
+              title="Enviar sugerencia o reportar un bug"
+              className="yt-pill-btn"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Feedback</span>
+            </button>
+          )}
+
+          {isAdmin && (
+            <Link
+              to="/admin"
+              className={`yt-pill-btn ${
+                location.pathname === "/admin" ? "!border-white !bg-[#232326] !text-white" : ""
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Admin</span>
+            </Link>
+          )}
+
+          {user ? (
+            <>
               <Link
-                to="/admin"
-                className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                  location.pathname === "/admin"
-                    ? "bg-[var(--bg-surface)] text-[var(--accent)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                to="/profile"
+                title="Ver perfil y cuota"
+                className={`yt-pill-btn ${
+                  location.pathname === "/profile" ? "!border-white !bg-[#232326] !text-white" : ""
                 }`}
               >
-                Admin
+                <UserIcon className="h-3.5 w-3.5" />
+                <span className="max-w-[96px] truncate">{user.username}</span>
               </Link>
-            )}
-          </nav>
-        )}
+              <button
+                id="nav-logout-btn"
+                type="button"
+                onClick={onLogout}
+                title="Cerrar sesión"
+                className="yt-pill-btn"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Salir</span>
+              </button>
+            </>
+          ) : (
+            <Button
+              id="nav-login-btn"
+              variant="primary"
+              size="sm"
+              onClick={onOpenAuth}
+              leftIcon={<LogIn className="h-3.5 w-3.5" />}
+            >
+              Acceder
+            </Button>
+          )}
+        </div>
       </header>
 
-      {/* Contenido de la vista activa */}
-      {children}
+      {/* Contenido de la vista activa con espacio inferior para la barra flotante */}
+      <div className="pb-24">{children}</div>
+
+      {/* Barra de navegación inferior flotante (idéntica a YT to MP3 escritorio) */}
+      <nav aria-label="Navegación principal de MonchiHub" className="yt-tabbar">
+        {visibleLinks.map((item) => {
+          const Icon = item.icon;
+          const isActive =
+            item.to === "/"
+              ? location.pathname === "/"
+              : item.to === "/yt-to-mp3"
+                ? location.pathname === "/yt-to-mp3" || location.pathname === "/rekordbox"
+                : location.pathname === item.to ||
+                  (item.to === "/beats" && location.pathname.startsWith("/beats/"));
+
+          return (
+            <Link
+              key={item.id}
+              to={item.to}
+              aria-current={isActive ? "page" : undefined}
+              className={`yt-tab ${isActive ? "active" : ""}`}
+            >
+              <Icon className="h-[17px] w-[17px] shrink-0" />
+              <span className="hidden min-[480px]:inline">
+                {isDevView ? item.devLabel : item.label}
+              </span>
+              <span className="min-[480px]:hidden">{item.shortLabel}</span>
+            </Link>
+          );
+        })}
+      </nav>
 
       {/* Modal de Sugerencias / Bugs */}
       <Modal
@@ -396,14 +266,12 @@ export function ShellLayout({
         subtitle="Envía ideas o reporta cualquier fallo directamente al administrador."
       >
         <form onSubmit={(e) => void handleSendFeedback(e)} className="space-y-4">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="yt-pill-strip grid w-full grid-cols-2">
             <button
               type="button"
               onClick={() => setFeedbackKind("suggestion")}
-              className={`flex items-center justify-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
-                feedbackKind === "suggestion"
-                  ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className={`yt-pill-tab flex items-center justify-center gap-1.5 ${
+                feedbackKind === "suggestion" ? "active" : ""
               }`}
             >
               <Lightbulb className="h-3.5 w-3.5" />
@@ -412,10 +280,8 @@ export function ShellLayout({
             <button
               type="button"
               onClick={() => setFeedbackKind("bug")}
-              className={`flex items-center justify-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
-                feedbackKind === "bug"
-                  ? "border-[var(--untitled-red)]/60 bg-[var(--untitled-red)]/15 text-[var(--untitled-red)]"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className={`yt-pill-tab flex items-center justify-center gap-1.5 ${
+                feedbackKind === "bug" ? "active" : ""
               }`}
             >
               <Bug className="h-3.5 w-3.5" />
@@ -426,7 +292,7 @@ export function ShellLayout({
           <div>
             <label
               htmlFor="feedback-message"
-              className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+              className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--label-2)]"
             >
               {feedbackKind === "bug"
                 ? "¿Qué ha fallado y cómo reproducirlo?"
@@ -445,7 +311,7 @@ export function ShellLayout({
                   ? "Ej. Al subir un WAV desde Safari..."
                   : "Ej. Estaría genial poder..."
               }
-              className="border border-[var(--border-subtle)] bg-[var(--bg-surface)] w-full rounded-xl p-3 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--fill)] p-3.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--label-3)] transition-colors focus:border-[rgba(255,255,255,0.42)] focus:bg-[var(--fill-2)] focus:outline-none"
             />
           </div>
 
@@ -475,31 +341,27 @@ export function ShellLayout({
         onClose={() => setChangelogOpen(false)}
         title="Novedades y Actualizaciones"
       >
-        <div className="max-h-[68vh] space-y-5 overflow-y-auto pr-1">
+        <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
           {HUB_CHANGELOG.map((entry) => (
             <div
               key={entry.id}
-              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+              className="rounded-[18px] border border-[var(--border)] bg-[var(--group)] p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
+                <span className="rounded-full bg-[#ffffff] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#000000]">
                   {entry.version}
                 </span>
-                <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                  {entry.date}
-                </span>
+                <span className="font-mono text-[11px] text-[var(--label-3)]">{entry.date}</span>
               </div>
-              <h3 className="mt-2 text-sm font-medium text-[var(--text-primary)]">
-                {entry.title}
-              </h3>
+              <h3 className="mt-2 text-[14.5px] font-[640] text-[var(--text)]">{entry.title}</h3>
 
               {entry.features.length > 0 && (
-                <div className="mt-3 space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--status-online)]">
+                <div className="mt-3 space-y-1">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--ok)]">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Nuevas funciones
                   </p>
-                  <ul className="space-y-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <ul className="space-y-1 text-[12.5px] leading-relaxed text-[var(--label-2)]">
                     {entry.features.map((item, idx) => (
                       <li key={idx}>• {item}</li>
                     ))}
@@ -508,12 +370,12 @@ export function ShellLayout({
               )}
 
               {entry.fixes.length > 0 && (
-                <div className="mt-3 space-y-1.5">
-                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                <div className="mt-3 space-y-1">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--label-2)]">
                     <Wrench className="h-3.5 w-3.5" />
                     Errores corregidos
                   </p>
-                  <ul className="space-y-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <ul className="space-y-1 text-[12.5px] leading-relaxed text-[var(--label-2)]">
                     {entry.fixes.map((item, idx) => (
                       <li key={idx}>• {item}</li>
                     ))}

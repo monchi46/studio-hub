@@ -2250,13 +2250,12 @@ export default function VisualsApp() {
           </section>
         </main>
       ) : (
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-          <header className="flex flex-wrap items-center justify-between gap-4">
+        <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
+          <header className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)]">
-                Visuales para Reels e Instagram
-              </h1>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              <div className="yt-eyebrow">Exportador local · 9:16</div>
+              <h1 className="yt-h1 mt-1">Visuales para Reels</h1>
+              <p className="yt-sub mt-1">
                 Vídeos verticales 9:16 ({exportFps} FPS) listos para descargar en .mp4
               </p>
             </div>

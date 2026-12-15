@@ -18,14 +18,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       {label && (
         <label
           htmlFor={id}
-          className="mb-1.5 block text-xs font-medium tracking-tight text-[var(--text-secondary)]"
+          className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.03em] text-[var(--label-2)]"
         >
           {label}
         </label>
       )}
       <div className="relative flex items-center">
         {leftIcon && (
-          <span className="pointer-events-none absolute left-3 text-[var(--text-muted)]">
+          <span className="pointer-events-none absolute left-3.5 text-[var(--label-3)]">
             {leftIcon}
           </span>
         )}
@@ -33,21 +33,23 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           ref={ref}
           id={id}
           aria-invalid={Boolean(error)}
-          className={`min-h-[38px] w-full rounded-xl border bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors duration-150 ease-out focus:border-[var(--accent)] focus:outline-none disabled:opacity-50 ${
-            leftIcon ? "pl-9" : ""
-          } ${rightSlot ? "pr-9" : ""} ${
-            error ? "border-[var(--untitled-red)]/60" : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
+          className={`min-h-[42px] w-full rounded-[16px] border bg-[var(--fill)] px-3.5 text-[14px] text-[var(--text)] placeholder:text-[var(--label-3)] transition-colors duration-150 ease-out focus:border-[rgba(255,255,255,0.42)] focus:bg-[var(--fill-2)] focus:outline-none disabled:opacity-45 ${
+            leftIcon ? "pl-10" : ""
+          } ${rightSlot ? "pr-10" : ""} ${
+            error
+              ? "border-[rgba(255,138,128,0.55)]"
+              : "border-[var(--border)] hover:border-[var(--border-hi)]"
           } ${className}`}
           {...rest}
         />
         {rightSlot && <span className="absolute right-2.5 flex items-center">{rightSlot}</span>}
       </div>
       {error ? (
-        <p role="alert" className="mt-1.5 text-xs text-[var(--untitled-red)]">
+        <p role="alert" className="mt-1.5 text-xs text-[var(--err)]">
           {error}
         </p>
       ) : hint ? (
-        <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">{hint}</p>
+        <p className="mt-1.5 text-[11.5px] text-[var(--label-3)]">{hint}</p>
       ) : null}
     </div>
   );
@@ -65,14 +67,14 @@ export function SearchInput({ value, onChange, placeholder = "Buscar...", ...res
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      leftIcon={<Search className="h-3.5 w-3.5" />}
+      leftIcon={<Search className="h-4 w-4" />}
       rightSlot={
         value ? (
           <button
             type="button"
             onClick={() => onChange("")}
             aria-label="Limpiar búsqueda"
-            className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] transition-colors hover:bg-[#38383b] hover:text-[var(--text)]"
           >
             <X className="h-3 w-3" />
           </button>

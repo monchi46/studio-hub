@@ -84,32 +84,28 @@ export function YtToMp3Page() {
   }, []);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 md:px-6 md:py-10">
+    <div className="yt-enter mx-auto flex w-full max-w-[860px] flex-col gap-5 px-4 pt-4 pb-10 sm:px-6">
       {/* Cabecera */}
-      <section className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 md:p-8">
+      <section className="rounded-[20px] border border-[var(--border)] bg-[var(--group)] p-6 md:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--accent)]">
-              <MonitorDown className="h-6 w-6" />
+          <div className="flex items-start gap-3.5">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-[12px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
+              <MonitorDown className="h-5 w-5" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--text-muted)] uppercase">
-                  Aplicación de escritorio · Windows
-                </p>
-                <span className="rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
+                <p className="yt-eyebrow">Aplicación de escritorio · Windows</p>
+                <span className="rounded-full bg-[#ffffff] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#000000]">
                   {release.version}
                 </span>
                 {release.publishedAt && (
-                  <span className="text-[11px] text-[var(--text-muted)]">
+                  <span className="text-[11.5px] text-[var(--label-3)]">
                     · {release.publishedAt}
                   </span>
                 )}
               </div>
-              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--text-primary)] md:text-3xl">
-                YT to MP3
-              </h1>
-              <p className="mt-1.5 max-w-xl text-sm text-[var(--text-secondary)]">
+              <h1 className="yt-h1 mt-1">YT to MP3</h1>
+              <p className="yt-sub mt-1.5">
                 Descarga playlists, álbumes y canciones de Spotify, SoundCloud y YouTube en MP3,
                 M4A, FLAC o WAV directamente en tu ordenador, sin cookies ni bloqueos.
               </p>
@@ -118,14 +114,14 @@ export function YtToMp3Page() {
         </div>
 
         {/* Aviso de disculpas sobre la versión web */}
-        <div className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-400/10 p-4 md:p-5">
+        <div className="mt-5 rounded-[16px] border border-[rgba(212,184,138,0.32)] bg-[rgba(212,184,138,0.10)] p-4 md:p-5">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
-            <div className="space-y-1 text-sm leading-relaxed text-amber-100/90">
-              <p className="font-semibold text-amber-200">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warn)]" />
+            <div className="space-y-1 text-sm leading-relaxed text-[var(--label-2)]">
+              <p className="font-semibold text-[var(--text)]">
                 Disculpa: de momento solo funciona en la versión de escritorio
               </p>
-              <p className="text-[13.5px] text-amber-100/80">
+              <p className="text-[13px]">
                 Por limitaciones del hosting gratuito, YouTube bloquea las descargas desde la IP del
                 servidor y no es posible ofrecer un descargador fiable directamente en el navegador.
                 Seguiré investigando cómo hacerlo posible en la web, pero por ahora la única forma
@@ -136,10 +132,10 @@ export function YtToMp3Page() {
         </div>
 
         {/* Botón principal de descarga del instalador Wizard */}
-        <div className="mt-6 flex flex-wrap items-center gap-3">
+        <div className="mt-5 flex flex-wrap items-center gap-3">
           <a
             href={release.downloadUrl}
-            className="inline-flex items-center gap-2.5 rounded-full bg-[var(--accent)] px-6 py-3 text-sm font-semibold text-black transition-opacity hover:opacity-90"
+            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full bg-[#ffffff] px-5 text-[14px] font-[600] text-[#000000] transition-colors hover:bg-[#e5e5ea]"
           >
             <Download className="h-4 w-4" />
             Descargar {release.assetName}
@@ -150,31 +146,31 @@ export function YtToMp3Page() {
             href={RELEASES_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--fill-2)] px-4 text-[13px] font-[560] text-[var(--text)] transition-colors hover:border-[var(--border-hi)] hover:bg-[#363638]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             Historial de versiones
           </a>
         </div>
 
-        <p className="mt-3 text-xs text-[var(--text-muted)]">
+        <p className="mt-3 text-[12px] text-[var(--label-3)]">
           Incluye asistente de instalación paso a paso (Wizard) con FFmpeg, Deno y comprobador de
           actualizaciones integrados.
         </p>
 
         {/* Novedades y errores solucionados de esta versión */}
         {release.notes.length > 0 && (
-          <div className="mt-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 md:p-5">
-            <p className="text-[11px] font-semibold tracking-[0.12em] text-[var(--text-muted)] uppercase">
+          <div className="mt-5 rounded-[16px] border border-[var(--separator)] bg-[#101012] p-4 md:p-5">
+            <p className="yt-eyebrow">
               Errores solucionados y novedades · {release.version}
             </p>
             <ul className="mt-3 space-y-2">
               {release.notes.map((line, i) => (
                 <li
                   key={i}
-                  className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[var(--text-secondary)]"
+                  className="flex items-start gap-2.5 text-[13px] leading-relaxed text-[var(--label-2)]"
                 >
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ok)]" />
                   <span>{line}</span>
                 </li>
               ))}

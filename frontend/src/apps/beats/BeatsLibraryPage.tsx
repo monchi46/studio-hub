@@ -125,73 +125,53 @@ export default function BeatsLibraryPage() {
 
   return (
     <div
-      className="beats-theme min-h-screen pb-36"
+      className="beats-theme yt-enter min-h-screen pb-32"
       data-theme="dark"
       data-beats-theme="dark"
     >
-      {/* Barra superior estilo [untitled] */}
-      <header
-        className="sticky top-[92px] z-20 border-b backdrop-blur-[20px] md:top-[54px]"
-        style={{
-          backgroundColor: "var(--beats-frost)",
-          borderColor: "var(--untitled-border-subtle)",
-        }}
-      >
-        <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-2 px-4">
-          <span className="text-[17px] font-medium tracking-tight text-[var(--untitled-label-primary)]">
-            [untitled] · Beats
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowMobileGuide(true)}
-              className="beats-pill-outline"
-            >
-              <Smartphone className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Añadir al móvil</span>
-              <span className="sm:hidden">Móvil</span>
-            </button>
-            <button type="button" onClick={() => setShowCreate(true)} className="beats-pill-blue">
-              <Plus className="h-3.5 w-3.5" />
-              New project
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl px-4 pb-12 pt-10 sm:px-6">
-        <div className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between">
+      <main className="mx-auto max-w-5xl px-4 pb-12 pt-4 sm:px-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-[36px] font-medium leading-[1.08] tracking-[-0.02em] text-[var(--untitled-label-primary)] sm:text-[46px]">
-              Library
-            </h1>
+            <div className="yt-eyebrow">Proyectos y maquetas</div>
+            <h1 className="yt-h1 mt-1">Mis Beats</h1>
             {!loading && (
-              <p
-                className="mt-2 text-[14px] text-[var(--untitled-label-secondary)] tabular-nums"
-                style={{ fontFamily: "var(--untitled-font-mono)" }}
-              >
+              <p className="mt-1.5 font-mono text-[13px] text-[var(--label-2)] tabular-nums">
                 {filteredProjects.length}{" "}
-                {filteredProjects.length === 1 ? "project" : "projects"}
+                {filteredProjects.length === 1 ? "proyecto" : "proyectos"}
               </p>
             )}
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--untitled-label-secondary)]" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search projects…"
-              aria-label="Buscar proyectos"
-              style={{
-                backgroundColor: "var(--untitled-bg-surface)",
-                borderColor: "var(--untitled-border-subtle)",
-                color: "var(--untitled-label-primary)",
-              }}
-              className="w-full rounded-[12px] border py-2.5 pl-10 pr-4 text-[14px] placeholder-[var(--untitled-label-secondary)] focus:outline-none"
-            />
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowMobileGuide(true)}
+            className="yt-pill-btn"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Añadir al móvil</span>
+            <span className="sm:hidden">Móvil</span>
+          </button>
+        </div>
+
+        {/* Campo principal tipo YT to MP3 con botón blanco integrado */}
+        <div className="yt-field mt-5 mb-7">
+          <Search className="h-[17px] w-[17px] shrink-0 text-[var(--label-3)]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filtrar proyectos por nombre o nota…"
+            aria-label="Buscar proyectos"
+          />
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="beats-pill-blue !min-h-[38px] !px-4"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden min-[480px]:inline">Nuevo proyecto</span>
+            <span className="min-[480px]:hidden">Nuevo</span>
+          </button>
         </div>
 
         {error && (
@@ -452,7 +432,7 @@ export default function BeatsLibraryPage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Smartphone className="h-5 w-5 text-[var(--untitled-yellow)]" />
-                <h2 className="text-[18px] font-medium">Añadir [untitled] Beats al móvil</h2>
+                <h2 className="text-[18px] font-medium">Añadir MonchiHub Beats al móvil</h2>
               </div>
               <button
                 type="button"

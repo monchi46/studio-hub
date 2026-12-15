@@ -117,7 +117,7 @@ export function DownloadBeatMenu({
               <span>Calidad original</span>
               <span
                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                  isDark ? "bg-amber-400/15 text-amber-300" : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
+                  isDark ? "bg-[var(--fill)] text-[var(--label-2)]" : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
                 }`}
               >
                 {origExt}

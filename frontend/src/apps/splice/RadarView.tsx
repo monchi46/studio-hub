@@ -188,7 +188,13 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   );
   const [source, setSource] = useState("all");
   const [category, setCategory] = useState("all");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("q") || "";
+    } catch {
+      return "";
+    }
+  });
   const [savedOnly, setSavedOnly] = useState(false);
   const [includeDismissed, setIncludeDismissed] = useState(false);
   const [demoDismissedIds, setDemoDismissedIds] = useState<Set<string>>(() => new Set());
@@ -566,15 +572,14 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)]">
-            Radar de Descubrimiento
-          </h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Últimos posts de r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats
-            con búsqueda unificada en todas las fuentes.
+          <div className="yt-eyebrow">Descubrimiento sin ruido</div>
+          <h1 className="yt-h1 mt-1">Radar de Packs</h1>
+          <p className="yt-sub mt-1">
+            Últimos posts de r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats con búsqueda
+            unificada y descarga directa.
           </p>
         </div>
 
@@ -625,28 +630,30 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       {/* Destacados recientes (1 por fuente) */}
       {!loading && recommended.length > 0 && !savedOnly && !query.trim() && (
         <section aria-label="Recomendados del Radar" className="mt-5">
-          <div className="mb-2.5 flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-            <Flame className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Últimos destacados por fuente</span>
+          <div className="yt-group-label mb-2 px-1">
+            <span className="inline-flex items-center gap-1.5">
+              <Flame className="h-3.5 w-3.5 text-[var(--text)]" />
+              Últimos destacados por fuente
+            </span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {recommended.map((item) => (
               <a
                 key={`rec-${item.id}`}
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="oled-well group flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 transition-colors hover:border-[var(--accent)]/50"
+                className="group flex min-w-0 items-center justify-between gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-hi)] hover:bg-[var(--group-2)]"
               >
                 <div className="min-w-0">
-                  <span className="font-mono text-[10px] uppercase text-[var(--accent)]">
-                    {item.source} • {item.category}
+                  <span className="font-mono text-[10.5px] uppercase text-[var(--label-3)]">
+                    {item.source} · {item.category}
                   </span>
-                  <p className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)] group-hover:text-[var(--text-primary)]">
+                  <p className="mt-0.5 truncate text-[13px] font-[600] text-[var(--text)]">
                     {item.title}
                   </p>
                 </div>
-                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
+                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--label-3)] group-hover:text-[var(--text)]" />
               </a>
             ))}
           </div>
@@ -664,40 +671,36 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               placeholder="Buscar en los Reddits, AudioTools y Kits4Beats (ej: serum, vital, 808, kontakt)..."
             />
             {liveSearchInfo && (
-              <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--accent)]">
+              <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--label-2)]">
                 <Globe className="h-3 w-3 shrink-0" />
                 <span>{liveSearchInfo}</span>
               </p>
             )}
           </div>
 
-          <OledDisplay className="flex items-center gap-1 overflow-x-auto p-1">
+          <div className="yt-pill-strip flex max-w-full flex-wrap items-center">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setCategory(cat.id)}
-                className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                  category === cat.id
-                    ? "studio-control text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className={`yt-pill-tab whitespace-nowrap ${
+                  category === cat.id ? "active" : ""
                 }`}
               >
                 {cat.label}
               </button>
             ))}
-          </OledDisplay>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
-          <OledDisplay className="flex items-center gap-1 overflow-x-auto p-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--separator)] pt-3">
+          <OledDisplay className="flex max-w-full items-center gap-1 overflow-x-auto p-1">
             <button
               type="button"
               onClick={() => setSource("all")}
-              className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                source === "all"
-                  ? "studio-control text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className={`yt-pill-tab !py-1 whitespace-nowrap ${
+                source === "all" ? "active" : ""
               }`}
             >
               Todas las fuentes
@@ -707,15 +710,17 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                 key={src.source}
                 type="button"
                 onClick={() => setSource(src.source)}
-                className={`h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                  source === src.source
-                    ? "studio-control text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className={`yt-pill-tab !py-1 whitespace-nowrap ${
+                  source === src.source ? "active" : ""
                 }`}
               >
                 {src.source}
                 {src.count > 0 && (
-                  <span className="ml-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                  <span
+                    className={`ml-1.5 font-mono text-[10px] ${
+                      source === src.source ? "text-black/60" : "text-[var(--label-3)]"
+                    }`}
+                  >
                     {src.count}
                   </span>
                 )}

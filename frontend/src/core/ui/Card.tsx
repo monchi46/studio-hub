@@ -19,7 +19,10 @@ export function SurfaceCard({
   ...rest
 }: SurfaceCardProps) {
   return (
-    <div className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${PAD_MAP[padding]} ${className}`} {...rest}>
+    <div
+      className={`rounded-[20px] border border-[var(--border)] bg-[var(--group)] ${PAD_MAP[padding]} ${className}`}
+      {...rest}
+    >
       {children}
     </div>
   );
@@ -31,7 +34,10 @@ export function OledDisplay({
   ...rest
 }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={`rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] ${className}`} {...rest}>
+    <div
+      className={`rounded-[14px] border border-[var(--separator)] bg-[#101012] ${className}`}
+      {...rest}
+    >
       {children}
     </div>
   );

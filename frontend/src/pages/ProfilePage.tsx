@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { BeatsBottomNav } from "../apps/beats/BeatsBottomNav";
+import { AlertBanner, Button, Input, SurfaceCard } from "../core/ui";
 import { changeUserPassword, updateUserProfile } from "../lib/api";
 import type { User } from "../lib/types";
 
@@ -77,149 +77,127 @@ export function ProfilePage({
   }
 
   return (
-    <div className="beats-theme min-h-screen pb-28" data-beats-theme="dark">
-      <header
-        className="sticky top-[54px] z-20 border-b border-[var(--beats-hairline)]/30 backdrop-blur-[20px]"
-        style={{ backgroundColor: "var(--beats-frost)" }}
-      >
-        <div className="mx-auto flex h-12 max-w-5xl items-center justify-between px-4">
-          <span className="text-[19px] font-medium text-[var(--beats-ink)]">Perfil</span>
-          <span className="text-[13px] text-[var(--beats-slate)]">@{user.username}</span>
-        </div>
-      </header>
+    <main className="yt-enter mx-auto max-w-[760px] px-4 pt-4 pb-10 sm:px-6">
+      <div className="yt-eyebrow">Tu cuenta · @{user.username}</div>
+      <h1 className="yt-h1 mt-1">Perfil</h1>
+      <p className="yt-sub mt-1.5">
+        Misma cuenta en todo MonchiHub · Rol: {user.role || "producer"}
+      </p>
 
-      <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-        <h1 className="text-[40px] font-medium tracking-tight text-[var(--beats-ink)]">
-          Tu perfil.
-        </h1>
-        <p className="mt-2 text-[17px] text-[var(--beats-slate)]">
-          Misma cuenta del Hub · Rol: {user.role || "producer"}
-        </p>
-
-
-        {/* Almacenamiento */}
-        <section
-          className="beats-card mt-5 p-6"
-          style={{ backgroundColor: "var(--beats-mist)" }}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Almacenamiento</h2>
-            <span className="text-[14px] text-[var(--beats-slate)] tabular-nums">
-              {formatBytes(used)} / {formatBytes(quota)} ({pct}%)
-            </span>
-          </div>
+      {/* Almacenamiento */}
+      <div className="yt-group-label mt-6 mb-2 px-1">
+        <span>Almacenamiento en la nube</span>
+        <span className="yt-hint tabular-nums">
+          {formatBytes(used)} / {formatBytes(quota)} ({pct}%)
+        </span>
+      </div>
+      <SurfaceCard padding="md">
+        <div className="h-[7px] w-full overflow-hidden rounded-full bg-[var(--fill-2)]">
           <div
-            className="mt-3 h-2.5 w-full overflow-hidden rounded-full"
-            style={{ backgroundColor: "var(--beats-control)" }}
-          >
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{ width: `${pct}%`, backgroundColor: "var(--beats-accent)" }}
-            />
-          </div>
-        </section>
+            className="h-full rounded-full bg-[#ffffff] transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </SurfaceCard>
 
-        {error && (
-          <div className="mt-5 rounded-2xl border border-[var(--untitled-red)]/40 bg-[var(--untitled-red)]/10 px-4 py-3 text-sm text-[var(--untitled-red)]">
-            {error}
-          </div>
-        )}
+      {error && (
+        <div className="mt-4">
+          <AlertBanner tone="error">{error}</AlertBanner>
+        </div>
+      )}
 
-        {/* Redes sociales */}
-        <form
-          onSubmit={(e) => void handleSave(e)}
-          className="beats-card mt-5 space-y-4 p-6"
-          style={{ backgroundColor: "var(--beats-mist)" }}
-        >
-          <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Redes y enlaces</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <input
+      {/* Redes sociales */}
+      <div className="yt-group-label mt-6 mb-2 px-1">
+        <span>Redes y enlaces</span>
+        <span className="yt-hint">Opcionales</span>
+      </div>
+      <SurfaceCard padding="md">
+        <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
               type="text"
+              label="Instagram"
               value={instagram}
               onChange={(e) => setInstagram(e.target.value)}
-              placeholder="Instagram (@usuario)"
-              className="rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+              placeholder="@usuario"
             />
-            <input
+            <Input
               type="text"
+              label="TikTok"
               value={tiktok}
               onChange={(e) => setTiktok(e.target.value)}
-              placeholder="TikTok (@usuario)"
-              className="rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+              placeholder="@usuario"
             />
-            <input
+            <Input
               type="url"
+              label="SoundCloud"
               value={soundcloud}
               onChange={(e) => setSoundcloud(e.target.value)}
-              placeholder="SoundCloud URL"
-              className="rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+              placeholder="https://soundcloud.com/..."
             />
-            <input
+            <Input
               type="url"
+              label="Spotify"
               value={spotify}
               onChange={(e) => setSpotify(e.target.value)}
-              placeholder="Spotify URL"
-              className="rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+              placeholder="https://open.spotify.com/..."
             />
           </div>
-          <input
+          <Input
             type="url"
+            label="YouTube"
             value={youtube}
             onChange={(e) => setYoutube(e.target.value)}
-            placeholder="YouTube URL"
-            className="w-full rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+            placeholder="https://youtube.com/@..."
           />
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex items-center justify-end gap-3 pt-1">
             {savedOk && (
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--status-online)]">
+              <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[var(--ok)]">
                 <Check className="h-3.5 w-3.5" /> Guardado
               </span>
             )}
-            <button type="submit" disabled={saving} className="beats-pill-blue">
+            <Button type="submit" variant="primary" size="md" loading={saving}>
               {saving ? "Guardando..." : "Guardar perfil"}
-            </button>
+            </Button>
           </div>
         </form>
+      </SurfaceCard>
 
-        {/* Cambiar contraseña */}
-        <form
-          onSubmit={(e) => void handlePassword(e)}
-          className="beats-card mt-5 space-y-4 p-6"
-          style={{ backgroundColor: "var(--beats-mist)" }}
-        >
-          <h2 className="text-[17px] font-medium text-[var(--beats-ink)]">Cambiar contraseña</h2>
-          {pwMsg && (
-            <p className="rounded-xl bg-[var(--status-online)]/10 px-3 py-2 text-xs text-[var(--status-online)]">{pwMsg}</p>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <input
+      {/* Cambiar contraseña */}
+      <div className="yt-group-label mt-6 mb-2 px-1">
+        <span>Seguridad</span>
+        <span className="yt-hint">Contraseña de acceso</span>
+      </div>
+      <SurfaceCard padding="md">
+        <form onSubmit={(e) => void handlePassword(e)} className="space-y-3.5">
+          {pwMsg && <AlertBanner tone="success">{pwMsg}</AlertBanner>}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Input
               type="password"
               required
+              label="Contraseña actual"
               value={currentPw}
               onChange={(e) => setCurrentPw(e.target.value)}
-              placeholder="Contraseña actual"
-              className="rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+              placeholder="••••••••"
             />
-            <input
+            <Input
               type="password"
               required
               minLength={4}
+              label="Nueva contraseña"
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
-              placeholder="Nueva contraseña (mín. 4)"
-              className="rounded-2xl border border-[var(--beats-hairline)] bg-[var(--beats-canvas)] px-4 py-2.5 text-[14px] text-[var(--beats-ink)] focus:border-[var(--beats-accent)] focus:outline-none"
+              placeholder="Mínimo 4 caracteres"
             />
           </div>
-          <div className="flex justify-end">
-            <button type="submit" disabled={savingPw} className="beats-pill-outline">
+          <div className="flex justify-end pt-1">
+            <Button type="submit" variant="secondary" size="md" loading={savingPw}>
               {savingPw ? "Actualizando..." : "Actualizar contraseña"}
-            </button>
+            </Button>
           </div>
         </form>
-      </main>
-
-      <BeatsBottomNav />
-    </div>
+      </SurfaceCard>
+    </main>
   );
 }
 

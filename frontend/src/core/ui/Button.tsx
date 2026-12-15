@@ -13,22 +13,22 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--untitled-label-primary)] text-[var(--untitled-bg-primary)] font-medium border border-transparent hover:opacity-90 active:scale-[0.98]",
+    "bg-[#ffffff] text-[#000000] font-[580] border border-[#ffffff] hover:bg-[#e5e5ea] hover:border-[#e5e5ea] active:scale-[0.98] disabled:bg-[#262629] disabled:text-[var(--label-3)] disabled:border-transparent",
   secondary:
-    "bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-hover)] active:scale-[0.98]",
+    "bg-[var(--fill-2)] text-[var(--text)] font-[560] border border-[var(--border)] hover:bg-[#363638] hover:border-[var(--border-hi)] active:scale-[0.98]",
   ghost:
-    "bg-transparent text-[var(--text-secondary)] font-medium border border-transparent hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] active:scale-[0.98]",
+    "bg-transparent text-[var(--label-2)] font-[560] border border-transparent hover:bg-[var(--fill)] hover:text-[var(--text)] active:scale-[0.98]",
   danger:
-    "bg-[var(--untitled-red)]/10 text-[var(--untitled-red)] font-medium border border-[var(--untitled-red)]/40 hover:bg-[var(--untitled-red)]/20 active:scale-[0.98]",
+    "bg-[rgba(255,138,128,0.12)] text-[var(--err)] font-[560] border border-[rgba(255,138,128,0.32)] hover:bg-[rgba(255,138,128,0.20)] active:scale-[0.98]",
   oled:
-    "bg-[var(--bg-elevated)] text-[var(--text-secondary)] font-medium border border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] active:scale-[0.98]",
+    "bg-[var(--group)] text-[var(--label-2)] font-[560] border border-[var(--border)] hover:bg-[var(--fill-2)] hover:text-[var(--text)] hover:border-[var(--border-hi)] active:scale-[0.98]",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "min-h-[34px] px-3 text-xs gap-1.5 rounded-full",
-  md: "min-h-[38px] px-3.5 text-xs gap-2 rounded-full",
-  lg: "min-h-[42px] px-4 text-sm gap-2 rounded-full",
-  icon: "h-9 w-9 p-0 rounded-full justify-center",
+  sm: "min-h-[32px] px-3.5 text-[12.5px] gap-1.5 rounded-full",
+  md: "min-h-[38px] px-4 text-[13.5px] gap-2 rounded-full",
+  lg: "min-h-[44px] px-5 text-[14.5px] gap-2 rounded-full",
+  icon: "h-8 w-8 p-0 rounded-full justify-center",
 };
 
 export function Button({
@@ -49,7 +49,7 @@ export function Button({
     <button
       type={type}
       disabled={isDisabled}
-      className={`inline-flex items-center justify-center select-none transition-all duration-150 ease-out cursor-pointer disabled:opacity-45 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center whitespace-nowrap select-none tracking-[-0.01em] transition-all duration-150 ease-out cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
       {loading ? (

@@ -340,17 +340,18 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
   if (!isAdmin) {
     return (
-      <main className="mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+      <main className="yt-enter mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
         <SurfaceCard padding="lg">
           <div className="mb-5 flex items-center gap-3">
-            <div className="oled-well flex h-10 w-10 items-center justify-center rounded-full text-[var(--accent)]">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-medium tracking-tight text-[var(--text-primary)]">
+              <div className="yt-eyebrow">MonchiHub · Admin</div>
+              <h1 className="mt-0.5 text-[18px] font-[720] tracking-[-0.02em] text-[var(--text)]">
                 Consola de Administración
               </h1>
-              <p className="text-xs text-[var(--text-secondary)]">
+              <p className="text-[12.5px] text-[var(--label-2)]">
                 Acceso privado restringido al administrador de MonchiHub.
               </p>
             </div>
@@ -374,7 +375,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
               placeholder="admin"
               value={adminUser}
               onChange={(e) => setAdminUser(e.target.value)}
-              leftIcon={<UserIcon className="h-3.5 w-3.5" />}
+              leftIcon={<UserIcon className="h-4 w-4" />}
             />
             <Input
               id="admin-password"
@@ -384,7 +385,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
               placeholder="••••••••"
               value={adminPass}
               onChange={(e) => setAdminPass(e.target.value)}
-              leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+              leftIcon={<KeyRound className="h-4 w-4" />}
             />
 
             {loginError && <AlertBanner tone="error">{loginError}</AlertBanner>}
@@ -408,20 +409,14 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   const pendingCount = overview?.stats.pending_requests_count ?? 0;
 
   return (
-    <main className="mx-auto max-w-7xl space-y-6 overflow-x-hidden px-4 py-6 sm:px-6 sm:py-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="oled-well flex h-10 w-10 items-center justify-center rounded-full text-[var(--accent)]">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
-              Panel de Administración
-            </h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Gestión de solicitudes de acceso, cuentas de productores y estado del Hub oficial.
-            </p>
-          </div>
+    <main className="yt-enter mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pt-4 pb-10 sm:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="yt-eyebrow">MonchiHub · Consola</div>
+          <h1 className="yt-h1 mt-1">Panel de Administración</h1>
+          <p className="yt-sub mt-1">
+            Gestión de solicitudes de acceso, cuentas de productores y visibilidad de módulos.
+          </p>
         </div>
 
         <Button

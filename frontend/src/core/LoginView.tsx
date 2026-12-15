@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Disc3, KeyRound, MessageSquare, Sparkles, User as UserIcon } from "lucide-react";
 import { loginUser, requestAccess, setToken } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
-import { AlertBanner, Button, Input, Modal, OledDisplay, SurfaceCard } from "./ui";
+import { AlertBanner, Button, Input, Modal, SurfaceCard } from "./ui";
 
 interface AuthFormProps {
   backendStatus: BackendStatus;
@@ -58,8 +58,8 @@ export function StudioAuthForm({
 
   return (
     <div>
-      {/* Selector segmentado de modo */}
-      <OledDisplay className="mb-5 grid grid-cols-2 gap-1 p-1">
+      {/* Selector segmentado monocromo tipo YT to MP3 */}
+      <div className="yt-pill-strip mb-5 grid w-full grid-cols-2">
         <button
           type="button"
           onClick={() => {
@@ -67,11 +67,7 @@ export function StudioAuthForm({
             setError(null);
             setSuccessMsg(null);
           }}
-          className={`h-8 rounded-full text-xs font-medium transition-colors ${
-            mode === "login"
-              ? "studio-control text-[var(--text-primary)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
+          className={`yt-pill-tab py-2 ${mode === "login" ? "active" : ""}`}
         >
           Iniciar sesión
         </button>
@@ -82,15 +78,11 @@ export function StudioAuthForm({
             setError(null);
             setSuccessMsg(null);
           }}
-          className={`h-8 rounded-full text-xs font-medium transition-colors ${
-            mode === "request"
-              ? "studio-control text-[var(--text-primary)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
+          className={`yt-pill-tab py-2 ${mode === "request" ? "active" : ""}`}
         >
           Pedir acceso
         </button>
-      </OledDisplay>
+      </div>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <Input
@@ -102,7 +94,7 @@ export function StudioAuthForm({
           placeholder="Monchi808"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          leftIcon={<UserIcon className="h-3.5 w-3.5" />}
+          leftIcon={<UserIcon className="h-4 w-4" />}
         />
 
         <Input
@@ -114,7 +106,7 @@ export function StudioAuthForm({
           placeholder="Mínimo 4 caracteres"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+          leftIcon={<KeyRound className="h-4 w-4" />}
         />
 
         {mode === "request" && (
@@ -126,7 +118,7 @@ export function StudioAuthForm({
             placeholder="Ej. Productor de beats / invitación"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
+            leftIcon={<MessageSquare className="h-4 w-4" />}
           />
         )}
 
@@ -146,17 +138,17 @@ export function StudioAuthForm({
       </form>
 
       {backendStatus !== "online" && (
-        <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
-          <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-            El motor de Hugging Face no está conectado ahora mismo. Puedes iniciar una sesión local
-            de prueba para explorar la interfaz y el dock de audio.
+        <div className="mt-5 border-t border-[var(--separator)] pt-4">
+          <p className="text-[12px] leading-relaxed text-[var(--label-3)]">
+            El servidor está despertando o en reposo. Puedes iniciar una sesión local de prueba
+            para explorar la interfaz.
           </p>
           <Button
             id={`${idPrefix}-demo-btn`}
-            variant="oled"
+            variant="secondary"
             size="sm"
             onClick={enterOfflineDemoSession}
-            leftIcon={<Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />}
+            leftIcon={<Sparkles className="h-3.5 w-3.5" />}
             className="mt-2.5 w-full"
           >
             Entrar en Modo Demo Local
@@ -177,18 +169,18 @@ export function LoginView({
   contextLabel?: string;
 }) {
   return (
-    <main className="mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+    <main className="yt-enter mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
       <SurfaceCard padding="lg">
         <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
             <Disc3 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-medium tracking-tight text-[var(--text-primary)]">
+            <h1 className="text-[18px] font-[720] tracking-[-0.02em] text-[var(--text)]">
               Acceso a MonchiHub
             </h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {contextLabel || "Sesión JWT única para Splice Vault, Favoritos y Radar"}
+            <p className="text-[12.5px] text-[var(--label-2)]">
+              {contextLabel || "Sesión única para Beats, Sonidos, Radar y Visuales"}
             </p>
           </div>
         </div>
@@ -219,7 +211,7 @@ export function AuthModal({
       open={open}
       onClose={onClose}
       title="Identificación de Productor"
-      subtitle="Sesión JWT compartida entre todos los módulos de MonchiHub."
+      subtitle="Sesión compartida entre todos los módulos de MonchiHub."
     >
       <StudioAuthForm
         backendStatus={backendStatus}

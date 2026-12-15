@@ -458,15 +458,14 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
   }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
       {/* Cabecera */}
-      <header className="flex flex-wrap items-center justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-medium tracking-tight text-[var(--text-primary)]">
-            Splice Vault
-          </h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Audición Opus (&lt; 50 ms) • DSP BPM/Key/LUFS • Similitud pgvector • Kit Builder .ZIP
+          <div className="yt-eyebrow">Librería de sonidos · DSP</div>
+          <h1 className="yt-h1 mt-1">Splice Vault</h1>
+          <p className="yt-sub mt-1">
+            Samples, loops y presets con detección automática de BPM y tonalidad.
           </p>
         </div>
 

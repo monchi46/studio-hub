@@ -653,7 +653,7 @@ export default function BeatsProjectPage() {
 
       {/* Barra superior */}
       <header
-        className="sticky top-[92px] z-20 border-b backdrop-blur-[20px] md:top-[54px]"
+        className="sticky top-0 z-20 border-b backdrop-blur-[20px]"
         style={{
           backgroundColor: "var(--beats-frost)",
           borderColor: "var(--untitled-border-subtle)",
