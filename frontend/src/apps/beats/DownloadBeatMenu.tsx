@@ -29,7 +29,14 @@ export function DownloadBeatMenu({
       }
     };
     document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
 
   if (!mp3Url && !originalUrl) return null;
@@ -50,12 +57,12 @@ export function DownloadBeatMenu({
         aria-expanded={open}
         className={
           variant === "dark-pill"
-            ? "inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-xs font-medium text-white hover:bg-white/10"
+            ? "inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 md:min-h-0"
             : variant === "dark-icon"
-              ? "flex h-9 w-9 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+              ? "flex h-11 w-11 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white md:h-9 md:w-9"
               : variant === "pill"
-                ? "inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--beats-hairline)] px-4 py-2 text-xs font-medium text-[var(--beats-ink)] hover:bg-[var(--beats-mist)]"
-                : "flex h-8 w-8 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)]"
+                ? "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--beats-hairline)] px-4 py-2 text-xs font-medium text-[var(--beats-ink)] hover:bg-[var(--beats-mist)] md:min-h-0"
+                : "flex h-11 w-11 items-center justify-center rounded-full text-[var(--beats-slate)] hover:bg-[var(--beats-mist)] hover:text-[var(--beats-ink)] md:h-8 md:w-8"
         }
       >
         <Download className={variant === "dark-icon" ? "h-4 w-4" : "h-3.5 w-3.5"} />
@@ -69,7 +76,7 @@ export function DownloadBeatMenu({
 
       {open && (
         <div
-          className={`absolute bottom-full z-50 mb-2 min-w-[196px] overflow-hidden rounded-xl border p-1 shadow-xl backdrop-blur-xl ${
+          className={`absolute bottom-full z-50 mb-2 min-w-[196px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border p-1 shadow-xl backdrop-blur-xl ${
             align === "left" ? "left-0" : "right-0"
           } ${
             isDark
@@ -90,7 +97,7 @@ export function DownloadBeatMenu({
               href={mp3Url}
               download={`${baseName}.mp3`}
               onClick={() => setOpen(false)}
-              className={`flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+              className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors md:min-h-0 ${
                 isDark ? "hover:bg-white/10" : "hover:bg-[var(--beats-mist)]"
               }`}
             >
@@ -110,7 +117,7 @@ export function DownloadBeatMenu({
               href={originalUrl}
               download={originalFilename || trackTitle}
               onClick={() => setOpen(false)}
-              className={`flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+              className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors md:min-h-0 ${
                 isDark ? "hover:bg-white/10" : "hover:bg-[var(--beats-mist)]"
               }`}
             >

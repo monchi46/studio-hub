@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { PlayerProvider, useGlobalPlayer } from "./core/audio/PlayerContext";
 import { DevViewProvider } from "./core/DevViewContext";
 import { ThemeProvider } from "./core/ThemeContext";
@@ -41,7 +41,7 @@ function RouteSkeleton() {
 function BootLoadingScreen() {
   return (
     <div
-      className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
       role="status"
     >
       <CatMascot variant="loading" size={88} interactive={false} />
@@ -100,6 +100,27 @@ function RouteAudioGuard() {
       stopPlayback();
     }
   }, [pathname, stopPlayback]);
+
+  return null;
+}
+
+/**
+ * Scroll entre rutas: al entrar en un módulo se empieza arriba (antes se
+ * heredaba la posición de la lista anterior y aterrizabas a mitad de
+ * página); con el botón atrás se restaura donde estabas.
+ */
+function ScrollManager() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const positionsRef = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    const saved = positionsRef.current.get(location.key);
+    window.scrollTo(0, navigationType === "POP" && saved ? saved : 0);
+    const onScroll = () => positionsRef.current.set(location.key, window.scrollY);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [location.key, navigationType]);
 
   return null;
 }
@@ -260,6 +281,7 @@ export function App() {
       <BrowserRouter>
         <DevViewProvider isAdmin={isAdmin}>
         <PlayerProvider>
+          <ScrollManager />
           <RouteAudioGuard />
           <Routes>
           {/* Enlace compartido público /s/:slug accesible sin cuenta del Hub */}
@@ -299,7 +321,7 @@ export function App() {
                   </Suspense>
                 )
               ) : (
-                <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+                <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
                   <RouteErrorBoundary>
                     <Suspense fallback={<BootLoadingScreen />}>
                       <AdminApp

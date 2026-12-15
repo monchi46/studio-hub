@@ -94,17 +94,18 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
       }}
     >
       <div
-        className="grid grid-cols-1 md:grid-cols-[260px_1fr]"
+        className="yt-track-modal grid grid-cols-1 md:grid-cols-[260px_1fr]"
         style={{
           width: "100%",
           maxWidth: 700,
-          maxHeight: "calc(100vh - 32px)",
+          maxHeight: "calc(100dvh - 32px)",
           background: "var(--untitled-bg-primary)",
           color: "var(--untitled-label-primary)",
           border: "1px solid var(--untitled-border-subtle)",
           borderRadius: 20,
           boxShadow: "0 32px 64px rgba(0,0,0,0.7)",
           overflowY: "auto",
+          overscrollBehavior: "contain",
         }}
       >
         <div
@@ -122,6 +123,8 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="Cerrar"
+              className="yt-modal-close"
               style={{
                 width: 32,
                 height: 32,
@@ -190,6 +193,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
           >
             <button
               type="button"
+              className="yt-track-row"
               style={{ ...rowStyle, borderBottom: "none" }}
               onClick={() => onAction?.("share")}
             >
@@ -211,6 +215,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
               <button
                 key={label}
                 type="button"
+                className="yt-track-row"
                 style={{
                   ...rowStyle,
                   borderBottom: i === arr.length - 1 ? "none" : rowStyle.borderBottom,
@@ -241,6 +246,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
                 <button
                   key={label}
                   type="button"
+                  className="yt-track-row"
                   style={{
                     ...rowStyle,
                     borderBottom: i === arr.length - 1 ? "none" : rowStyle.borderBottom,
@@ -271,6 +277,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
             >
               <button
                 type="button"
+                className="yt-track-row"
                 style={{ ...rowStyle, borderBottom: "none", color: "var(--untitled-red)" }}
                 onClick={() => onAction?.("delete")}
               >

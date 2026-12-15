@@ -699,7 +699,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--separator)] pt-3">
-          <OledDisplay className="flex max-w-full items-center gap-1 overflow-x-auto p-1">
+          <OledDisplay className="flex max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain p-1">
             <button
               type="button"
               onClick={() => setSource("all")}
@@ -874,17 +874,17 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                 </div>
 
                 <div className="mt-5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px]">
-                  <span className="truncate font-mono text-[var(--text-muted)]">
+                  <span className="min-w-0 flex-1 truncate font-mono text-[var(--text-muted)]">
                     {item.author || item.category}
                   </span>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       onClick={() => void handleToggleSave(item)}
                       title={item.is_saved ? "Quitar de guardados" : "Guardar para después"}
                       aria-label={item.is_saved ? "Quitar de guardados" : "Guardar"}
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                      className={`inline-flex h-11 w-11 items-center justify-center rounded-full transition-colors md:h-7 md:w-7 ${
                         item.is_saved
                           ? "bg-[var(--accent)]/15 text-[var(--accent)]"
                           : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
@@ -898,7 +898,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       onClick={() => void handleToggleDismiss(item)}
                       title={item.is_dismissed ? "Restaurar publicación" : "Descartar publicación"}
                       aria-label={item.is_dismissed ? "Restaurar" : "Descartar"}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] md:h-7 md:w-7"
                     >
                       {item.is_dismissed ? (
                         <ArchiveRestore className="h-3.5 w-3.5" />
@@ -919,7 +919,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                             : "Buscar enlace de descarga directa"
                       }
                       aria-label="Descargar"
-                      className="ml-1 inline-flex h-7 items-center gap-1 rounded-full px-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] disabled:cursor-wait disabled:text-[var(--text-muted)]"
+                      className="ml-1 inline-flex h-11 items-center gap-1 rounded-full px-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] disabled:cursor-wait disabled:text-[var(--text-muted)] md:h-7"
                     >
                       <Download
                         className={`h-3.5 w-3.5 shrink-0 ${downloadingIds.has(item.id) ? "animate-pulse" : ""}`}
@@ -935,7 +935,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="ml-1 inline-flex items-center gap-1 font-medium text-[var(--text-primary)] hover:text-[var(--accent)]"
+                      className="ml-1 inline-flex min-h-[44px] items-center gap-1 px-1 font-medium text-[var(--text-primary)] hover:text-[var(--accent)] md:min-h-0"
                     >
                       Abrir
                       <ExternalLink className="h-3 w-3" />

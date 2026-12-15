@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  Check,
   Disc3,
   Download,
   Image as ImageIcon,
@@ -12,8 +11,6 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Square,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -398,10 +395,10 @@ export default function VisualsApp() {
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
   );
-  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  // Móvil: un solo panel visible cada vez (1 Beat · 2 Estilo · 3 Ajustes).
+  // La preview y la barra de exportar quedan siempre a la vista.
+  const [mobileTab, setMobileTab] = useState<"beat" | "estilo" | "ajustes">("beat");
   const [previewElapsed, setPreviewElapsed] = useState(0);
-  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
-  const mobileScrollLockRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1424,6 +1421,7 @@ export default function VisualsApp() {
     } catch {
       /* almacenamiento no disponible */
     }
+    try { window.localStorage.setItem("monchihub-visuals-mascot-rotate", mascotRotate ? "1" : "0"); } catch { /* sin almacenamiento */ }
     let active = true;
     void (mascotRotate ? Promise.all(MASCOT_ANIMATIONS.map((a) => loadMascotSprite(a.id))) : loadMascotSprite(mascotAnim))
       .then(() => {
@@ -1433,7 +1431,6 @@ export default function VisualsApp() {
     return () => {
       active = false;
     };
-    try { window.localStorage.setItem("monchihub-visuals-mascot-rotate", mascotRotate ? "1" : "0"); } catch { /* sin almacenamiento */ }
   }, [mascotAnim, mascotRotate]);
 
   // Gatito en reposo: animar la preview aunque no suene el beat (a ~30 fps,
@@ -1498,6 +1495,23 @@ export default function VisualsApp() {
 
   async function exportReelVideo() {
     if (!canvasRef.current || !audioElRef.current || !audioFile) return;
+    // Dentro del gesto de tocar Exportar (antes de cualquier await):
+    // iOS solo deja arrancar/resumir el AudioContext y fijar la sesión
+    // de audio con activación del usuario. Sin esto, el respaldo
+    // MediaRecorder puede encontrarse el contexto suspendido y grabar
+    // silencio, y el interruptor de silencio puede mutar la salida.
+    try {
+      const nav = navigator as Navigator & {
+        audioSession?: { type: string };
+      };
+      if (nav.audioSession) nav.audioSession.type = "playback";
+    } catch {
+      // audioSession no disponible (no es iOS 17+): sin efecto.
+    }
+    const primedGraph = ensureAudioGraph();
+    if (primedGraph && primedGraph.ctx.state === "suspended") {
+      void primedGraph.ctx.resume().catch(() => undefined);
+    }
     stopPlayback();
     setExportNote(null);
     setIsExporting(true);
@@ -1523,7 +1537,7 @@ export default function VisualsApp() {
             ? 3_400_000
             : 2_600_000;
 
-      const { blob } = await exportAlwaysMp4(
+      const { blob, engine, audio, attempts } = await exportAlwaysMp4(
         {
           canvas: canvasRef.current,
           audioFile,
@@ -1559,9 +1573,23 @@ export default function VisualsApp() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
+      if (attempts.length > 0) {
+        console.warn("[Visuales] motores descartados:", attempts);
+      }
+      const engineLabel =
+        engine === "webcodecs"
+          ? "WebCodecs"
+          : engine === "mediarecorder-mp4"
+            ? "grabación MP4 nativa"
+            : "ffmpeg.wasm";
+      const audioLabel = audio.ascSampleRate
+        ? `audio AAC ${Math.round(audio.ascSampleRate / 100) / 10} kHz ${
+            audio.ascChannels === 1 ? "mono" : "estéreo"
+          } verificado`
+        : "audio AAC verificado";
       setExportNote({
         tone: "success",
-        text: `Vídeo exportado en .mp4 (${exportFps} FPS, ${(blob.size / (1024 * 1024)).toFixed(1)} MB) listo para subir a Instagram.`,
+        text: `Vídeo exportado en .mp4 (${exportFps} FPS, ${(blob.size / (1024 * 1024)).toFixed(1)} MB, ${engineLabel}, ${audioLabel}) listo para subir a Instagram.`,
       });
     } catch (err) {
       setExportNote({
@@ -1637,40 +1665,6 @@ export default function VisualsApp() {
     { id: "preview-movil", label: "Preview Móvil" },
   ];
 
-  const selectMobileTemplate = (id: TemplateId) => {
-    setTemplate(id);
-    const container = mobileCarouselRef.current;
-    if (!container) return;
-    const idx = MOBILE_TEMPLATES.findIndex((t) => t.id === id);
-    const child = container.children[idx] as HTMLElement | undefined;
-    if (child) {
-      mobileScrollLockRef.current = Date.now() + 450;
-      child.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-    }
-  };
-
-  const handleMobileCarouselScroll = () => {
-    if (Date.now() < mobileScrollLockRef.current) return;
-    const container = mobileCarouselRef.current;
-    if (!container) return;
-    const centerX = container.scrollLeft + container.clientWidth / 2;
-    let closestIdx = 0;
-    let closestDist = Infinity;
-    Array.from(container.children).forEach((el, idx) => {
-      const node = el as HTMLElement;
-      const nodeCenter = node.offsetLeft + node.offsetWidth / 2;
-      const dist = Math.abs(nodeCenter - centerX);
-      if (dist < closestDist) {
-        closestDist = dist;
-        closestIdx = idx;
-      }
-    });
-    const nextId = MOBILE_TEMPLATES[closestIdx]?.id;
-    if (nextId && nextId !== template) {
-      setTemplate(nextId);
-    }
-  };
-
   const playheadPct =
     audioDuration > 0
       ? Math.min(
@@ -1728,7 +1722,7 @@ export default function VisualsApp() {
               window.addEventListener("pointermove", onMove);
               window.addEventListener("pointerup", onUp);
             }}
-            className={`pointer-events-auto absolute flex h-7 -translate-x-1/2 -translate-y-1/2 touch-none items-center rounded-full border px-2 text-[10px] font-semibold whitespace-nowrap ${
+            className={`pointer-events-auto absolute flex min-h-11 -translate-x-1/2 -translate-y-1/2 touch-none items-center rounded-full border px-3 text-[11px] font-semibold whitespace-nowrap ${
               selectedLayoutEl === elId
                 ? "border-[#f5c518] bg-[#f5c518] text-black"
                 : "border-white/60 bg-black/60 text-white"
@@ -1755,7 +1749,7 @@ export default function VisualsApp() {
         <button
           type="button"
           onClick={() => setMoveMode((v) => !v)}
-          className={`h-7 rounded-full px-3 text-[11px] font-semibold transition-colors ${
+          className={`${isMobile ? "min-h-11 px-4 text-xs" : "h-7 px-3 text-[11px]"} rounded-full font-semibold transition-colors ${
             moveMode
               ? "bg-[#f5c518] text-black"
               : "border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
@@ -1778,7 +1772,7 @@ export default function VisualsApp() {
                   key={elId}
                   type="button"
                   onClick={() => setSelectedLayoutEl(elId)}
-                  className={`h-7 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                  className={`${isMobile ? "min-h-11 px-3.5 text-xs" : "h-7 px-2.5 text-[11px]"} rounded-full border font-medium transition-colors ${
                     selectedLayoutEl === elId
                       ? "border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--text-primary)]"
                       : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1799,7 +1793,7 @@ export default function VisualsApp() {
                 onChange={(e) =>
                   updateLayoutEl(selectedLayoutEl, { x: Number(e.target.value) || 0 })
                 }
-                className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+                className={`${isMobile ? "min-h-11 w-20 text-base" : "w-16 py-1 text-[11px]"} rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono text-[var(--text-primary)] outline-none`}
               />
             </label>
             <label className="inline-flex items-center gap-1">
@@ -1811,7 +1805,7 @@ export default function VisualsApp() {
                 onChange={(e) =>
                   updateLayoutEl(selectedLayoutEl, { y: Number(e.target.value) || 0 })
                 }
-                className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+                className={`${isMobile ? "min-h-11 w-20 text-base" : "w-16 py-1 text-[11px]"} rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono text-[var(--text-primary)] outline-none`}
               />
             </label>
             <span className="inline-flex items-center gap-1" aria-label="Flechas para mover">
@@ -1819,7 +1813,7 @@ export default function VisualsApp() {
                 type="button"
                 aria-label="Mover arriba"
                 onClick={() => nudgeLayoutEl(selectedLayoutEl, 0, -10)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                className={`flex ${isMobile ? "h-11 w-11 text-base" : "h-7 w-7"} items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]`}
               >
                 ↑
               </button>
@@ -1827,7 +1821,7 @@ export default function VisualsApp() {
                 type="button"
                 aria-label="Mover abajo"
                 onClick={() => nudgeLayoutEl(selectedLayoutEl, 0, 10)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                className={`flex ${isMobile ? "h-11 w-11 text-base" : "h-7 w-7"} items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]`}
               >
                 ↓
               </button>
@@ -1835,7 +1829,7 @@ export default function VisualsApp() {
                 type="button"
                 aria-label="Mover a la izquierda"
                 onClick={() => nudgeLayoutEl(selectedLayoutEl, -10, 0)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                className={`flex ${isMobile ? "h-11 w-11 text-base" : "h-7 w-7"} items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]`}
               >
                 ←
               </button>
@@ -1843,7 +1837,7 @@ export default function VisualsApp() {
                 type="button"
                 aria-label="Mover a la derecha"
                 onClick={() => nudgeLayoutEl(selectedLayoutEl, 10, 0)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                className={`flex ${isMobile ? "h-11 w-11 text-base" : "h-7 w-7"} items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)]`}
               >
                 →
               </button>
@@ -1851,7 +1845,7 @@ export default function VisualsApp() {
             <button
               type="button"
               onClick={resetLayout}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
+              className={`inline-flex ${isMobile ? "min-h-11 px-4 text-xs" : "h-7 px-2.5 text-[11px]"} items-center gap-1 rounded-full border border-[var(--border-subtle)] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]`}
             >
               <RotateCcw className="h-3 w-3" />
               Restablecer posiciones
@@ -1875,7 +1869,7 @@ export default function VisualsApp() {
             type="button"
             aria-pressed={mascotAnim === anim.id}
             onClick={() => setMascotAnim(anim.id)}
-            className={`flex flex-col items-center gap-1 rounded-[14px] border px-1 py-2 transition-colors ${
+            className={`flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-[14px] border px-1 py-2 transition-colors ${
               mascotAnim === anim.id
                 ? "border-white bg-white/10"
                 : "border-[var(--border-subtle)] hover:border-white/40"
@@ -1896,17 +1890,17 @@ export default function VisualsApp() {
           </button>
         ))}
       </div>
-      <label className="mt-3 flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
-        <span>Cambiar de gatito solo (cada 3 s, pasa por todos)</span>
-        <input type="checkbox" checked={mascotRotate} onChange={(e) => setMascotRotate(e.target.checked)} className="accent-[#f5c518]" />
+      <label className="mt-2 flex min-h-11 cursor-pointer items-center justify-between gap-3 text-sm text-[var(--text-secondary)]">
+        <span>{mascotRotate ? "Gatito rotando (cada 3 s)" : "Gatito fijo"}</span>
+        <input type="checkbox" checked={mascotRotate} onChange={(e) => setMascotRotate(e.target.checked)} className="h-6 w-6 shrink-0 accent-white" />
       </label>
-      <label className="mt-3 flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+      <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-sm text-[var(--text-secondary)]">
         <span>Onda fina bajo el gatito</span>
         <input
           type="checkbox"
           checked={showGatitoWave}
           onChange={(e) => setShowGatitoWave(e.target.checked)}
-          className="accent-[#f5c518]"
+          className="h-6 w-6 shrink-0 accent-white"
         />
       </label>
     </div>
@@ -1936,9 +1930,9 @@ export default function VisualsApp() {
       />
 
       {isMobile ? (
-        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[var(--bg-canvas)] pb-10 text-white">
-          {/* 1. Barra superior estilo [untitled] */}
-          <header className="flex items-center justify-between px-4 py-3">
+        <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-md flex-col bg-[var(--bg-canvas)] text-white">
+          {/* Cabecera mínima: cerrar + título. Exportar vive en la barra inferior fija. */}
+          <header className="flex items-center gap-2 px-3 pt-2">
             <button
               type="button"
               onClick={() => {
@@ -1946,583 +1940,631 @@ export default function VisualsApp() {
                 navigate(-1);
               }}
               aria-label="Cerrar"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors active:bg-white/10"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/80 transition-colors active:bg-white/10"
             >
               <X className="h-5 w-5" />
             </button>
-
-            <h1 className="text-sm font-medium tracking-tight text-white">Nuevo Visual</h1>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={togglePreview}
-                disabled={!audioUrl || isExporting}
-                aria-label={isPreviewing ? "Pausar audio" : "Previsualizar audio"}
-                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors disabled:opacity-35 ${
-                  isPreviewing
-                    ? "border-[var(--accent)]/50 bg-[var(--accent)]/20 text-[var(--accent)]"
-                    : "border-white/15 bg-white/10 text-white"
-                }`}
-              >
-                {isPreviewing ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={exportReelVideo}
-                disabled={!audioFile || isExporting}
-                aria-label="Exportar MP4"
-                className="flex h-9 min-w-[36px] items-center justify-center rounded-full bg-white px-3 text-xs font-semibold text-black transition-opacity disabled:opacity-35"
-              >
-                {isExporting ? (
-                  <span className="font-mono text-[11px]">{Math.round(exportProgress)}%</span>
-                ) : (
-                  <Check className="h-4 w-4 stroke-[2.5]" />
-                )}
-              </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-semibold tracking-tight">Nuevo visual</h1>
+              <p className="truncate text-xs text-white/45">
+                {MOBILE_TEMPLATES.find((t) => t.id === template)?.label} · 9:16 · {exportFps} FPS
+              </p>
             </div>
           </header>
 
-          {/* Pasos: 1 Beat · 2 Estilo/animación · 3 Exportar */}
-          <div className="flex items-center justify-center gap-2 px-4 pt-1 text-[11px] font-medium text-white/45">
-            <span>1 · Beat</span>
-            <span aria-hidden="true">→</span>
-            <span className="text-white">2 · Estilo / animación</span>
-            <span aria-hidden="true">→</span>
-            <span>3 · Exportar</span>
-          </div>
-
-          {/* Paso 2. Carrusel horizontal deslizable de plantillas 9:16 */}
-          <div className="mt-1">
-            <div
-              ref={mobileCarouselRef}
-              onScroll={handleMobileCarouselScroll}
-              className="flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-[16vw] py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {MOBILE_TEMPLATES.map((item) => {
-                const isActive = item.id === template;
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      if (!isActive) selectMobileTemplate(item.id);
-                    }}
-                    className={`w-[68vw] max-w-[250px] shrink-0 snap-center transition-all duration-200 ${
-                      isActive ? "scale-100 opacity-100" : "scale-[0.93] opacity-55"
-                    }`}
-                  >
-                    <div
-                      className={`relative aspect-[9/16] w-full overflow-hidden rounded-2xl border ${
-                        isActive ? "border-[var(--accent)]" : "border-[var(--border-subtle)]"
-                      }`}
-                    >
-                      {isActive ? (
-                        <>
-                          <canvas
-                            ref={canvasRef}
-                            width={CANVAS_W}
-                            height={CANVAS_H}
-                            className="h-full w-full object-cover"
-                          />
-                          {layoutHandles}
-                        </>
-                      ) : (
-                        <div
-                          className={`flex h-full w-full flex-col items-center justify-between p-4 select-none ${
-                            item.id === "untitled-light"
-                              ? "bg-[#efece6] text-[#111111]"
-                              : item.id === "aura-side"
-                              ? "bg-[#070709] text-white"
-                              : item.id === "minimal"
-                              ? "bg-[var(--bg-canvas)] text-white"
-                              : "bg-[#0b0b0d] text-white"
-                          }`}
-                        >
-                          <div className="mt-4 text-center">
-                            <p className="truncate text-[11px] font-semibold tracking-tight opacity-90">
-                              {title || "MIDNIGHT SESSION"}
-                            </p>
-                            <p className="text-[9px] opacity-50">{handle || "@monchihub"}</p>
-                          </div>
-
-                          {item.id === "gatito" ? (
-                            <img
-                              src={
-                                MASCOT_ANIMATIONS.find((a) => a.id === mascotAnim)?.gifSrc ||
-                                "/mascot/cascos_musica.gif"
-                              }
-                              alt=""
-                              draggable={false}
-                              style={{ imageRendering: "pixelated" }}
-                              className="h-28 w-28 object-contain select-none"
-                            />
-                          ) : item.id === "aura-side" ? (
-                            <div className="relative flex items-center justify-center">
-                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-[var(--accent)]/40 to-zinc-800 shadow-[0_0_32px_rgba(245,197,24,0.45)]" />
-                            </div>
-                          ) : item.id === "untitled-player" ? (
-                            <div className="flex w-full flex-col items-center gap-2.5">
-                              <div className="h-20 w-20 rounded-xl bg-gradient-to-br from-indigo-500/40 via-zinc-800 to-zinc-900 shadow-lg" />
-                              <div className="flex h-6 w-full items-center justify-center gap-[2px]">
-                                {Array.from({ length: 20 }).map((_, idx) => (
-                                  <span
-                                    key={idx}
-                                    style={{ height: `${8 + Math.abs(Math.sin(idx * 0.6)) * 14}px` }}
-                                    className={`w-[2px] rounded-full ${
-                                      idx < 8 ? "bg-white" : "bg-white/30"
-                                    }`}
-                                  />
-                                ))}
-                              </div>
-                              <div className="flex items-center gap-3 opacity-80">
-                                <span className="h-2 w-2 rounded-full bg-white/60" />
-                                <span className="h-5 w-5 rounded-full bg-white" />
-                                <span className="h-2 w-2 rounded-full bg-white/60" />
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex h-16 w-full items-center justify-center gap-[3px]">
-                              {Array.from({ length: 24 }).map((_, idx) => {
-                                const h = 14 + Math.abs(Math.sin(idx * 0.65)) * 34;
-                                return (
-                                  <span
-                                    key={idx}
-                                    style={{ height: `${h}px` }}
-                                    className={`w-[3px] rounded-full ${
-                                      item.id === "untitled-light"
-                                        ? "bg-[#111111]/80"
-                                        : "bg-white/80"
-                                    }`}
-                                  />
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          <span className="mb-2 rounded-full border border-current/15 px-2.5 py-0.5 text-[9px] font-medium opacity-70">
-                            {item.label}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Puntos de paginación */}
-            <div className="mt-2 flex flex-col items-center gap-1">
-              <div className="flex items-center gap-1.5">
-                {MOBILE_TEMPLATES.map((item) => {
-                  const isActive = item.id === template;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => selectMobileTemplate(item.id)}
-                      aria-label={item.label}
-                      className={`h-1.5 rounded-full transition-all ${
-                        isActive ? "w-4 bg-white" : "w-1.5 bg-white/30"
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-              <span className="text-[11px] font-medium text-white/55">
-                {MOBILE_TEMPLATES.find((t) => t.id === template)?.label}
-              </span>
-            </div>
-          </div>
-
-          {template === "gatito" && <section className="px-4">{mascotSelector}</section>}
-
-          {/* Paso 1 (recorte). Selector de rango temporal sobre waveform */}
-          <section className="mt-3 px-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/80">
-                <span>{formatTimecodeShort(startOffset)}</span>
-                <span className="text-white/35">–</span>
-                <span>{formatTimecodeShort(endSec)}</span>
-                <span className="ml-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/90">
-                  {Math.round(endSec - startOffset)}s
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1">
-                {[15, 30, 60].map((dur) => (
-                  <button
-                    key={dur}
-                    type="button"
-                    onClick={() => setClipDuration(dur)}
-                    className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium transition-colors ${
-                      Math.round(clipDuration) === dur
-                        ? "bg-white text-black"
-                        : "bg-white/10 text-white/65"
-                    }`}
-                  >
-                    {dur}s
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div
-              ref={mobileWaveRef}
-              onPointerDown={(e) => {
-                if (!audioDuration) return;
-                dragModeRef.current = "move";
-                draggingWaveRef.current = true;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                updateRangeFromPointer(e.clientX, e.currentTarget, "move");
-              }}
-              onPointerMove={(e) => {
-                if (!draggingWaveRef.current || !audioDuration) return;
-                updateRangeFromPointer(e.clientX, e.currentTarget);
-              }}
-              onPointerUp={(e) => {
-                draggingWaveRef.current = false;
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-              }}
-              onPointerCancel={() => {
-                draggingWaveRef.current = false;
-              }}
-              className="relative mt-2 flex h-14 w-full touch-none select-none items-center overflow-hidden rounded-xl bg-[var(--bg-surface)] px-1"
-            >
-              {/* Barras de waveform */}
-              <div className="flex h-10 w-full items-center justify-between gap-[2px]">
-                {(waveformPeaks.length > 0
-                  ? waveformPeaks
-                  : Array.from({ length: 64 }, (_, i) => 0.2 + 0.4 * Math.abs(Math.sin(i * 0.45)))
-                ).map((peak, idx) => (
-                  <span
-                    key={idx}
-                    style={{ height: `${Math.max(14, Math.round(peak * 100))}%` }}
-                    className="w-[2px] flex-1 rounded-full bg-white/45"
-                  />
-                ))}
-              </div>
-
-              {/* Ventana de selección blanca con tiradores izquierdo/derecho */}
-              {audioDuration > 0 && (
-                <>
-                  <div
-                    className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
-                    style={{ width: `${startPct}%` }}
-                  />
-                  <div
-                    className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
-                    style={{ width: `${Math.max(0, 100 - startPct - windowWidthPct)}%` }}
-                  />
-                  <div
-                    className="pointer-events-none absolute inset-y-0.5 rounded-[12px] border-2 border-white"
-                    style={{
-                      left: `${startPct}%`,
-                      width: `${Math.max(6, windowWidthPct)}%`,
-                    }}
-                  />
-                  {/* Tirador izquierdo (ajustar inicio) */}
-                  <div
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      dragModeRef.current = "start";
-                      draggingWaveRef.current = true;
-                      mobileWaveRef.current?.setPointerCapture(e.pointerId);
-                    }}
-                    aria-label="Ajustar inicio del recorte"
-                    style={{ left: `calc(${startPct}% - 10px)` }}
-                    className="absolute inset-y-0 z-20 flex w-6 cursor-ew-resize touch-none items-center justify-center"
-                  >
-                    <span className="h-7 w-1.5 rounded-full bg-white shadow" />
-                  </div>
-                  {/* Tirador derecho (ajustar fin) */}
-                  <div
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      dragModeRef.current = "end";
-                      draggingWaveRef.current = true;
-                      mobileWaveRef.current?.setPointerCapture(e.pointerId);
-                    }}
-                    aria-label="Ajustar fin del recorte"
-                    style={{ left: `calc(${Math.min(100, startPct + Math.max(6, windowWidthPct))}% - 14px)` }}
-                    className="absolute inset-y-0 z-20 flex w-6 cursor-ew-resize touch-none items-center justify-center"
-                  >
-                    <span className="h-7 w-1.5 rounded-full bg-white shadow" />
-                  </div>
-                  {/* Línea amarilla de reproducción */}
-                  <div
-                    className="pointer-events-none absolute inset-y-1 z-10 w-[2px] rounded-full bg-[var(--accent)]"
-                    style={{ left: `${playheadPct}%` }}
-                  />
-                </>
+          {/* Preview protagonista: siempre montada y visible, sea cual sea el paso.
+              Ancho limitado por alto (52dvh) para que quepan pestañas y barra inferior. */}
+          <section className="flex justify-center px-4 pt-2" aria-label="Previsualización 9:16">
+            <div className="relative aspect-[9/16] w-[min(84vw,320px,calc(52dvh*9/16))] overflow-hidden rounded-3xl border border-white/10 bg-black">
+              <canvas
+                ref={canvasRef}
+                width={CANVAS_W}
+                height={CANVAS_H}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+              {layoutHandles}
+              {moveMode && (
+                <button
+                  type="button"
+                  onClick={() => setMoveMode(false)}
+                  className="absolute right-2 bottom-2 z-30 flex min-h-11 items-center rounded-full bg-white px-4 text-sm font-semibold text-black"
+                >
+                  Terminar
+                </button>
               )}
-            </div>
-          </section>
-
-          {/* Estado de exportación */}
-          {(isExporting || exportNote) && (
-            <div className="mt-3 px-4">
-              {isExporting ? (
-                <div className="rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 py-2">
-                  <div className="flex items-center justify-between text-[11px] text-white/80">
-                    <span>{exportStage}</span>
-                    <span className="font-mono">{Math.round(exportProgress)}%</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                    <div
-                      className="h-full bg-white transition-all"
-                      style={{ width: `${exportProgress}%` }}
-                    />
-                  </div>
-                </div>
-              ) : (
-                exportNote && (
-                  <AlertBanner tone={exportNote.tone}>
-                    {exportNote.text}
-                  </AlertBanner>
-                )
-              )}
-            </div>
-          )}
-
-          {/* Paso 1. Selector de Beat (Proyectos de Beats o Beat Externo) */}
-          <section className="mt-4 space-y-2.5 px-4">
-            <h2 className="text-xs font-semibold tracking-wider text-white/55 uppercase">
-              1 · Beat
-            </h2>
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-                  <Disc3 className="h-4 w-4 text-[var(--accent)]" />
-                  Elegir Beat de tus Proyectos
-                </span>
-                {loadingBeatSource && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent)]">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Cargando...
-                  </span>
-                )}
-              </div>
-
-              {beatProjects.length > 0 ? (
-                <div className="mt-2.5 grid grid-cols-1 gap-2">
-                  <select
-                    value={selectedProjectId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedProjectId(nextId);
-                      setSelectedTrackId("");
-                    }}
-                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
-                  >
-                    <option value="">Selecciona carpeta / proyecto...</option>
-                    {beatProjects.map((proj) => (
-                      <option key={proj.id} value={proj.id}>
-                        {proj.title} ({proj.track_count})
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={selectedTrackId}
-                    onChange={(e) => {
-                      const nextTrackId = e.target.value;
-                      setSelectedTrackId(nextTrackId);
-                      const track = projectTracks.find((t) => t.id === nextTrackId);
-                      const proj = beatProjects.find((p) => p.id === selectedProjectId);
-                      const ver = track?.active_version;
-                      if (!track || !ver) return;
-                      const url =
-                        ver.stream_url || (ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id) : "");
-                      if (!url) return;
-                      void loadBeatPreset({
-                        trackId: track.id,
-                        projectId: selectedProjectId,
-                        title: track.title,
-                        audioUrl: url,
-                        filename: ver.original_filename || `${track.title}.mp3`,
-                        coverUrl: proj?.cover_url ?? null,
-                      });
-                    }}
-                    disabled={!selectedProjectId || projectTracks.length === 0 || loadingBeatSource}
-                    className="w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none disabled:opacity-45"
-                  >
-                    <option value="">
-                      {selectedProjectId
-                        ? projectTracks.length > 0
-                          ? "Selecciona beat..."
-                          : "Sin beats en este proyecto"
-                        : "Primero elige un proyecto"}
-                    </option>
-                    {projectTracks.map((tr) => (
-                      <option key={tr.id} value={tr.id}>
-                        {tr.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <p className="mt-2 text-[11px] text-white/50">
-                  No hay proyectos en Beats todavía. Puedes cargar un beat externo abajo.
+              {!audioFile && !moveMode && (
+                <p className="absolute inset-x-3 bottom-3 rounded-full bg-black/65 px-3 py-2 text-center text-xs font-medium text-white/90">
+                  Elige un beat en el paso 1 para empezar
                 </p>
               )}
-
-              {beatSourceError && (
-                <p className="mt-2 text-[11px] text-[var(--untitled-red)]">{beatSourceError}</p>
-              )}
-            </div>
-
-            {/* Beat externo y Portada */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <label
-                htmlFor="visuals-audio-input"
-                className="flex cursor-pointer items-center gap-2.5 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 active:bg-white/5"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--accent)]">
-                  <Music className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white">
-                    {audioFile ? audioFile.name : "Beat externo"}
-                  </p>
-                  <p className="text-[10px] text-white/45">MP3, WAV, FLAC</p>
-                </div>
-              </label>
-
-              <label
-                htmlFor="visuals-cover-input"
-                className="flex cursor-pointer items-center gap-2.5 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 active:bg-white/5"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                  <ImageIcon className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-white">
-                    {coverImg ? "Portada lista" : "Portada (opc.)"}
-                  </p>
-                  <p className="text-[10px] text-white/45">PNG, JPG, WebP</p>
-                </div>
-              </label>
-            </div>
-
-            {/* Ajustes colapsables */}
-            <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3">
-              <button
-                type="button"
-                onClick={() => setMobileSettingsOpen((v) => !v)}
-                className="flex w-full items-center justify-between text-xs font-medium text-white/80"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-white/60" />
-                  Ajustes
-                </span>
-                <span className="text-[11px] text-white/45">
-                  {mobileSettingsOpen ? "Ocultar" : "Abrir"}
-                </span>
-              </button>
-
-              {mobileSettingsOpen && (
-                <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="mb-1 block text-[10px] text-white/50">Título</label>
-                      <input
-                        type="text"
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        className="w-full rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[10px] text-white/50">Handle</label>
-                      <input
-                        type="text"
-                        value={handle}
-                        onChange={(e) => setHandle(e.target.value)}
-                        className="w-full rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-[10px] text-white/50">Tipografía</label>
-                    <select
-                      value={fontPreset}
-                      onChange={(e) => setFontPreset(e.target.value as FontPresetId)}
-                      className="w-full rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
-                    >
-                      {FONT_PRESETS.map((fp) => (
-                        <option key={fp.id} value={fp.id}>
-                          {fp.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {layoutPanel}
-
-                  <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-white/75">
-                    <label className="inline-flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={showTimecode}
-                        onChange={(e) => setShowTimecode(e.target.checked)}
-                        className="rounded border-white/20 bg-transparent"
-                      />
-                      Minutero
-                    </label>
-                    <label className="inline-flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={showWatermark}
-                        onChange={(e) => setShowWatermark(e.target.checked)}
-                        className="rounded border-white/20 bg-transparent"
-                      />
-                      Marca de agua
-                    </label>
-                    <label className="inline-flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={showCoverInWave}
-                        onChange={(e) => setShowCoverInWave(e.target.checked)}
-                        className="rounded border-white/20 bg-transparent"
-                      />
-                      Portada en onda
-                    </label>
-                  </div>
-                </div>
-              )}
             </div>
           </section>
 
-          {/* Paso 3. Exportar */}
-          <section className="mt-4 space-y-2.5 px-4">
-            <h2 className="text-xs font-semibold tracking-wider text-white/55 uppercase">
-              3 · Exportar
-            </h2>
+          {/* Pasos: un panel cada vez, botones grandes */}
+          <nav className="grid grid-cols-3 gap-2 px-4 pt-3" aria-label="Pasos del visual">
+            {(
+              [
+                { id: "beat", label: audioFile ? "1 · Beat ✓" : "1 · Beat" },
+                { id: "estilo", label: "2 · Estilo" },
+                { id: "ajustes", label: "3 · Ajustes" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={mobileTab === tab.id}
+                onClick={() => setMobileTab(tab.id)}
+                className={`min-h-11 rounded-full text-sm font-semibold transition-colors ${
+                  mobileTab === tab.id ? "bg-white text-black" : "bg-white/10 text-white/75 active:bg-white/20"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex-1 px-4 pt-4 pb-4">
+            {mobileTab === "beat" && (
+              <section className="space-y-4" aria-label="Paso 1: beat y recorte">
+                {/* Fuente: proyecto de Beats */}
+                <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-sm font-semibold">
+                      <Disc3 className="h-4 w-4 text-white/60" />
+                      Beat de tus proyectos
+                    </span>
+                    {loadingBeatSource && (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-white/60">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Cargando…
+                      </span>
+                    )}
+                  </div>
+                  {beatProjects.length > 0 ? (
+                    <div className="mt-3 space-y-2">
+                      <select
+                        aria-label="Proyecto de Beats"
+                        value={selectedProjectId}
+                        onChange={(e) => {
+                          setSelectedProjectId(e.target.value);
+                          setSelectedTrackId("");
+                        }}
+                        className="min-h-12 w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 text-base text-white focus:border-white/40 focus:outline-none"
+                      >
+                        <option value="">Selecciona carpeta / proyecto…</option>
+                        {beatProjects.map((proj) => (
+                          <option key={proj.id} value={proj.id}>
+                            {proj.title} ({proj.track_count})
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="Beat del proyecto"
+                        value={selectedTrackId}
+                        onChange={(e) => {
+                          const nextTrackId = e.target.value;
+                          setSelectedTrackId(nextTrackId);
+                          const track = projectTracks.find((t) => t.id === nextTrackId);
+                          const proj = beatProjects.find((p) => p.id === selectedProjectId);
+                          const ver = track?.active_version;
+                          if (!track || !ver) return;
+                          const url =
+                            ver.stream_url || (ver.drive_file_id ? getBeatVersionDownloadUrl(ver.id) : "");
+                          if (!url) return;
+                          void loadBeatPreset({
+                            trackId: track.id,
+                            projectId: selectedProjectId,
+                            title: track.title,
+                            audioUrl: url,
+                            filename: ver.original_filename || `${track.title}.mp3`,
+                            coverUrl: proj?.cover_url ?? null,
+                          });
+                        }}
+                        disabled={!selectedProjectId || projectTracks.length === 0 || loadingBeatSource}
+                        className="min-h-12 w-full rounded-xl border border-white/10 bg-[var(--bg-canvas)] px-3 text-base text-white focus:border-white/40 focus:outline-none disabled:opacity-45"
+                      >
+                        <option value="">
+                          {selectedProjectId
+                            ? projectTracks.length > 0
+                              ? "Selecciona beat…"
+                              : "Sin beats en este proyecto"
+                            : "Primero elige un proyecto"}
+                        </option>
+                        {projectTracks.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-white/50">
+                      No hay proyectos en Beats todavía. Carga un beat externo abajo.
+                    </p>
+                  )}
+                  {beatSourceError && (
+                    <p className="mt-2 text-sm text-[var(--untitled-red)]">{beatSourceError}</p>
+                  )}
+                </div>
+
+                {/* Fuente: archivo externo + portada */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label
+                    htmlFor="visuals-audio-input"
+                    className="flex min-h-16 cursor-pointer items-center gap-2.5 rounded-2xl border border-white/10 bg-[var(--bg-surface)] px-3 py-3 active:bg-white/5"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white">
+                      <Music className="h-5 w-5" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">
+                        {audioFile ? audioFile.name : "Beat externo"}
+                      </span>
+                      <span className="block text-xs text-white/45">MP3, WAV, FLAC</span>
+                    </span>
+                  </label>
+                  <label
+                    htmlFor="visuals-cover-input"
+                    className="flex min-h-16 cursor-pointer items-center gap-2.5 rounded-2xl border border-white/10 bg-[var(--bg-surface)] px-3 py-3 active:bg-white/5"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white">
+                      <ImageIcon className="h-5 w-5" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">
+                        {coverImg ? "Portada lista" : "Portada (opc.)"}
+                      </span>
+                      <span className="block text-xs text-white/45">PNG, JPG, WebP</span>
+                    </span>
+                  </label>
+                </div>
+
+                {/* Recorte: duración + onda arrastrable con tiradores de 44px */}
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">Recorte</h2>
+                    <span className="font-mono text-sm text-white/70 tabular-nums">
+                      {formatTimecodeShort(startOffset)} – {formatTimecodeShort(endSec)} ·{" "}
+                      {Math.round(endSec - startOffset)}s
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-2" role="group" aria-label="Duración del clip">
+                    {[15, 30, 60].map((dur) => (
+                      <button
+                        key={dur}
+                        type="button"
+                        aria-pressed={Math.round(clipDuration) === dur}
+                        onClick={() => setClipDuration(dur)}
+                        className={`min-h-11 rounded-full font-mono text-sm font-semibold transition-colors ${
+                          Math.round(clipDuration) === dur
+                            ? "bg-white text-black"
+                            : "bg-white/10 text-white/70 active:bg-white/20"
+                        }`}
+                      >
+                        {dur}s
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    ref={mobileWaveRef}
+                    role="slider"
+                    aria-label="Selector de recorte sobre la onda"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.max(0, Math.round(audioDuration))}
+                    aria-valuenow={Math.round(startOffset)}
+                    onPointerDown={(e) => {
+                      if (!audioDuration) return;
+                      dragModeRef.current = "move";
+                      draggingWaveRef.current = true;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      updateRangeFromPointer(e.clientX, e.currentTarget, "move");
+                    }}
+                    onPointerMove={(e) => {
+                      if (!draggingWaveRef.current || !audioDuration) return;
+                      updateRangeFromPointer(e.clientX, e.currentTarget);
+                    }}
+                    onPointerUp={(e) => {
+                      draggingWaveRef.current = false;
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      draggingWaveRef.current = false;
+                    }}
+                    className={`relative mt-2 flex h-20 w-full touch-none items-center overflow-hidden rounded-2xl bg-[var(--bg-surface)] px-1 select-none ${
+                      audioDuration ? "" : "opacity-45"
+                    }`}
+                  >
+                    <div className="flex h-12 w-full items-center justify-between gap-[2px]">
+                      {(waveformPeaks.length > 0
+                        ? waveformPeaks
+                        : Array.from({ length: 64 }, (_, i) => 0.2 + 0.4 * Math.abs(Math.sin(i * 0.45)))
+                      ).map((peak, idx) => (
+                        <span
+                          key={idx}
+                          style={{ height: `${Math.max(14, Math.round(peak * 100))}%` }}
+                          className="w-[2px] flex-1 rounded-full bg-white/45"
+                        />
+                      ))}
+                    </div>
+                    {audioDuration > 0 && (
+                      <>
+                        <div
+                          className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
+                          style={{ width: `${startPct}%` }}
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
+                          style={{ width: `${Math.max(0, 100 - startPct - windowWidthPct)}%` }}
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-y-1 rounded-[12px] border-2 border-white"
+                          style={{ left: `${startPct}%`, width: `${Math.max(6, windowWidthPct)}%` }}
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            dragModeRef.current = "start";
+                            draggingWaveRef.current = true;
+                            mobileWaveRef.current?.setPointerCapture(e.pointerId);
+                          }}
+                          aria-label="Ajustar inicio del recorte"
+                          style={{ left: `calc(${startPct}% - 22px)` }}
+                          className="absolute inset-y-0 z-20 flex w-11 cursor-ew-resize touch-none items-center justify-center"
+                        >
+                          <span className="h-10 w-1.5 rounded-full bg-white shadow" />
+                        </div>
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            dragModeRef.current = "end";
+                            draggingWaveRef.current = true;
+                            mobileWaveRef.current?.setPointerCapture(e.pointerId);
+                          }}
+                          aria-label="Ajustar fin del recorte"
+                          style={{
+                            left: `calc(${Math.min(100, startPct + Math.max(6, windowWidthPct))}% - 22px)`,
+                          }}
+                          className="absolute inset-y-0 z-20 flex w-11 cursor-ew-resize touch-none items-center justify-center"
+                        >
+                          <span className="h-10 w-1.5 rounded-full bg-white shadow" />
+                        </div>
+                        <div
+                          className="pointer-events-none absolute inset-y-1 z-10 w-[2px] rounded-full bg-white"
+                          style={{ left: `${playheadPct}%` }}
+                        />
+                      </>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs text-white/45">
+                    {decodingPeaks
+                      ? "Analizando la onda…"
+                      : audioDuration
+                        ? "Arrastra la ventana o sus bordes para elegir el trozo."
+                        : "La onda aparecerá al cargar un beat."}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!audioFile}
+                  onClick={() => setMobileTab("estilo")}
+                  className="min-h-12 w-full rounded-full bg-white text-base font-semibold text-black transition-opacity disabled:opacity-35"
+                >
+                  {audioFile ? "Siguiente: estilo →" : "Elige un beat para seguir"}
+                </button>
+              </section>
+            )}
+
+            {mobileTab === "estilo" && (
+              <section className="space-y-4" aria-label="Paso 2: estilo">
+                <div>
+                  <h2 className="text-sm font-semibold">Plantilla</h2>
+                  <div className="-mx-4 mt-2 flex snap-x gap-2 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {MOBILE_TEMPLATES.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={template === item.id}
+                        onClick={() => setTemplate(item.id)}
+                        className={`min-h-11 shrink-0 snap-start rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors ${
+                          template === item.id
+                            ? "bg-white text-black"
+                            : "bg-white/10 text-white/75 active:bg-white/20"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {template === "gatito" && mascotSelector}
+
+                {(template === "untitled-light" || template === "untitled-dark") && (
+                  <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-sm text-white/80">
+                    <span>Portada dentro de la onda</span>
+                    <input
+                      type="checkbox"
+                      checked={showCoverInWave}
+                      onChange={(e) => setShowCoverInWave(e.target.checked)}
+                      className="h-6 w-6 shrink-0 accent-white"
+                    />
+                  </label>
+                )}
+
+                <div className="space-y-3">
+                  <div>
+                    <label htmlFor="visuals-title-mobile" className="mb-1.5 block text-sm text-white/60">
+                      Título en pantalla
+                    </label>
+                    <input
+                      id="visuals-title-mobile"
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      className="min-h-12 w-full rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 text-base text-white focus:border-white/40 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="visuals-handle-mobile" className="mb-1.5 block text-sm text-white/60">
+                      Firma / @handle
+                    </label>
+                    <input
+                      id="visuals-handle-mobile"
+                      type="text"
+                      value={handle}
+                      onChange={(e) => setHandle(e.target.value)}
+                      className="min-h-12 w-full rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 text-base text-white focus:border-white/40 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-center text-xs text-white/45">
+                  Cuando te guste, pulsa Exportar MP4 abajo. Lo fino está en Ajustes.
+                </p>
+              </section>
+            )}
+
+            {mobileTab === "ajustes" && (
+              <section className="space-y-5" aria-label="Paso 3: ajustes finos">
+                <div>
+                  <label htmlFor="visuals-font-mobile" className="mb-1.5 block text-sm font-semibold">
+                    Tipografía
+                  </label>
+                  <select
+                    id="visuals-font-mobile"
+                    value={fontPreset}
+                    onChange={(e) => setFontPreset(e.target.value as FontPresetId)}
+                    className="min-h-12 w-full rounded-xl border border-white/10 bg-[var(--bg-surface)] px-3 text-base text-white focus:border-white/40 focus:outline-none"
+                  >
+                    {FONT_PRESETS.map((fp) => (
+                      <option key={fp.id} value={fp.id}>
+                        {fp.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <h2 className="text-sm font-semibold">Calidad del MP4</h2>
+                  <div className="mt-2 grid grid-cols-2 gap-2" role="group" aria-label="FPS de exportación">
+                    {([30, 60] as ExportFps[]).map((fps) => (
+                      <button
+                        key={fps}
+                        type="button"
+                        aria-pressed={exportFps === fps}
+                        onClick={() => setExportFps(fps)}
+                        className={`min-h-11 rounded-full font-mono text-sm font-semibold transition-colors ${
+                          exportFps === fps ? "bg-white text-black" : "bg-white/10 text-white/70 active:bg-white/20"
+                        }`}
+                      >
+                        {fps} FPS
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="text-sm font-semibold">Color de onda / acento</h2>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {ACCENT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-label={`Color de onda: ${preset.label}`}
+                        aria-pressed={customAccent === preset.hex}
+                        onClick={() => setCustomAccent(preset.hex)}
+                        style={preset.hex ? { backgroundColor: preset.hex } : undefined}
+                        className={`flex min-h-11 min-w-11 items-center justify-center rounded-full border-2 px-3 text-xs font-semibold ${
+                          customAccent === preset.hex ? "border-white" : "border-white/20"
+                        } ${preset.hex ? "text-black/70" : "bg-white/10 text-white"}`}
+                      >
+                        {preset.hex ? "" : "Auto"}
+                      </button>
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Color de onda personalizado"
+                      value={customAccent || "#f5c518"}
+                      onChange={(e) => setCustomAccent(e.target.value)}
+                      className="h-11 w-11 cursor-pointer rounded-full border border-white/20 bg-transparent p-1"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="text-sm font-semibold">Color de fondo</h2>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {BG_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-label={`Color de fondo: ${preset.label}`}
+                        aria-pressed={customBg === preset.hex}
+                        onClick={() => setCustomBg(preset.hex)}
+                        style={preset.hex ? { backgroundColor: preset.hex } : undefined}
+                        className={`flex min-h-11 min-w-11 items-center justify-center rounded-full border-2 px-3 text-xs font-semibold ${
+                          customBg === preset.hex ? "border-white" : "border-white/20"
+                        } ${preset.hex ? "text-black/0" : "bg-white/10 text-white"}`}
+                      >
+                        {preset.hex ? "·" : "Auto"}
+                      </button>
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Color de fondo personalizado"
+                      value={customBg || "#121215"}
+                      onChange={(e) => setCustomBg(e.target.value)}
+                      className="h-11 w-11 cursor-pointer rounded-full border border-white/20 bg-transparent p-1"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-semibold">Reactividad</span>
+                    <span className="font-mono text-white/70 tabular-nums">{intensity.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Reactividad"
+                    min={0.4}
+                    max={1.8}
+                    step={0.1}
+                    value={intensity}
+                    onChange={(e) => setIntensity(Number(e.target.value))}
+                    className="h-11 w-full cursor-pointer accent-white"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-semibold">Grosor de trazo</span>
+                    <span className="font-mono text-white/70 tabular-nums">{strokeScale.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Grosor de trazo"
+                    min={0.6}
+                    max={1.6}
+                    step={0.1}
+                    value={strokeScale}
+                    onChange={(e) => setStrokeScale(Number(e.target.value))}
+                    className="h-11 w-full cursor-pointer accent-white"
+                  />
+                </div>
+
+                <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[var(--bg-surface)] px-3.5">
+                  <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-sm">
+                    <span>Minutero</span>
+                    <input
+                      type="checkbox"
+                      checked={showTimecode}
+                      onChange={(e) => setShowTimecode(e.target.checked)}
+                      className="h-6 w-6 shrink-0 accent-white"
+                    />
+                  </label>
+                  <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-sm">
+                    <span>Marca de agua</span>
+                    <input
+                      type="checkbox"
+                      checked={showWatermark}
+                      onChange={(e) => setShowWatermark(e.target.checked)}
+                      className="h-6 w-6 shrink-0 accent-white"
+                    />
+                  </label>
+                  <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 text-sm">
+                    <span>Portada en onda</span>
+                    <input
+                      type="checkbox"
+                      checked={showCoverInWave}
+                      onChange={(e) => setShowCoverInWave(e.target.checked)}
+                      className="h-6 w-6 shrink-0 accent-white"
+                    />
+                  </label>
+                </div>
+
+                {layoutPanel}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomAccent("");
+                    setCustomBg("");
+                    setIntensity(1.0);
+                    setStrokeScale(1.0);
+                    setShowCoverInWave(false);
+                    setShowTimecode(true);
+                    setShowWatermark(true);
+                    setFontPreset("untitled");
+                  }}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-white/15 text-sm font-medium text-white/80 active:bg-white/10"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Restablecer ajustes
+                </button>
+              </section>
+            )}
+
+            {(isExporting || exportNote) && (
+              <div className="mt-4">
+                {isExporting ? (
+                  <div className="rounded-2xl border border-white/10 bg-[var(--bg-surface)] px-3.5 py-3">
+                    <div className="flex items-center justify-between text-sm text-white/85">
+                      <span>{exportStage || "Generando MP4…"}</span>
+                      <span className="font-mono tabular-nums">{Math.round(exportProgress)}%</span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full bg-white transition-all duration-150"
+                        style={{ width: `${exportProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  exportNote && <AlertBanner tone={exportNote.tone}>{exportNote.text}</AlertBanner>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Barra inferior fija: previsualizar y exportar siempre al alcance del pulgar.
+              El offset la deja por encima de la barra de navegación flotante del
+              shell (.yt-tabbar: ~58px de alto + max(10px, safe-area) de margen),
+              que si no la taparía (z-40). */}
+          <footer className="sticky bottom-[calc(72px+max(10px,env(safe-area-inset-bottom)))] z-30 border-t border-white/10 bg-[var(--bg-canvas)]/95 px-4 pt-3 pb-3 backdrop-blur">
             <div className="flex gap-2.5">
               <button
                 type="button"
                 onClick={() => void togglePreview()}
                 disabled={!audioUrl || isExporting}
-                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/10 text-sm font-medium text-white transition-opacity disabled:opacity-35"
+                className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 text-base font-semibold text-white transition-opacity disabled:opacity-35"
               >
-                {isPreviewing ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                {isPreviewing ? "Detener" : "Previsualizar"}
+                {isPreviewing ? <Square className="h-5 w-5" /> : <Play className="h-5 w-5" />}
+                {isPreviewing ? "Detener" : "Escuchar"}
               </button>
               <button
                 type="button"
                 onClick={() => void exportReelVideo()}
                 disabled={!audioFile || isExporting}
-                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white text-sm font-semibold text-black transition-opacity disabled:opacity-35"
+                className="flex min-h-14 flex-[1.35] items-center justify-center gap-2 rounded-full bg-white text-base font-semibold text-black transition-opacity disabled:opacity-35"
               >
-                <Download className="h-4 w-4" />
-                {isExporting ? `MP4 ${Math.round(exportProgress)}%` : "Exportar MP4"}
+                {isExporting ? (
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                ) : (
+                  <Download className="h-5 w-5" />
+                )}
+                {isExporting ? `Exportando ${Math.round(exportProgress)}%` : "Exportar MP4"}
               </button>
             </div>
-          </section>
+            {!audioFile && (
+              <p className="pt-2 text-center text-xs text-white/45">
+                Elige un beat en el paso 1 para poder exportar
+              </p>
+            )}
+          </footer>
         </main>
       ) : (
         <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">

@@ -64,6 +64,10 @@ export function SearchInput({ value, onChange, placeholder = "Buscar...", ...res
   return (
     <Input
       type="search"
+      enterKeyHint="search"
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}

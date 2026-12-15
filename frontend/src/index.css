@@ -670,10 +670,35 @@
   html,
   body {
     overflow-x: clip;
+    /* Sin inflado de texto al girar a horizontal en iOS */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   body {
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Tocar botones/pestañas repetido no debe seleccionar su texto */
+  button,
+  .yt-tab {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Tiras horizontales (fuentes, portadas, carrusel): el gesto no se
+     encadena a la página ni dispara el "atrás" del navegador */
+  .overflow-x-auto {
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .overflow-x-auto::-webkit-scrollbar {
+    display: none;
+  }
+  .overflow-y-auto {
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   button,
@@ -702,6 +727,21 @@
   select,
   textarea {
     font-size: 16px !important;
+    /* Todo campo es táctil >=44px en móvil (BPM, kit, selects de
+       Visuales/Admin, comentarios…), sin tocar escritorio */
+    min-height: 44px;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+
+  /* Slider volumen/velocidad: zona de arrastre de 44px de alto */
+  .monchi-range {
+    height: 44px;
   }
 
   .yt-pill-btn {
@@ -766,11 +806,15 @@
     min-height: 44px;
   }
 
-  /* Mini reproductor flotante: botones y onda táctiles, sin desbordar */
+  /* Mini reproductor flotante: botones y onda táctiles, sin desbordar.
+     En 360px, portada+título+onda+3 botones de 44px no cabían y la onda
+     se aplastaba a ~20px: se aprietan huecos y título para dejarle sitio. */
   .yt-floating-player {
     max-width: calc(
       100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
     ) !important;
+    gap: 8px !important;
+    padding: 0 8px !important;
   }
 
   .yt-floating-player button {
@@ -778,13 +822,46 @@
     min-height: 44px;
   }
 
+  .yt-floating-head {
+    gap: 6px !important;
+  }
+
   .yt-floating-title {
     min-width: 0 !important;
-    max-width: 96px !important;
+    max-width: 64px !important;
   }
 
   .yt-floating-wave {
     width: 84px !important;
+    min-width: 48px;
     height: 44px !important;
+  }
+
+  .yt-floating-controls {
+    gap: 0 !important;
+  }
+
+  /* Modales con estilos inline (portada / detalles de pista): táctil y
+     con scroll propio en pantallas bajas u horizontales */
+  .yt-cover-modal,
+  .yt-track-modal {
+    max-height: calc(
+      100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+    ) !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+  }
+  .yt-cover-modal button,
+  .yt-cover-modal label,
+  .yt-track-modal button {
+    min-height: 44px;
+  }
+  .yt-modal-close {
+    width: 44px !important;
+    height: 44px !important;
+    flex-shrink: 0;
+  }
+  .yt-track-modal .yt-track-row {
+    min-height: 48px;
   }
 }

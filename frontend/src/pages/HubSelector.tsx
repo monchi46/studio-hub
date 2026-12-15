@@ -249,7 +249,7 @@ export function HubSelector({
       {/* Cabecera minimalista del lanzador */}
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3 md:mb-12">
         <div>
-          <div className="yt-eyebrow">
+          <div className="yt-eyebrow min-w-0 break-all">
             MonchiHub · {user?.username ? `@${user.username}` : "Tu Estudio"}
           </div>
           <h1 className="yt-h1 mt-1">{isDevView ? "Tu Estudio (Dev)" : "Tu Estudio"}</h1>
@@ -284,7 +284,7 @@ export function HubSelector({
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5 text-[15px] leading-tight font-[700] tracking-[-0.01em] text-[var(--text)]">
                       <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
-                      <span className="truncate">
+                      <span className="min-w-0 break-words">
                         {isDevView ? item.devTitle : item.title}
                       </span>
                     </span>

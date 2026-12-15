@@ -145,7 +145,7 @@ export default function BeatsLibraryPage() {
 
   return (
     <div
-      className="beats-theme yt-enter min-h-screen pb-32"
+      className="beats-theme yt-enter min-h-dvh pb-32"
       data-theme="dark"
       data-beats-theme="dark"
     >
@@ -181,6 +181,10 @@ export default function BeatsLibraryPage() {
           <Search className="h-[17px] w-[17px] shrink-0 text-[var(--label-3)]" />
           <input
             type="search"
+            enterKeyHint="search"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filtrar proyectos por nombre o nota…"
@@ -189,7 +193,7 @@ export default function BeatsLibraryPage() {
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="beats-pill-blue !min-h-[38px] !px-4"
+            className="beats-pill-blue !min-h-[44px] !px-4 md:!min-h-[38px]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden min-[480px]:inline">Nuevo proyecto</span>
@@ -321,7 +325,7 @@ export default function BeatsLibraryPage() {
                           setProjectToDelete(project);
                         }}
                         aria-label="Eliminar proyecto"
-                        className="absolute right-2.5 top-2.5 rounded-full bg-black/65 p-2 text-white backdrop-blur-md transition-opacity hover:text-[var(--untitled-red)] focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                        className="absolute right-2.5 top-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-md transition-opacity hover:text-[var(--untitled-red)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:h-8 md:w-8"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -356,7 +360,7 @@ export default function BeatsLibraryPage() {
           }}
         >
           <div
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-[20px] border p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-[20px] sm:pb-6"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -369,7 +373,7 @@ export default function BeatsLibraryPage() {
                 type="button"
                 onClick={() => setShowCreate(false)}
                 style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--untitled-label-primary)]"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--untitled-label-primary)] md:h-8 md:w-8"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -423,7 +427,7 @@ export default function BeatsLibraryPage() {
                 <p className="mb-1.5 text-[11px] text-[var(--untitled-label-secondary)]">
                   Gatito GIF
                 </p>
-                <div className="flex gap-2 overflow-x-auto pb-1.5">
+                <div className="flex snap-x gap-2 overflow-x-auto overscroll-x-contain pb-1.5">
                   {MASCOT_COVERS.map((cov) => (
                     <button
                       key={cov.id}
@@ -451,7 +455,7 @@ export default function BeatsLibraryPage() {
                 <p className="mb-1.5 mt-2 text-[11px] text-[var(--untitled-label-secondary)]">
                   Featured
                 </p>
-                <div className="flex gap-2 overflow-x-auto pb-1.5">
+                <div className="flex snap-x gap-2 overflow-x-auto overscroll-x-contain pb-1.5">
                   {FEATURED_COVERS.slice(0, 14).map((cov) => (
                     <button
                       key={cov.id}
@@ -498,7 +502,7 @@ export default function BeatsLibraryPage() {
           }}
         >
           <div
-            className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-[20px] border p-6 shadow-xl"
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[20px] border p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-xl sm:rounded-[20px] sm:pb-6"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -514,7 +518,7 @@ export default function BeatsLibraryPage() {
                 type="button"
                 onClick={() => setShowMobileGuide(false)}
                 style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                className="rounded-full p-1.5"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full md:h-7 md:w-7"
               >
                 <X className="h-4 w-4" />
               </button>
