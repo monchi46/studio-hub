@@ -63,7 +63,7 @@
       120
     ],
     "totalMs": 960,
-    "sheetBytes": 3046
+    "sheetBytes": 3081
   },
   "vinilo": {
     "file": "oliendo_vinilo",
@@ -126,7 +126,7 @@
       100
     ],
     "totalMs": 1200,
-    "sheetBytes": 3260
+    "sheetBytes": 3324
   },
   "cansado": {
     "file": "tirado_cansado",
@@ -220,6 +220,6 @@
       220
     ],
     "totalMs": 900,
-    "sheetBytes": 2797
+    "sheetBytes": 2609
   }
 }
