@@ -1,10 +1,9 @@
 {
-  "version": "1.9.3",
+  "version": "1.9.4",
   "date": "2026-12-15",
   "changes": [
-    "Corregido el fallo por el que la app se volvía a abrir sola (o abría el navegador) al cerrarla.",
-    "Corregido el comprobador de actualizaciones con certificados SSL integrados y aviso claro si falla la conexión.",
-    "Integrada la mascota pixel art del gatito en cada paso de la app (enlaces, carpeta, descarga dinámica, calidad 320 y RBXport)."
+    "Corregidas las animaciones del gatito (ovillo de lana, mosca y sorprendido) para eliminar las patitas delanteras duplicadas en reposo cuando mueve las manos."
   ]
 }
+
 
