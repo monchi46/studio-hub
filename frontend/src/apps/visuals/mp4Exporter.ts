@@ -20,6 +20,20 @@ export interface ExportMp4Options {
   onProgress: (percent: number, stage: string) => void;
 }
 
+/** ¿El MP4 lleva pista de audio AAC? Busca las cajas mp4a/soun en los bytes. */
+export async function mp4HasAudioTrack(blob: Blob): Promise<boolean> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const has = (tag: string) => {
+    const t = [...tag].map((c) => c.charCodeAt(0));
+    outer: for (let i = 0; i + 4 <= bytes.length; i++) {
+      for (let k = 0; k < 4; k++) if (bytes[i + k] !== t[k]) continue outer;
+      return true;
+    }
+    return false;
+  };
+  return has("mp4a") && has("soun");
+}
+
 const FFT_N = 256;
 const HANN_WINDOW = new Float32Array(FFT_N);
 for (let i = 0; i < FFT_N; i++) {
@@ -178,6 +192,10 @@ async function exportWithWebCodecs(
       sampleRate,
     },
     fastStart: "in-memory",
+    // El primer chunk AAC puede traer timestamp no-cero (priming del
+    // encoder); sin "offset" el muxer en modo strict puede descartar/
+    // desplazar la pista y el MP4 sale sin audio audible.
+    firstTimestampBehavior: "offset",
   });
 
   let encoderError: Error | null = null;
@@ -211,19 +229,22 @@ async function exportWithWebCodecs(
     sampleRate,
     numberOfChannels: numChannels,
     bitrate: AUDIO_BITRATE,
-  });
+    // AAC crudo para MP4; ADTS metería cabeceras que el muxer no espera.
+    aac: { format: "aac" },
+  } as AudioEncoderConfig);
 
   // Codificar audio reutilizando un único buffer planar con backpressure
   const chunkFrames = 4096;
-  const fullPlanar = new Float32Array(chunkFrames * numChannels);
   for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
     if (encoderError) throw encoderError;
     const maxAvail = Math.max(0, audioBuffer.length - (startSample + offset));
     const count = Math.min(chunkFrames, totalSamples - offset, maxAvail);
     if (count <= 0) break;
 
-    const planar = count === chunkFrames ? fullPlanar : new Float32Array(count * numChannels);
-    if (count === chunkFrames) planar.fill(0);
+    // Buffer nuevo por chunk: reutilizar el mismo Float32Array mientras el
+    // encoder aún no consumió el AudioData anterior puede codificar ceros
+    // o el chunk siguiente (audio en silencio con pista presente).
+    const planar = new Float32Array(count * numChannels);
     for (let ch = 0; ch < numChannels; ch++) {
       const src = audioBuffer.getChannelData(ch);
       const slice = src.subarray(startSample + offset, startSample + offset + count);
@@ -300,8 +321,12 @@ async function exportWithWebCodecs(
   }
 
   muxer.finalize();
+  const blob = new Blob([target.buffer], { type: "video/mp4" });
+  if (!(await mp4HasAudioTrack(blob))) {
+    throw new Error("El MP4 de WebCodecs salió sin pista de audio");
+  }
   onProgress(100, "MP4 listo");
-  return new Blob([target.buffer], { type: "video/mp4" });
+  return blob;
 }
 
 /**
@@ -378,6 +403,11 @@ async function exportWithMediaRecorderAndFfmpeg(
   ]);
 
   const ffmpeg = new FFmpeg();
+  const ffmpegLog: string[] = [];
+  ffmpeg.on("log", ({ message }) => {
+    ffmpegLog.push(message);
+    if (ffmpegLog.length > 80) ffmpegLog.shift();
+  });
   ffmpeg.on("progress", ({ progress }) => {
     const clamped = Math.max(0, Math.min(1, progress || 0));
     onProgress(72 + Math.round(clamped * 27), "Uniendo audio y vídeo en MP4...");
@@ -396,7 +426,7 @@ async function exportWithMediaRecorderAndFfmpeg(
   await ffmpeg.writeFile(videoInputName, await fetchFile(recordedBlob));
   await ffmpeg.writeFile(audioInputName, await fetchFile(audioFile));
 
-  await ffmpeg.exec([
+  const execRet = await ffmpeg.exec([
     "-i",
     videoInputName,
     "-ss",
@@ -421,12 +451,21 @@ async function exportWithMediaRecorderAndFfmpeg(
     "aac",
     "-b:a",
     "192k",
-    "-shortest",
+    // Sin -shortest: la duración que declara MediaRecorder (webm/mp4 de
+    // canvas) puede ser ~0 y -shortest recortaba el audio a nada.
+    "-t",
+    actualDuration.toFixed(3),
     "-movflags",
     "+faststart",
     "output.mp4",
   ]);
 
+  if (execRet !== 0) {
+    ffmpeg.terminate();
+    throw new Error(
+      `ffmpeg.wasm falló (${execRet}): ${ffmpegLog.slice(-3).join(" | ") || "sin log"}`
+    );
+  }
   const mp4Data = await ffmpeg.readFile("output.mp4");
   ffmpeg.terminate();
   onProgress(100, "MP4 listo");
@@ -435,7 +474,13 @@ async function exportWithMediaRecorderAndFfmpeg(
     mp4Data instanceof Uint8Array
       ? new Uint8Array(mp4Data)
       : new TextEncoder().encode(mp4Data);
-  return new Blob([bytes], { type: "video/mp4" });
+  const blob = new Blob([bytes], { type: "video/mp4" });
+  if (!(await mp4HasAudioTrack(blob))) {
+    throw new Error(
+      `El MP4 de ffmpeg salió sin pista de audio: ${ffmpegLog.slice(-3).join(" | ")}`
+    );
+  }
+  return blob;
 }
 
 async function decodeAudioFile(audioFile: File): Promise<AudioBuffer> {

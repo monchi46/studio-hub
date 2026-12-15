@@ -16,6 +16,7 @@ import {
   Radar,
   RefreshCw,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   User as UserIcon,
@@ -61,6 +62,7 @@ export function ShellLayout({
   const { isDevView, canToggleDevView, toggleDevView } = useDevView();
   const isMobile = useIsMobile();
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackKind, setFeedbackKind] = useState<"suggestion" | "bug">("suggestion");
   const [feedbackMsg, setFeedbackMsg] = useState("");
@@ -123,7 +125,7 @@ export function ShellLayout({
   return (
     <div className="min-h-dvh overflow-x-clip bg-[var(--bg)] text-[var(--text)]">
       {/* Barra superior discreta tipo YT to MP3 escritorio */}
-      <header className="yt-shell-header mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
+      <header className="yt-shell-header mx-auto flex max-w-6xl flex-nowrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
         <div className="flex items-center gap-2">
           <button
             id="hf-health-pill"
@@ -138,7 +140,7 @@ export function ShellLayout({
             {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
           </button>
 
-          {canToggleDevView && (
+          {canToggleDevView && !isMobile && (
             <button
               id="nav-dev-view-toggle"
               type="button"
@@ -154,7 +156,8 @@ export function ShellLayout({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {!isMobile && (
           <button
             id="nav-changelog-btn"
             type="button"
@@ -165,8 +168,9 @@ export function ShellLayout({
             <Sparkles className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Novedades</span>
           </button>
+          )}
 
-          {user && (
+          {user && !isMobile && (
             <button
               id="nav-feedback-btn"
               type="button"
@@ -183,7 +187,7 @@ export function ShellLayout({
             </button>
           )}
 
-          {isAdmin && (
+          {isAdmin && !isMobile && (
             <Link
               to="/admin"
               className={`yt-pill-btn ${
@@ -207,6 +211,7 @@ export function ShellLayout({
                 <UserIcon className="h-3.5 w-3.5" />
                 <span className="max-w-[72px] truncate sm:max-w-[96px]">{user.username}</span>
               </Link>
+              {!isMobile && (
               <button
                 id="nav-logout-btn"
                 type="button"
@@ -217,6 +222,7 @@ export function ShellLayout({
                 <LogOut className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Salir</span>
               </button>
+              )}
             </>
           ) : (
             <Button
@@ -228,6 +234,19 @@ export function ShellLayout({
             >
               Acceder
             </Button>
+          )}
+
+          {isMobile && (
+            <button
+              id="nav-options-btn"
+              type="button"
+              onClick={() => setOptionsOpen(true)}
+              title="Opciones de usuario"
+              aria-label="Opciones de usuario"
+              className="yt-pill-btn shrink-0 !px-3"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
           )}
         </div>
       </header>
@@ -263,6 +282,97 @@ export function ShellLayout({
           );
         })}
       </nav>
+
+
+      {/* Opciones de usuario (engranaje móvil): reutiliza rutas y modales existentes */}
+      <Modal open={optionsOpen} onClose={() => setOptionsOpen(false)} title="Opciones">
+        <div className="space-y-2">
+          {user && (
+            <Link
+              to="/profile"
+              onClick={() => setOptionsOpen(false)}
+              className="flex min-h-[48px] items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-[14px] font-[560] text-[var(--text)]"
+            >
+              <UserIcon className="h-4 w-4 opacity-70" />
+              Perfil y cuota · {user.username}
+            </Link>
+          )}
+          {isAdmin && (
+            <Link
+              to="/admin"
+              onClick={() => setOptionsOpen(false)}
+              className="flex min-h-[48px] items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-[14px] font-[560] text-[var(--text)]"
+            >
+              <ShieldCheck className="h-4 w-4 opacity-70" />
+              Admin
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setOptionsOpen(false);
+              setChangelogOpen(true);
+            }}
+            className="flex min-h-[48px] w-full items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-left text-[14px] font-[560] text-[var(--text)]"
+          >
+            <Sparkles className="h-4 w-4 opacity-70" />
+            Novedades
+          </button>
+          {user && (
+            <button
+              type="button"
+              onClick={() => {
+                setOptionsOpen(false);
+                setFeedbackError(null);
+                setFeedbackSuccess(null);
+                setFeedbackOpen(true);
+              }}
+              className="flex min-h-[48px] w-full items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-left text-[14px] font-[560] text-[var(--text)]"
+            >
+              <MessageSquarePlus className="h-4 w-4 opacity-70" />
+              Sugerencias y bugs
+            </button>
+          )}
+          {canToggleDevView && (
+            <button
+              type="button"
+              onClick={() => {
+                toggleDevView();
+                setOptionsOpen(false);
+              }}
+              className="flex min-h-[48px] w-full items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-left text-[14px] font-[560] text-[var(--text)]"
+            >
+              <Code2 className="h-4 w-4 opacity-70" />
+              {isDevView ? "Cambiar a Vista Usuario" : "Cambiar a Vista Desarrollador"}
+            </button>
+          )}
+          {user ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOptionsOpen(false);
+                onLogout();
+              }}
+              className="flex min-h-[48px] w-full items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-left text-[14px] font-[560] text-[var(--text)]"
+            >
+              <LogOut className="h-4 w-4 opacity-70" />
+              Cerrar sesión
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setOptionsOpen(false);
+                onOpenAuth();
+              }}
+              className="flex min-h-[48px] w-full items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-4 text-left text-[14px] font-[560] text-[var(--text)]"
+            >
+              <LogIn className="h-4 w-4 opacity-70" />
+              Acceder
+            </button>
+          )}
+        </div>
+      </Modal>
 
       {/* Modal de Sugerencias / Bugs */}
       <Modal
