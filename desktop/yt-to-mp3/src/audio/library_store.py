@@ -854,3 +854,139 @@ def export_to_usb(
                 spec_path.unlink()
             except OSError:
                 pass
+
+
+def _win32_dismount_and_eject(drive_letter: str) -> bool:
+    """Fallback directo a Win32 kernel32: vacía caché, bloquea, desmonta y expulsa el volumen."""
+    import ctypes
+
+    k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    GENERIC_READ = 0x80000000
+    GENERIC_WRITE = 0x40000000
+    FILE_SHARE_READ = 0x00000001
+    FILE_SHARE_WRITE = 0x00000002
+    OPEN_EXISTING = 3
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    FSCTL_LOCK_VOLUME = 0x00090018
+    FSCTL_DISMOUNT_VOLUME = 0x00090020
+    IOCTL_STORAGE_MEDIA_REMOVAL = 0x002D4804
+    IOCTL_STORAGE_EJECT_MEDIA = 0x002D4808
+
+    vol_path = f"\\\\.\\{drive_letter}:"
+    handle = k32.CreateFileW(
+        vol_path,
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        None,
+        OPEN_EXISTING,
+        0,
+        None,
+    )
+    if handle == INVALID_HANDLE_VALUE or not handle:
+        return False
+    try:
+        bytes_ret = ctypes.c_ulong(0)
+        k32.FlushFileBuffers(handle)
+        k32.DeviceIoControl(handle, FSCTL_LOCK_VOLUME, None, 0, None, 0, ctypes.byref(bytes_ret), None)
+        k32.DeviceIoControl(handle, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, ctypes.byref(bytes_ret), None)
+        prevent = ctypes.c_byte(0)
+        k32.DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_MEDIA_REMOVAL,
+            ctypes.byref(prevent),
+            ctypes.sizeof(prevent),
+            None,
+            0,
+            ctypes.byref(bytes_ret),
+            None,
+        )
+        ok = bool(
+            k32.DeviceIoControl(handle, IOCTL_STORAGE_EJECT_MEDIA, None, 0, None, 0, ctypes.byref(bytes_ret), None)
+        )
+        return ok
+    finally:
+        k32.CloseHandle(handle)
+
+
+def eject_usb_drive(destination: str) -> dict[str, Any]:
+    """Expulsa de forma segura un pendrive USB en Windows y verifica que se haya desmontado antes de avisar."""
+    raw = str(destination or "").strip()
+    if sys.platform != "win32":
+        return {"ok": False, "error": "La expulsión segura de USB solo está disponible en Windows."}
+
+    if len(raw) < 2 or raw[1] != ":" or not raw[0].isalpha():
+        return {"ok": False, "error": "El destino no es una unidad USB de Windows (ej. E:\\)."}
+
+    letter = raw[0].upper()
+    root = f"{letter}:\\"
+
+    # Comprobar que realmente es una unidad extraíble (DriveType=2) para nunca intentar expulsar C:\
+    drives = {d["path"].upper(): d for d in list_usb_drives()}
+    if root.upper() not in drives:
+        if not Path(root).exists():
+            return {
+                "ok": True,
+                "ejected": True,
+                "drive": root,
+                "message": f"El pendrive {root} ya estaba expulsado. Puedes sacarlo con seguridad.",
+            }
+        return {
+            "ok": False,
+            "error": f"La unidad {root} no figura como pendrive extraíble (no se expulsa por seguridad).",
+        }
+
+    # 1) Vaciar caché de escritura + disparar la expulsión oficial de Windows Shell (Quitar hardware con seguridad)
+    ps_cmd = (
+        f"$vol = '{letter}:'; "
+        f"try {{ Write-VolumeCache -DriveLetter '{letter}' -ErrorAction SilentlyContinue }} catch {{}}; "
+        f"$sh = New-Object -ComObject Shell.Application; "
+        f"$item = $sh.Namespace(17).ParseName('{root}'); "
+        f"if ($item) {{ $item.InvokeVerb('Eject') }}"
+    )
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], **_subprocess_kwargs(15))
+    except Exception:
+        pass
+
+    # 2) Esperar hasta 5 s a que Windows desmonte limpiamente
+    def _is_still_mounted() -> bool:
+        try:
+            return Path(root).exists()
+        except OSError:
+            return False
+
+    for _ in range(20):
+        if not _is_still_mounted():
+            return {
+                "ok": True,
+                "ejected": True,
+                "drive": root,
+                "message": f"Pendrive {root} expulsado de forma segura. Ya puedes sacarlo.",
+            }
+        time.sleep(0.25)
+
+    # 3) Fallback Win32 directo (Flush + Lock + Dismount + Eject) y esperar hasta 5 s más
+    try:
+        _win32_dismount_and_eject(letter)
+    except Exception:
+        pass
+
+    for _ in range(20):
+        if not _is_still_mounted():
+            return {
+                "ok": True,
+                "ejected": True,
+                "drive": root,
+                "message": f"Pendrive {root} expulsado de forma segura. Ya puedes sacarlo.",
+            }
+        time.sleep(0.25)
+
+    return {
+        "ok": False,
+        "ejected": False,
+        "drive": root,
+        "error": (
+            f"Windows todavía mantiene abierto algún archivo en {root}. "
+            "Cierra cualquier ventana del Explorador o Rekordbox que esté viendo el pen y pulsa de nuevo."
+        ),
+    }

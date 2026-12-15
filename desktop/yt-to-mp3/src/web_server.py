@@ -28,6 +28,7 @@ from src.audio.downloader import (
 from src.audio.library_store import (
     analyze_tracks_in_library,
     create_playlist as lib_create_playlist,
+    eject_usb_drive,
     export_to_usb,
     get_library_state,
     get_track_detail,
@@ -1154,6 +1155,15 @@ class _Handler(BaseHTTPRequestHandler):
 
             threading.Thread(target=_run_exp, daemon=True).start()
             self._send_json(200, {"started": True})
+            return
+
+        if path == "/api/library/eject":
+            dest = str(body.get("destination") or "").strip()
+            if not dest:
+                self._send_json(400, {"ok": False, "error": "Indica la unidad USB a expulsar."})
+                return
+            res = eject_usb_drive(dest)
+            self._send_json(200 if res.get("ok") else 409, res)
             return
 
         self._send_json(404, {"error": "Not found"})

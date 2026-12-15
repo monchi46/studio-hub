@@ -1,9 +1,8 @@
 {
-  "version": "1.9.1",
-  "date": "2026-12-14",
+  "version": "1.9.2",
+  "date": "2026-12-15",
   "changes": [
-    "Exportación al USB mucho más rápida: la preparación de waveforms/beatgrids (ANLZ) ahora corre en paralelo en todos los núcleos de CPU y reutiliza directamente los archivos PWV7 precalculados.",
-    "Feedback en vivo idéntico al de Descarga al exportar al USB: anillo de porcentaje, barra de progreso, tiempo restante estimado (ETA), fase actual y feed de actividad en directo.",
-    "Paso 3 (Exportar al USB) simplificado: centrado en tu pendrive y su estado en vivo, con el modo de sincronización y formato de audio plegados en Opciones avanzadas."
+    "Nuevo botón «Expulsar USB de forma segura» al terminar la exportación al pendrive: vacía la caché de escritura, desmonta el volumen con la API oficial de Windows (+ respaldo Win32) y verifica que la unidad desaparezca antes de avisarte de que ya puedes sacarlo.",
+    "Si otro programa (como el Explorador o Rekordbox) mantiene algún archivo abierto en el USB, te avisa claramente en lugar de decirte que lo saques."
   ]
 }

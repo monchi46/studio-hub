@@ -3626,19 +3626,59 @@
             const r = st.result;
             const mb = Math.max(0, Math.round((r.bytes_copied || 0) / (1024 * 1024)));
             const secs = Math.max(1, Math.round((r.elapsed_ms || 0) / 1000));
+            const destPath = r.destination || $("usb-dest-input").value.trim();
+            state.lib.lastExportedDest = destPath;
             $("usb-eta").textContent = `Completado en ${fmtClock(secs)}`;
-            $("usb-export-status").textContent = "USB listo para expulsar";
+            $("usb-export-status").textContent = "Exportación terminada · expulsa el USB antes de sacarlo";
             const rep = $("usb-export-report");
             rep.innerHTML = `
               <strong>USB listo y verificado para CDJ / Rekordbox</strong>
               <div>${r.tracks || 0} pistas · ${r.playlists || 0} playlists · ${mb} MB copiados${r.reused ? ` (${r.reused} ya estaban en el USB)` : ""} · Device Library (export.pdb) ✓ · OneLibrary (exportLibrary.db) ${r.one_library ? "✓" : "—"} · Verificación ${r.verified ? "OK ✓" : "—"}</div>
-              ${r.backup_path ? `<div style="margin-top:4px;color:var(--label-2);font-size:12px;">Copia de seguridad guardada en: ${escapeHtml(r.backup_path)}</div>` : ""}`;
+              ${r.backup_path ? `<div style="margin-top:4px;color:var(--label-2);font-size:12px;">Copia de seguridad guardada en: ${escapeHtml(r.backup_path)}</div>` : ""}
+              <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <button id="usb-eject-btn" class="btn btn-primary btn-sm" onclick="ejectExportedUsb()"><span>Expulsar USB de forma segura</span></button>
+                <span id="usb-eject-msg" style="font-size:12.5px;color:var(--label-2);">Vacía la caché y desmonta el pen antes de desconectarlo.</span>
+              </div>`;
             rep.classList.remove("hidden");
-            showToast("¡Exportación al USB completada y verificada!");
+            showToast("¡Exportación al USB completada! Pulsa «Expulsar USB de forma segura».");
             await loadLibrary();
           }
         }
       } catch {}
+    }
+
+    async function ejectExportedUsb() {
+      const dest = (state.lib.lastExportedDest || $("usb-dest-input").value || "").trim();
+      if (!dest) { showToast("No hay ninguna unidad USB seleccionada."); return; }
+      const la = $("lib-audio");
+      if (la && !la.paused) la.pause();
+      const btn = $("usb-eject-btn");
+      const msg = $("usb-eject-msg");
+      if (btn) { btn.disabled = true; btn.querySelector("span").textContent = "Expulsando…"; }
+      if (msg) { msg.style.color = "var(--label-2)"; msg.textContent = "Vaciando caché de escritura y desmontando el pendrive…"; }
+      try {
+        const res = await fetch("/api/library/eject", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ destination: dest }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "No se pudo expulsar el pendrive.");
+        }
+        if (btn) { btn.querySelector("span").textContent = "USB expulsado ✓"; }
+        if (msg) {
+          msg.style.color = "var(--ok)";
+          msg.innerHTML = `<strong>${escapeHtml(data.message || "Pendrive expulsado de forma segura. Ya puedes sacarlo.")}</strong>`;
+        }
+        $("usb-export-status").textContent = "Pendrive expulsado · Ya puedes sacarlo";
+        showToast(data.message || "Pendrive expulsado. Ya puedes sacarlo con seguridad.");
+        await loadUsbDrives();
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.querySelector("span").textContent = "Reintentar expulsar USB"; }
+        if (msg) { msg.style.color = "var(--err)"; msg.textContent = e.message || "No se pudo expulsar el pendrive."; }
+        showToast(e.message || "No se pudo expulsar el pendrive.");
+      }
     }
 
     /* ===== INTERACCIÓN DE WAVEFORM RBXPORT (ESPACIO, OVERVIEW, JOG/SCRUB, RUEDA ZOOM) ===== */
