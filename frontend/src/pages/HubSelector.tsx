@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -7,9 +7,6 @@ import {
   Film,
   Music2,
   Radar,
-  Search,
-  ShieldCheck,
-  User as UserIcon,
 } from "lucide-react";
 import { useDevView } from "../core/DevViewContext";
 import { Button } from "../core/ui";
@@ -21,9 +18,10 @@ interface HubSelectorProps {
   user?: User | null;
 }
 
-interface HubModule {
+interface LauncherModule {
   id: string;
   title: string;
+  shortTitle: string;
   devTitle: string;
   badge: string;
   badgeTone?: "white" | "ok" | "neutral";
@@ -37,15 +35,16 @@ interface HubModule {
   explorerLines?: Array<{ left: string; right: string }>;
 }
 
-const HUB_MODULES: HubModule[] = [
+const LAUNCHER_MODULES: LauncherModule[] = [
   {
     id: "beats",
     title: "Mis Beats",
+    shortTitle: "Beats",
     devTitle: "Beats & Masters",
     badge: "Proyectos",
     badgeTone: "white",
     description:
-      "Guarda tus maquetas con versiones v1/v2, escucha ondas al instante y compártelas con un enlace privado.",
+      "Maquetas con versiones v1/v2, onda interactiva, notas en el minuto exacto y enlaces privados.",
     devDescription:
       "Versionado de maquetas, picos de onda, notas con marca de tiempo, portadas WebP y enlaces /s/.",
     to: "/beats",
@@ -53,19 +52,20 @@ const HUB_MODULES: HubModule[] = [
     vizType: "bars",
     vizCap: "Versiones · Enlaces /s/",
     bars: [
-      { h0: "38%", h1: "74%" },
-      { h0: "56%", h1: "95%", hi: true },
-      { h0: "44%", h1: "66%" },
-      { h0: "70%", h1: "100%", hi: true },
-      { h0: "50%", h1: "82%" },
-      { h0: "34%", h1: "60%" },
-      { h0: "62%", h1: "92%", hi: true },
-      { h0: "42%", h1: "74%" },
+      { h0: "42%", h1: "76%" },
+      { h0: "60%", h1: "96%", hi: true },
+      { h0: "48%", h1: "68%" },
+      { h0: "74%", h1: "100%", hi: true },
+      { h0: "54%", h1: "84%" },
+      { h0: "38%", h1: "62%" },
+      { h0: "66%", h1: "92%", hi: true },
+      { h0: "46%", h1: "74%" },
     ],
   },
   {
     id: "radar",
     title: "Radar de Packs",
+    shortTitle: "Radar",
     devTitle: "Radar de Packs",
     badge: "11 fuentes",
     badgeTone: "ok",
@@ -78,18 +78,20 @@ const HUB_MODULES: HubModule[] = [
     vizType: "bars",
     vizCap: "Búsqueda exacta · Directo",
     bars: [
-      { h0: "30%", h1: "58%" },
-      { h0: "48%", h1: "84%" },
-      { h0: "68%", h1: "96%", hi: true },
-      { h0: "52%", h1: "78%" },
-      { h0: "36%", h1: "64%" },
-      { h0: "60%", h1: "90%", hi: true },
-      { h0: "40%", h1: "70%" },
+      { h0: "34%", h1: "60%" },
+      { h0: "52%", h1: "86%" },
+      { h0: "70%", h1: "98%", hi: true },
+      { h0: "56%", h1: "80%" },
+      { h0: "40%", h1: "66%" },
+      { h0: "64%", h1: "92%", hi: true },
+      { h0: "44%", h1: "72%" },
+      { h0: "52%", h1: "82%" },
     ],
   },
   {
     id: "splice",
     title: "Librería de Sonidos",
+    shortTitle: "Sonidos",
     devTitle: "Splice Vault",
     badge: "DSP · BPM/Key",
     badgeTone: "neutral",
@@ -109,11 +111,12 @@ const HUB_MODULES: HubModule[] = [
   {
     id: "visuals",
     title: "Visuales 9:16",
+    shortTitle: "Visuales",
     devTitle: "Visuals 9:16 IG",
     badge: "Local · 60 FPS",
     badgeTone: "neutral",
     description:
-      "Crea vídeos verticales para Instagram Reels o Stories con tu portada y la onda real de tu beat.",
+      "Vídeos verticales 1080×1920 para Reels o Stories con tu portada y la onda real de tu beat.",
     devDescription:
       "Exportador 1080×1920 a 60 FPS en el navegador con Web Audio API, WebCodecs / FFmpeg.wasm.",
     to: "/visuals",
@@ -121,15 +124,55 @@ const HUB_MODULES: HubModule[] = [
     vizType: "bars",
     vizCap: "1080×1920 · H.264",
     bars: [
-      { h0: "45%", h1: "78%" },
-      { h0: "72%", h1: "98%", hi: true },
+      { h0: "48%", h1: "80%" },
+      { h0: "76%", h1: "100%", hi: true },
+      { h0: "62%", h1: "88%" },
+      { h0: "42%", h1: "66%" },
+      { h0: "68%", h1: "94%", hi: true },
+      { h0: "50%", h1: "74%" },
+      { h0: "58%", h1: "86%" },
+    ],
+  },
+  {
+    id: "rekordbox",
+    title: "YT to MP3",
+    shortTitle: "YT to MP3",
+    devTitle: "YT to MP3 (Escritorio)",
+    badge: "Windows",
+    badgeTone: "ok",
+    description:
+      "App de escritorio para Spotify, SoundCloud y YouTube en 320 real + análisis RGB y exportación a USB Pioneer.",
+    devDescription:
+      "Instalador Wizard .exe con yt-dlp, FFmpeg, Deno, modo 320 real y puente RBXport.",
+    to: "/yt-to-mp3",
+    icon: Download,
+    vizType: "bars",
+    vizCap: "20 kHz · FLAC / 320 · USB",
+    bars: [
+      { h0: "58%", h1: "86%" },
+      { h0: "64%", h1: "92%" },
+      { h0: "70%", h1: "96%", hi: true },
+      { h0: "62%", h1: "90%" },
+      { h0: "68%", h1: "95%", hi: true },
       { h0: "60%", h1: "88%" },
-      { h0: "38%", h1: "64%" },
-      { h0: "66%", h1: "94%", hi: true },
-      { h0: "46%", h1: "72%" },
+      { h0: "66%", h1: "92%", hi: true },
+      { h0: "56%", h1: "84%" },
     ],
   },
 ];
+
+function formatMadridClock(now: Date): string {
+  const parts = new Intl.DateTimeFormat("es-ES", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Europe/Madrid",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("day")}/${get("month")} · ${get("hour")}:${get("minute")}`;
+}
 
 export function HubSelector({
   isAdmin = false,
@@ -138,110 +181,155 @@ export function HubSelector({
 }: HubSelectorProps) {
   const { isDevView } = useDevView();
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
 
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  const visibleModules = HUB_MODULES.filter((m) => showAllInUi || !hiddenSet.has(m.id));
-  const showDesktopApp = showAllInUi || !hiddenSet.has("rekordbox");
+  const items = LAUNCHER_MODULES.filter((m) => showAllInUi || !hiddenSet.has(m.id));
 
-  function handleQuickSearch(e: React.FormEvent) {
-    e.preventDefault();
-    const q = query.trim();
-    if (!q) {
-      navigate("/splice/radar");
-      return;
+  const [selected, setSelected] = useState(0);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setSelected((prev) => Math.min(prev, Math.max(items.length - 1, 0)));
+  }, [items.length]);
+
+  // Navegación global por teclado (←/→ cambia de botón, Enter abre)
+  useEffect(() => {
+    if (items.length === 0) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setSelected((prev) => (prev - 1 + items.length) % items.length);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setSelected((prev) => (prev + 1) % items.length);
+      } else if (e.key === "Enter") {
+        const cur = items[selected];
+        if (cur) {
+          e.preventDefault();
+          navigate(cur.to);
+        }
+      }
     }
-    const matched = visibleModules.find(
-      (m) =>
-        m.title.toLowerCase().includes(q.toLowerCase()) ||
-        m.id.toLowerCase().includes(q.toLowerCase()),
-    );
-    if (matched) {
-      navigate(matched.to);
-      return;
-    }
-    navigate(`/splice/radar?q=${encodeURIComponent(q)}`);
-  }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [items, selected, navigate]);
+
+  const active = items[selected] ?? items[0];
+  if (!active) return null;
+
+  const pillClass =
+    active.badgeTone === "white"
+      ? "bg-[#ffffff] text-[#000000]"
+      : active.badgeTone === "ok"
+        ? "bg-[rgba(143,214,164,0.13)] text-[var(--ok)]"
+        : "bg-[var(--fill)] text-[var(--label-2)]";
 
   return (
-    <main className="yt-enter mx-auto max-w-[960px] px-4 pt-4 pb-8 sm:px-6">
-      <div className="yt-eyebrow">
-        MonchiHub · {user?.username ? `@${user.username}` : "Tu Estudio"}
-      </div>
-      <h1 className="yt-h1 mt-1">{isDevView ? "Inicio (Dev)" : "Inicio"}</h1>
-      <p className="yt-sub mt-1.5">
-        Todas tus herramientas de producción, maquetas y packs en una sola interfaz limpia y directa.
-      </p>
+    <main className="yt-enter mx-auto flex min-h-[calc(100dvh-165px)] max-w-[960px] flex-col justify-center px-4 pt-4 pb-8 sm:px-6">
+      {/* Cabecera minimalista del lanzador */}
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-3 sm:mb-12">
+        <div>
+          <div className="yt-eyebrow">
+            MonchiHub · {user?.username ? `@${user.username}` : "Tu Estudio"}
+          </div>
+          <h1 className="yt-h1 mt-1">{isDevView ? "Tu Estudio (Dev)" : "Tu Estudio"}</h1>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--group)] px-3.5 py-1.5 font-mono text-[12px] text-[var(--label-2)] tabular-nums">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
+          <span>{formatMadridClock(now)}</span>
+        </div>
+      </header>
 
-      {/* Buscador rápido tipo campo principal de YT to MP3 */}
-      <form onSubmit={handleQuickSearch} className="yt-field mt-5">
-        <Search className="h-[17px] w-[17px] shrink-0 text-[var(--label-3)]" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar un pack en Radar o saltar a un módulo…"
-          aria-label="Buscar pack o módulo"
-        />
-        <Button
-          type="submit"
-          variant="primary"
-          size="md"
-          rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
-          className="!min-h-[38px]"
+      {/* Lanzador horizontal de botones grandes estilo consola / XMB en negro y blanco */}
+      <section aria-label="Lanzador de módulos">
+        <ul
+          role="list"
+          className="flex flex-wrap items-center justify-center gap-4 sm:flex-nowrap sm:gap-6 md:gap-8"
         >
-          Buscar
-        </Button>
-      </form>
-
-      {/* Módulos principales en grid de 2 columnas con mini-visualizadores */}
-      <div className="yt-group-label mt-6 mb-2 px-1">
-        <span>Módulos principales</span>
-        <span className="yt-hint">{visibleModules.length} activos</span>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {visibleModules.map((mod) => {
-          const Icon = mod.icon;
-          const pillClass =
-            mod.badgeTone === "white"
-              ? "bg-[#ffffff] text-[#000000]"
-              : mod.badgeTone === "ok"
-                ? "bg-[rgba(143,214,164,0.13)] text-[var(--ok)]"
-                : "bg-[var(--fill)] text-[var(--label-2)]";
-
-          return (
-            <button
-              key={mod.id}
-              type="button"
-              onClick={() => navigate(mod.to)}
-              className="yt-module-card"
-            >
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
-                    <Icon className="h-[17px] w-[17px]" />
-                  </span>
-                  <strong className="truncate text-[16px] font-[660] tracking-[-0.015em] text-[var(--text)]">
-                    {isDevView ? mod.devTitle : mod.title}
-                  </strong>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${pillClass}`}
+          {items.map((item, idx) => {
+            const Icon = item.icon;
+            const isSelected = idx === selected;
+            return (
+              <li key={item.id} className="shrink-0">
+                <button
+                  type="button"
+                  onMouseEnter={() => setSelected(idx)}
+                  onFocus={() => setSelected(idx)}
+                  onClick={() => navigate(item.to)}
+                  aria-label={isDevView ? item.devTitle : item.title}
+                  className="group flex w-[92px] flex-col items-center gap-2.5 outline-none sm:w-[116px]"
                 >
-                  {mod.badge}
-                </span>
-              </div>
+                  <span
+                    className={`flex h-[74px] w-[74px] items-center justify-center rounded-full border transition-all duration-200 ease-out sm:h-[96px] sm:w-[96px] ${
+                      isSelected
+                        ? "scale-110 border-[#ffffff] bg-[#ffffff] text-[#000000] ring-1 ring-white/30 ring-offset-4 ring-offset-black"
+                        : "border-[var(--border)] bg-[var(--group)] text-[var(--label-2)] group-hover:border-[var(--border-hi)] group-hover:bg-[var(--group-2)] group-hover:text-[var(--text)]"
+                    }`}
+                  >
+                    <Icon className="h-7 w-7 sm:h-9 sm:w-9" strokeWidth={isSelected ? 2 : 1.75} />
+                  </span>
 
-              <p className="text-[13px] leading-[1.42] text-[var(--label-2)]">
-                {isDevView ? mod.devDescription : mod.description}
-              </p>
+                  <span
+                    className={`text-center text-[12.5px] leading-tight tracking-[-0.01em] transition-colors sm:text-[13.5px] ${
+                      isSelected
+                        ? "font-[660] text-[var(--text)]"
+                        : "font-[520] text-[var(--label-2)] group-hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {isDevView ? item.devTitle : item.shortTitle}
+                  </span>
 
-              {mod.vizType === "bars" && mod.bars ? (
-                <div className="yt-mini-viz">
+                  <span
+                    aria-hidden="true"
+                    className={`h-[3px] rounded-full transition-all duration-200 ${
+                      isSelected ? "w-7 bg-[#ffffff]" : "w-0 bg-transparent"
+                    }`}
+                  />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {/* Dock de detalle animado del módulo seleccionado */}
+      <section aria-live="polite" className="mx-auto mt-8 w-full max-w-[600px] sm:mt-11">
+        <div
+          key={active.id}
+          className="yt-enter yt-module-card selected !cursor-default !gap-3 !p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono text-[11px] font-semibold text-[var(--label-3)] tabular-nums">
+                {String(selected + 1).padStart(2, "0")} / {String(items.length).padStart(2, "0")}
+              </span>
+              <strong className="text-[17px] font-[700] tracking-[-0.02em] text-[var(--text)]">
+                {isDevView ? active.devTitle : active.title}
+              </strong>
+            </div>
+            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}>
+              {active.badge}
+            </span>
+          </div>
+
+          <p className="text-[13.5px] leading-[1.45] text-[var(--label-2)]">
+            {isDevView ? active.devDescription : active.description}
+          </p>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              {active.vizType === "bars" && active.bars ? (
+                <div className="yt-mini-viz !mt-0">
                   <div className="yt-viz-bars">
-                    {mod.bars.map((b, i) => (
+                    {active.bars.map((b, i) => (
                       <span
                         key={i}
                         className={`yt-viz-bar ${b.hi ? "hi" : ""}`}
@@ -249,11 +337,13 @@ export function HubSelector({
                       />
                     ))}
                   </div>
-                  <span className="font-mono text-[11px] text-[var(--label-3)]">{mod.vizCap}</span>
+                  <span className="font-mono text-[11px] text-[var(--label-2)]">
+                    {active.vizCap}
+                  </span>
                 </div>
-              ) : mod.explorerLines ? (
-                <div className="yt-explorer-mini">
-                  {mod.explorerLines.map((line, i) => (
+              ) : active.explorerLines ? (
+                <div className="yt-explorer-mini !mt-0">
+                  {active.explorerLines.map((line, i) => (
                     <div key={i} className="yt-exp-line">
                       <span className="truncate">{line.left}</span>
                       <span className="shrink-0 text-[var(--label-3)]">{line.right}</span>
@@ -261,84 +351,25 @@ export function HubSelector({
                   ))}
                 </div>
               ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Grupo inferior: App de escritorio + accesos rápidos */}
-      <div className="yt-group-label mt-6 mb-2 px-1">
-        <span>Escritorio y cuenta</span>
-        <span className="yt-hint">Accesos rápidos</span>
-      </div>
-
-      <div className="yt-group divide-y divide-[var(--separator)]">
-        {showDesktopApp && (
-          <button
-            type="button"
-            onClick={() => navigate("/yt-to-mp3")}
-            className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--group-2)]"
-          >
-            <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
-              <Download className="h-[17px] w-[17px]" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[14.5px] font-[620] text-[var(--text)]">
-                YT to MP3 + RBXport (Windows)
-              </div>
-              <div className="truncate text-[12.5px] text-[var(--label-2)]">
-                Descarga de Spotify, SoundCloud y YouTube + análisis RGB y exportación a USB Pioneer.
-              </div>
             </div>
-            <span className="hidden rounded-full bg-[rgba(143,214,164,0.13)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ok)] sm:inline-block">
-              Escritorio
-            </span>
-            <span className="rounded-full bg-[#ffffff] px-3 py-1 text-[12px] font-semibold text-[#000000]">
+
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              onClick={() => navigate(active.to)}
+              rightIcon={<ArrowRight className="h-4 w-4" />}
+              className="w-full shrink-0 sm:w-auto"
+            >
               Abrir
-            </span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => navigate("/profile")}
-          className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--group-2)]"
-        >
-          <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
-            <UserIcon className="h-[17px] w-[17px]" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[14.5px] font-[620] text-[var(--text)]">
-              Tu perfil y cuota de almacenamiento
-            </div>
-            <div className="truncate text-[12.5px] text-[var(--label-2)]">
-              Gestiona tus enlaces sociales, almacenamiento en la nube y contraseña.
-            </div>
+            </Button>
           </div>
-          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--label-3)]" />
-        </button>
+        </div>
 
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => navigate("/admin")}
-            className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[var(--group-2)]"
-          >
-            <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
-              <ShieldCheck className="h-[17px] w-[17px]" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[14.5px] font-[620] text-[var(--text)]">
-                Consola de Administración
-              </div>
-              <div className="truncate text-[12.5px] text-[var(--label-2)]">
-                Solicitudes de acceso, cuentas, visibilidad de módulos y feedback.
-              </div>
-            </div>
-            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--label-3)]" />
-          </button>
-        )}
-      </div>
+        <p className="mt-3 hidden text-center font-mono text-[11px] text-[var(--label-3)] sm:block">
+          ← → cambiar botón · Enter abrir
+        </p>
+      </section>
     </main>
   );
 }
