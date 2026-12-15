@@ -3,17 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="application-name" content="monchihub" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Studio Hub" />
+    <meta name="apple-mobile-web-app-title" content="monchihub" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link id="dynamic-favicon" rel="icon" type="image/gif" href="/mascot/idle_sentado.gif" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta
       name="description"
-      content="Studio Hub — Suite modular para DJs y productores musicales: Splice Vault, Radar de Packs y generador de Reels 9:16."
+      content="monchihub — Suite modular para DJs y productores musicales: Splice Vault, Radar de Packs, Mis Beats y Visuales 9:16."
     />
-    <title>Studio Hub — Suite Modular de Producción</title>
+    <title>monchihub</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -24,5 +26,43 @@
   <body class="bg-[var(--bg-canvas)] text-[var(--text-primary)] antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var link = document.getElementById("dynamic-favicon");
+        if (!link) return;
+        var img = new Image();
+        img.src = "/favicon-idle-strip.png";
+        img.onload = function () {
+          var canvas = document.createElement("canvas");
+          canvas.width = 64;
+          canvas.height = 64;
+          var ctx = canvas.getContext("2d");
+          if (!ctx) return;
+          ctx.imageSmoothingEnabled = false;
+          var urls = [];
+          for (var i = 0; i < 6; i++) {
+            ctx.clearRect(0, 0, 64, 64);
+            ctx.drawImage(img, i * 64, 0, 64, 64, 0, 0, 64, 64);
+            urls.push(canvas.toDataURL("image/png"));
+          }
+          // [frameIdx, durationMs]: 0=T0, 1=T1, 2=T2, 3=Tm1, 4=halfBlink, 5=closedBlink
+          var seq = [
+            [0, 900], [1, 130], [2, 180], [1, 130], [0, 130], [3, 180],
+            [0, 650], [4, 70], [5, 140], [4, 70], [0, 950],
+            [1, 130], [2, 170], [1, 130], [0, 130], [3, 170], [0, 400]
+          ];
+          var step = 0;
+          link.type = "image/png";
+          function tick() {
+            var pair = seq[step];
+            link.href = urls[pair[0]];
+            step = (step + 1) % seq.length;
+            setTimeout(tick, pair[1]);
+          }
+          tick();
+        };
+      })();
+    </script>
   </body>
 </html>
+

@@ -600,6 +600,22 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if path.startswith("/mascot/"):
+            fname = os.path.basename(path)
+            if fname.endswith(".gif"):
+                gif_file = _resource_root() / "web" / "mascot" / fname
+                if gif_file.is_file():
+                    body = gif_file.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/gif")
+                    self.send_header("Cache-Control", "public, max-age=86400")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+            self.send_error(404)
+            return
+
         if path == "/api/config":
             cfg = _load_config()
             cfg["version"] = _load_version_meta().get("version", "1.0.0")

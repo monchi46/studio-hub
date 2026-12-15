@@ -721,6 +721,21 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
     }
+    .step-head-row { display: flex; align-items: center; gap: 14px; }
+    .cat-mascot {
+      width: 60px;
+      height: 60px;
+      flex: 0 0 auto;
+      object-fit: contain;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      user-select: none;
+      -webkit-user-drag: none;
+      cursor: pointer;
+      transition: transform 0.14s ease;
+    }
+    .cat-mascot:hover { transform: scale(1.06); }
+    .cat-mascot:active { transform: scale(0.95); }
   </style>
 </head>
 <body>
@@ -769,8 +784,13 @@
 
     <!-- PASO 1: ENLACES (simple, todo visible sin scroll) -->
     <section id="step-1" class="step">
-      <div class="eyebrow">Paso 1 de 3</div>
-      <h2>Enlaces</h2>
+      <div class="step-head-row">
+        <img class="cat-mascot" src="/mascot/cascos_musica.gif" data-base="/mascot/cascos_musica.gif" alt="Gatito escuchando música" />
+        <div>
+          <div class="eyebrow">Paso 1 de 3</div>
+          <h2>Enlaces</h2>
+        </div>
+      </div>
 
       <div style="margin-top:12px;" class="field">
         <svg class="icon"><use href="#i-link"/></svg>
@@ -833,9 +853,14 @@
 
     <!-- PASO 2: CARPETA (dos opciones visuales animadas, sin SoundCloud aquí) -->
     <section id="step-2" class="step hidden">
-      <div class="eyebrow">Paso 2 de 3</div>
-      <h2>Carpeta</h2>
-      <p class="sub">Elige dónde guardar la música y cómo quieres que queden los archivos.</p>
+      <div class="step-head-row">
+        <img class="cat-mascot" src="/mascot/oliendo_vinilo.gif" data-base="/mascot/oliendo_vinilo.gif" alt="Gatito oliendo un vinilo" />
+        <div>
+          <div class="eyebrow">Paso 2 de 3</div>
+          <h2>Carpeta</h2>
+          <p class="sub">Elige dónde guardar la música y cómo quieres que queden los archivos.</p>
+        </div>
+      </div>
 
       <label class="group-label" for="output-dir">Carpeta destino</label>
       <div class="field field-mono">
@@ -898,10 +923,13 @@
     <!-- PASO 3: DESCARGA (actividad visual reactiva + registro técnico desplegable) -->
     <section id="step-3" class="step hidden">
       <div class="run-head">
-        <div>
-          <div class="eyebrow" id="run-phase">Paso 3 de 3</div>
-          <h2 id="run-title">Descargando…</h2>
-          <p class="sub" id="run-sub">Preparando cola…</p>
+        <div class="step-head-row">
+          <img id="run-mascot" class="cat-mascot" src="/mascot/meme_dando_vueltas.gif" data-base="/mascot/meme_dando_vueltas.gif" alt="Gatito descargando" />
+          <div>
+            <div class="eyebrow" id="run-phase">Paso 3 de 3</div>
+            <h2 id="run-title">Descargando…</h2>
+            <p class="sub" id="run-sub">Preparando cola…</p>
+          </div>
         </div>
         <button id="cancel-btn" class="btn btn-danger btn-sm" onclick="cancelDownload()">Cancelar</button>
       </div>
@@ -977,9 +1005,14 @@
 
     <!-- PASO 4: CHEQUEADOR 320 -->
     <section id="step-4" class="step hidden">
-      <div class="eyebrow">Análisis espectral</div>
-      <h2>Calidad 320</h2>
-      <p class="sub">Selecciona una o varias canciones de tu ordenador para comprobar si son 320 kbps / Lossless reales o falsos re-codificados desde 128–160 kbps.</p>
+      <div class="step-head-row">
+        <img id="qc-mascot" class="cat-mascot" src="/mascot/persiguiendo_mosca.gif" data-base="/mascot/persiguiendo_mosca.gif" alt="Gatito analizando calidad 320" />
+        <div>
+          <div class="eyebrow">Análisis espectral</div>
+          <h2>Calidad 320</h2>
+          <p class="sub">Selecciona una o varias canciones de tu ordenador para comprobar si son 320 kbps / Lossless reales o falsos re-codificados desde 128–160 kbps.</p>
+        </div>
+      </div>
 
       <div id="qc-viz" class="qc-viz" aria-hidden="true">
         <div class="qc-viz-col">
@@ -1028,10 +1061,13 @@
 
     <!-- PASO 5: RBXPORT (3 PASOS GUIADOS) -->
     <section id="step-5" class="step hidden">
-      <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-        <div>
-          <div class="eyebrow">Análisis y exportación CDJ</div>
-          <h2>RBXport</h2>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div class="step-head-row">
+          <img class="cat-mascot" src="/mascot/ovillo_lana.gif" data-base="/mascot/ovillo_lana.gif" alt="Gatito preparando RBXport" />
+          <div>
+            <div class="eyebrow">Análisis y exportación CDJ</div>
+            <h2>RBXport</h2>
+          </div>
         </div>
         <div id="lib-bridge-hint" class="an-hint"></div>
       </div>
@@ -2239,6 +2275,7 @@
       $("progress-wrap").classList.remove("hidden");
       $("cancel-btn").classList.remove("hidden");
       $("run-eta").classList.remove("hidden");
+      if (typeof setMascot === "function") setMascot("run-mascot", "meme_dando_vueltas.gif");
       $("run-title").textContent = title;
       $("run-eta").textContent = "Quedan Calculando…";
       $("run-current-line").textContent = "Preparando motor de descarga…";
@@ -2559,6 +2596,15 @@
           $("st-warn").textContent = fallbacks.length;
           $("st-err").textContent = failed.length;
           $("st-mb").textContent = Math.max(0, Math.round((sum.size_bytes || 0) / (1024 * 1024))) + " MB";
+          if (typeof setMascot === "function") {
+            const mFile =
+              p.status !== "completed" || failed.length > 0
+                ? "meme_muyapenado.gif"
+                : fallbacks.length > 0
+                  ? "meme_sorprendido.gif"
+                  : "dando_vueltas.gif";
+            setMascot("run-mascot", mFile);
+          }
 
           const qBar = $("quality-summary-bar");
           if (qBar) {
@@ -3858,6 +3904,26 @@
         openOnboarding();
       }
     })();
+  </script>
+  <script>
+    function setMascot(id, file) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const url = "/mascot/" + file;
+      el.dataset.base = url;
+      el.src = url;
+    }
+    document.addEventListener("click", (e) => {
+      const img = e.target && e.target.closest ? e.target.closest(".cat-mascot") : null;
+      if (!img) return;
+      const base = img.dataset.base || img.getAttribute("src") || "/mascot/idle_sentado.gif";
+      img.dataset.base = base;
+      img.src = "/mascot/meme_lengua.gif";
+      clearTimeout(img._blepTimer);
+      img._blepTimer = setTimeout(() => {
+        img.src = img.dataset.base || base;
+      }, 1600);
+    });
   </script>
 </body>
 </html>
