@@ -584,7 +584,7 @@ async def _process_beat_version_bg(
                     """
                     UPDATE beats.track_versions
                     SET status = 'ready',
-                        error_message = NULL,
+                        error_message = $7,
                         b2_stream_key = $2,
                         drive_file_id = $3,
                         duration_ms = $4,
