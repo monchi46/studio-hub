@@ -1,8 +1,10 @@
 {
-  "version": "1.9.2",
+  "version": "1.9.3",
   "date": "2026-12-15",
   "changes": [
-    "Nuevo botón «Expulsar USB de forma segura» al terminar la exportación al pendrive: vacía la caché de escritura, desmonta el volumen con la API oficial de Windows (+ respaldo Win32) y verifica que la unidad desaparezca antes de avisarte de que ya puedes sacarlo.",
-    "Si otro programa (como el Explorador o Rekordbox) mantiene algún archivo abierto en el USB, te avisa claramente en lugar de decirte que lo saques."
+    "Corregido el fallo por el que la app se volvía a abrir sola (o abría el navegador) al cerrarla.",
+    "Corregido el comprobador de actualizaciones con certificados SSL integrados y aviso claro si falla la conexión.",
+    "Integrada la mascota pixel art del gatito en cada paso de la app (enlaces, carpeta, descarga dinámica, calidad 320 y RBXport)."
   ]
 }
+

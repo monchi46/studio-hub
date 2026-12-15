@@ -98,6 +98,17 @@ def _parse_semver(v: str) -> tuple[int, ...]:
     return tuple(nums or [0])
 
 
+def _ssl_context() -> Any:
+    import ssl
+
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 def _check_github_update() -> dict[str, Any]:
     import urllib.request
 
@@ -110,13 +121,14 @@ def _check_github_update() -> dict[str, Any]:
         "notes": [],
         "download_url": "",
         "asset_name": "",
+        "error": "",
     }
     try:
         req = urllib.request.Request(
             GITHUB_LATEST_RELEASE_API,
             headers={"User-Agent": f"YTtoMP3/{cur_ver}", "Accept": "application/vnd.github+json"},
         )
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
+        with urllib.request.urlopen(req, timeout=8.0, context=_ssl_context()) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         tag = str(data.get("tag_name") or "").lstrip("vV")
         assets = data.get("assets") or []
@@ -131,8 +143,8 @@ def _check_github_update() -> dict[str, Any]:
                 if ln.strip()
             ]
             out["has_update"] = _parse_semver(tag) > _parse_semver(cur_ver)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = str(exc)
     return out
 
 
@@ -142,7 +154,7 @@ def _download_and_run_installer(download_url: str, asset_name: str) -> None:
     safe_name = sanitize_filename_stem(Path(asset_name or "YTtoMP3-Setup.exe").stem, max_len=64) + ".exe"
     dest = Path(tempfile.gettempdir()) / safe_name
     req = urllib.request.Request(download_url, headers={"User-Agent": "YTtoMP3-Updater/1.0"})
-    with urllib.request.urlopen(req, timeout=180.0) as resp, dest.open("wb") as f:
+    with urllib.request.urlopen(req, timeout=180.0, context=_ssl_context()) as resp, dest.open("wb") as f:
         shutil.copyfileobj(resp, f)
     if sys.platform == "win32":
         pid = os.getpid()

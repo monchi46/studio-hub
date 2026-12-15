@@ -3844,7 +3844,11 @@
             showToast(`Nueva versión v${u.latest_version} disponible arriba.`);
           }
         } else if (manual) {
-          showToast(`Ya tienes la última versión (v${u.current_version || ""}).`);
+          if (u.error) {
+            showToast("No se pudo comprobar actualizaciones: revisa tu conexión.");
+          } else {
+            showToast(`Ya tienes la última versión (v${u.current_version || ""}).`);
+          }
         }
       } catch {
         if (manual) showToast("No se pudo comprobar si hay actualizaciones.");

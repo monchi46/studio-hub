@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import multiprocessing
 import os
 from pathlib import Path
 import sys
+import threading
 import webbrowser
 
 
@@ -29,15 +31,50 @@ def _setup_bundled_bins() -> None:
     os.environ["PATH"] = os.pathsep.join(parts)
 
 
+def _shutdown_server_safely(server: object) -> None:
+    """Detiene el servidor HTTP local sin bloquear el cierre de la app."""
+    def _stop() -> None:
+        try:
+            server.shutdown()  # type: ignore[attr-defined]
+            server.server_close()  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_stop, daemon=True)
+    t.start()
+    t.join(timeout=1.5)
+
+
 def main() -> None:
     _setup_bundled_bins()
     from src.web_server import RUNTIME, start_local_server
 
     server, url = start_local_server()
+    webview_mod = None
     try:
-        import webview
+        import webview as _webview
 
-        win = webview.create_window(
+        webview_mod = _webview
+    except ImportError:
+        webview_mod = None
+
+    if webview_mod is None:
+        try:
+            webbrowser.open(url)
+            import time
+
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            _shutdown_server_safely(server)
+            os._exit(0)
+        return
+
+    window_created = False
+    try:
+        win = webview_mod.create_window(
             "YT to MP3 — MonchiHub",
             url=url,
             width=980,
@@ -46,18 +83,27 @@ def main() -> None:
             background_color="#000000",
         )
         RUNTIME._webview_window = win
-        webview.start()
+        window_created = True
+        webview_mod.start()
     except Exception:
-        webbrowser.open(url)
-        try:
-            import time
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            pass
+        # Si la ventana ya llegó a crearse, cualquier excepción al cerrar es de
+        # teardown de WebView2/WinForms: nunca debemos reabrir en el navegador.
+        if not window_created:
+            webbrowser.open(url)
+            try:
+                import time
+
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                pass
     finally:
-        server.shutdown()
+        RUNTIME._webview_window = None
+        _shutdown_server_safely(server)
+        os._exit(0)
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     main()
+
