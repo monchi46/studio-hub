@@ -370,6 +370,12 @@ export default function VisualsApp() {
     }
   });
   const [showGatitoWave, setShowGatitoWave] = useState<boolean>(true);
+  // Rotación automática: pasar por todas las animaciones del gato a lo
+  // largo del visual (cada 3 s), en preview y en export. Apagado = fija.
+  const [mascotRotate, setMascotRotate] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("monchihub-visuals-mascot-rotate") === "1"; }
+    catch { return false; }
+  });
   const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
   const [coverGlowRgb, setCoverGlowRgb] = useState<string>("245, 158, 11");
@@ -870,7 +876,12 @@ export default function VisualsApp() {
         // múltiplo exacto para que el pixel art no se deforme.
         const catCx = CANVAS_W / 2 + layoutOff("cover").x;
         const catCy = 940 + layoutOff("cover").y;
-        const painted = drawMascotFrame(ctx, mascotAnim, timeSec, catCx, catCy, 640);
+        const ROTATE_EVERY_SEC = 3;
+        const activeAnim = mascotRotate
+          ? MASCOT_ANIMATIONS[Math.floor(Math.max(0, timeSec) / ROTATE_EVERY_SEC) % MASCOT_ANIMATIONS.length].id
+          : mascotAnim;
+        const animTimeSec = mascotRotate ? Math.max(0, timeSec) % ROTATE_EVERY_SEC : timeSec;
+        const painted = drawMascotFrame(ctx, activeAnim, animTimeSec, catCx, catCy, 640);
         if (!painted) {
           ctx.save();
           ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
@@ -1384,6 +1395,7 @@ export default function VisualsApp() {
       getStaticBackground,
       intensity,
       mascotAnim,
+      mascotRotate,
       showCoverInWave,
       showGatitoWave,
       showTimecode,
@@ -1413,7 +1425,7 @@ export default function VisualsApp() {
       /* almacenamiento no disponible */
     }
     let active = true;
-    void loadMascotSprite(mascotAnim)
+    void (mascotRotate ? Promise.all(MASCOT_ANIMATIONS.map((a) => loadMascotSprite(a.id))) : loadMascotSprite(mascotAnim))
       .then(() => {
         if (active) drawFrameRef.current(0);
       })
@@ -1421,7 +1433,8 @@ export default function VisualsApp() {
     return () => {
       active = false;
     };
-  }, [mascotAnim]);
+    try { window.localStorage.setItem("monchihub-visuals-mascot-rotate", mascotRotate ? "1" : "0"); } catch { /* sin almacenamiento */ }
+  }, [mascotAnim, mascotRotate]);
 
   // Gatito en reposo: animar la preview aunque no suene el beat (a ~30 fps,
   // suficiente para frames de 50-750 ms). Al previsualizar con audio o al
@@ -1497,7 +1510,7 @@ export default function VisualsApp() {
       // genera un MP4 a medias.
       if (template === "gatito") {
         setExportStage("Cargando animación del gatito...");
-        await loadMascotSprite(mascotAnim);
+        if (mascotRotate) { await Promise.all(MASCOT_ANIMATIONS.map((a) => loadMascotSprite(a.id))); } else { await loadMascotSprite(mascotAnim); }
       }
       const needsFft =
         template !== "gatito" && template !== "untitled-light" && template !== "untitled-dark";
@@ -1883,6 +1896,10 @@ export default function VisualsApp() {
           </button>
         ))}
       </div>
+      <label className="mt-3 flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
+        <span>Cambiar de gatito solo (cada 3 s, pasa por todos)</span>
+        <input type="checkbox" checked={mascotRotate} onChange={(e) => setMascotRotate(e.target.checked)} className="accent-[#f5c518]" />
+      </label>
       <label className="mt-3 flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
         <span>Onda fina bajo el gatito</span>
         <input
