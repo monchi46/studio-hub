@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from typing import Literal
@@ -118,7 +119,7 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
         "services": {
             "neon_db": "connected" if db_ok else ("configured_unreachable" if settings.is_db_configured else "not_configured"),
             "backblaze_b2": "configured" if b2_storage.enabled else "not_configured",
-            "google_drive_oauth": "configured" if drive_storage.enabled else "not_configured",
+            "google_drive_oauth": await asyncio.to_thread(drive_storage.check_auth),
         },
         "server": {
             "uptime_seconds": int(time.monotonic() - _PROCESS_START),

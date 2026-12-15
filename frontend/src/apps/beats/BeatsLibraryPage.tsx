@@ -6,6 +6,7 @@ import {
   createBeatProject,
   deleteBeatProject,
   fetchBeatProjects,
+  peekBeatProjectsCache,
   uploadBeatProjectCover,
 } from "../../lib/api";
 import type { BeatProject } from "../../lib/types";
@@ -13,7 +14,7 @@ import {
   DEFAULT_DISC_URL,
   FEATURED_COVERS,
   fallbackCoverForId,
-} from "../../untitled-ui-kit";
+} from "../../untitled-ui-kit/featuredCovers";
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 
@@ -22,9 +23,11 @@ export default function BeatsLibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { beatMeta, isPlaying } = useGlobalPlayer();
 
-  const [projects, setProjects] = useState<BeatProject[]>([]);
+  const [projects, setProjects] = useState<BeatProject[]>(
+    () => peekBeatProjectsCache()?.items ?? []
+  );
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => peekBeatProjectsCache() === null);
   const [showCreate, setShowCreate] = useState(searchParams.get("new") === "1");
   const [showMobileGuide, setShowMobileGuide] = useState(false);
 
@@ -37,13 +40,17 @@ export default function BeatsLibraryPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadProjects = useCallback(async () => {
-    setLoading(true);
+    // Con caché se pinta al instante y se revalida sin skeleton.
+    const hasCache = peekBeatProjectsCache() !== null;
+    if (!hasCache) setLoading(true);
     setError(null);
     try {
-      const res = await fetchBeatProjects();
+      const res = await fetchBeatProjects({ force: hasCache });
       setProjects(res.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudieron cargar los proyectos");
+      if (!hasCache) {
+        setError(err instanceof Error ? err.message : "No se pudieron cargar los proyectos");
+      }
     } finally {
       setLoading(false);
     }
@@ -238,7 +245,7 @@ export default function BeatsLibraryPage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-x-6 gap-y-9 md:grid-cols-3 lg:grid-cols-4">
-            {filteredProjects.map((project) => {
+            {filteredProjects.map((project, index) => {
               const coverSrc = project.cover_url || fallbackCoverForId(project.id);
               const isProjPlaying = isPlaying && beatMeta?.projectId === project.id;
 
@@ -280,7 +287,8 @@ export default function BeatsLibraryPage() {
                         src={coverSrc}
                         alt={project.title}
                         className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
-                        loading="lazy"
+                        loading={index < 4 ? "eager" : "lazy"}
+                        decoding="async"
                       />
 
                       <button

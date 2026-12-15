@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 import httpx
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -15,6 +16,16 @@ from googleapiclient.http import MediaFileUpload
 from app.core.config import get_settings
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+
+DRIVE_AUTH_ERROR_MESSAGE = (
+    "La conexión con Google Drive ha caducado o ha sido revocada "
+    "(invalid_grant). Hay que volver a autorizar Google Drive y "
+    "actualizar el refresh token en Render."
+)
+
+
+class DriveAuthError(RuntimeError):
+    """Refresh token de Google caducado/revocado: requiere reautorización humana."""
 
 
 def _sanitize_folder_name(name: str, fallback: str = "default") -> str:
@@ -54,8 +65,26 @@ class GoogleDriveOAuthClient:
                     scopes=SCOPES,
                 )
             if not self._creds.valid or self._creds.expired or not self._creds.token:
-                self._creds.refresh(Request())
+                try:
+                    self._creds.refresh(Request())
+                except RefreshError as exc:
+                    # invalid_grant: token caducado/revocado o app en modo
+                    # testing (7 días). No se puede renovar sin el usuario.
+                    self._creds = None
+                    raise DriveAuthError(DRIVE_AUTH_ERROR_MESSAGE) from exc
             return self._creds
+
+    def check_auth(self) -> str:
+        """Estado real sin exponer secretos: ok | auth_expired | not_configured | error."""
+        if not self.enabled:
+            return "not_configured"
+        try:
+            self._get_credentials()
+            return "ok"
+        except DriveAuthError:
+            return "auth_expired"
+        except Exception:
+            return "error"
 
     def _get_service(self):
         return build("drive", "v3", credentials=self._get_credentials(), cache_discovery=False)

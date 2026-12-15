@@ -24,7 +24,7 @@ from app.core.auth import get_current_user, get_current_user_for_stream, hash_pa
 from app.core.config import get_settings
 from app.core.db import get_db_pool
 from app.core.storage_b2 import b2_storage
-from app.core.storage_drive import drive_storage
+from app.core.storage_drive import DriveAuthError, drive_storage
 
 router = APIRouter(prefix="/api/beats", tags=["beats"])
 
@@ -549,10 +549,34 @@ async def _process_beat_version_bg(
                 await b2_storage.upload_preview_async(stream_path, b2_key, content_type="audio/mpeg")
                 return b2_key
 
-            drive_file_id, b2_stream_key = await asyncio.gather(
+            drive_result, b2_result = await asyncio.gather(
                 _upload_drive(),
                 _encode_and_upload_b2(),
+                return_exceptions=True,
             )
+            drive_file_id = None if isinstance(drive_result, BaseException) else drive_result
+            b2_stream_key = None if isinstance(b2_result, BaseException) else b2_result
+            warning_message: str | None = None
+            if isinstance(drive_result, BaseException) and b2_stream_key:
+                # La preview B2 sí subió: el beat queda usable y solo falta
+                # el original en Drive. Antes, gather sin return_exceptions
+                # marcaba error y se perdía también la preview ya subida.
+                warning_message = (
+                    "Preview lista, pero el original no se guardó en Google "
+                    "Drive: la conexión ha caducado. Vuelve a autorizar "
+                    "Drive y resube el original."
+                    if isinstance(drive_result, DriveAuthError)
+                    else "Preview lista, pero el original no se guardó en Google Drive."
+                )
+            elif isinstance(drive_result, BaseException) or isinstance(b2_result, BaseException):
+                # Sin preview no hay beat usable: limpia lo que sí subió.
+                if b2_stream_key:
+                    await b2_storage.delete_object_async(b2_stream_key)
+                raise (
+                    drive_result
+                    if isinstance(drive_result, BaseException)
+                    else b2_result
+                )
 
             pool = get_db_pool()
             async with pool.acquire() as conn:
@@ -575,6 +599,7 @@ async def _process_beat_version_bg(
                     duration_ms,
                     size_bytes,
                     json.dumps(peaks),
+                    warning_message,
                 )
                 if not updated_ver:
                     # La pista o el proyecto fueron eliminados mientras procesaba
@@ -605,7 +630,13 @@ async def _process_beat_version_bg(
                     project_id,
                 )
     except Exception as exc:
-        err_text = str(exc)[:280] or "Error al procesar el archivo de audio"
+        err_text = (
+            "No se pudo guardar en Google Drive: la conexión ha caducado "
+            "(invalid_grant). Vuelve a autorizar Google Drive y reintenta "
+            "la subida."
+            if isinstance(exc, DriveAuthError)
+            else str(exc)[:280] or "Error al procesar el archivo de audio"
+        )
         try:
             pool = get_db_pool()
             async with pool.acquire() as conn:
