@@ -9,6 +9,7 @@ import {
   Radar,
 } from "lucide-react";
 import { useDevView } from "../core/DevViewContext";
+import { useIsMobile } from "../core/useIsMobile";
 import { Button, CatMascot, type MascotVariant } from "../core/ui";
 import type { User } from "../lib/types";
 
@@ -186,11 +187,15 @@ export function HubSelector({
   user = null,
 }: HubSelectorProps) {
   const { isDevView } = useDevView();
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
 
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  const items = LAUNCHER_MODULES.filter((m) => showAllInUi || !hiddenSet.has(m.id));
+  // En móvil YT to MP3 no aparece: es una app de escritorio (Windows).
+  const items = LAUNCHER_MODULES.filter(
+    (m) => (showAllInUi || !hiddenSet.has(m.id)) && (!isMobile || m.id !== "rekordbox")
+  );
 
   const [selected, setSelected] = useState(0);
   const [now, setNow] = useState(() => new Date());
@@ -206,7 +211,8 @@ export function HubSelector({
 
   // Navegación global por teclado (←/→ cambia de botón, Enter abre)
   useEffect(() => {
-    if (items.length === 0) return;
+    // En móvil no hay hover ni tarjeta de detalle: tocar abre directo.
+    if (isMobile || items.length === 0) return;
     function onKeyDown(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -226,7 +232,7 @@ export function HubSelector({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [items, selected, navigate]);
+  }, [items, selected, navigate, isMobile]);
 
   const active = items[selected] ?? items[0];
   if (!active) return null;
@@ -239,9 +245,9 @@ export function HubSelector({
         : "bg-[var(--fill)] text-[var(--label-2)]";
 
   return (
-    <main className="yt-enter mx-auto flex min-h-[calc(100dvh-165px)] max-w-[960px] flex-col justify-center px-4 pt-4 pb-8 sm:px-6">
+    <main className="yt-enter yt-safe-x mx-auto flex w-full max-w-[960px] flex-col px-4 pt-2 pb-6 sm:px-6 md:min-h-[calc(100dvh-165px)] md:justify-center md:pt-4 md:pb-8">
       {/* Cabecera minimalista del lanzador */}
-      <header className="mb-8 flex flex-wrap items-end justify-between gap-3 sm:mb-12">
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-3 md:mb-12">
         <div>
           <div className="yt-eyebrow">
             MonchiHub · {user?.username ? `@${user.username}` : "Tu Estudio"}
@@ -254,8 +260,47 @@ export function HubSelector({
         </div>
       </header>
 
-      {/* Lanzador horizontal de botones grandes estilo consola / XMB en negro y blanco */}
-      <section aria-label="Lanzador de módulos">
+      {/* Inicio móvil: rejilla 2 columnas de tarjetas grandes, un toque abre.
+          Sin tarjeta de detalle dependiente de hover. */}
+      <section aria-label="Módulos" className="md:hidden">
+        <ul role="list" className="grid grid-cols-2 gap-3">
+          {items.map((item, idx) => {
+            const Icon = item.icon;
+            const spanFull = items.length % 2 === 1 && idx === items.length - 1;
+            return (
+              <li key={item.id} className={spanFull ? "col-span-2" : undefined}>
+                <button
+                  type="button"
+                  onClick={() => navigate(item.to)}
+                  aria-label={isDevView ? item.devTitle : item.title}
+                  className="flex min-h-[152px] w-full flex-col justify-between gap-3 rounded-[20px] border border-[var(--border)] bg-[var(--group)] p-4 text-left transition-colors active:scale-[0.99] active:bg-[var(--group-2)]"
+                >
+                  <span className="flex items-start justify-between gap-2">
+                    <CatMascot variant={item.mascot} size={64} className="shrink-0" />
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--label-2)]">
+                      <ArrowRight className="h-4 w-4" />
+                    </span>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-[15px] leading-tight font-[700] tracking-[-0.01em] text-[var(--text)]">
+                      <Icon className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                      <span className="truncate">
+                        {isDevView ? item.devTitle : item.title}
+                      </span>
+                    </span>
+                    <span className="mt-1.5 inline-block rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--label-2)]">
+                      {item.badge}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {/* Lanzador horizontal de botones grandes estilo consola / XMB en negro y blanco (solo escritorio) */}
+      <section aria-label="Lanzador de módulos" className="hidden md:block">
         <ul
           role="list"
           className="flex flex-wrap items-center justify-center gap-4 sm:flex-nowrap sm:gap-6 md:gap-8"
@@ -307,7 +352,7 @@ export function HubSelector({
       </section>
 
       {/* Dock de detalle animado del módulo seleccionado */}
-      <section aria-live="polite" className="mx-auto mt-8 w-full max-w-[600px] sm:mt-11">
+      <section aria-live="polite" className="mx-auto mt-8 hidden w-full max-w-[600px] md:mt-11 md:block">
         <div
           key={active.id}
           className="yt-enter yt-module-card selected !cursor-default !gap-3 !p-5"

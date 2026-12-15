@@ -5,3 +5,4 @@ export * from "./Card";
 export * from "./Modal";
 export * from "./States";
 export * from "./CatMascot";
+export * from "./ConfirmDialog";

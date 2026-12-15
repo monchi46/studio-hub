@@ -21,8 +21,8 @@ import {
   DEFAULT_DISC_URL,
   ProjectCoverDisc,
   TrackDetailsModal,
-  fallbackCoverForId,
 } from "../../untitled-ui-kit";
+import { isMascotCoverUrl, resolveBeatCoverUrl } from "./mascotCovers";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
@@ -109,9 +109,14 @@ export default function BeatsSharedPage() {
     }
   }
 
+  // Preset GIF del gato > portada subida > gato por defecto (también compartido).
   const sharedCoverUrl = useMemo(() => {
-    if (!data) return fallbackCoverForId(slug);
-    return data.cover_url || fallbackCoverForId(data.id || data.title || slug);
+    if (!data) return resolveBeatCoverUrl({ seed: slug });
+    return resolveBeatCoverUrl({
+      cover_url: data.cover_url,
+      cover_finish: data.cover_finish,
+      seed: data.id || data.title || slug,
+    });
   }, [data, slug]);
 
   const isSharedProjectPlaying = useMemo(() => {
@@ -230,9 +235,17 @@ export default function BeatsSharedPage() {
             borderColor: "var(--untitled-border-subtle)",
           }}
         >
-          <div className="mx-auto flex h-24 w-24 items-center justify-center overflow-hidden rounded-[16px]">
-            {data.cover_url ? (
-              <img src={data.cover_url} alt={data.title} className="h-full w-full object-cover" />
+          <div className="mx-auto flex h-24 w-24 items-center justify-center overflow-hidden rounded-[16px] bg-black">
+            {sharedCoverUrl ? (
+              <img
+                src={sharedCoverUrl}
+                alt={data.title}
+                className={`h-full w-full ${
+                  isMascotCoverUrl(sharedCoverUrl)
+                    ? "object-contain [image-rendering:pixelated]"
+                    : "object-cover"
+                }`}
+              />
             ) : (
               <div
                 className="flex h-full w-full items-center justify-center"

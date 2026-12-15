@@ -33,16 +33,16 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           ref={ref}
           id={id}
           aria-invalid={Boolean(error)}
-          className={`min-h-[42px] w-full rounded-[16px] border bg-[var(--fill)] px-3.5 text-[14px] text-[var(--text)] placeholder:text-[var(--label-3)] transition-colors duration-150 ease-out focus:border-[rgba(255,255,255,0.42)] focus:bg-[var(--fill-2)] focus:outline-none disabled:opacity-45 ${
+          className={`min-h-[44px] w-full rounded-[16px] border bg-[var(--fill)] px-3.5 text-[16px] md:min-h-[42px] md:text-[14px] text-[var(--text)] placeholder:text-[var(--label-3)] transition-colors duration-150 ease-out focus:border-[rgba(255,255,255,0.42)] focus:bg-[var(--fill-2)] focus:outline-none disabled:opacity-45 ${
             leftIcon ? "pl-10" : ""
-          } ${rightSlot ? "pr-10" : ""} ${
+          } ${rightSlot ? "pr-12 md:pr-10" : ""} ${
             error
               ? "border-[rgba(255,138,128,0.55)]"
               : "border-[var(--border)] hover:border-[var(--border-hi)]"
           } ${className}`}
           {...rest}
         />
-        {rightSlot && <span className="absolute right-2.5 flex items-center">{rightSlot}</span>}
+        {rightSlot && <span className="absolute right-0.5 flex items-center md:right-2.5">{rightSlot}</span>}
       </div>
       {error ? (
         <p role="alert" className="mt-1.5 text-xs text-[var(--err)]">
@@ -74,7 +74,7 @@ export function SearchInput({ value, onChange, placeholder = "Buscar...", ...res
             type="button"
             onClick={() => onChange("")}
             aria-label="Limpiar búsqueda"
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] transition-colors hover:bg-[#38383b] hover:text-[var(--text)]"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] transition-colors hover:bg-[#38383b] hover:text-[var(--text)] md:h-6 md:w-6"
           >
             <X className="h-3 w-3" />
           </button>

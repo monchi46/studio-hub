@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, Search, Smartphone, Trash2, X } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
-import { CatMascot } from "../../core/ui";
+import { CatMascot, ConfirmDialog } from "../../core/ui";
 import {
   createBeatProject,
   deleteBeatProject,
@@ -14,8 +14,13 @@ import type { BeatProject } from "../../lib/types";
 import {
   DEFAULT_DISC_URL,
   FEATURED_COVERS,
-  fallbackCoverForId,
 } from "../../untitled-ui-kit/featuredCovers";
+import {
+  DEFAULT_MASCOT_COVER_ID,
+  MASCOT_COVERS,
+  isMascotCoverUrl,
+  resolveBeatCoverUrl,
+} from "./mascotCovers";
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 
@@ -34,9 +39,11 @@ export default function BeatsLibraryPage() {
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [selectedFeaturedId, setSelectedFeaturedId] = useState<string>(
-    FEATURED_COVERS[0]?.id || "featured:gradient-6"
-  );
+  // Portada inicial: por defecto el GIF del gato con cascos; también se
+  // puede elegir cualquier otro GIF del gato o una featured.
+  const [selectedCoverId, setSelectedCoverId] = useState<string>(DEFAULT_MASCOT_COVER_ID);
+  const [projectToDelete, setProjectToDelete] = useState<BeatProject | null>(null);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,12 +91,18 @@ export default function BeatsLibraryPage() {
     setError(null);
     setCreating(true);
     try {
+      // Preset del gato: se guarda en cover_finish ("mascot:<variante>"),
+      // sin subir nada. Featured: se crea sin preset y se sube como antes.
+      const isMascotCover = selectedCoverId.startsWith("mascot:");
       const res = await createBeatProject({
         title: title.trim(),
         description: description.trim() || undefined,
+        cover_finish: isMascotCover ? selectedCoverId : undefined,
       });
 
-      const chosenCover = FEATURED_COVERS.find((c) => c.id === selectedFeaturedId);
+      const chosenCover = isMascotCover
+        ? undefined
+        : FEATURED_COVERS.find((c) => c.id === selectedCoverId);
       if (chosenCover) {
         try {
           const resp = await fetch(chosenCover.url);
@@ -105,6 +118,7 @@ export default function BeatsLibraryPage() {
 
       setTitle("");
       setDescription("");
+      setSelectedCoverId(DEFAULT_MASCOT_COVER_ID);
       setShowCreate(false);
       navigate(`/beats/${res.project.id}`);
     } catch (err) {
@@ -114,13 +128,18 @@ export default function BeatsLibraryPage() {
     }
   }
 
-  async function handleDelete(project: BeatProject) {
-    if (!window.confirm(`¿Eliminar "${project.title}"?`)) return;
+  async function handleConfirmDeleteProject() {
+    if (!projectToDelete || deletingProject) return;
+    setDeletingProject(true);
     try {
-      await deleteBeatProject(project.id);
-      setProjects((prev) => prev.filter((p) => p.id !== project.id));
+      await deleteBeatProject(projectToDelete.id);
+      setProjects((prev) => prev.filter((p) => p.id !== projectToDelete.id));
+      setProjectToDelete(null);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Error al eliminar");
+      setProjectToDelete(null);
+      setError(err instanceof Error ? err.message : "Error al eliminar");
+    } finally {
+      setDeletingProject(false);
     }
   }
 
@@ -239,7 +258,12 @@ export default function BeatsLibraryPage() {
         ) : (
           <div className="grid grid-cols-2 gap-x-6 gap-y-9 md:grid-cols-3 lg:grid-cols-4">
             {filteredProjects.map((project, index) => {
-              const coverSrc = project.cover_url || fallbackCoverForId(project.id);
+              const coverSrc = resolveBeatCoverUrl({
+                cover_url: project.cover_url,
+                cover_finish: project.cover_finish,
+                seed: project.id,
+              });
+              const coverIsMascot = isMascotCoverUrl(coverSrc);
               const isProjPlaying = isPlaying && beatMeta?.projectId === project.id;
 
               return (
@@ -272,14 +296,20 @@ export default function BeatsLibraryPage() {
                     <div
                       className="relative z-10 h-full w-full overflow-hidden rounded-[16px] border shadow-lg"
                       style={{
-                        backgroundColor: "var(--untitled-bg-surface)",
+                        backgroundColor: coverIsMascot
+                          ? "#000000"
+                          : "var(--untitled-bg-surface)",
                         borderColor: "var(--untitled-border-subtle)",
                       }}
                     >
                       <img
                         src={coverSrc}
                         alt={project.title}
-                        className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
+                        className={`h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.02] ${
+                          coverIsMascot
+                            ? "object-contain [image-rendering:pixelated]"
+                            : "object-cover"
+                        }`}
                         loading={index < 4 ? "eager" : "lazy"}
                         decoding="async"
                       />
@@ -288,7 +318,7 @@ export default function BeatsLibraryPage() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleDelete(project);
+                          setProjectToDelete(project);
                         }}
                         aria-label="Eliminar proyecto"
                         className="absolute right-2.5 top-2.5 rounded-full bg-black/65 p-2 text-white backdrop-blur-md transition-opacity hover:text-[var(--untitled-red)] focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
@@ -326,7 +356,7 @@ export default function BeatsLibraryPage() {
           }}
         >
           <div
-            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-[20px] border p-6 shadow-2xl"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -388,18 +418,51 @@ export default function BeatsLibraryPage() {
               </div>
               <div>
                 <label className="mb-2 block text-xs font-medium text-[var(--untitled-label-secondary)]">
-                  Initial cover (you can open WebGL Shaders / Camera inside the project)
+                  Portada inicial (dentro del proyecto puedes abrir WebGL Shaders / Camera)
                 </label>
+                <p className="mb-1.5 text-[11px] text-[var(--untitled-label-secondary)]">
+                  Gatito GIF
+                </p>
+                <div className="flex gap-2 overflow-x-auto pb-1.5">
+                  {MASCOT_COVERS.map((cov) => (
+                    <button
+                      key={cov.id}
+                      type="button"
+                      title={cov.label}
+                      aria-label={cov.label}
+                      aria-pressed={selectedCoverId === cov.id}
+                      onClick={() => setSelectedCoverId(cov.id)}
+                      className="h-12 w-12 shrink-0 overflow-hidden rounded-[10px] bg-black transition-transform"
+                      style={{
+                        border:
+                          selectedCoverId === cov.id
+                            ? "2px solid var(--untitled-label-primary)"
+                            : "1px solid var(--untitled-border-subtle)",
+                      }}
+                    >
+                      <img
+                        src={cov.url}
+                        alt=""
+                        className="h-full w-full object-contain [image-rendering:pixelated]"
+                      />
+                    </button>
+                  ))}
+                </div>
+                <p className="mb-1.5 mt-2 text-[11px] text-[var(--untitled-label-secondary)]">
+                  Featured
+                </p>
                 <div className="flex gap-2 overflow-x-auto pb-1.5">
                   {FEATURED_COVERS.slice(0, 14).map((cov) => (
                     <button
                       key={cov.id}
                       type="button"
-                      onClick={() => setSelectedFeaturedId(cov.id)}
+                      title={cov.label || "Featured"}
+                      aria-pressed={selectedCoverId === cov.id}
+                      onClick={() => setSelectedCoverId(cov.id)}
                       className="h-12 w-12 shrink-0 overflow-hidden rounded-[10px] transition-transform"
                       style={{
                         border:
-                          selectedFeaturedId === cov.id
+                          selectedCoverId === cov.id
                             ? "2px solid var(--untitled-label-primary)"
                             : "1px solid var(--untitled-border-subtle)",
                       }}
@@ -498,6 +561,19 @@ export default function BeatsLibraryPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={projectToDelete !== null}
+        title="Eliminar proyecto"
+        message={
+          projectToDelete
+            ? `¿Eliminar "${projectToDelete.title}"? Se borrará el proyecto completo con todas sus pistas.`
+            : ""
+        }
+        busy={deletingProject}
+        onConfirm={() => void handleConfirmDeleteProject()}
+        onClose={() => setProjectToDelete(null)}
+      />
 
       <BeatsMiniPlayer
         hasBottomNav

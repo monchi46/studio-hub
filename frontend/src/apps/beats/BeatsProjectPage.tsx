@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
+import { ConfirmDialog } from "../../core/ui";
 import {
   deleteBeatProject,
   deleteBeatTrack,
@@ -42,7 +43,6 @@ import {
   FEATURED_COVERS,
   ProjectCoverDisc,
   TrackDetailsModal,
-  fallbackCoverForId,
   type CoverVersion,
   type ShaderPresetId,
 } from "../../untitled-ui-kit";
@@ -50,6 +50,12 @@ import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePla
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
+import {
+  DEFAULT_MASCOT_COVER_ID,
+  MASCOT_COVERS,
+  parseMascotCoverFinish,
+  resolveBeatCoverUrl,
+} from "./mascotCovers";
 
 function formatDuration(ms: number): string {
   if (!ms) return "—";
@@ -119,6 +125,12 @@ export default function BeatsProjectPage() {
   // Drag & Drop de audio
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragCounterRef = useRef(0);
+
+  // Confirmación de borrado (diálogo propio con gato cansado)
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: "track"; track: BeatTrack } | { kind: "project" } | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Edición de título
   const [editingTitle, setEditingTitle] = useState(false);
@@ -196,10 +208,17 @@ export default function BeatsProjectPage() {
     return () => clearInterval(timer);
   }, [project, loadDetail]);
 
+  // Portada a pintar: preset GIF del gato > subida > gato por defecto.
   const activeCoverUrl = useMemo(() => {
-    if (!project) return FEATURED_COVERS[0]?.url || "";
-    return project.cover_url || fallbackCoverForId(project.id);
-  }, [project]);
+    if (!project) return resolveBeatCoverUrl({ seed: projectId });
+    return resolveBeatCoverUrl({
+      cover_url: project.cover_url,
+      cover_finish: project.cover_finish,
+      seed: project.id,
+    });
+  }, [project, projectId]);
+
+  const activeMascotVariant = parseMascotCoverFinish(project?.cover_finish);
 
   const isThisProjectPlaying = useMemo(() => {
     if (!project || !isPlaying || !currentSample?.id.startsWith("beat-")) return false;
@@ -208,12 +227,16 @@ export default function BeatsProjectPage() {
     );
   }, [project, isPlaying, currentSample?.id]);
 
-  // Lista combinada de portadas para CoverModal (capturas WebGL + actual + guardadas + 48 featured)
+  // Lista combinada para CoverModal: capturas WebGL + subida actual +
+  // 11 GIF del gato + guardadas + 48 featured.
   const modalCovers: CoverVersion[] = useMemo(() => {
     const out: CoverVersion[] = [...capturedCovers];
     if (project?.cover_url) {
-      out.push({ id: "current", url: project.cover_url, label: "Portada actual" });
+      out.push({ id: "current", url: project.cover_url, label: "Portada subida actual" });
     }
+    out.push(
+      ...MASCOT_COVERS.map((cov) => ({ id: cov.id, url: cov.url, label: cov.label }))
+    );
     for (const uc of userCovers) {
       if (uc.cover_url && uc.cover_url !== project?.cover_url) {
         out.push({ id: `user:${uc.id}`, url: uc.cover_url, label: "Tu portada" });
@@ -224,7 +247,13 @@ export default function BeatsProjectPage() {
   }, [capturedCovers, project?.cover_url, userCovers]);
 
   async function openCoverModal() {
-    setSelectedCoverId(project?.cover_url ? "current" : FEATURED_COVERS[0]?.id || "featured:gradient-6");
+    setSelectedCoverId(
+      activeMascotVariant
+        ? `mascot:${activeMascotVariant}`
+        : project?.cover_url
+          ? "current"
+          : DEFAULT_MASCOT_COVER_ID
+    );
     setCoverModalOpen(true);
     try {
       const res = await fetchUserCovers();
@@ -277,20 +306,33 @@ export default function BeatsProjectPage() {
       setCoverModalOpen(false);
       return;
     }
-    if (
-      selectedCoverId === "current" ||
-      selectedCoverId.startsWith("cap:") ||
-      selectedCoverId.startsWith("up:")
-    ) {
+    // Captura/subida ya aplicadas al subirlas (el backend limpia el
+    // preset del gato al subir: cover_finish = NULL).
+    if (selectedCoverId.startsWith("cap:") || selectedCoverId.startsWith("up:")) {
+      setCoverModalOpen(false);
+      return;
+    }
+    // Portada subida actual sin preset activo: nada que guardar.
+    if (selectedCoverId === "current" && !activeMascotVariant) {
       setCoverModalOpen(false);
       return;
     }
 
     setSavingCover(true);
     try {
-      if (selectedCoverId.startsWith("user:")) {
+      if (selectedCoverId === "current") {
+        // Volver a la portada subida: quitar el preset ("" = NULL en backend).
+        await updateBeatProject(project.id, { cover_finish: "" });
+        await loadDetail(true);
+      } else if (selectedCoverId.startsWith("mascot:")) {
+        // Preset GIF del gato, sin subir nada a B2.
+        await updateBeatProject(project.id, { cover_finish: selectedCoverId });
+        await loadDetail(true);
+        setNotice("Portada del gatito aplicada.");
+      } else if (selectedCoverId.startsWith("user:")) {
         const covId = selectedCoverId.slice("user:".length);
-        await updateBeatProject(project.id, { cover_id: covId });
+        // cover_id no limpia el preset: hay que mandar cover_finish: "".
+        await updateBeatProject(project.id, { cover_id: covId, cover_finish: "" });
         await loadDetail(true);
       } else if (selectedCoverId.startsWith("featured:")) {
         const target = FEATURED_COVERS.find((c) => c.id === selectedCoverId);
@@ -315,7 +357,8 @@ export default function BeatsProjectPage() {
   function handleExportCover(url: string) {
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${(project?.title || "untitled").replace(/\s+/g, "_")}_cover.png`;
+    const ext = /\.gif($|\?)/.test(url) ? "gif" : "png";
+    a.download = `${(project?.title || "untitled").replace(/\s+/g, "_")}_cover.${ext}`;
     a.target = "_blank";
     document.body.appendChild(a);
     a.click();
@@ -397,18 +440,39 @@ export default function BeatsProjectPage() {
     await loadDetail(true);
   }
 
-  async function handleDeleteTrack(track: BeatTrack) {
-    if (!window.confirm(`¿Eliminar "${track.title}" y todas sus versiones?`)) return;
-    await deleteBeatTrack(track.id);
-    if (expandedTrack?.id === track.id) setExpandedTrack(null);
-    if (detailsTrack?.id === track.id) setDetailsTrack(null);
-    await loadDetail(true);
+  function handleDeleteTrack(track: BeatTrack) {
+    setPendingDelete({ kind: "track", track });
   }
 
-  async function handleDeleteProject() {
-    if (!project || !window.confirm(`¿Eliminar el proyecto "${project.title}" completo?`)) return;
-    await deleteBeatProject(project.id);
-    navigate("/beats");
+  function handleDeleteProject() {
+    if (!project) return;
+    setPendingDelete({ kind: "project" });
+  }
+
+  async function handleConfirmDelete() {
+    if (!pendingDelete || deleting) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      if (pendingDelete.kind === "track") {
+        const { track } = pendingDelete;
+        await deleteBeatTrack(track.id);
+        if (expandedTrack?.id === track.id) setExpandedTrack(null);
+        if (detailsTrack?.id === track.id) setDetailsTrack(null);
+        setPendingDelete(null);
+        await loadDetail(true);
+      } else {
+        if (!project) return;
+        await deleteBeatProject(project.id);
+        setPendingDelete(null);
+        navigate("/beats");
+      }
+    } catch (err) {
+      setPendingDelete(null);
+      setError(err instanceof Error ? err.message : "No se pudo eliminar");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function handleSaveProjectTitle(e: React.FormEvent) {
@@ -560,7 +624,7 @@ export default function BeatsProjectPage() {
     }
     if (action === "delete") {
       setDetailsTrack(null);
-      await handleDeleteTrack(target);
+      handleDeleteTrack(target);
     }
   }
 
@@ -690,7 +754,7 @@ export default function BeatsProjectPage() {
             </button>
             <button
               type="button"
-              onClick={() => void handleDeleteProject()}
+              onClick={handleDeleteProject}
               aria-label="Eliminar proyecto"
               className="rounded-[10px] p-2 text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-red)]"
             >
@@ -1401,6 +1465,21 @@ export default function BeatsProjectPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete?.kind === "track" ? "Eliminar pista" : "Eliminar proyecto"}
+        message={
+          pendingDelete?.kind === "track"
+            ? `¿Eliminar "${pendingDelete.track.title}" y todas sus versiones?`
+            : project
+              ? `¿Eliminar el proyecto "${project.title}" completo, con todas sus pistas?`
+              : ""
+        }
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onClose={() => setPendingDelete(null)}
+      />
 
       {/* [untitled] FloatingPlayer */}
       <BeatsMiniPlayer

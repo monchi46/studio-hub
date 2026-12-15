@@ -25,6 +25,7 @@ import { submitFeedback } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 import { HUB_CHANGELOG } from "./changelog";
 import { useDevView } from "./DevViewContext";
+import { useIsMobile } from "./useIsMobile";
 import { AlertBanner, Button, Modal } from "./ui";
 
 interface ShellLayoutProps {
@@ -58,6 +59,7 @@ export function ShellLayout({
 }: ShellLayoutProps) {
   const location = useLocation();
   const { isDevView, canToggleDevView, toggleDevView } = useDevView();
+  const isMobile = useIsMobile();
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackKind, setFeedbackKind] = useState<"suggestion" | "bug">("suggestion");
@@ -69,7 +71,11 @@ export function ShellLayout({
   const isAdmin = user?.role === "admin";
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  const visibleLinks = NAV_ITEMS.filter((item) => showAllInUi || !hiddenSet.has(item.id));
+  // En móvil YT to MP3 no aparece en la barra: es una app de escritorio.
+  const visibleLinks = NAV_ITEMS.filter(
+    (item) =>
+      (showAllInUi || !hiddenSet.has(item.id)) && (!isMobile || item.id !== "rekordbox")
+  );
 
   async function handleSendFeedback(e: React.FormEvent) {
     e.preventDefault();
@@ -115,9 +121,9 @@ export function ShellLayout({
   }[backendStatus];
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] overflow-x-clip">
+    <div className="min-h-dvh overflow-x-clip bg-[var(--bg)] text-[var(--text)]">
       {/* Barra superior discreta tipo YT to MP3 escritorio */}
-      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
+      <header className="yt-shell-header mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
         <div className="flex items-center gap-2">
           <button
             id="hf-health-pill"
@@ -199,7 +205,7 @@ export function ShellLayout({
                 }`}
               >
                 <UserIcon className="h-3.5 w-3.5" />
-                <span className="max-w-[96px] truncate">{user.username}</span>
+                <span className="max-w-[72px] truncate sm:max-w-[96px]">{user.username}</span>
               </Link>
               <button
                 id="nav-logout-btn"
@@ -227,7 +233,7 @@ export function ShellLayout({
       </header>
 
       {/* Contenido de la vista activa con espacio inferior para la barra flotante */}
-      <div className="pb-24">{children}</div>
+      <div className="yt-shell-content pb-24">{children}</div>
 
       {/* Barra de navegación inferior flotante (idéntica a YT to MP3 escritorio) */}
       <nav aria-label="Navegación principal de MonchiHub" className="yt-tabbar">

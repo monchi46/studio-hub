@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
+  ArrowLeft,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -7,6 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { CatMascot } from "../../core/ui";
+import { useIsMobile } from "../../core/useIsMobile";
 
 const LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
@@ -35,9 +38,12 @@ const FALLBACK_RELEASE: ReleaseInfo = {
 };
 
 export function YtToMp3Page() {
+  const isMobile = useIsMobile();
   const [release, setRelease] = useState<ReleaseInfo>(FALLBACK_RELEASE);
 
   useEffect(() => {
+    // En móvil no se ofrece la descarga: ni siquiera se consulta GitHub.
+    if (isMobile) return;
     let active = true;
     (async () => {
       try {
@@ -78,7 +84,29 @@ export function YtToMp3Page() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isMobile]);
+
+  // Ruta directa en móvil: aviso de app de escritorio, sin botón de descarga.
+  if (isMobile) {
+    return (
+      <div className="yt-enter yt-safe-x mx-auto flex w-full max-w-[520px] flex-col items-center px-4 pt-10 pb-10 text-center">
+        <CatMascot variant="sorprendido" size={88} />
+        <p className="yt-eyebrow mt-5">Aplicación de escritorio · Windows</p>
+        <h1 className="yt-h1 mt-1">YT to MP3 es para tu PC</h1>
+        <p className="yt-sub mt-2">
+          Esta app solo funciona en el ordenador, así que en el móvil no se muestra la
+          descarga. Ábrela desde tu PC para bajar el instalador.
+        </p>
+        <Link
+          to="/"
+          className="mt-6 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#ffffff] px-5 text-[14px] font-[600] text-[#000000] transition-colors active:bg-[#e5e5ea]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Volver al inicio
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="yt-enter mx-auto flex w-full max-w-[860px] flex-col gap-5 px-4 pt-4 pb-10 sm:px-6">

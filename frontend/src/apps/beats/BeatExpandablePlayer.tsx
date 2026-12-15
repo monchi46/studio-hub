@@ -37,6 +37,7 @@ import {
 } from "../../lib/api";
 import type { BeatComment, BeatTrack, BeatVersion, SampleItem } from "../../lib/types";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
+import { isMascotCoverUrl } from "./mascotCovers";
 
 export function beatTrackToSampleItem(track: BeatTrack, projectTitle: string): SampleItem {
   const ver = track.active_version;
@@ -69,23 +70,71 @@ function formatTimeSec(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function downsamplePeaks(peaks: number[], targetCount = 68): number[] {
+function downsamplePeaks(peaks: number[], targetCount = 84): number[] {
+  let sampled: number[];
   if (peaks.length === 0) {
-    return Array.from({ length: targetCount }, (_, i) => 0.22 + ((i * 19) % 68) / 100);
-  }
-  if (peaks.length <= targetCount) return peaks;
-  const out: number[] = [];
-  const step = peaks.length / targetCount;
-  for (let i = 0; i < targetCount; i++) {
-    const start = Math.floor(i * step);
-    const end = Math.max(start + 1, Math.floor((i + 1) * step));
-    let sum = 0;
-    for (let j = start; j < end && j < peaks.length; j++) {
-      sum += peaks[j];
+    sampled = Array.from({ length: targetCount }, (_, i) => 0.22 + ((i * 19) % 68) / 100);
+  } else if (peaks.length <= targetCount) {
+    sampled = peaks;
+  } else {
+    sampled = [];
+    const step = peaks.length / targetCount;
+    for (let i = 0; i < targetCount; i++) {
+      const start = Math.floor(i * step);
+      const end = Math.max(start + 1, Math.floor((i + 1) * step));
+      let sum = 0;
+      for (let j = start; j < end && j < peaks.length; j++) {
+        sum += peaks[j];
+      }
+      sampled.push(sum / (end - start));
     }
-    out.push(sum / (end - start));
   }
-  return out;
+  // Suavizado con media móvil [0.25, 0.5, 0.25]: la onda deja de verse
+  // dentada entre barras vecinas sin perder los picos.
+  return sampled.map((amp, i) => {
+    const prev = sampled[Math.max(0, i - 1)];
+    const next = sampled[Math.min(sampled.length - 1, i + 1)];
+    return prev * 0.25 + amp * 0.5 + next * 0.25;
+  });
+}
+
+/**
+ * Slider propio gris/blanco (clase .monchi-range en index.css): pista fina
+ * con relleno blanco hasta el valor y thumb circular que crece en hover.
+ * Sigue siendo un <input type="range"> nativo: teclado y accesibilidad
+ * intactos. Se reutiliza en volumen (PC y Edit) y velocidad/varispeed.
+ */
+function MonchiRange({
+  value,
+  min,
+  max,
+  step,
+  ariaLabel,
+  className = "",
+  onChange,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  ariaLabel: string;
+  className?: string;
+  onChange: (value: number) => void;
+}) {
+  const fillPct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  return (
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className={`monchi-range ${className}`}
+      style={{ "--range-fill": `${fillPct}%` } as React.CSSProperties}
+    />
+  );
 }
 
 const ORB_GRADIENTS = [
@@ -165,6 +214,10 @@ export function BeatExpandablePlayer({
   const [pinTimestamp, setPinTimestamp] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  // Arrastre en la onda: ratio 0..1 en preview mientras se arrastra
+  // (null = sin arrastrar). El seek real se hace al soltar.
+  const [scrubRatio, setScrubRatio] = useState<number | null>(null);
+  const scrubPointerIdRef = useRef<number | null>(null);
 
   const activeVer: BeatVersion | null = track?.active_version ?? null;
   const targetSampleId = track ? `beat-${track.id}-${activeVer?.id || "none"}` : "";
@@ -175,6 +228,8 @@ export function BeatExpandablePlayer({
     (isThisTrackLoaded && duration > 0 ? duration : (activeVer?.duration_ms ?? 0) / 1000) || 1;
   const trackTimeSec = isThisTrackLoaded ? currentTime : 0;
   const progressPct = Math.max(0, Math.min(100, (trackTimeSec / trackDurationSec) * 100));
+  const displayPct = scrubRatio !== null ? scrubRatio * 100 : progressPct;
+  const displayTimeSec = scrubRatio !== null ? scrubRatio * trackDurationSec : trackTimeSec;
 
   const onCommentCountChangeRef = useRef(onCommentCountChange);
   onCommentCountChangeRef.current = onCommentCountChange;
@@ -220,7 +275,7 @@ export function BeatExpandablePlayer({
           return Number.isFinite(val) ? val : 0.3;
         })
       : [];
-    return downsamplePeaks(rawPeaks, 68);
+    return downsamplePeaks(rawPeaks, 84);
   }, [activeVer?.peaks]);
 
   if (!open || !track) return null;
@@ -306,10 +361,8 @@ export function BeatExpandablePlayer({
     });
   }
 
-  function handleWaveformClick(e: React.MouseEvent<HTMLDivElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const targetSec = ratio * trackDurationSec;
+  function commitSeekRatio(ratio: number) {
+    const targetSec = Math.max(0, Math.min(1, ratio)) * trackDurationSec;
     if (!isThisTrackLoaded) {
       const queue = allTracks.map((t) => beatTrackToSampleItem(t, projectTitle));
       void playSample(beatTrackToSampleItem(track!, projectTitle), queue, buildMeta()).then(() => {
@@ -318,6 +371,48 @@ export function BeatExpandablePlayer({
     } else {
       seekTo(targetSec);
     }
+  }
+
+  function ratioFromPointer(e: React.PointerEvent<HTMLDivElement>): number {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  }
+
+  // Arrastrar en la onda (PC y móvil, Pointer Events): preview inmediata
+  // del playhead y el minutero; seekTo solo al soltar, para no saturar
+  // el elemento de audio con seeks en cada movimiento.
+  function handleWaveformPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    scrubPointerIdRef.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setScrubRatio(ratioFromPointer(e));
+  }
+
+  function handleWaveformPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (scrubPointerIdRef.current !== e.pointerId) return;
+    setScrubRatio(ratioFromPointer(e));
+  }
+
+  function handleWaveformPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+    if (scrubPointerIdRef.current !== e.pointerId) return;
+    scrubPointerIdRef.current = null;
+    const ratio = ratioFromPointer(e);
+    setScrubRatio(null);
+    if (e.type === "pointerup") commitSeekRatio(ratio);
+  }
+
+  function handleWaveformKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    const stepSec = e.shiftKey ? 10 : 5;
+    let targetSec: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") targetSec = displayTimeSec + stepSec;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") targetSec = displayTimeSec - stepSec;
+    else if (e.key === "Home") targetSec = 0;
+    else if (e.key === "End") targetSec = trackDurationSec;
+    if (targetSec === null) return;
+    e.preventDefault();
+    commitSeekRatio(trackDurationSec > 0 ? targetSec / trackDurationSec : 0);
   }
 
   async function handleSubmitComment(e: React.FormEvent) {
@@ -422,7 +517,11 @@ export function BeatExpandablePlayer({
                 className="h-52 w-52 overflow-hidden rounded-full shadow-[0_18px_45px_rgba(0,0,0,0.65)] sm:h-56 sm:w-56"
                 style={
                   projectMeta?.coverUrl
-                    ? { backgroundColor: "#141416" }
+                    ? {
+                        backgroundColor: isMascotCoverUrl(projectMeta.coverUrl)
+                          ? "#000000"
+                          : "#141416",
+                      }
                     : { background: orbGradientFor(track.id) }
                 }
               >
@@ -430,45 +529,67 @@ export function BeatExpandablePlayer({
                   <img
                     src={projectMeta.coverUrl}
                     alt={projectTitle}
-                    className="h-full w-full object-cover"
+                    className={`h-full w-full ${
+                      isMascotCoverUrl(projectMeta.coverUrl)
+                        ? "object-contain [image-rendering:pixelated]"
+                        : "object-cover"
+                    }`}
                   />
                 )}
               </div>
             </div>
 
-            {/* Onda horizontal con barra amarilla */}
+            {/* Onda arrastrable (seek con Pointer Events, PC y móvil) */}
             <div
               role="slider"
+              tabIndex={0}
               aria-label="Posición de reproducción"
               aria-valuemin={0}
               aria-valuemax={Math.round(trackDurationSec)}
-              aria-valuenow={Math.round(trackTimeSec)}
-              onClick={handleWaveformClick}
-              className="relative flex h-14 w-full cursor-pointer items-center justify-between gap-[2px] select-none"
+              aria-valuenow={Math.round(displayTimeSec)}
+              aria-valuetext={`${formatTimeSec(displayTimeSec)} de ${formatTimeSec(trackDurationSec)}`}
+              onPointerDown={handleWaveformPointerDown}
+              onPointerMove={handleWaveformPointerMove}
+              onPointerUp={handleWaveformPointerEnd}
+              onPointerCancel={handleWaveformPointerEnd}
+              onKeyDown={handleWaveformKeyDown}
+              className={`relative flex h-14 w-full touch-none select-none items-center justify-between gap-[1.5px] rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                scrubRatio !== null ? "cursor-grabbing" : "cursor-grab"
+              }`}
             >
               {bars.map((amp, idx) => {
                 const barPct = ((idx + 0.5) / bars.length) * 100;
-                const played = barPct <= progressPct;
+                const played = barPct <= displayPct;
+                const heightPct = Math.max(
+                  10,
+                  Math.min(100, Math.round(Math.pow(Math.max(0, amp), 0.75) * 100))
+                );
                 return (
                   <span
                     key={idx}
-                    style={{ height: `${Math.max(12, Math.round(amp * 100))}%` }}
-                    className={`flex-1 rounded-full transition-colors ${
-                      played ? "bg-white/95" : "bg-white/25"
-                    }`}
+                    style={{ height: `${heightPct}%` }}
+                    className={`flex-1 rounded-full ${
+                      scrubRatio !== null ? "" : "transition-colors duration-150"
+                    } ${played ? "bg-white/95" : "bg-white/25"}`}
                   />
                 );
               })}
-              {/* Indicador vertical amarillo */}
+              {/* Playhead blanco fino; crece un poco mientras se arrastra */}
               <div
-                className="pointer-events-none absolute inset-y-0 w-[2.5px] -translate-x-1/2 rounded-full bg-[#FACC15] shadow-[0_0_8px_rgba(250,204,21,0.7)]"
-                style={{ left: `${progressPct}%` }}
+                className={`pointer-events-none absolute inset-y-0 -translate-x-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.45)] ${
+                  scrubRatio !== null ? "w-[3px]" : "w-[2px]"
+                }`}
+                style={{ left: `${displayPct}%` }}
               />
             </div>
 
-            {/* Minutero centrado */}
-            <div className="mt-3 text-center font-mono text-xs tabular-nums text-white/70">
-              {formatTimeSec(trackTimeSec)} / {formatTimeSec(trackDurationSec)}
+            {/* Minutero centrado (preview en blanco mientras se arrastra) */}
+            <div
+              className={`mt-3 text-center font-mono text-xs tabular-nums ${
+                scrubRatio !== null ? "text-white" : "text-white/70"
+              }`}
+            >
+              {formatTimeSec(displayTimeSec)} / {formatTimeSec(trackDurationSec)}
             </div>
 
             {audioError && isThisTrackLoaded && (
@@ -530,7 +651,7 @@ export function BeatExpandablePlayer({
                 aria-label="Repetir en bucle"
                 title="Repetir"
                 className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
-                  isLooping ? "text-[#FACC15]" : "text-white/55 hover:text-white"
+                  isLooping ? "text-white" : "text-white/55 hover:text-white"
                 }`}
               >
                 <Repeat className="h-5 w-5" />
@@ -550,15 +671,14 @@ export function BeatExpandablePlayer({
                   <Volume2 className="h-4 w-4" />
                 )}
               </button>
-              <input
-                type="range"
+              <MonchiRange
                 min={0}
                 max={1}
                 step={0.01}
-                aria-label="Volumen"
+                ariaLabel="Volumen"
                 value={isMuted ? 0 : volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                className="h-1.5 w-36 cursor-pointer accent-[#FACC15]"
+                onChange={setVolume}
+                className="w-36"
               />
               <span className="w-8 text-right font-mono text-[11px] tabular-nums text-white/50">
                 {Math.round((isMuted ? 0 : volume) * 100)}%
@@ -735,7 +855,7 @@ export function BeatExpandablePlayer({
                                 setActiveTab("player");
                               }
                             }}
-                            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-[#FACC15]"
+                            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-white/80"
                           >
                             <Clock className="h-2.5 w-2.5" />
                             {formatTimeSec(c.timestamp_sec)}
@@ -784,7 +904,7 @@ export function BeatExpandablePlayer({
                       type="checkbox"
                       checked={pinTimestamp}
                       onChange={(e) => setPinTimestamp(e.target.checked)}
-                      className="accent-[#FACC15]"
+                      className="accent-white"
                     />
                     <span>{isThisTrackLoaded ? formatTimeSec(trackTimeSec) : "Marca"}</span>
                   </label>
@@ -832,14 +952,14 @@ export function BeatExpandablePlayer({
                   1.0x
                 </button>
               </div>
-              <input
-                type="range"
-                min="0.5"
-                max="1.5"
-                step="0.01"
+              <MonchiRange
+                min={0.5}
+                max={1.5}
+                step={0.01}
+                ariaLabel="Velocidad de reproducción"
                 value={playbackRate}
-                onChange={(e) => setPlaybackRate(Number(e.target.value))}
-                className="w-full accent-[#FACC15]"
+                onChange={setPlaybackRate}
+                className="w-full"
               />
               <label className="flex cursor-pointer items-center justify-between text-xs text-white/75">
                 <span>Modo Varispeed (cambia el tono)</span>
@@ -847,7 +967,7 @@ export function BeatExpandablePlayer({
                   type="checkbox"
                   checked={varispeed}
                   onChange={(e) => setVarispeed(e.target.checked)}
-                  className="accent-[#FACC15]"
+                  className="accent-white"
                 />
               </label>
 
@@ -877,15 +997,14 @@ export function BeatExpandablePlayer({
                     )}
                   </button>
                 </div>
-                <input
-                  type="range"
+                <MonchiRange
                   min={0}
                   max={1}
                   step={0.01}
-                  aria-label="Volumen"
+                  ariaLabel="Volumen"
                   value={isMuted ? 0 : volume}
-                  onChange={(e) => setVolume(Number(e.target.value))}
-                  className="w-full accent-[#FACC15]"
+                  onChange={setVolume}
+                  className="w-full"
                 />
               </div>
             </div>
@@ -926,7 +1045,7 @@ export function BeatExpandablePlayer({
           >
             <MessageCircle className="h-4 w-4" />
             {track.comment_count > 0 && (
-              <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-[#FACC15]" />
+              <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-white" />
             )}
           </button>
           {(mp3DownloadUrl || originalDownloadUrl) && (

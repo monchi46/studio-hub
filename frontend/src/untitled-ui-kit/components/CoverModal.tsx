@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import { WebGLVisualStudio } from "./WebGLVisualStudio";
 import type { ShaderPresetId } from "../shaders/visualShaders";
 
+/** GIF preset del gato (/mascot/*.gif): se pinta entero, sin recortar. */
+const isMascotCover = (url: string) => /\/mascot\/[^/]+\.gif($|\?)/.test(url);
+
 export interface CoverVersion {
   id: string;
   url: string;
@@ -186,14 +189,20 @@ export const CoverModal: React.FC<CoverModalProps> = ({
                       ? "2px solid var(--untitled-label-primary)"
                       : "1px solid var(--untitled-border-subtle)",
                   cursor: "pointer",
-                  background: "var(--untitled-bg-surface)",
+                  background: isMascotCover(c.url) ? "#000000" : "var(--untitled-bg-surface)",
                 }}
               >
                 <img
                   src={c.url}
                   alt=""
                   loading="lazy"
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: isMascotCover(c.url) ? "contain" : "cover",
+                    imageRendering: isMascotCover(c.url) ? "pixelated" : undefined,
+                    display: "block",
+                  }}
                 />
               </button>
             ))}
@@ -206,7 +215,8 @@ export const CoverModal: React.FC<CoverModalProps> = ({
               aspectRatio: "1 / 1",
               borderRadius: 16,
               overflow: "hidden",
-              background: "var(--untitled-bg-surface)",
+              background:
+                active && isMascotCover(active.url) ? "#000000" : "var(--untitled-bg-surface)",
               flexShrink: 0,
             }}
           >
@@ -225,7 +235,13 @@ export const CoverModal: React.FC<CoverModalProps> = ({
                 <img
                   src={active.url}
                   alt=""
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: isMascotCover(active.url) ? "contain" : "cover",
+                    imageRendering: isMascotCover(active.url) ? "pixelated" : undefined,
+                    display: "block",
+                  }}
                 />
               )
             )}
@@ -260,7 +276,7 @@ export const CoverModal: React.FC<CoverModalProps> = ({
               Upload
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,.gif"
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
