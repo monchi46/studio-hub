@@ -476,13 +476,13 @@ export function BeatExpandablePlayer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#0B0B0D]/95 px-4 pb-6 pt-4 text-white backdrop-blur-2xl"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-between gap-3 overflow-y-auto overscroll-contain bg-[#0B0B0D]/95 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] pt-[max(1rem,env(safe-area-inset-top,0px))] text-white backdrop-blur-2xl"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       {/* Barra superior discreta para cerrar */}
-      <div className="flex w-full max-w-[400px] items-center justify-between">
+      <div className="flex w-full max-w-[400px] shrink-0 items-center justify-between">
         <span className="text-[11px] font-medium uppercase tracking-widest text-white/40">
           Reproduciendo
         </span>
@@ -490,14 +490,14 @@ export function BeatExpandablePlayer({
           type="button"
           onClick={onClose}
           aria-label="Cerrar reproductor"
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/75 transition-colors hover:bg-white/20 hover:text-white"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white/75 transition-colors hover:bg-white/20 hover:text-white md:h-8 md:w-8"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Tarjeta central estilo [untitled] */}
-      <div className="my-auto flex w-full max-w-[400px] flex-col justify-between rounded-[28px] border border-white/[0.07] bg-[#1C1C1E]/95 px-6 py-7 shadow-2xl">
+      <div className="my-auto flex w-full max-w-[400px] shrink-0 flex-col justify-between rounded-[28px] border border-white/[0.07] bg-[#1C1C1E]/95 px-6 py-7 shadow-2xl">
         {/* Cabecera centrada */}
         <div className="text-center">
           <h2 className="truncate font-sans text-[18px] font-semibold tracking-tight text-white">
@@ -603,7 +603,7 @@ export function BeatExpandablePlayer({
                 onClick={handleShareBeat}
                 aria-label="Compartir"
                 title={copiedShare ? "Enlace copiado" : "Compartir"}
-                className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:text-white"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white/75 transition-colors hover:text-white md:h-10 md:w-10"
               >
                 {copiedShare ? (
                   <Check className="h-5 w-5 text-emerald-400" />
@@ -616,7 +616,7 @@ export function BeatExpandablePlayer({
                 type="button"
                 onClick={handlePrevTrack}
                 aria-label="Anterior"
-                className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white md:h-10 md:w-10"
               >
                 <SkipBack className="h-6 w-6 fill-current" />
               </button>
@@ -640,7 +640,7 @@ export function BeatExpandablePlayer({
                 type="button"
                 onClick={handleNextTrack}
                 aria-label="Siguiente"
-                className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white/85 transition-colors hover:text-white md:h-10 md:w-10"
               >
                 <SkipForward className="h-6 w-6 fill-current" />
               </button>
@@ -650,9 +650,9 @@ export function BeatExpandablePlayer({
                 onClick={() => setIsLooping(!isLooping)}
                 aria-label="Repetir en bucle"
                 title="Repetir"
-                className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
                   isLooping ? "text-white" : "text-white/55 hover:text-white"
-                }`}
+                } md:h-10 md:w-10`}
               >
                 <Repeat className="h-5 w-5" />
               </button>
@@ -688,13 +688,13 @@ export function BeatExpandablePlayer({
         )}
 
         {activeTab === "queue" && (
-          <div className="mt-5 max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
+          <div className="mt-5 max-h-[340px] space-y-1.5 overflow-y-auto overscroll-contain pr-1">
             <div className="mb-2 flex items-center justify-between text-xs text-white/50">
               <span>Pistas del proyecto ({allTracks.length})</span>
               <button
                 type="button"
                 onClick={() => setActiveTab("player")}
-                className="text-white/80 hover:text-white"
+                className="inline-flex min-h-[44px] items-center px-2 text-white/80 hover:text-white md:min-h-0"
               >
                 Volver
               </button>
@@ -717,7 +717,7 @@ export function BeatExpandablePlayer({
                     });
                     setActiveTab("player");
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
                     active ? "bg-white/15 text-white" : "text-white/70 hover:bg-white/[0.06]"
                   }`}
                 >
@@ -740,7 +740,7 @@ export function BeatExpandablePlayer({
               <button
                 type="button"
                 onClick={() => setActiveTab("player")}
-                className="text-white/80 hover:text-white"
+                className="inline-flex min-h-[44px] items-center px-2 text-white/80 hover:text-white md:min-h-0"
               >
                 Volver
               </button>
@@ -807,7 +807,7 @@ export function BeatExpandablePlayer({
                     },
                   }}
                   onClick={onClose}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90"
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90 md:min-h-0"
                 >
                   <Film className="h-3.5 w-3.5" />
                   Crear visual 9:16
@@ -824,13 +824,13 @@ export function BeatExpandablePlayer({
               <button
                 type="button"
                 onClick={() => setActiveTab("player")}
-                className="text-white/80 hover:text-white"
+                className="inline-flex min-h-[44px] items-center px-2 text-white/80 hover:text-white md:min-h-0"
               >
                 Volver
               </button>
             </div>
 
-            <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-52 space-y-2 overflow-y-auto overscroll-contain pr-1">
               {loadingComments ? (
                 <p className="py-4 text-center text-xs text-white/45">Cargando...</p>
               ) : comments.length === 0 ? (
@@ -855,7 +855,7 @@ export function BeatExpandablePlayer({
                                 setActiveTab("player");
                               }
                             }}
-                            className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-white/80"
+                            className="relative inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-white/80 after:absolute after:inset-[-12px_-6px] after:content-[''] md:after:hidden"
                           >
                             <Clock className="h-2.5 w-2.5" />
                             {formatTimeSec(c.timestamp_sec)}
@@ -869,7 +869,7 @@ export function BeatExpandablePlayer({
                       <button
                         type="button"
                         onClick={() => void handleDeleteComment(c.id)}
-                        className="rounded-full p-1 text-white/40 hover:text-rose-400"
+                        className="relative shrink-0 rounded-full p-1 text-white/40 after:absolute after:inset-[-10px] after:content-[''] hover:text-rose-400 md:after:hidden"
                         aria-label="Eliminar comentario"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -888,6 +888,8 @@ export function BeatExpandablePlayer({
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="Tu nombre (opcional)"
+                    autoComplete="name"
+                    enterKeyHint="next"
                     className="w-full rounded-full border border-white/10 bg-white/[0.06] px-4 py-2 text-xs text-white placeholder-white/40 focus:outline-none"
                   />
                 )}
@@ -897,9 +899,10 @@ export function BeatExpandablePlayer({
                     value={commentBody}
                     onChange={(e) => setCommentBody(e.target.value)}
                     placeholder="Escribe una nota..."
+                    enterKeyHint="send"
                     className="min-w-0 flex-1 rounded-full border border-white/10 bg-white/[0.06] px-4 py-2 text-xs text-white placeholder-white/40 focus:outline-none"
                   />
-                  <label className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-white/60">
+                  <label className="flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 text-[11px] text-white/60 md:min-h-0">
                     <input
                       type="checkbox"
                       checked={pinTimestamp}
@@ -911,7 +914,7 @@ export function BeatExpandablePlayer({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:opacity-40"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:opacity-40 md:h-8 md:w-8"
                     aria-label="Enviar comentario"
                   >
                     <Send className="h-3.5 w-3.5" />
@@ -929,7 +932,7 @@ export function BeatExpandablePlayer({
               <button
                 type="button"
                 onClick={() => setActiveTab("player")}
-                className="text-white/80 hover:text-white"
+                className="inline-flex min-h-[44px] items-center px-2 text-white/80 hover:text-white md:min-h-0"
               >
                 Volver
               </button>
@@ -946,7 +949,7 @@ export function BeatExpandablePlayer({
                 <button
                   type="button"
                   onClick={() => setPlaybackRate(1.0)}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10 md:min-h-0"
                 >
                   <RotateCcw className="h-3 w-3" />
                   1.0x
@@ -961,7 +964,7 @@ export function BeatExpandablePlayer({
                 onChange={setPlaybackRate}
                 className="w-full"
               />
-              <label className="flex cursor-pointer items-center justify-between text-xs text-white/75">
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between text-xs text-white/75 md:min-h-0">
                 <span>Modo Varispeed (cambia el tono)</span>
                 <input
                   type="checkbox"
@@ -982,7 +985,7 @@ export function BeatExpandablePlayer({
                   <button
                     type="button"
                     onClick={toggleMute}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:bg-white/10 md:min-h-0"
                   >
                     {isMuted || volume === 0 ? (
                       <>
@@ -1013,13 +1016,13 @@ export function BeatExpandablePlayer({
       </div>
 
       {/* Barra inferior flotante estilo [untitled] */}
-      <div className="flex w-full max-w-[400px] items-center justify-between gap-3">
+      <div className="flex w-full max-w-[400px] shrink-0 items-center justify-between gap-3">
         <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#1C1C1E]/95 p-1.5 shadow-lg">
           <button
             type="button"
             onClick={() => toggleTab("queue")}
             aria-label="Lista de pistas"
-            className={`flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors md:h-9 ${
               activeTab === "queue" ? "bg-white/15 text-white" : "text-white/70 hover:text-white"
             }`}
           >
@@ -1029,7 +1032,7 @@ export function BeatExpandablePlayer({
             type="button"
             onClick={() => toggleTab("info")}
             aria-label="Detalles y versiones"
-            className={`flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors md:h-9 ${
               activeTab === "info" ? "bg-white/15 text-white" : "text-white/70 hover:text-white"
             }`}
           >
@@ -1039,7 +1042,7 @@ export function BeatExpandablePlayer({
             type="button"
             onClick={() => toggleTab("comments")}
             aria-label="Comentarios"
-            className={`relative flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+            className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-colors md:h-9 ${
               activeTab === "comments" ? "bg-white/15 text-white" : "text-white/70 hover:text-white"
             }`}
           >

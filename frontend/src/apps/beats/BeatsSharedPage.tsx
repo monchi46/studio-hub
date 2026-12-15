@@ -193,7 +193,7 @@ export default function BeatsSharedPage() {
   if (loading) {
     return (
       <div
-        className="beats-theme min-h-screen px-4 py-12"
+        className="beats-theme min-h-dvh px-4 py-12"
         data-theme="dark"
         data-beats-theme="dark"
       >
@@ -210,7 +210,7 @@ export default function BeatsSharedPage() {
   if (!data) {
     return (
       <div
-        className="beats-theme min-h-screen px-4 py-12"
+        className="beats-theme min-h-dvh px-4 py-12"
         data-theme="dark"
         data-beats-theme="dark"
       >
@@ -224,7 +224,7 @@ export default function BeatsSharedPage() {
   if (data.requires_password) {
     return (
       <div
-        className="beats-theme flex min-h-screen items-center justify-center px-4 py-16"
+        className="beats-theme flex min-h-dvh items-center justify-center px-4 py-16"
         data-theme="dark"
         data-beats-theme="dark"
       >
@@ -291,7 +291,7 @@ export default function BeatsSharedPage() {
 
   return (
     <div
-      className="beats-theme min-h-screen pb-32"
+      className="beats-theme min-h-dvh pb-32"
       data-theme="dark"
       data-beats-theme="dark"
     >
@@ -302,7 +302,7 @@ export default function BeatsSharedPage() {
           borderColor: "var(--untitled-border-subtle)",
         }}
       >
-        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex min-h-12 max-w-4xl items-center justify-between px-4 pt-[env(safe-area-inset-top,0px)] sm:px-6">
           <span className="text-[15px] font-medium text-[var(--untitled-label-primary)]">
             MonchiHub · Beats
           </span>
@@ -438,7 +438,7 @@ export default function BeatsSharedPage() {
                   <button
                     type="button"
                     onClick={() => setExpandedTrack(track)}
-                    className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-xs text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                    className="inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded-[10px] px-2.5 text-xs text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)] md:h-8 md:min-w-0"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
                     {track.comment_count > 0 && <span>{track.comment_count}</span>}
@@ -470,7 +470,7 @@ export default function BeatsSharedPage() {
                     type="button"
                     onClick={() => setDetailsTrack(track)}
                     title="Track details (•••)"
-                    className="flex h-8 w-8 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                    className="flex h-11 w-11 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)] md:h-8 md:w-8"
                   >
                     <MoreHorizontal className="h-4 w-4" />
                   </button>

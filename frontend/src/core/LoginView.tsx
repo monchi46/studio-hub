@@ -90,6 +90,11 @@ export function StudioAuthForm({
           type="text"
           required
           minLength={2}
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
           label="Usuario"
           placeholder="Monchi808"
           value={username}
@@ -102,6 +107,8 @@ export function StudioAuthForm({
           type="password"
           required
           minLength={4}
+          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          enterKeyHint="go"
           label={mode === "login" ? "Contraseña" : "Contraseña deseada"}
           placeholder="Mínimo 4 caracteres"
           value={password}
@@ -169,7 +176,7 @@ export function LoginView({
   contextLabel?: string;
 }) {
   return (
-    <main className="yt-enter mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+    <main className="yt-enter mx-auto flex min-h-[calc(100dvh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
       <SurfaceCard padding="lg">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">

@@ -3,6 +3,8 @@ import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 const DEFAULT_FPS = 30;
 const AUDIO_BITRATE = 192_000;
 const FFMPEG_CORE_BASE = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+/** Muestras PCM por access unit AAC-LC. */
+const AAC_FRAME_SAMPLES = 1024;
 
 export interface ExportMp4Options {
   canvas: HTMLCanvasElement;
@@ -20,20 +22,415 @@ export interface ExportMp4Options {
   onProgress: (percent: number, stage: string) => void;
 }
 
-/** ¿El MP4 lleva pista de audio AAC? Busca las cajas mp4a/soun en los bytes. */
-export async function mp4HasAudioTrack(blob: Blob): Promise<boolean> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const has = (tag: string) => {
-    const t = [...tag].map((c) => c.charCodeAt(0));
-    outer: for (let i = 0; i + 4 <= bytes.length; i++) {
-      for (let k = 0; k < 4; k++) if (bytes[i + k] !== t[k]) continue outer;
-      return true;
-    }
-    return false;
-  };
-  return has("mp4a") && has("soun");
+export type ExportEngine = "webcodecs" | "mediarecorder-mp4" | "ffmpeg-wasm";
+
+export interface Mp4AudioReport {
+  ok: boolean;
+  reasons: string[];
+  sampleRate: number | null;
+  channels: number | null;
+  ascSampleRate: number | null;
+  ascChannels: number | null;
+  ascObjectType: number | null;
+  sampleCount: number;
+  audioBytes: number;
+  trackDurationSec: number | null;
+  fragmented: boolean;
 }
 
+export interface ExportMp4Result {
+  blob: Blob;
+  engine: ExportEngine;
+  audio: Mp4AudioReport;
+  /** Fallos de los motores anteriores si se llegó a un respaldo. */
+  attempts: string[];
+}
+
+/** Error que no tiene sentido reintentar con otro motor (p. ej. fuente en silencio). */
+class FatalExportError extends Error {}
+
+// ---------------------------------------------------------------------------
+// AudioSpecificConfig (ASC) propio: NO confiar en decoderConfig.description
+// ---------------------------------------------------------------------------
+// Safari 26 (iOS) estrenó AudioEncoder, pero su AAC devuelve una
+// `description` incorrecta: un ES_Descriptor completo (~39 bytes) en vez del
+// AudioSpecificConfig de 2 bytes. mp4-muxer lo envuelve tal cual dentro del
+// esds y los reproductores leen cosas como "22050 Hz, 0 canales" y descartan
+// la pista: MP4 con cajas mp4a/soun presentes pero sin audio audible
+// (WebKit 302253; workaround equivalente en Mediabunny >= 1.61.6).
+// Como nosotros fijamos la configuración (AAC-LC, sampleRate, canales),
+// sintetizamos el ASC y lo usamos siempre, en todos los navegadores.
+
+const AAC_SAMPLE_RATES = [
+  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000,
+  11025, 8000, 7350,
+];
+
+export function buildAacAsc(sampleRate: number, channels: number): Uint8Array {
+  const objectType = 2; // AAC-LC
+  const srIndex = AAC_SAMPLE_RATES.indexOf(sampleRate);
+  if (srIndex >= 0) {
+    const bits = (objectType << 11) | (srIndex << 7) | (channels << 3);
+    return new Uint8Array([(bits >> 8) & 0xff, bits & 0xff]);
+  }
+  // samplingFrequencyIndex = 0xF -> frecuencia explícita de 24 bits.
+  const bits =
+    (objectType << 27) | (0xf << 23) | ((sampleRate & 0xffffff) << 0);
+  const head = new Uint8Array([
+    (bits >>> 24) & 0xff,
+    (bits >>> 16) & 0xff,
+    (bits >>> 8) & 0xff,
+    bits & 0xff,
+  ]);
+  // channelConfiguration (4 bits) + GASpecificConfig mínimo (3 bits a 0),
+  // empaquetado tras los 32 bits anteriores: total 39 bits -> 5 bytes.
+  const out = new Uint8Array(5);
+  out.set(head, 0);
+  out[4] = (channels & 0xf) << 4;
+  return out;
+}
+
+export function parseAacAsc(
+  bytes: Uint8Array
+): { objectType: number; sampleRate: number; channels: number } | null {
+  if (bytes.length < 2) return null;
+  let pos = 0;
+  const read = (n: number): number => {
+    let v = 0;
+    for (let i = 0; i < n; i++) {
+      const byte = bytes[pos >> 3];
+      if (byte === undefined) return -1;
+      v = (v << 1) | ((byte >> (7 - (pos & 7))) & 1);
+      pos++;
+    }
+    return v;
+  };
+  let objectType = read(5);
+  if (objectType === 31) objectType = 32 + read(6);
+  const srIndex = read(4);
+  const sampleRate =
+    srIndex === 0xf ? read(24) : (AAC_SAMPLE_RATES[srIndex] ?? -1);
+  const channels = read(4);
+  if (objectType < 0 || sampleRate <= 0 || channels < 0) return null;
+  return { objectType, sampleRate, channels };
+}
+
+/**
+ * WebKit puede entregar los paquetes AAC con cabecera ADTS aunque se pida
+ * formato crudo; dentro de un MP4 eso se reproduce como silencio en el
+ * decodificador estricto de Apple. Si hay syncword ADTS, se retira la
+ * cabecera (7 bytes, 9 si lleva CRC) y queda el access unit crudo.
+ */
+export function stripAdtsHeader(data: Uint8Array): Uint8Array {
+  if (data.length < 9) return data;
+  const isAdts =
+    data[0] === 0xff && (data[1] & 0xf6) === 0xf0 && (data[2] & 0xc0) !== 0xc0;
+  if (!isAdts) return data;
+  const protectionAbsent = data[1] & 0x01;
+  const headerLen = protectionAbsent ? 7 : 9;
+  const frameLength = ((data[3] & 0x03) << 11) | (data[4] << 3) | (data[5] >> 5);
+  if (frameLength <= headerLen || frameLength > data.length) return data;
+  return data.subarray(headerLen, frameLength);
+}
+
+// ---------------------------------------------------------------------------
+// Inspección profunda del MP4: cajas, esds/ASC, nº de muestras y duración
+// ---------------------------------------------------------------------------
+// Sustituye a la antigua comprobación "existen los bytes mp4a y soun", que
+// daba por bueno un MP4 cuya pista los reproductores descartan.
+
+interface BoxInfo {
+  type: string;
+  start: number; // inicio de la caja (incluye cabecera)
+  headerSize: number;
+  end: number;
+}
+
+function readBoxes(bytes: Uint8Array, start: number, end: number): BoxInfo[] {
+  const boxes: BoxInfo[] = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = start;
+  while (pos + 8 <= end) {
+    let size = view.getUint32(pos);
+    const type = String.fromCharCode(
+      bytes[pos + 4],
+      bytes[pos + 5],
+      bytes[pos + 6],
+      bytes[pos + 7]
+    );
+    let headerSize = 8;
+    if (size === 1) {
+      if (pos + 16 > end) break;
+      size = Number(view.getBigUint64(pos + 8));
+      headerSize = 16;
+    } else if (size === 0) {
+      size = end - pos;
+    }
+    if (size < headerSize || pos + size > end + 8) break;
+    boxes.push({ type, start: pos, headerSize, end: Math.min(pos + size, end) });
+    pos += size;
+  }
+  return boxes;
+}
+
+function findChild(
+  bytes: Uint8Array,
+  parent: BoxInfo,
+  type: string
+): BoxInfo | null {
+  const children = readBoxes(bytes, parent.start + parent.headerSize, parent.end);
+  return children.find((b) => b.type === type) ?? null;
+}
+
+/** Extrae el AudioSpecificConfig del DecoderSpecificInfo (tag 0x05) del esds. */
+function ascFromEsds(bytes: Uint8Array, esds: BoxInfo): Uint8Array | null {
+  let pos = esds.start + esds.headerSize + 4; // version/flags
+  const end = esds.end;
+  const readDescriptor = (
+    p: number
+  ): { tag: number; payloadStart: number; payloadEnd: number } | null => {
+    if (p >= end) return null;
+    const tag = bytes[p];
+    let q = p + 1;
+    let length = 0;
+    for (let i = 0; i < 4 && q < end; i++) {
+      const b = bytes[q++];
+      length = (length << 7) | (b & 0x7f);
+      if ((b & 0x80) === 0) break;
+    }
+    return { tag, payloadStart: q, payloadEnd: Math.min(q + length, end) };
+  };
+  const walk = (p: number, limit: number): Uint8Array | null => {
+    while (p < limit) {
+      const d = readDescriptor(p);
+      if (!d) return null;
+      if (d.tag === 0x05) {
+        return bytes.subarray(d.payloadStart, d.payloadEnd);
+      }
+      if (d.tag === 0x03) {
+        // ES_Descriptor: ES_ID(2) + flags(1) [+ campos según flags]
+        let inner = d.payloadStart + 3;
+        const flags = bytes[d.payloadStart + 2] ?? 0;
+        if (flags & 0x80) inner += 2;
+        if (flags & 0x40) inner += 1 + (bytes[inner] ?? 0);
+        if (flags & 0x20) inner += 2;
+        const found = walk(inner, d.payloadEnd);
+        if (found) return found;
+      } else if (d.tag === 0x04) {
+        // DecoderConfigDescriptor: 13 bytes fijos antes de los anidados.
+        const found = walk(d.payloadStart + 13, d.payloadEnd);
+        if (found) return found;
+      }
+      p = d.payloadEnd;
+    }
+    return null;
+  };
+  return walk(pos, end);
+}
+
+export function inspectMp4Audio(bytes: Uint8Array): Mp4AudioReport {
+  const report: Mp4AudioReport = {
+    ok: false,
+    reasons: [],
+    sampleRate: null,
+    channels: null,
+    ascSampleRate: null,
+    ascChannels: null,
+    ascObjectType: null,
+    sampleCount: 0,
+    audioBytes: 0,
+    trackDurationSec: null,
+    fragmented: false,
+  };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const top = readBoxes(bytes, 0, bytes.length);
+  report.fragmented = top.some((b) => b.type === "moof");
+  const moov = top.find((b) => b.type === "moov");
+  if (!moov) {
+    report.reasons.push("sin caja moov");
+    return report;
+  }
+  const traks = readBoxes(bytes, moov.start + moov.headerSize, moov.end).filter(
+    (b) => b.type === "trak"
+  );
+  for (const trak of traks) {
+    const mdia = findChild(bytes, trak, "mdia");
+    if (!mdia) continue;
+    const hdlr = findChild(bytes, mdia, "hdlr");
+    if (!hdlr) continue;
+    const handler = String.fromCharCode(
+      bytes[hdlr.start + hdlr.headerSize + 8],
+      bytes[hdlr.start + hdlr.headerSize + 9],
+      bytes[hdlr.start + hdlr.headerSize + 10],
+      bytes[hdlr.start + hdlr.headerSize + 11]
+    );
+    if (handler !== "soun") continue;
+
+    const mdhd = findChild(bytes, mdia, "mdhd");
+    if (mdhd) {
+      const p = mdhd.start + mdhd.headerSize;
+      const version = bytes[p];
+      const timescale =
+        version === 1 ? view.getUint32(p + 20) : view.getUint32(p + 12);
+      const duration =
+        version === 1
+          ? Number(view.getBigUint64(p + 24))
+          : view.getUint32(p + 16);
+      if (timescale > 0 && duration > 0) {
+        report.trackDurationSec = duration / timescale;
+      }
+    }
+
+    const minf = findChild(bytes, mdia, "minf");
+    const stbl = minf ? findChild(bytes, minf, "stbl") : null;
+    if (!stbl) {
+      report.reasons.push("pista soun sin stbl");
+      return report;
+    }
+    const stsd = findChild(bytes, stbl, "stsd");
+    const entry = stsd
+      ? readBoxes(bytes, stsd.start + stsd.headerSize + 8, stsd.end)[0]
+      : undefined;
+    if (!entry || entry.type !== "mp4a") {
+      report.reasons.push(
+        `sample entry de audio no es mp4a (${entry?.type ?? "ninguno"})`
+      );
+      return report;
+    }
+    const ep = entry.start + entry.headerSize;
+    const entryVersion = view.getUint16(ep + 8);
+    report.channels = view.getUint16(ep + 16);
+    report.sampleRate = view.getUint32(ep + 24) / 65536;
+    // Hijos del mp4a: tras 28 bytes (v0) o 44 (v1 QuickTime).
+    const childStart = ep + (entryVersion === 1 ? 44 : 28);
+    let esds = readBoxes(bytes, childStart, entry.end).find(
+      (b) => b.type === "esds"
+    );
+    if (!esds) {
+      // Respaldo: buscar la caja esds dentro del propio sample entry.
+      esds = readBoxes(bytes, ep + 28, entry.end).find((b) => b.type === "esds");
+    }
+    if (!esds) {
+      report.reasons.push("mp4a sin caja esds");
+      return report;
+    }
+    const asc = ascFromEsds(bytes, esds);
+    if (!asc || asc.length === 0) {
+      report.reasons.push("esds sin AudioSpecificConfig");
+      return report;
+    }
+    const parsed = parseAacAsc(asc);
+    if (!parsed) {
+      report.reasons.push(
+        `AudioSpecificConfig ilegible (${asc.length} bytes: ${[...asc.slice(0, 8)]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join(" ")})`
+      );
+      return report;
+    }
+    report.ascObjectType = parsed.objectType;
+    report.ascSampleRate = parsed.sampleRate;
+    report.ascChannels = parsed.channels;
+
+    const stsz = findChild(bytes, stbl, "stsz");
+    if (stsz) {
+      const p = stsz.start + stsz.headerSize;
+      const sampleSize = view.getUint32(p + 4);
+      report.sampleCount = view.getUint32(p + 8);
+      if (sampleSize > 0) {
+        report.audioBytes = sampleSize * report.sampleCount;
+      } else {
+        for (let i = 0; i < report.sampleCount; i++) {
+          const off = p + 12 + i * 4;
+          if (off + 4 > stsz.end) break;
+          report.audioBytes += view.getUint32(off);
+        }
+      }
+    }
+    report.ok = true;
+    return report;
+  }
+  report.reasons.push("sin pista de audio (hdlr soun)");
+  return report;
+}
+
+function validateMp4Audio(
+  report: Mp4AudioReport,
+  expected: { sampleRate?: number; channels?: number; durationSec: number },
+  strict: boolean
+): string[] {
+  const reasons = [...report.reasons];
+  if (!report.ok) return reasons;
+  if (report.ascObjectType !== 2) {
+    reasons.push(`ASC objectType ${report.ascObjectType} (esperado 2 AAC-LC)`);
+  }
+  if (!report.ascChannels || report.ascChannels < 1) {
+    reasons.push(`ASC con ${report.ascChannels} canales`);
+  }
+  if (expected.channels && report.ascChannels !== expected.channels) {
+    reasons.push(
+      `ASC ${report.ascChannels} canales, esperados ${expected.channels}`
+    );
+  }
+  if (
+    expected.sampleRate &&
+    report.ascSampleRate &&
+    Math.abs(report.ascSampleRate - expected.sampleRate) > 1
+  ) {
+    reasons.push(
+      `ASC ${report.ascSampleRate} Hz, esperados ${expected.sampleRate} Hz`
+    );
+  }
+  if (!report.fragmented) {
+    const sr = report.ascSampleRate || expected.sampleRate || 48000;
+    const expectedSamples = (expected.durationSec * sr) / AAC_FRAME_SAMPLES;
+    if (report.sampleCount < Math.max(10, expectedSamples * 0.7)) {
+      reasons.push(
+        `solo ${report.sampleCount} muestras AAC para ${expected.durationSec.toFixed(1)} s`
+      );
+    }
+    if (report.audioBytes < expected.durationSec * 4000) {
+      reasons.push(
+        `pista AAC de solo ${report.audioBytes} bytes para ${expected.durationSec.toFixed(1)} s`
+      );
+    }
+    if (
+      strict &&
+      report.trackDurationSec !== null &&
+      Math.abs(report.trackDurationSec - expected.durationSec) >
+        Math.max(1.5, expected.durationSec * 0.25)
+    ) {
+      reasons.push(
+        `duración de pista ${report.trackDurationSec.toFixed(2)} s, esperada ${expected.durationSec.toFixed(2)} s`
+      );
+    }
+  }
+  return reasons;
+}
+
+async function assertMp4Audio(
+  blob: Blob,
+  expected: { sampleRate?: number; channels?: number; durationSec: number },
+  strict: boolean,
+  engineLabel: string
+): Promise<Mp4AudioReport> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const report = inspectMp4Audio(bytes);
+  const reasons = validateMp4Audio(report, expected, strict);
+  if (reasons.length > 0) {
+    throw new Error(
+      `${engineLabel}: MP4 sin audio válido (${reasons.join("; ")})`
+    );
+  }
+  return report;
+}
+
+/** Compatibilidad: ahora exige pista AAC estructuralmente válida. */
+export async function mp4HasAudioTrack(blob: Blob): Promise<boolean> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const report = inspectMp4Audio(bytes);
+  return report.ok && (report.ascChannels ?? 0) >= 1;
+}
 const FFT_N = 256;
 const HANN_WINDOW = new Float32Array(FFT_N);
 for (let i = 0; i < FFT_N; i++) {
@@ -111,6 +508,12 @@ function computeFftBinsAtTime(
   return binsOut;
 }
 
+
+interface WebCodecsPlan {
+  avcCodec: string;
+  audioConfig: AudioEncoderConfig;
+}
+
 async function probeWebCodecsMp4Support(
   width: number,
   height: number,
@@ -118,20 +521,50 @@ async function probeWebCodecsMp4Support(
   channels: number,
   fps: number,
   videoBitrate: number
-): Promise<string | null> {
+): Promise<WebCodecsPlan | null> {
+  // Safari < 26: VideoEncoder sí, AudioEncoder no -> respaldo.
   if (typeof VideoEncoder === "undefined" || typeof AudioEncoder === "undefined") {
     return null;
   }
   try {
-    const audioSup = await AudioEncoder.isConfigSupported({
-      codec: "mp4a.40.2",
-      sampleRate,
-      numberOfChannels: channels,
-      bitrate: AUDIO_BITRATE,
-    });
-    if (!audioSup.supported) return null;
+    // Probar EXACTAMENTE la configuración que se va a usar, incluido el
+    // diccionario aac; antes se probaba sin él y configure() podía fallar
+    // (o entregar ADTS) en WebKit pese a que la prueba pasaba.
+    const audioConfigs: AudioEncoderConfig[] = [
+      {
+        codec: "mp4a.40.2",
+        sampleRate,
+        numberOfChannels: channels,
+        bitrate: AUDIO_BITRATE,
+        aac: { format: "aac" },
+      } as AudioEncoderConfig,
+      {
+        codec: "mp4a.40.2",
+        sampleRate,
+        numberOfChannels: channels,
+        bitrate: AUDIO_BITRATE,
+      },
+    ];
+    let audioConfig: AudioEncoderConfig | null = null;
+    for (const cfg of audioConfigs) {
+      const sup = await AudioEncoder.isConfigSupported(cfg);
+      if (sup.supported) {
+        audioConfig = cfg;
+        break;
+      }
+    }
+    if (!audioConfig) return null;
 
-    for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.420028"]) {
+    // 1080x1920@60 supera el nivel 4.0; probar niveles superiores antes
+    // de abandonar WebCodecs (en iPhone el H.264 por hardware importa).
+    for (const codec of [
+      "avc1.640028",
+      "avc1.64002a",
+      "avc1.640032",
+      "avc1.640033",
+      "avc1.4d0028",
+      "avc1.420028",
+    ]) {
       const videoSup = await VideoEncoder.isConfigSupported({
         codec,
         width,
@@ -139,7 +572,7 @@ async function probeWebCodecsMp4Support(
         bitrate: videoBitrate,
         framerate: fps,
       });
-      if (videoSup.supported) return codec;
+      if (videoSup.supported) return { avcCodec: codec, audioConfig };
     }
     return null;
   } catch {
@@ -147,34 +580,61 @@ async function probeWebCodecsMp4Support(
   }
 }
 
+function clipWindow(
+  opts: ExportMp4Options,
+  audioDuration: number
+): { startOffset: number; actualDuration: number } {
+  const startOffset = Math.max(0, Math.min(opts.startOffset, Math.max(0, audioDuration - 0.5)));
+  const actualDuration = Math.min(opts.clipDuration, audioDuration - startOffset);
+  if (!(actualDuration > 0.1)) {
+    throw new FatalExportError(
+      "El tramo elegido queda fuera del audio (revisa inicio y duración del clip)"
+    );
+  }
+  return { startOffset, actualDuration };
+}
+
 /**
- * Ruta primaria: WebCodecs (H.264 + AAC) + mp4-muxer offline con backpressure real y cero fugas de RAM.
+ * Ruta primaria: WebCodecs (H.264 + AAC) + mp4-muxer offline.
+ * Saneado frente a los fallos de WebKit/Safari 26:
+ *  - description AAC sustituida por nuestro ASC (ver buildAacAsc).
+ *  - cabeceras ADTS retiradas si el encoder las mete pese a pedir crudo.
+ *  - timestamps de audio derivados de la posición en muestras, nunca de
+ *    chunk.timestamp (WebKit puede entregarlos a cero -> línea temporal
+ *    basura que Apple reproduce en silencio).
+ *  - validación profunda del MP4 final; si no pasa, se cae al respaldo
+ *    en vez de entregar un vídeo mudo como si hubiera salido bien.
  */
 async function exportWithWebCodecs(
   opts: ExportMp4Options,
   audioBuffer: AudioBuffer,
-  avcCodec: string,
+  plan: WebCodecsPlan,
   fps: number,
   videoBitrate: number
-): Promise<Blob> {
-  const { canvas, startOffset, clipDuration, needsFft = true, renderFrame, onProgress } = opts;
+): Promise<{ blob: Blob; audio: Mp4AudioReport }> {
+  const { canvas, needsFft = true, renderFrame, onProgress } = opts;
   const sampleRate = audioBuffer.sampleRate;
   const numChannels = Math.min(2, audioBuffer.numberOfChannels);
-  const actualDuration = Math.max(
-    0.5,
-    Math.min(clipDuration, audioBuffer.duration - startOffset)
-  );
+  const { startOffset, actualDuration } = clipWindow(opts, audioBuffer.duration);
   const totalFrames = Math.ceil(actualDuration * fps);
 
-  // Mezclar en mono únicamente la ventana recortada [startOffset, startOffset + actualDuration]
   const startSample = Math.floor(startOffset * sampleRate);
   const totalSamples = Math.floor(actualDuration * sampleRate);
   const monoSlice = new Float32Array(totalSamples);
+  let sourcePeak = 0;
   for (let ch = 0; ch < numChannels; ch++) {
     const chData = audioBuffer.getChannelData(ch);
     for (let i = 0; i < totalSamples; i++) {
-      monoSlice[i] += (chData[startSample + i] || 0) / numChannels;
+      const v = (chData[startSample + i] || 0) / numChannels;
+      monoSlice[i] += v;
+      const a = Math.abs(chData[startSample + i] || 0);
+      if (a > sourcePeak) sourcePeak = a;
     }
+  }
+  if (sourcePeak < 1e-4) {
+    throw new FatalExportError(
+      "El tramo de audio elegido está en silencio en el archivo original"
+    );
   }
 
   const target = new ArrayBufferTarget();
@@ -192,23 +652,39 @@ async function exportWithWebCodecs(
       sampleRate,
     },
     fastStart: "in-memory",
-    // El primer chunk AAC puede traer timestamp no-cero (priming del
-    // encoder); sin "offset" el muxer en modo strict puede descartar/
-    // desplazar la pista y el MP4 sale sin audio audible.
     firstTimestampBehavior: "offset",
   });
 
   let encoderError: Error | null = null;
   let audioChunkCount = 0;
+  let audioSamplePos = 0; // posición derivada, en muestras PCM
+  const asc = buildAacAsc(sampleRate, numChannels);
+  const audioMeta: EncodedAudioChunkMetadata = {
+    decoderConfig: {
+      codec: "mp4a.40.2",
+      sampleRate,
+      numberOfChannels: numChannels,
+      description: asc.buffer.slice(
+        asc.byteOffset,
+        asc.byteOffset + asc.byteLength
+      ) as ArrayBuffer,
+    },
+  };
 
   const videoEncoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    output: (chunk, meta) => {
+      try {
+        muxer.addVideoChunk(chunk, meta);
+      } catch (e) {
+        encoderError = e instanceof Error ? e : new Error(String(e));
+      }
+    },
     error: (e) => {
       encoderError = e instanceof Error ? e : new Error(String(e));
     },
   });
   videoEncoder.configure({
-    codec: avcCodec,
+    codec: plan.avcCodec,
     width: canvas.width,
     height: canvas.height,
     bitrate: videoBitrate,
@@ -216,24 +692,35 @@ async function exportWithWebCodecs(
   });
 
   const audioEncoder = new AudioEncoder({
-    output: (chunk, meta) => {
-      audioChunkCount++;
-      muxer.addAudioChunk(chunk, meta);
+    output: (chunk) => {
+      try {
+        const raw = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(raw);
+        const au = stripAdtsHeader(raw);
+        if (au.byteLength === 0) return;
+        const timestampUs = Math.round((audioSamplePos / sampleRate) * 1_000_000);
+        const durationUs = Math.round(
+          (AAC_FRAME_SAMPLES / sampleRate) * 1_000_000
+        );
+        muxer.addAudioChunkRaw(
+          au,
+          "key",
+          timestampUs,
+          durationUs,
+          audioChunkCount === 0 ? audioMeta : undefined
+        );
+        audioSamplePos += AAC_FRAME_SAMPLES;
+        audioChunkCount++;
+      } catch (e) {
+        encoderError = e instanceof Error ? e : new Error(String(e));
+      }
     },
     error: (e) => {
       encoderError = e instanceof Error ? e : new Error(String(e));
     },
   });
-  audioEncoder.configure({
-    codec: "mp4a.40.2",
-    sampleRate,
-    numberOfChannels: numChannels,
-    bitrate: AUDIO_BITRATE,
-    // AAC crudo para MP4; ADTS metería cabeceras que el muxer no espera.
-    aac: { format: "aac" },
-  } as AudioEncoderConfig);
+  audioEncoder.configure(plan.audioConfig);
 
-  // Codificar audio reutilizando un único buffer planar con backpressure
   const chunkFrames = 4096;
   for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
     if (encoderError) throw encoderError;
@@ -242,8 +729,7 @@ async function exportWithWebCodecs(
     if (count <= 0) break;
 
     // Buffer nuevo por chunk: reutilizar el mismo Float32Array mientras el
-    // encoder aún no consumió el AudioData anterior puede codificar ceros
-    // o el chunk siguiente (audio en silencio con pista presente).
+    // encoder aún no consumió el AudioData anterior puede codificar ceros.
     const planar = new Float32Array(count * numChannels);
     for (let ch = 0; ch < numChannels; ch++) {
       const src = audioBuffer.getChannelData(ch);
@@ -268,7 +754,6 @@ async function exportWithWebCodecs(
     }
   }
 
-  // Buffers preasignados para el bucle de vídeo
   const tdWindow = new Float32Array(FFT_N);
   const fftRe = new Float32Array(FFT_N);
   const fftIm = new Float32Array(FFT_N);
@@ -297,14 +782,12 @@ async function exportWithWebCodecs(
     videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
     frame.close();
 
-    // Backpressure real: esperar si el encoder acumula >= 4 frames para evitar picos de RAM/VRAM
     while (videoEncoder.encodeQueueSize >= 4) {
       if (encoderError) throw encoderError;
       await new Promise<void>((resolve) => setTimeout(resolve, 6));
       lastYieldMs = performance.now();
     }
 
-    // Ceder al hilo principal cada ~16 ms para mantener la UI fluida
     if (f % 4 === 0 || f === totalFrames - 1 || performance.now() - lastYieldMs > 16) {
       onProgress(Math.round(((f + 1) / totalFrames) * 95), `Codificando MP4 (${fps} FPS)...`);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -322,25 +805,191 @@ async function exportWithWebCodecs(
 
   muxer.finalize();
   const blob = new Blob([target.buffer], { type: "video/mp4" });
-  if (!(await mp4HasAudioTrack(blob))) {
-    throw new Error("El MP4 de WebCodecs salió sin pista de audio");
-  }
+  const audio = await assertMp4Audio(
+    blob,
+    { sampleRate, channels: numChannels, durationSec: actualDuration },
+    true,
+    "WebCodecs"
+  );
   onProgress(100, "MP4 listo");
-  return blob;
+  return { blob, audio };
 }
 
 /**
- * Ruta universal de respaldo: captura el vídeo del canvas y muxeamos directamente
- * el audioFile original con @ffmpeg/ffmpeg (WASM) para garantizar audio AAC en el MP4.
+ * Respaldo nativo (clave en iPhone con Safari < 26, sin AudioEncoder):
+ * MediaRecorder de WebKit escribe MP4 H.264+AAC directamente si el stream
+ * lleva vídeo del canvas Y audio. Antes el stream de audio se ignoraba
+ * (`_audioStream`) y todo dependía de descargar ffmpeg.wasm de un CDN y
+ * re-codificar 1080x1920 en WASM dentro de Safari móvil.
+ *
+ * El audio sale de un AudioBufferSourceNode sobre el buffer ya decodificado
+ * (no del <audio>), así no depende de autoplay del elemento ni de que el
+ * grafo de previsualización esté suspendido, y el recorte es exacto.
+ * Es en tiempo real: dura lo que dure el clip.
+ */
+async function exportWithMediaRecorderMp4(
+  opts: ExportMp4Options,
+  audioBuffer: AudioBuffer,
+  fps: number,
+  videoBitrate: number
+): Promise<{ blob: Blob; audio: Mp4AudioReport }> {
+  const { canvas, needsFft = true, renderFrame, onProgress } = opts;
+  if (typeof MediaRecorder === "undefined" || !canvas.captureStream) {
+    throw new Error("MediaRecorder/captureStream no disponible");
+  }
+  const mime = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=avc1,mp4a.40.2",
+    "video/mp4",
+  ].find((m) => MediaRecorder.isTypeSupported(m));
+  if (!mime) {
+    throw new Error("MediaRecorder no ofrece MP4 con AAC en este navegador");
+  }
+  const { startOffset, actualDuration } = clipWindow(opts, audioBuffer.duration);
+  const numChannels = Math.min(2, audioBuffer.numberOfChannels);
+
+  const ctx = new AudioContext();
+  try {
+    if (ctx.state === "suspended") {
+      await ctx.resume().catch(() => undefined);
+    }
+    if (ctx.state !== "running") {
+      throw new Error(
+        `AudioContext en estado "${ctx.state}"; toca Exportar de nuevo sin salir de la página`
+      );
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = FFT_N;
+    const streamDest = ctx.createMediaStreamDestination();
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+    source.connect(analyser);
+    analyser.connect(streamDest);
+    analyser.connect(silentGain);
+    silentGain.connect(ctx.destination);
+
+    const canvasStream = canvas.captureStream(fps);
+    const combined = new MediaStream([
+      ...canvasStream.getVideoTracks(),
+      ...streamDest.stream.getAudioTracks(),
+    ]);
+    if (combined.getAudioTracks().length === 0) {
+      throw new Error("No se pudo crear la pista de audio para grabar");
+    }
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      const chunks: BlobPart[] = [];
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(combined, {
+          mimeType: mime,
+          videoBitsPerSecond: videoBitrate,
+          audioBitsPerSecond: AUDIO_BITRATE,
+        });
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+        return;
+      }
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onerror = () =>
+        reject(new Error("Fallo durante la grabación MP4 nativa"));
+      recorder.onstop = () =>
+        resolve(new Blob(chunks, { type: recorder.mimeType || mime }));
+
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const td = new Float32Array(FFT_N);
+      const startCtxTime = ctx.currentTime + 0.05;
+      const startWallMs = performance.now();
+      let stopped = false;
+      let rafId = 0;
+      let intervalId = 0;
+
+      const finish = () => {
+        if (stopped) return;
+        stopped = true;
+        cancelAnimationFrame(rafId);
+        window.clearInterval(intervalId);
+        try {
+          source.stop();
+        } catch {
+          // ya parado
+        }
+        if (recorder.state !== "inactive") recorder.stop();
+      };
+
+      const tick = () => {
+        if (stopped) return;
+        const elapsed = Math.max(0, ctx.currentTime - startCtxTime);
+        const wallElapsed = (performance.now() - startWallMs) / 1000;
+        onProgress(
+          Math.min(97, Math.round((elapsed / actualDuration) * 97)),
+          `Grabando MP4 con audio en tiempo real (${fps} FPS)...`
+        );
+        if (needsFft) {
+          analyser.getByteFrequencyData(bins);
+          analyser.getFloatTimeDomainData(td);
+          renderFrame(elapsed, bins, td);
+        } else {
+          renderFrame(elapsed);
+        }
+        // Cola de 0,15 s para que el último frame y el AAC final entren;
+        // el guard de reloj de pared evita quedarse colgado si la pestaña
+        // pasa a segundo plano y rAF se detiene.
+        if (elapsed >= actualDuration + 0.15 || wallElapsed > actualDuration + 15) {
+          finish();
+          return;
+        }
+        rafId = requestAnimationFrame(tick);
+      };
+
+      renderFrame(0);
+      recorder.start(250);
+      source.start(startCtxTime, startOffset, actualDuration + 0.2);
+      rafId = requestAnimationFrame(tick);
+      intervalId = window.setInterval(tick, 250);
+    });
+
+    combined.getTracks().forEach((t) => t.stop());
+    // Sin fijar sampleRate/canales esperados: el AudioContext puede
+    // remuestrear (44,1<->48 kHz) y el destino suele salir en estéreo.
+    void numChannels;
+    const audio = await assertMp4Audio(
+      blob,
+      { durationSec: actualDuration },
+      false, // MediaRecorder puede declarar duraciones raras; manda el ASC
+      "MediaRecorder MP4"
+    );
+    onProgress(100, "MP4 listo");
+    return { blob, audio };
+  } finally {
+    await ctx.close().catch(() => undefined);
+  }
+}
+
+/**
+ * Último respaldo: captura de vídeo + ffmpeg.wasm muxando el archivo
+ * original. El core es single-thread (@ffmpeg/core, no core-mt), así que
+ * NO necesita SharedArrayBuffer ni cabeceras COOP/COEP; añadirlas rompería
+ * recursos cross-origin del hub. Sus riesgos en iPhone son otros: descarga
+ * del core desde unpkg, memoria al re-codificar 1080x1920 en WASM y el
+ * límite de memoria de la pestaña. Por eso va el último y, si el vídeo
+ * grabado ya es MP4/H.264, primero se intenta copiar la pista de vídeo.
  */
 async function exportWithMediaRecorderAndFfmpeg(
   opts: ExportMp4Options,
   audioElement: HTMLAudioElement,
-  _audioStream: MediaStream,
   fps: number,
   videoBitrate: number
-): Promise<Blob> {
-  const { canvas, audioFile, startOffset, clipDuration, renderFrame, onProgress } = opts;
+): Promise<{ blob: Blob; audio: Mp4AudioReport }> {
+  const { canvas, audioFile, renderFrame, onProgress } = opts;
+  const { startOffset, actualDuration } = clipWindow(
+    opts,
+    audioElement.duration > 0 ? audioElement.duration : opts.clipDuration
+  );
 
   const recordMime = [
     "video/mp4;codecs=avc1.42E01E",
@@ -350,11 +999,6 @@ async function exportWithMediaRecorderAndFfmpeg(
   ].find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) || "";
 
   const canvasStream = canvas.captureStream(fps);
-  const actualDuration =
-    audioElement.duration > 0
-      ? Math.max(0.5, Math.min(clipDuration, audioElement.duration - startOffset))
-      : clipDuration;
-
   const recordedBlob = await new Promise<Blob>((resolve, reject) => {
     const chunks: BlobPart[] = [];
     const recorder = recordMime
@@ -374,29 +1018,39 @@ async function exportWithMediaRecorderAndFfmpeg(
     audioElement.currentTime = startOffset;
     recorder.start(250);
     const startMs = performance.now();
+    // Si iOS bloquea el play() fuera de gesto, el reloj de pared sigue
+    // marcando el ritmo y el audio final sale del archivo, no del elemento.
     void audioElement.play().catch(() => undefined);
 
     let rafId = 0;
+    let intervalId = 0;
+    let stopped = false;
     const loop = () => {
+      if (stopped) return;
+      const wallElapsed = (performance.now() - startMs) / 1000;
       const elTime = audioElement.paused
-        ? (performance.now() - startMs) / 1000
+        ? wallElapsed
         : audioElement.currentTime - startOffset;
-      const elapsed = Math.max(0, elTime);
+      const elapsed = Math.max(0, Math.min(elTime, wallElapsed + 0.5));
       const ratio = Math.min(1, elapsed / actualDuration);
-      onProgress(Math.round(ratio * 65), `Capturando vídeo ${fps} FPS...`);
+      onProgress(Math.round(ratio * 60), `Capturando vídeo ${fps} FPS...`);
       renderFrame(elapsed);
-      if (elapsed >= actualDuration || audioElement.ended) {
+      if (elapsed >= actualDuration || audioElement.ended || wallElapsed > actualDuration + 15) {
+        stopped = true;
         audioElement.pause();
         cancelAnimationFrame(rafId);
+        window.clearInterval(intervalId);
         recorder.stop();
         return;
       }
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
+    intervalId = window.setInterval(loop, 250);
   });
+  canvasStream.getTracks().forEach((t) => t.stop());
 
-  onProgress(70, "Cargando motor de audio y MP4 (ffmpeg.wasm)...");
+  onProgress(65, "Cargando motor de audio y MP4 (ffmpeg.wasm)...");
   const [{ FFmpeg }, { fetchFile, toBlobURL }] = await Promise.all([
     import("@ffmpeg/ffmpeg"),
     import("@ffmpeg/util"),
@@ -410,77 +1064,119 @@ async function exportWithMediaRecorderAndFfmpeg(
   });
   ffmpeg.on("progress", ({ progress }) => {
     const clamped = Math.max(0, Math.min(1, progress || 0));
-    onProgress(72 + Math.round(clamped * 27), "Uniendo audio y vídeo en MP4...");
+    onProgress(70 + Math.round(clamped * 28), "Uniendo audio y vídeo en MP4...");
   });
 
-  await ffmpeg.load({
-    coreURL: await toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
-    wasmURL: await toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
-  });
+  try {
+    await Promise.race([
+      ffmpeg.load({
+        coreURL: await toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
+        wasmURL: await toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error("ffmpeg.wasm no cargó en 60 s (¿red/CDN?)")),
+          60_000
+        )
+      ),
+    ]);
 
-  const videoExt = recordMime.includes("mp4") ? "mp4" : "webm";
-  const audioExt = audioFile.name.split(".").pop()?.toLowerCase() || "mp3";
-  const videoInputName = `input_video.${videoExt}`;
-  const audioInputName = `input_audio.${audioExt}`;
+    const videoExt = recordMime.includes("mp4") ? "mp4" : "webm";
+    const audioExt = audioFile.name.split(".").pop()?.toLowerCase() || "mp3";
+    const videoInputName = `input_video.${videoExt}`;
+    const audioInputName = `input_audio.${audioExt}`;
 
-  await ffmpeg.writeFile(videoInputName, await fetchFile(recordedBlob));
-  await ffmpeg.writeFile(audioInputName, await fetchFile(audioFile));
+    await ffmpeg.writeFile(videoInputName, await fetchFile(recordedBlob));
+    await ffmpeg.writeFile(audioInputName, await fetchFile(audioFile));
 
-  const execRet = await ffmpeg.exec([
-    "-i",
-    videoInputName,
-    "-ss",
-    startOffset.toFixed(3),
-    "-t",
-    actualDuration.toFixed(3),
-    "-i",
-    audioInputName,
-    "-map",
-    "0:v:0",
-    "-map",
-    "1:a:0",
-    "-c:v",
-    "libx264",
-    "-preset",
-    "ultrafast",
-    "-pix_fmt",
-    "yuv420p",
-    "-r",
-    String(fps),
-    "-c:a",
-    "aac",
-    "-b:a",
-    "192k",
-    // Sin -shortest: la duración que declara MediaRecorder (webm/mp4 de
-    // canvas) puede ser ~0 y -shortest recortaba el audio a nada.
-    "-t",
-    actualDuration.toFixed(3),
-    "-movflags",
-    "+faststart",
-    "output.mp4",
-  ]);
+    const baseArgs = [
+      "-i",
+      videoInputName,
+      "-ss",
+      startOffset.toFixed(3),
+      "-t",
+      actualDuration.toFixed(3),
+      "-i",
+      audioInputName,
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+    ];
+    const audioArgs = [
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      "-af",
+      "aresample=async=1000:first_pts=0",
+      // Sin -shortest: la duración que declara MediaRecorder puede ser ~0
+      // y -shortest recortaba el audio a nada.
+      "-t",
+      actualDuration.toFixed(3),
+      "-avoid_negative_ts",
+      "make_zero",
+      "-movflags",
+      "+faststart",
+      "output.mp4",
+    ];
+    const attempts: string[][] = [];
+    if (videoExt === "mp4") {
+      // Vídeo ya H.264: copiar evita re-codificar 1080x1920 en WASM
+      // (memoria/tiempo en iPhone). Si las marcas de MediaRecorder lo
+      // hacen inválido, la validación lo detecta y se re-codifica.
+      attempts.push([...baseArgs, "-c:v", "copy", ...audioArgs]);
+    }
+    attempts.push([
+      ...baseArgs,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      "-r",
+      String(fps),
+      ...audioArgs,
+    ]);
 
-  if (execRet !== 0) {
+    let lastError: Error | null = null;
+    for (const args of attempts) {
+      await ffmpeg.deleteFile("output.mp4").catch(() => undefined);
+      const execRet = await ffmpeg.exec(args);
+      if (execRet !== 0) {
+        lastError = new Error(
+          `ffmpeg.wasm falló (${execRet}): ${ffmpegLog.slice(-3).join(" | ") || "sin log"}`
+        );
+        continue;
+      }
+      const mp4Data = await ffmpeg.readFile("output.mp4");
+      const bytes =
+        mp4Data instanceof Uint8Array
+          ? new Uint8Array(mp4Data)
+          : new TextEncoder().encode(mp4Data);
+      const blob = new Blob([bytes], { type: "video/mp4" });
+      try {
+        const audio = await assertMp4Audio(
+          blob,
+          { sampleRate: 48000, channels: 2, durationSec: actualDuration },
+          false,
+          "ffmpeg.wasm"
+        );
+        onProgress(100, "MP4 listo");
+        return { blob, audio };
+      } catch (e) {
+        lastError = e instanceof Error ? e : new Error(String(e));
+      }
+    }
+    throw lastError ?? new Error("ffmpeg.wasm no produjo MP4");
+  } finally {
     ffmpeg.terminate();
-    throw new Error(
-      `ffmpeg.wasm falló (${execRet}): ${ffmpegLog.slice(-3).join(" | ") || "sin log"}`
-    );
   }
-  const mp4Data = await ffmpeg.readFile("output.mp4");
-  ffmpeg.terminate();
-  onProgress(100, "MP4 listo");
-
-  const bytes =
-    mp4Data instanceof Uint8Array
-      ? new Uint8Array(mp4Data)
-      : new TextEncoder().encode(mp4Data);
-  const blob = new Blob([bytes], { type: "video/mp4" });
-  if (!(await mp4HasAudioTrack(blob))) {
-    throw new Error(
-      `El MP4 de ffmpeg salió sin pista de audio: ${ffmpegLog.slice(-3).join(" | ")}`
-    );
-  }
-  return blob;
 }
 
 async function decodeAudioFile(audioFile: File): Promise<AudioBuffer> {
@@ -497,14 +1193,28 @@ export async function exportAlwaysMp4(
   opts: ExportMp4Options,
   fallbackAudioEl: HTMLAudioElement,
   ensureLiveStream: () => Promise<MediaStream>
-): Promise<{ blob: Blob; engine: "webcodecs" | "ffmpeg-wasm" }> {
+): Promise<ExportMp4Result> {
   const fps = opts.fps ?? DEFAULT_FPS;
   const videoBitrate = opts.videoBitrate ?? (fps === 60 ? 5_200_000 : 3_200_000);
+  const attempts: string[] = [];
+  const note = (engine: string, e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    attempts.push(`${engine}: ${msg}`);
+    return msg;
+  };
 
   opts.onProgress(2, "Decodificando audio...");
+  let audioBuffer: AudioBuffer | null = null;
   try {
-    const audioBuffer = await decodeAudioFile(opts.audioFile);
-    const avcCodec = await probeWebCodecsMp4Support(
+    audioBuffer = await decodeAudioFile(opts.audioFile);
+  } catch (e) {
+    // Sin decodificar (p. ej. FLAC en Safari viejo) aún puede salir por
+    // ffmpeg.wasm desde el archivo original.
+    note("decodeAudioData", e);
+  }
+
+  if (audioBuffer) {
+    const plan = await probeWebCodecsMp4Support(
       opts.canvas.width,
       opts.canvas.height,
       audioBuffer.sampleRate,
@@ -512,27 +1222,56 @@ export async function exportAlwaysMp4(
       fps,
       videoBitrate
     );
-
-    if (avcCodec) {
-      const blob = await exportWithWebCodecs(opts, audioBuffer, avcCodec, fps, videoBitrate);
-      return { blob, engine: "webcodecs" };
+    if (plan) {
+      try {
+        const { blob, audio } = await exportWithWebCodecs(
+          opts,
+          audioBuffer,
+          plan,
+          fps,
+          videoBitrate
+        );
+        return { blob, engine: "webcodecs", audio, attempts };
+      } catch (e) {
+        if (e instanceof FatalExportError) throw e;
+        note("WebCodecs", e);
+      }
+    } else {
+      attempts.push(
+        "WebCodecs: sin AudioEncoder AAC utilizable (Safari < 26 o codec no soportado)"
+      );
     }
-  } catch {
-    // Si falla WebCodecs en algún SO/driver, cae limpiamente al respaldo ffmpeg.wasm
+
+    try {
+      const { blob, audio } = await exportWithMediaRecorderMp4(
+        opts,
+        audioBuffer,
+        fps,
+        videoBitrate
+      );
+      return { blob, engine: "mediarecorder-mp4", audio, attempts };
+    } catch (e) {
+      if (e instanceof FatalExportError) throw e;
+      note("MediaRecorder MP4", e);
+    }
   }
 
-  let stream: MediaStream;
+  // ensureLiveStream se mantiene por compatibilidad de la llamada; el
+  // respaldo ffmpeg muxa desde el archivo y no necesita el stream en vivo.
+  void ensureLiveStream;
   try {
-    stream = await ensureLiveStream();
-  } catch {
-    stream = new MediaStream();
+    const { blob, audio } = await exportWithMediaRecorderAndFfmpeg(
+      opts,
+      fallbackAudioEl,
+      fps,
+      videoBitrate
+    );
+    return { blob, engine: "ffmpeg-wasm", audio, attempts };
+  } catch (e) {
+    if (e instanceof FatalExportError) throw e;
+    note("ffmpeg.wasm", e);
+    throw new Error(
+      `No se pudo exportar con audio. Intentos: ${attempts.join(" · ")}`
+    );
   }
-  const blob = await exportWithMediaRecorderAndFfmpeg(
-    opts,
-    fallbackAudioEl,
-    stream,
-    fps,
-    videoBitrate
-  );
-  return { blob, engine: "ffmpeg-wasm" };
 }

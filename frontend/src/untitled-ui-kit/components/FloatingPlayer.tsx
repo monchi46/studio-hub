@@ -66,15 +66,25 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
         fontFamily: "var(--untitled-font-sans)",
       }}
     >
-      <div
+      <button
+        type="button"
         onClick={onTitleClick}
+        disabled={!onTitleClick}
         title={onTitleClick ? "Abrir reproductor y comentarios" : undefined}
+        aria-label={onTitleClick ? `Abrir reproductor: ${trackTitle}` : trackTitle}
+        className="yt-floating-head"
         style={{
           display: "flex",
           alignItems: "center",
           gap: 10,
           minWidth: 0,
           cursor: onTitleClick ? "pointer" : "default",
+          background: "none",
+          border: "none",
+          color: "inherit",
+          font: "inherit",
+          textAlign: "left",
+          padding: 0,
         }}
       >
         <img
@@ -124,13 +134,38 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
             {projectTitle}
           </div>
         </div>
-      </div>
+      </button>
 
       <div
         className="yt-floating-wave"
-        onClick={(e) => {
+        role="slider"
+        tabIndex={0}
+        aria-label="Posición de reproducción"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(durationSec)}
+        aria-valuenow={Math.round(currentTimeSec)}
+        aria-valuetext={`${fmtTime(currentTimeSec)} de ${fmtTime(durationSec)}`}
+        onPointerDown={(e) => {
+          // Arrastrar para buscar, igual que en el reproductor expandido;
+          // touch-action none para que el dedo no haga scroll de la lista
+          e.currentTarget.setPointerCapture(e.pointerId);
           const rect = e.currentTarget.getBoundingClientRect();
           onSeek(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
+        }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          onSeek(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)));
+        }}
+        onKeyDown={(e) => {
+          if (durationSec <= 0) return;
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            onSeek(Math.min(1, (currentTimeSec + 5) / durationSec));
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            onSeek(Math.max(0, (currentTimeSec - 5) / durationSec));
+          }
         }}
         style={{
           width: 136,
@@ -141,6 +176,7 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
           position: "relative",
           cursor: "pointer",
           flexShrink: 1,
+          touchAction: "none",
         }}
       >
         {peaks.map((h, i) => (
@@ -180,7 +216,7 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
         {fmtTime(currentTimeSec)} / {fmtTime(durationSec)}
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+      <div className="yt-floating-controls" style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
         {onPrev && (
           <button
             type="button"

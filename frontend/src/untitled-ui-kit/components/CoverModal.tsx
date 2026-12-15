@@ -76,6 +76,7 @@ export const CoverModal: React.FC<CoverModalProps> = ({
       }}
     >
       <div
+        className="yt-cover-modal"
         style={{
           width: "100%",
           maxWidth: 640,
@@ -126,6 +127,8 @@ export const CoverModal: React.FC<CoverModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={saving}
+            aria-label="Cerrar"
+            className="yt-modal-close"
             style={{
               width: 32,
               height: 32,
@@ -156,6 +159,8 @@ export const CoverModal: React.FC<CoverModalProps> = ({
               width: 52,
               height: 332,
               overflowY: "auto",
+              overscrollBehavior: "contain",
+              WebkitOverflowScrolling: "touch",
               display: "flex",
               flexDirection: "column",
               gap: 6,

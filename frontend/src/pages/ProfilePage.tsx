@@ -122,6 +122,10 @@ export function ProfilePage({
             <Input
               type="text"
               label="Instagram"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               value={instagram}
               onChange={(e) => setInstagram(e.target.value)}
               placeholder="@usuario"
@@ -129,6 +133,10 @@ export function ProfilePage({
             <Input
               type="text"
               label="TikTok"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               value={tiktok}
               onChange={(e) => setTiktok(e.target.value)}
               placeholder="@usuario"
@@ -136,6 +144,11 @@ export function ProfilePage({
             <Input
               type="url"
               label="SoundCloud"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               value={soundcloud}
               onChange={(e) => setSoundcloud(e.target.value)}
               placeholder="https://soundcloud.com/..."
@@ -143,6 +156,11 @@ export function ProfilePage({
             <Input
               type="url"
               label="Spotify"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               value={spotify}
               onChange={(e) => setSpotify(e.target.value)}
               placeholder="https://open.spotify.com/..."
@@ -151,6 +169,11 @@ export function ProfilePage({
           <Input
             type="url"
             label="YouTube"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
             value={youtube}
             onChange={(e) => setYoutube(e.target.value)}
             placeholder="https://youtube.com/@..."
@@ -181,6 +204,8 @@ export function ProfilePage({
               type="password"
               required
               label="Contraseña actual"
+              autoComplete="current-password"
+              enterKeyHint="next"
               value={currentPw}
               onChange={(e) => setCurrentPw(e.target.value)}
               placeholder="••••••••"
@@ -190,6 +215,8 @@ export function ProfilePage({
               required
               minLength={4}
               label="Nueva contraseña"
+              autoComplete="new-password"
+              enterKeyHint="done"
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
               placeholder="Mínimo 4 caracteres"

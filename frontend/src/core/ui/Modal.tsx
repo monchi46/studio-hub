@@ -24,14 +24,20 @@ export function Modal({
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // La página de detrás no se desplaza al hacer scroll en el modal
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 transition-opacity duration-200 ease-out sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/85 p-3 transition-opacity duration-200 ease-out sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="studio-modal-title"
@@ -40,7 +46,7 @@ export function Modal({
       }}
     >
       <div
-        className={`yt-enter max-h-[calc(100dvh-24px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full ${maxWidthClass} overflow-y-auto rounded-[24px] border border-[var(--border-hi)] bg-[#141416] p-5 sm:max-h-[calc(100dvh-32px)] sm:p-6`}
+        className={`yt-enter max-h-[calc(100dvh-24px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full ${maxWidthClass} overflow-y-auto overscroll-contain rounded-[24px] border border-[var(--border-hi)] bg-[#141416] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:max-h-[calc(100dvh-32px)] sm:p-6`}
       >
         <div className="flex items-start justify-between gap-4">
           <div>

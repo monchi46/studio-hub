@@ -341,7 +341,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
   if (!isAdmin) {
     return (
-      <main className="yt-enter mx-auto flex min-h-[calc(100vh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+      <main className="yt-enter mx-auto flex min-h-[calc(100dvh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
         <SurfaceCard padding="lg">
           <div className="mb-5 flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
@@ -684,7 +684,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     key={tab.id}
                     type="button"
                     onClick={() => setRequestFilter(tab.id)}
-                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`inline-flex min-h-[44px] items-center rounded-full px-2.5 py-1 text-xs font-medium transition-colors md:min-h-0 ${
                       requestFilter === tab.id
                         ? "studio-control text-[var(--text-primary)]"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -718,7 +718,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 }
               />
             ) : (
-              <div className="max-h-[34rem] space-y-3 overflow-y-auto pr-1">
+              <div className="max-h-[34rem] space-y-3 overflow-y-auto overscroll-contain pr-1">
                 {filteredRequests.map((req) => (
                   <div
                     key={req.id}
@@ -911,7 +911,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
               />
             </div>
 
-            <div className="max-h-[28rem] space-y-2.5 overflow-y-auto pr-1">
+            <div className="max-h-[28rem] space-y-2.5 overflow-y-auto overscroll-contain pr-1">
               {filteredUsers.map((u) => {
                 const quotaBytes = Math.max(
                   1,

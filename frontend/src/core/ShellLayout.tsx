@@ -271,6 +271,10 @@ export function ShellLayout({
               key={item.id}
               to={item.to}
               aria-current={isActive ? "page" : undefined}
+              onClick={() => {
+                // Tocar la pestaña activa vuelve arriba, como en las apps
+                if (isActive) window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
               className={`yt-tab ${isActive ? "active" : ""}`}
             >
               <Icon className="h-[17px] w-[17px] shrink-0" />
@@ -420,6 +424,7 @@ export function ShellLayout({
               minLength={3}
               maxLength={1500}
               rows={4}
+              enterKeyHint="send"
               value={feedbackMsg}
               onChange={(e) => setFeedbackMsg(e.target.value)}
               placeholder={
@@ -457,7 +462,7 @@ export function ShellLayout({
         onClose={() => setChangelogOpen(false)}
         title="Novedades y Actualizaciones"
       >
-        <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
+        <div className="max-h-[65dvh] space-y-3 overflow-y-auto overscroll-contain pr-1">
           {HUB_CHANGELOG.map((entry) => (
             <div
               key={entry.id}

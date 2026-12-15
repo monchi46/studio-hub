@@ -10,7 +10,7 @@ function LegalLayout({
   children: React.ReactNode;
 }) {
   return (
-    <main className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <main className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
         <p className="font-mono text-xs uppercase tracking-widest text-[var(--text-secondary)]">
           MonchiHub
@@ -22,14 +22,14 @@ function LegalLayout({
         <div className="mt-8 space-y-6 text-sm leading-6 text-[var(--text-secondary)] [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-[var(--text-primary)] [&_strong]:text-[var(--text-primary)]">
           {children}
         </div>
-        <nav className="mt-12 flex gap-6 border-t border-[var(--border-subtle)] pt-6 text-sm">
-          <Link className="underline" to="/privacidad">
+        <nav className="mt-12 flex flex-wrap gap-x-6 gap-y-1 border-t border-[var(--border-subtle)] pt-6 pb-[env(safe-area-inset-bottom,0px)] text-sm">
+          <Link className="inline-flex min-h-[44px] items-center underline md:min-h-0" to="/privacidad">
             Privacidad
           </Link>
-          <Link className="underline" to="/terminos">
+          <Link className="inline-flex min-h-[44px] items-center underline md:min-h-0" to="/terminos">
             Términos
           </Link>
-          <Link className="underline" to="/">
+          <Link className="inline-flex min-h-[44px] items-center underline md:min-h-0" to="/">
             Volver a MonchiHub
           </Link>
         </nav>

@@ -220,6 +220,10 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                 required
                 minLength={2}
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="next"
                 label="Usuario"
                 placeholder="Tu nombre de productor"
                 value={username}
@@ -233,6 +237,7 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
                 required
                 minLength={4}
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
+                enterKeyHint="go"
                 label={mode === "login" ? "Contraseña" : "Contraseña deseada"}
                 placeholder="Mínimo 4 caracteres"
                 value={password}

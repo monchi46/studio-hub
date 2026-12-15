@@ -631,7 +631,7 @@ export default function BeatsProjectPage() {
   if (loading) {
     return (
       <div
-        className="beats-theme min-h-screen px-4 py-10"
+        className="beats-theme min-h-dvh px-4 py-10"
         data-theme="dark"
         data-beats-theme="dark"
       >
@@ -652,7 +652,7 @@ export default function BeatsProjectPage() {
   if (!project) {
     return (
       <div
-        className="beats-theme min-h-screen px-4 py-10"
+        className="beats-theme min-h-dvh px-4 py-10"
         data-theme="dark"
         data-beats-theme="dark"
       >
@@ -670,7 +670,7 @@ export default function BeatsProjectPage() {
 
   return (
     <div
-      className="beats-theme relative min-h-screen pb-40"
+      className="beats-theme relative min-h-dvh pb-40"
       data-theme="dark"
       data-beats-theme="dark"
       onDragEnter={(e) => {
@@ -723,10 +723,10 @@ export default function BeatsProjectPage() {
           borderColor: "var(--untitled-border-subtle)",
         }}
       >
-        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between gap-3 px-4">
+        <div className="mx-auto flex min-h-12 max-w-4xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top,0px)]">
           <Link
             to="/beats"
-            className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--untitled-label-secondary)] hover:text-[var(--untitled-label-primary)]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 pr-2 text-[13.5px] font-medium text-[var(--untitled-label-secondary)] hover:text-[var(--untitled-label-primary)] md:min-h-0"
           >
             <ArrowLeft className="h-4 w-4" />
             Library
@@ -756,7 +756,7 @@ export default function BeatsProjectPage() {
               type="button"
               onClick={handleDeleteProject}
               aria-label="Eliminar proyecto"
-              className="rounded-[10px] p-2 text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-red)]"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-red)] md:h-8 md:w-8"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -797,7 +797,7 @@ export default function BeatsProjectPage() {
                     borderColor: "var(--untitled-border-subtle)",
                     color: "var(--untitled-label-primary)",
                   }}
-                  className="max-w-md rounded-[12px] border px-3.5 py-2 text-xl font-medium focus:outline-none"
+                  className="min-w-0 max-w-md flex-1 rounded-[12px] border px-3.5 py-2 text-xl font-medium focus:outline-none"
                   placeholder="Project title"
                 />
                 <button type="submit" disabled={savingTitle} className="beats-pill-blue">
@@ -824,7 +824,7 @@ export default function BeatsProjectPage() {
                     setEditingTitle(true);
                   }}
                   title="Editar nombre del proyecto"
-                  className="rounded-full p-2 text-[var(--untitled-label-secondary)] transition-colors hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-label-primary)]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--untitled-label-secondary)] transition-colors hover:bg-[var(--untitled-bg-surface)] hover:text-[var(--untitled-label-primary)] md:h-8 md:w-8"
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
@@ -1035,7 +1035,7 @@ export default function BeatsProjectPage() {
                         type="button"
                         onClick={() => setExpandedTrack(track)}
                         title="Comentarios y notas en la onda"
-                        className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-xs text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                        className="inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded-[10px] px-2.5 text-xs text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)] md:h-8 md:min-w-0"
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
                         {track.comment_count > 0 && <span>{track.comment_count}</span>}
@@ -1061,7 +1061,7 @@ export default function BeatsProjectPage() {
                       onClick={() => setDetailsTrack(track)}
                       title="Track details (•••)"
                       aria-label="Detalles de pista"
-                      className="flex h-8 w-8 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)]"
+                      className="flex h-11 w-11 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)] md:h-8 md:w-8"
                     >
                       <MoreHorizontal className="h-4 w-4" />
                     </button>
@@ -1156,7 +1156,7 @@ export default function BeatsProjectPage() {
           }}
         >
           <div
-            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-[20px] border p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-[20px] sm:pb-6"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -1169,7 +1169,7 @@ export default function BeatsProjectPage() {
                 type="button"
                 onClick={() => setUploadModalOpen(false)}
                 style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                className="rounded-full p-1.5"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full md:h-7 md:w-7"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1270,7 +1270,7 @@ export default function BeatsProjectPage() {
           }}
         >
           <div
-            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-md overflow-y-auto overscroll-contain rounded-[20px] border p-6 shadow-2xl"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -1286,7 +1286,7 @@ export default function BeatsProjectPage() {
                 type="button"
                 onClick={() => setVersionTarget(null)}
                 style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                className="rounded-full p-1.5"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full md:h-7 md:w-7"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1334,7 +1334,7 @@ export default function BeatsProjectPage() {
           }}
         >
           <div
-            className="w-full max-w-md rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-md overflow-y-auto overscroll-contain rounded-[20px] border p-6 shadow-2xl"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -1356,7 +1356,7 @@ export default function BeatsProjectPage() {
                 type="button"
                 onClick={() => setShareModalOpen(false)}
                 style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                className="shrink-0 rounded-full p-1.5"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full md:h-7 md:w-7"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1376,11 +1376,11 @@ export default function BeatsProjectPage() {
                   <button
                     type="button"
                     onClick={() => handleCopyShareUrl(shareTargetTrack)}
-                    className="text-xs font-medium text-[var(--untitled-yellow)]"
+                    className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-[var(--untitled-yellow)] md:min-h-0"
                   >
                     {copiedSlug ? "Copied" : "Copy"}
                   </button>
-                  <a href={sharePath} target="_blank" rel="noopener noreferrer">
+                  <a href={sharePath} target="_blank" rel="noopener noreferrer" aria-label="Abrir enlace compartido" className="flex h-11 w-11 items-center justify-center md:h-auto md:w-auto">
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 </div>
