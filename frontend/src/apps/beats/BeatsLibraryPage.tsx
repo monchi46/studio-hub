@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Disc3, Plus, Search, Smartphone, Trash2, X } from "lucide-react";
+import { Plus, Search, Smartphone, Trash2, X } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
+import { CatMascot } from "../../core/ui";
 import {
   createBeatProject,
   deleteBeatProject,
@@ -131,15 +132,18 @@ export default function BeatsLibraryPage() {
     >
       <main className="mx-auto max-w-5xl px-4 pb-12 pt-4 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="yt-eyebrow">Proyectos y maquetas</div>
-            <h1 className="yt-h1 mt-1">Mis Beats</h1>
-            {!loading && (
-              <p className="mt-1.5 font-mono text-[13px] text-[var(--label-2)] tabular-nums">
-                {filteredProjects.length}{" "}
-                {filteredProjects.length === 1 ? "proyecto" : "proyectos"}
-              </p>
-            )}
+          <div className="flex items-center gap-3.5">
+            <CatMascot variant="cascos" size={64} />
+            <div>
+              <div className="yt-eyebrow">Proyectos y maquetas</div>
+              <h1 className="yt-h1 mt-1">Mis Beats</h1>
+              {!loading && (
+                <p className="mt-1.5 font-mono text-[13px] text-[var(--label-2)] tabular-nums">
+                  {filteredProjects.length}{" "}
+                  {filteredProjects.length === 1 ? "proyecto" : "proyectos"}
+                </p>
+              )}
+            </div>
           </div>
 
           <button
@@ -175,35 +179,44 @@ export default function BeatsLibraryPage() {
         </div>
 
         {error && (
-          <div className="mb-6 rounded-[12px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-[var(--untitled-red)]">
-            {error}
+          <div className="mb-6 flex items-center gap-3 rounded-[12px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-[var(--untitled-red)]">
+            <CatMascot variant="error" size={44} className="-my-1" />
+            <span>{error}</span>
           </div>
         )}
 
         {loading ? (
-          <div className="grid grid-cols-2 gap-x-6 gap-y-9 md:grid-cols-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="space-y-2.5">
-                <div
-                  className="aspect-square animate-pulse rounded-[16px]"
-                  style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                />
-                <div
-                  className="h-3.5 w-3/4 animate-pulse rounded-full"
-                  style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                />
-              </div>
-            ))}
+          <div className="space-y-6">
+            <div className="flex flex-col items-center justify-center gap-2 py-2">
+              <CatMascot variant="loading" size={76} interactive={false} />
+              <span className="font-mono text-xs text-[var(--label-2)]">Cargando proyectos…</span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-9 md:grid-cols-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="space-y-2.5">
+                  <div
+                    className="aspect-square animate-pulse rounded-[16px]"
+                    style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                  />
+                  <div
+                    className="h-3.5 w-3/4 animate-pulse rounded-full"
+                    style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         ) : filteredProjects.length === 0 ? (
           <div
-            className="flex flex-col items-center justify-center rounded-[20px] border px-6 py-20 text-center"
+            className="flex flex-col items-center justify-center rounded-[20px] border px-6 py-16 text-center"
             style={{
               backgroundColor: "var(--untitled-bg-surface)",
               borderColor: "var(--untitled-border-subtle)",
             }}
           >
-            <Disc3 className="mb-4 h-11 w-11 text-[var(--untitled-label-secondary)]" />
+            <div className="mb-3">
+              <CatMascot variant="cansado" size={88} />
+            </div>
             <h2 className="text-[22px] font-medium tracking-tight text-[var(--untitled-label-primary)]">
               {query.trim() ? "Sin resultados" : "Crea tu primer proyecto"}
             </h2>

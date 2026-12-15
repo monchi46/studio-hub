@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   User as UserIcon,
 } from "lucide-react";
-import { AlertBanner, Button, Input, SurfaceCard } from "../core/ui";
+import { AlertBanner, Button, CatMascot, Input, SurfaceCard } from "../core/ui";
 import { loginUser, requestAccess, setToken } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
 
@@ -116,10 +116,19 @@ export function WelcomePage({ backendStatus, onRetryHealth, onAuthSuccess }: Wel
       <main className="yt-enter mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:py-12">
         {/* Columna izquierda */}
         <section className="lg:col-span-7">
-          <div className="yt-eyebrow">MonchiHub · Estudio Privado Cloud</div>
-          <h1 className="yt-h1 mt-2 !text-[clamp(30px,4.5vw,42px)]">
-            Bienvenido a MonchiHub.
-          </h1>
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="yt-eyebrow">MonchiHub · Estudio Privado Cloud</div>
+              <h1 className="yt-h1 mt-2 !text-[clamp(30px,4.5vw,42px)]">
+                Bienvenido a MonchiHub.
+              </h1>
+            </div>
+            <CatMascot
+              variant={backendStatus === "waking" ? "loading" : backendStatus === "offline" ? "cansado" : "idle"}
+              size={84}
+              className="hidden sm:inline-block"
+            />
+          </div>
           <p className="yt-sub mt-3">
             Tu espacio centralizado de producción musical: librería privada de samples, maquetas con
             control de versiones, buscador de packs y herramientas visuales.

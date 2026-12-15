@@ -19,6 +19,7 @@ import {
 import {
   AlertBanner,
   Button,
+  CatMascot,
   EngineBadge,
   Input,
   OledDisplay,
@@ -2252,12 +2253,15 @@ export default function VisualsApp() {
       ) : (
         <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
           <header className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <div className="yt-eyebrow">Exportador local · 9:16</div>
-              <h1 className="yt-h1 mt-1">Visuales para Reels</h1>
-              <p className="yt-sub mt-1">
-                Vídeos verticales 9:16 ({exportFps} FPS) listos para descargar en .mp4
-              </p>
+            <div className="flex items-center gap-3.5">
+              <CatMascot variant="ovillo" size={64} />
+              <div>
+                <div className="yt-eyebrow">Exportador local · 9:16</div>
+                <h1 className="yt-h1 mt-1">Visuales para Reels</h1>
+                <p className="yt-sub mt-1">
+                  Vídeos verticales 9:16 ({exportFps} FPS) listos para descargar en .mp4
+                </p>
+              </div>
             </div>
             <EngineBadge mode="local" />
           </header>

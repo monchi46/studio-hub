@@ -1,12 +1,11 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Disc3 } from "lucide-react";
 import { PlayerProvider, useGlobalPlayer } from "./core/audio/PlayerContext";
 import { DevViewProvider } from "./core/DevViewContext";
 import { ThemeProvider } from "./core/ThemeContext";
 import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
-import { AlertBanner, Skeleton } from "./core/ui";
+import { AlertBanner, CatMascot, Skeleton } from "./core/ui";
 import { fetchBeatProjects, fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
 import type { BackendStatus, User } from "./lib/types";
 import { HubSelector } from "./pages/HubSelector";
@@ -27,7 +26,11 @@ const DEMO_USER_STORAGE_KEY = "studio_hub_demo_user";
 
 function RouteSkeleton() {
   return (
-    <div className="mx-auto max-w-7xl space-y-4 px-4 py-8 sm:px-6">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-8 sm:px-6" role="status">
+      <div className="flex flex-col items-center justify-center gap-2 py-4">
+        <CatMascot variant="loading" size={76} interactive={false} />
+        <span className="font-mono text-xs text-[var(--label-2)]">Cargando…</span>
+      </div>
       <Skeleton className="h-8 w-56" />
       <Skeleton className="h-24 w-full" />
       <Skeleton className="h-72 w-full" />
@@ -41,9 +44,7 @@ function BootLoadingScreen() {
       className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
       role="status"
     >
-      <span className="oled-well flex h-11 w-11 items-center justify-center rounded-xl text-[var(--accent)]">
-        <Disc3 className="h-5 w-5 animate-spin" />
-      </span>
+      <CatMascot variant="loading" size={88} interactive={false} />
       <span className="font-mono text-xs">Verificando sesión...</span>
     </div>
   );
@@ -62,10 +63,13 @@ class RouteErrorBoundary extends Component<
   render() {
     if (this.state.error) {
       return (
-        <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-          <AlertBanner tone="error">
-            Error al renderizar la vista: {this.state.error.message}
-          </AlertBanner>
+        <main className="mx-auto flex max-w-2xl flex-col items-center gap-4 px-4 py-12 text-center sm:px-6">
+          <CatMascot variant="error" size={96} />
+          <div className="w-full text-left">
+            <AlertBanner tone="error">
+              Error al renderizar la vista: {this.state.error.message}
+            </AlertBanner>
+          </div>
         </main>
       );
     }

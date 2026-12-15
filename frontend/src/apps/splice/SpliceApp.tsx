@@ -20,6 +20,7 @@ import {
   AlertBanner,
   BpmBadge,
   Button,
+  CatMascot,
   EmptyState,
   KbdShortcut,
   KeyBadge,
@@ -461,12 +462,15 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
     <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
       {/* Cabecera */}
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="yt-eyebrow">Librería de sonidos · DSP</div>
-          <h1 className="yt-h1 mt-1">Splice Vault</h1>
-          <p className="yt-sub mt-1">
-            Samples, loops y presets con detección automática de BPM y tonalidad.
-          </p>
+        <div className="flex items-center gap-3.5">
+          <CatMascot variant={uploading ? "loading" : "vinilo"} size={64} />
+          <div>
+            <div className="yt-eyebrow">Librería de sonidos · DSP</div>
+            <h1 className="yt-h1 mt-1">Splice Vault</h1>
+            <p className="yt-sub mt-1">
+              Samples, loops y presets con detección automática de BPM y tonalidad.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -698,8 +702,12 @@ export default function SpliceApp({ initialDemoMode = false }: { initialDemoMode
         </div>
 
         {loading ? (
-          <div className="space-y-1.5 p-3">
-            {Array.from({ length: 7 }).map((_, i) => (
+          <div className="space-y-2 p-3">
+            <div className="flex flex-col items-center justify-center gap-1.5 py-3">
+              <CatMascot variant="loading" size={68} interactive={false} />
+              <span className="font-mono text-xs text-[var(--label-2)]">Cargando librería…</span>
+            </div>
+            {Array.from({ length: 5 }).map((_, i) => (
               <Skeleton key={i} className="h-12 w-full" />
             ))}
           </div>

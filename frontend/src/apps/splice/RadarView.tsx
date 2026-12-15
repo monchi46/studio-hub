@@ -14,6 +14,7 @@ import {
 import {
   AlertBanner,
   Button,
+  CatMascot,
   EmptyState,
   OledDisplay,
   SearchInput,
@@ -574,13 +575,16 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   return (
     <main className="yt-enter mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="yt-eyebrow">Descubrimiento sin ruido</div>
-          <h1 className="yt-h1 mt-1">Radar de Packs</h1>
-          <p className="yt-sub mt-1">
-            Últimos posts de r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats con búsqueda
-            unificada y descarga directa.
-          </p>
+        <div className="flex items-center gap-3.5">
+          <CatMascot variant="mosca" size={64} />
+          <div>
+            <div className="yt-eyebrow">Descubrimiento sin ruido</div>
+            <h1 className="yt-h1 mt-1">Radar de Packs</h1>
+            <p className="yt-sub mt-1">
+              Últimos posts de r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats con búsqueda
+              unificada y descarga directa.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -748,10 +752,16 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
       )}
 
       {loading ? (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-44 w-full rounded-xl" />
-          ))}
+        <div className="mt-6 space-y-4">
+          <div className="flex flex-col items-center justify-center gap-1.5 py-2">
+            <CatMascot variant="loading" size={72} interactive={false} />
+            <span className="font-mono text-xs text-[var(--label-2)]">Buscando packs…</span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-44 w-full rounded-xl" />
+            ))}
+          </div>
         </div>
       ) : items.length === 0 ? (
         <SurfaceCard className="mt-6">

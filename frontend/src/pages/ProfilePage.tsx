@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
-import { AlertBanner, Button, Input, SurfaceCard } from "../core/ui";
+import { AlertBanner, Button, CatMascot, Input, SurfaceCard } from "../core/ui";
 import { changeUserPassword, updateUserProfile } from "../lib/api";
 import type { User } from "../lib/types";
 
@@ -78,11 +78,16 @@ export function ProfilePage({
 
   return (
     <main className="yt-enter mx-auto max-w-[760px] px-4 pt-4 pb-10 sm:px-6">
-      <div className="yt-eyebrow">Tu cuenta · @{user.username}</div>
-      <h1 className="yt-h1 mt-1">Perfil</h1>
-      <p className="yt-sub mt-1.5">
-        Misma cuenta en todo MonchiHub · Rol: {user.role || "producer"}
-      </p>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <div className="yt-eyebrow">Tu cuenta · @{user.username}</div>
+          <h1 className="yt-h1 mt-1">Perfil</h1>
+          <p className="yt-sub mt-1.5">
+            Misma cuenta en todo MonchiHub · Rol: {user.role || "producer"}
+          </p>
+        </div>
+        <CatMascot variant="idle" size={68} />
+      </div>
 
       {/* Almacenamiento */}
       <div className="yt-group-label mt-6 mb-2 px-1">

@@ -9,7 +9,7 @@ import {
   Radar,
 } from "lucide-react";
 import { useDevView } from "../core/DevViewContext";
-import { Button } from "../core/ui";
+import { Button, CatMascot, type MascotVariant } from "../core/ui";
 import type { User } from "../lib/types";
 
 interface HubSelectorProps {
@@ -29,6 +29,7 @@ interface LauncherModule {
   devDescription: string;
   to: string;
   icon: typeof Music2;
+  mascot: MascotVariant;
   vizType: "bars" | "explorer";
   vizCap: string;
   bars?: Array<{ h0: string; h1: string; hi?: boolean }>;
@@ -49,6 +50,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Versionado de maquetas, picos de onda, notas con marca de tiempo, portadas WebP y enlaces /s/.",
     to: "/beats",
     icon: Disc,
+    mascot: "cascos",
     vizType: "bars",
     vizCap: "Versiones · Enlaces /s/",
     bars: [
@@ -75,6 +77,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Catálogo limpio vía GitHub Actions desde r/Drumkits, r/SerumPresets, Kits4Beats y AudioTools.",
     to: "/splice/radar",
     icon: Radar,
+    mascot: "mosca",
     vizType: "bars",
     vizCap: "Búsqueda exacta · Directo",
     bars: [
@@ -101,6 +104,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Ingesta segura ZIP/RAR con análisis DSP de BPM/Key, previews en B2 y originales WAV en Drive.",
     to: "/splice",
     icon: Music2,
+    mascot: "vinilo",
     vizType: "explorer",
     vizCap: "WAV · Previews",
     explorerLines: [
@@ -121,6 +125,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Exportador 1080×1920 a 60 FPS en el navegador con Web Audio API, WebCodecs / FFmpeg.wasm.",
     to: "/visuals",
     icon: Film,
+    mascot: "ovillo",
     vizType: "bars",
     vizCap: "1080×1920 · H.264",
     bars: [
@@ -146,6 +151,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Instalador Wizard .exe con yt-dlp, FFmpeg, Deno, modo 320 real y puente RBXport.",
     to: "/yt-to-mp3",
     icon: Download,
+    mascot: "vueltas",
     vizType: "bars",
     vizCap: "20 kHz · FLAC / 320 · USB",
     bars: [
@@ -306,23 +312,29 @@ export function HubSelector({
           key={active.id}
           className="yt-enter yt-module-card selected !cursor-default !gap-3 !p-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span className="font-mono text-[11px] font-semibold text-[var(--label-3)] tabular-nums">
-                {String(selected + 1).padStart(2, "0")} / {String(items.length).padStart(2, "0")}
-              </span>
-              <strong className="text-[17px] font-[700] tracking-[-0.02em] text-[var(--text)]">
-                {isDevView ? active.devTitle : active.title}
-              </strong>
-            </div>
-            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}>
-              {active.badge}
-            </span>
-          </div>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono text-[11px] font-semibold text-[var(--label-3)] tabular-nums">
+                    {String(selected + 1).padStart(2, "0")} / {String(items.length).padStart(2, "0")}
+                  </span>
+                  <strong className="text-[17px] font-[700] tracking-[-0.02em] text-[var(--text)]">
+                    {isDevView ? active.devTitle : active.title}
+                  </strong>
+                </div>
+                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}>
+                  {active.badge}
+                </span>
+              </div>
 
-          <p className="text-[13.5px] leading-[1.45] text-[var(--label-2)]">
-            {isDevView ? active.devDescription : active.description}
-          </p>
+              <p className="text-[13.5px] leading-[1.45] text-[var(--label-2)]">
+                {isDevView ? active.devDescription : active.description}
+              </p>
+            </div>
+
+            <CatMascot variant={active.mascot} size={72} className="shrink-0" />
+          </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1">

@@ -24,6 +24,7 @@ import {
 import {
   AlertBanner,
   Button,
+  CatMascot,
   EmptyState,
   Input,
   OledDisplay,
@@ -411,12 +412,15 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   return (
     <main className="yt-enter mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pt-4 pb-10 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="yt-eyebrow">MonchiHub · Consola</div>
-          <h1 className="yt-h1 mt-1">Panel de Administración</h1>
-          <p className="yt-sub mt-1">
-            Gestión de solicitudes de acceso, cuentas de productores y visibilidad de módulos.
-          </p>
+        <div className="flex items-center gap-3.5">
+          <CatMascot variant={loadingData ? "loading" : "lengua"} size={64} />
+          <div>
+            <div className="yt-eyebrow">MonchiHub · Consola</div>
+            <h1 className="yt-h1 mt-1">Panel de Administración</h1>
+            <p className="yt-sub mt-1">
+              Gestión de solicitudes de acceso, cuentas de productores y visibilidad de módulos.
+            </p>
+          </div>
         </div>
 
         <Button

@@ -1,15 +1,12 @@
 import { useEffect, useState } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   Download,
   ExternalLink,
-  FolderOpen,
-  ListMusic,
   MonitorDown,
-  Music,
   ShieldCheck,
 } from "lucide-react";
+import { CatMascot } from "../../core/ui";
 
 const LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
@@ -111,12 +108,13 @@ export function YtToMp3Page() {
               </p>
             </div>
           </div>
+          <CatMascot variant="cascos" size={76} className="hidden sm:inline-block" />
         </div>
 
         {/* Aviso de disculpas sobre la versión web */}
         <div className="mt-5 rounded-[16px] border border-[rgba(212,184,138,0.32)] bg-[rgba(212,184,138,0.10)] p-4 md:p-5">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--warn)]" />
+          <div className="flex items-center gap-3.5">
+            <CatMascot variant="sorprendido" size={56} />
             <div className="space-y-1 text-sm leading-relaxed text-[var(--label-2)]">
               <p className="font-semibold text-[var(--text)]">
                 Disculpa: de momento solo funciona en la versión de escritorio
@@ -182,8 +180,8 @@ export function YtToMp3Page() {
       {/* Pasos de la app de escritorio */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-[var(--accent)]">
-            <Music className="h-4 w-4" />
+          <div className="mb-3">
+            <CatMascot variant="cascos" size={56} />
           </div>
           <p className="text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
             Paso 1
@@ -198,8 +196,8 @@ export function YtToMp3Page() {
         </div>
 
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-[var(--accent)]">
-            <FolderOpen className="h-4 w-4" />
+          <div className="mb-3">
+            <CatMascot variant="vinilo" size={56} />
           </div>
           <p className="text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
             Paso 2
@@ -214,8 +212,8 @@ export function YtToMp3Page() {
         </div>
 
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-[var(--accent)]">
-            <ListMusic className="h-4 w-4" />
+          <div className="mb-3">
+            <CatMascot variant="vueltas" size={56} />
           </div>
           <p className="text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
             Paso 3
