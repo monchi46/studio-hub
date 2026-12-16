@@ -70,10 +70,8 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
 
   return (
     <div
-      className={`fixed left-1/2 z-30 -translate-x-1/2 ${
-        hasBottomNav
-          ? "bottom-[calc(82px+env(safe-area-inset-bottom))]"
-          : "bottom-[calc(22px+env(safe-area-inset-bottom))]"
+      className={`beats-mini-player fixed left-1/2 z-40 -translate-x-1/2 ${
+        hasBottomNav ? "beats-mini-player--with-nav" : "beats-mini-player--no-nav"
       }`}
     >
       <FloatingPlayer
