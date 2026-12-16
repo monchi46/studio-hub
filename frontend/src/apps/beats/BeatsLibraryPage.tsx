@@ -154,8 +154,7 @@ export default function BeatsLibraryPage() {
           <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
             <CatMascot variant="cascos" size={64} className="beats-library-cat shrink-0" />
             <div className="min-w-0">
-              <div className="yt-eyebrow">Proyectos y maquetas</div>
-              <h1 className="yt-h1 mt-1">Mis Beats</h1>
+              <h1 className="yt-h1">Mis Beats</h1>
               {!loading && (
                 <p className="mt-1.5 font-sans text-[13px] text-[var(--label-2)] tabular-nums">
                   {filteredProjects.length}{" "}

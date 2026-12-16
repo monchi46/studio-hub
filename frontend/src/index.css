@@ -557,6 +557,42 @@
 }
 .beats-pill-outline:hover { background-color: #363638; border-color: var(--border-hi); }
 
+/* Barras superiores de Beats (proyecto y enlace compartido).
+   Escritorio: barra con fondo frost, línea y blur, como siempre.
+   Móvil (<768px): sin barra. Nada de sticky ni backdrop-blur: ese
+   difuminado sobre el contenido que pasa por arriba (viñeta) se veía
+   mal en el iPhone. Fondo transparente sobre el negro de la página,
+   sin línea; en el proyecto solo queda el botón de volver, bajado
+   16px bajo el safe-area para que respire bajo la isla. */
+.beats-project-topbar,
+.beats-shared-topbar {
+  border-bottom: 1px solid var(--untitled-border-subtle);
+  background-color: var(--beats-frost);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+.beats-project-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.beats-project-topbar-inner {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@media (max-width: 767px) {
+  .beats-project-topbar,
+  .beats-shared-topbar {
+    position: static;
+    border-bottom: none;
+    background-color: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .beats-project-topbar-inner {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 16px);
+  }
+}
+
 .beats-btn-blue {
   display: inline-flex;
   align-items: center;
@@ -877,20 +913,14 @@
   }
 
   /* Cabecera de Beats (Mis Beats): gato, título y pastilla Móvil en una
-     fila alineada al centro; gato más pequeño para que la jerarquía
-     eyebrow/título/contador no quede descolgada. */
+     fila alineada al centro, sin eyebrow. */
   .beats-library-cat {
     width: 56px !important;
     height: 56px !important;
   }
-  .beats-library-header .yt-eyebrow {
-    font-size: 10.5px;
-    letter-spacing: 0.05em;
-    white-space: nowrap;
-  }
   .beats-library-header .yt-h1 {
     font-size: 27px;
-    margin-top: 2px;
+    margin-top: 0;
     white-space: nowrap;
   }
   .beats-library-search {
