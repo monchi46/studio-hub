@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,6 +77,63 @@ def _parse_peaks(raw: Any) -> list[float]:
         except Exception:
             pass
     return []
+
+
+_IG_HANDLE_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+_KEY_RE = re.compile(r"^[A-G](#|b)?m?$")
+
+def _normalize_style_tags(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    values = raw.split(",") if isinstance(raw, str) else list(raw)
+    out: list[str] = []
+    seen: set[str] = set()
+    for v in values:
+        tag = str(v).strip().lstrip("#").strip().lower()[:30]
+        if tag and tag not in seen:
+            seen.add(tag); out.append(tag)
+        if len(out) >= 10:
+            break
+    return out
+
+def _normalize_collaborators(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    values = raw.split(",") if isinstance(raw, str) else list(raw)
+    out: list[str] = []
+    seen: set[str] = set()
+    for v in values:
+        h = str(v).strip()
+        h = re.sub(r"^https?://(www\.)?instagram\.com/", "", h, flags=re.I)
+        h = h.strip("/").split("/")[0].split("?")[0].lstrip("@").strip()
+        if not h:
+            continue
+        if not _IG_HANDLE_RE.match(h) or h.startswith(".") or h.endswith(".") or ".." in h:
+            raise HTTPException(status_code=422, detail=f"Instagram no válido: {v}")
+        if h.lower() not in seen:
+            seen.add(h.lower()); out.append(h)
+        if len(out) >= 10:
+            break
+    return out
+
+def _normalize_key(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    k = raw.strip().replace(" ", "")
+    if not k:
+        return None
+    k = k[0].upper() + k[1:]
+    k = k.replace("min", "m").replace("maj", "")
+    if not _KEY_RE.match(k):
+        raise HTTPException(status_code=422, detail=f"Key no válida: {raw}")
+    return k
+
+def _validate_bpm(raw: int | None) -> int | None:
+    if raw is None:
+        return None
+    if not 40 <= int(raw) <= 240:
+        raise HTTPException(status_code=422, detail="BPM fuera de rango (40-240)")
+    return int(raw)
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +224,7 @@ async def _load_project_detail(
     if track_id:
         track_rows = await conn.fetch(
             """
-            SELECT id::text, project_id::text, title, bpm, musical_key, position,
+            SELECT id::text, project_id::text, title, bpm, musical_key, style_tags, collaborators_instagram, position,
                    active_version_id::text, created_at
             FROM beats.tracks
             WHERE project_id = $1::uuid AND id = $2::uuid
@@ -177,7 +235,7 @@ async def _load_project_detail(
     else:
         track_rows = await conn.fetch(
             """
-            SELECT id::text, project_id::text, title, bpm, musical_key, position,
+            SELECT id::text, project_id::text, title, bpm, musical_key, style_tags, collaborators_instagram, position,
                    active_version_id::text, created_at
             FROM beats.tracks
             WHERE project_id = $1::uuid
@@ -661,8 +719,17 @@ async def upload_new_track(
     file: UploadFile = File(...),
     title: str = Form(default=""),
     notes: str = Form(default=""),
+    style_tags: str = Form(default=""),
+    collaborators_instagram: str = Form(default=""),
+    bpm: int | None = Form(default=None),
+    musical_key: str = Form(default=""),
     user: dict = Depends(get_current_user),
 ):
+    # Manual manda; si no, hint del nombre (incl. tres cifras); DSP solo si falta.
+    user_bpm = _validate_bpm(bpm)
+    user_key = _normalize_key(musical_key)
+    clean_tags = _normalize_style_tags(style_tags)
+    clean_collabs = _normalize_collaborators(collaborators_instagram)
     pool = get_db_pool()
     user_id = user["sub"]
     async with pool.acquire() as conn:
@@ -688,6 +755,9 @@ async def upload_new_track(
             raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
 
         hint_bpm, hint_key = parse_filename_musical_hints(safe_name)
+        title_bpm, title_key = parse_filename_musical_hints(title)
+        resolved_bpm = user_bpm if user_bpm is not None else (hint_bpm if hint_bpm is not None else title_bpm)
+        resolved_key = user_key or hint_key or title_key
         resolved_title = (title.strip() or Path(safe_name).stem)[:160]
 
         async with pool.acquire() as conn:
@@ -697,15 +767,17 @@ async def upload_new_track(
             )
             t_row = await conn.fetchrow(
                 """
-                INSERT INTO beats.tracks (project_id, title, bpm, musical_key, position)
-                VALUES ($1::uuid, $2, $3, $4, $5)
-                RETURNING id::text, project_id::text, title, bpm, musical_key, position,
+                INSERT INTO beats.tracks (project_id, title, bpm, musical_key, style_tags, collaborators_instagram, position)
+                VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)
+                RETURNING id::text, project_id::text, title, bpm, musical_key, style_tags, collaborators_instagram, position,
                           active_version_id::text, created_at
                 """,
                 project_id,
                 resolved_title,
-                hint_bpm,
-                hint_key,
+                resolved_bpm,
+                resolved_key,
+                clean_tags,
+                clean_collabs,
                 int(next_pos or 0),
             )
             v_row = await conn.fetchrow(
@@ -855,6 +927,10 @@ class TrackUpdatePayload(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     active_version_id: str | None = None
     position: int | None = None
+    bpm: int | None = None
+    musical_key: str | None = Field(default=None, max_length=8)
+    style_tags: list[str] | None = None
+    collaborators_instagram: list[str] | None = None
 
 
 @router.patch("/tracks/{track_id}")
@@ -888,6 +964,19 @@ async def update_track(
         if payload.position is not None:
             params.append(payload.position)
             sets.append(f"position = ${len(params)}")
+        # model_fields_set distingue «no enviado» de «borrar» (null / [])
+        if "bpm" in payload.model_fields_set:
+            params.append(_validate_bpm(payload.bpm))
+            sets.append(f"bpm = ${len(params)}")
+        if "musical_key" in payload.model_fields_set:
+            params.append(_normalize_key(payload.musical_key))
+            sets.append(f"musical_key = ${len(params)}")
+        if "style_tags" in payload.model_fields_set:
+            params.append(_normalize_style_tags(payload.style_tags))
+            sets.append(f"style_tags = ${len(params)}")
+        if "collaborators_instagram" in payload.model_fields_set:
+            params.append(_normalize_collaborators(payload.collaborators_instagram))
+            sets.append(f"collaborators_instagram = ${len(params)}")
 
         if sets:
             await conn.execute(f"UPDATE beats.tracks SET {', '.join(sets)} WHERE id = $1::uuid", *params)
@@ -1084,6 +1173,88 @@ async def delete_comment(comment_id: str, user: dict = Depends(get_current_user)
 class ShareUnlockPayload(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
+
+
+@router.get("/tracks/search")
+async def search_tracks(
+    q: str = Query(default=""),
+    tag: str = Query(default=""),
+    musical_key: str = Query(default=""),
+    collaborator: str = Query(default=""),
+    bpm_min: int | None = Query(default=None),
+    bpm_max: int | None = Query(default=None),
+    user: dict = Depends(get_current_user),
+):
+    """Busca beats del usuario por nombre, tags, key, BPM y colaboraciones."""
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT t.id::text, t.project_id::text, t.title, t.bpm, t.musical_key,
+                   t.style_tags, t.collaborators_instagram, t.position,
+                   t.active_version_id::text, t.created_at,
+                   p.title AS project_title, p.share_slug AS project_share_slug,
+                   p.cover_b2_key, p.cover_finish
+            FROM beats.tracks t
+            JOIN beats.projects p ON p.id = t.project_id
+            WHERE p.owner_id = $1::uuid
+            ORDER BY t.created_at DESC
+            LIMIT 500
+            """,
+            user["sub"],
+        )
+    items = []
+    all_keys: set[str] = set()
+    # Facetas para chips y sugerencias: primero los más usados y, a igual
+    # uso, los más recientes (las filas vienen de más nuevo a más viejo).
+    facet_counts: dict[str, dict[str, list[int]]] = {"tags": {}, "collaborators": {}}
+    for idx, r in enumerate(rows):
+        item = dict(r)
+        item["cover_url"] = _presign_or_none(item.pop("cover_b2_key", None))
+        for name, values in (("tags", item.get("style_tags") or []),
+                             ("collaborators", item.get("collaborators_instagram") or [])):
+            for v in values:
+                entry = facet_counts[name].setdefault(v, [0, idx])
+                entry[0] += 1
+        if item.get("musical_key"):
+            all_keys.add(item["musical_key"])
+        items.append(item)
+    def facet_list(name: str) -> list[str]:
+        return [v for v, _ in sorted(facet_counts[name].items(),
+                                      key=lambda kv: (-kv[1][0], kv[1][1], kv[0].lower()))]
+    needle = q.strip().lower().lstrip("@")
+    def matches(it: dict[str, Any]) -> bool:
+        if tag and tag.lower() not in [t.lower() for t in (it.get("style_tags") or [])]:
+            return False
+        if musical_key and (it.get("musical_key") or "").lower() != musical_key.lower():
+            return False
+        if collaborator and collaborator.lower().lstrip("@") not in [c.lower() for c in (it.get("collaborators_instagram") or [])]:
+            return False
+        if bpm_min is not None and not (it.get("bpm") and it["bpm"] >= bpm_min):
+            return False
+        if bpm_max is not None and not (it.get("bpm") and it["bpm"] <= bpm_max):
+            return False
+        if needle:
+            hay = " ".join([
+                it.get("title") or "", it.get("project_title") or "",
+                it.get("musical_key") or "", str(it.get("bpm") or ""),
+                " ".join(it.get("style_tags") or []),
+                " ".join(it.get("collaborators_instagram") or []),
+            ]).lower()
+            if needle not in hay:
+                return False
+        return True
+    filtered = [it for it in items if matches(it)][:100]
+    # active_version mínimo para compatibilidad de tipos en el front
+    for it in filtered:
+        it.setdefault("versions", []); it.setdefault("active_version", None); it.setdefault("comment_count", 0)
+    return {
+        "items": filtered,
+        "facets": {
+            "tags": facet_list("tags"), "keys": sorted(all_keys),
+            "collaborators": facet_list("collaborators"),
+        },
+    }
 
 @router.get("/share/{slug}")
 async def get_shared_project(

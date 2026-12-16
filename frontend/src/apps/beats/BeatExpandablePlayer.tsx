@@ -300,6 +300,8 @@ export function BeatExpandablePlayer({
       projectId: projectMeta?.projectId,
       projectTitle,
       coverUrl: projectMeta?.coverUrl ?? null,
+                      collaboratorsInstagram: track.collaborators_instagram ?? [],
+                      styleTags: track.style_tags ?? [],
       coverFinish: projectMeta?.coverFinish ?? null,
       versionNumber: activeVer?.version_number,
     };
@@ -331,6 +333,8 @@ export function BeatExpandablePlayer({
       projectId: projectMeta?.projectId,
       projectTitle,
       coverUrl: projectMeta?.coverUrl ?? null,
+                      collaboratorsInstagram: track.collaborators_instagram ?? [],
+                      styleTags: track.style_tags ?? [],
       coverFinish: projectMeta?.coverFinish ?? null,
       versionNumber: nextTrack.active_version?.version_number,
     });
@@ -356,6 +360,8 @@ export function BeatExpandablePlayer({
       projectId: projectMeta?.projectId,
       projectTitle,
       coverUrl: projectMeta?.coverUrl ?? null,
+                      collaboratorsInstagram: track.collaborators_instagram ?? [],
+                      styleTags: track.style_tags ?? [],
       coverFinish: projectMeta?.coverFinish ?? null,
       versionNumber: prevTrack.active_version?.version_number,
     });
@@ -712,6 +718,8 @@ export function BeatExpandablePlayer({
                       projectId: projectMeta?.projectId,
                       projectTitle,
                       coverUrl: projectMeta?.coverUrl ?? null,
+                      collaboratorsInstagram: track.collaborators_instagram ?? [],
+                      styleTags: track.style_tags ?? [],
                       coverFinish: projectMeta?.coverFinish ?? null,
                       versionNumber: t.active_version?.version_number,
                     });
@@ -804,6 +812,8 @@ export function BeatExpandablePlayer({
                       audioUrl: activeVer.stream_url || getBeatVersionDownloadUrl(activeVer.id),
                       filename: activeVer.original_filename || `${track.title}.mp3`,
                       coverUrl: projectMeta?.coverUrl ?? null,
+                      collaboratorsInstagram: track.collaborators_instagram ?? [],
+                      styleTags: track.style_tags ?? [],
                     },
                   }}
                   onClick={onClose}

@@ -25,8 +25,10 @@ import {
 import {
   fetchBeatProjectDetail,
   fetchBeatProjects,
+  fetchCurrentUser,
   getBeatVersionDownloadUrl,
 } from "../../lib/api";
+import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import type { BeatProject, BeatTrack } from "../../lib/types";
 import { exportAlwaysMp4 } from "./mp4Exporter";
 import {
@@ -44,6 +46,8 @@ interface BeatPresetPayload {
   audioUrl: string;
   filename: string;
   coverUrl?: string | null;
+  collaboratorsInstagram?: string[];
+  styleTags?: string[];
 }
 
 type TemplateId = "gatito" | "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player" | "preview-movil";
@@ -345,6 +349,96 @@ function drawVerticalRibbonWave(
   ctx.restore();
 }
 
+
+/** Normaliza un handle de Instagram: quita @, URL y espacios; "" si no vale. */
+function normalizeInstagramHandle(raw: string | null | undefined): string {
+  const h = (raw ?? "")
+    .trim()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+    .replace(/^@/, "")
+    .replace(/\/$/, "");
+  return /^[A-Za-z0-9._]{1,30}$/.test(h) && !h.startsWith(".") && !h.endsWith(".") && !h.includes("..")
+    ? h
+    : "";
+}
+
+// Logo oficial embebido (data URI): precargado una vez, sin red en el export.
+let instagramGlyphImg: HTMLImageElement | null = null;
+function getInstagramGlyphImg(): HTMLImageElement {
+  if (!instagramGlyphImg) {
+    instagramGlyphImg = new Image();
+    instagramGlyphImg.src = INSTAGRAM_GLYPH_DATA_URI;
+  }
+  return instagramGlyphImg;
+}
+
+/** Autor + colaboradores como pastillas tipo tag (logo oficial de Instagram
+    + @usuario, sin texto extra), pintadas en el canvas: salen igual en
+    preview y en el MP4 exportado. */
+function drawInstagramPills(
+  ctx: CanvasRenderingContext2D,
+  handles: string[],
+  fontFamily: string,
+  light = false,
+  centerY = CANVAS_H - 204
+) {
+  const list = handles.filter(Boolean).slice(0, 5);
+  if (list.length === 0) return;
+  ctx.save();
+  ctx.font = `600 38px ${fontFamily}`;
+  const pillH = 72;
+  const gap = 18;
+  const maxRowW = CANVAS_W - 96;
+  const widths = list.map((h) => 30 + 42 + 14 + ctx.measureText(`@${h}`).width + 30);
+  const rows: number[][] = [];
+  let row: number[] = []; let rowW = 0;
+  widths.forEach((w, i) => {
+    const add = row.length ? gap + w : w;
+    if (row.length && rowW + add > maxRowW) { rows.push(row); row = [i]; rowW = w; }
+    else { row.push(i); rowW += add; }
+  });
+  if (row.length) rows.push(row);
+  const totalH = rows.length * pillH + (rows.length - 1) * 16;
+  let y = centerY - totalH / 2;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  for (const r of rows) {
+    const rowTotal = r.reduce((a, i) => a + widths[i], 0) + gap * (r.length - 1);
+    let x = (CANVAS_W - rowTotal) / 2;
+    for (const i of r) {
+      const h = list[i]; const w = widths[i];
+      ctx.fillStyle = light ? "rgba(255,255,255,0.88)" : "rgba(24,24,27,0.88)";
+      ctx.strokeStyle = light ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, pillH, pillH / 2);
+      ctx.fill();
+      ctx.stroke();
+      // Logo oficial de Instagram, tal cual (asset embebido, sin redibujar)
+      const ix = x + 30; const iy = y + pillH / 2 - 21;
+      const glyph = getInstagramGlyphImg();
+      if (glyph.complete && glyph.naturalWidth > 0) {
+        ctx.drawImage(glyph, ix, iy, 42, 42);
+      }
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(ix + 21, y + pillH / 2, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(ix + 32.5, y + pillH / 2 - 11.5, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `600 38px ${fontFamily}`;
+      ctx.fillStyle = light ? "#111" : "#fff";
+      ctx.fillText(`@${h}`, ix + 42 + 14, y + pillH / 2 + 2);
+      x += w + gap;
+    }
+    y += pillH + 16;
+  }
+  ctx.restore();
+}
+
 export default function VisualsApp() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -410,6 +504,10 @@ export default function VisualsApp() {
   }, []);
 
   const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
+  const [presetCollaborators, setPresetCollaborators] = useState<string[]>([]);
+  // Instagram del autor (dueño del beat): sale en el visual además de los
+  // colaboradores. Fuente real: instagram_handle del perfil (core.users).
+  const [authorInstagram, setAuthorInstagram] = useState<string>("");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [projectTracks, setProjectTracks] = useState<BeatTrack[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string>("");
@@ -573,6 +671,7 @@ export default function VisualsApp() {
       setLoadingBeatSource(true);
       setSelectedProjectId(preset.projectId);
       setSelectedTrackId(preset.trackId);
+      setPresetCollaborators(preset.collaboratorsInstagram ?? []);
       try {
         const res = await fetch(preset.audioUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -594,6 +693,29 @@ export default function VisualsApp() {
     },
     [handleAudioSelect, loadRemoteCover]
   );
+
+  // Autor: instagram_handle de su perfil. Si la firma sigue en el valor por
+  // defecto, se pone su @ para que el texto suelto no duplique la pastilla.
+  useEffect(() => {
+    let active = true;
+    // Precargar el logo oficial para que la primera preview ya lo pinte.
+    const glyph = getInstagramGlyphImg();
+    if (!glyph.complete) glyph.onload = () => drawFrameRef.current(0);
+    void fetchCurrentUser()
+      .then((user) => {
+        if (!active) return;
+        const author = normalizeInstagramHandle(user.instagram_handle);
+        if (!author) return;
+        setAuthorInstagram(author);
+        setHandle((prev) => (prev.trim() === "@monchihub" ? `@${author}` : prev));
+      })
+      .catch(() => {
+        // Sin sesión/perfil: no se inventa autor; queda la firma de Visuales.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Cargar proyectos de Beats para el selector integrado
   useEffect(() => {
@@ -676,9 +798,36 @@ export default function VisualsApp() {
     };
   }, []);
 
+  const selectedBeatTrack = projectTracks.find((t) => t.id === selectedTrackId);
+
+  // Pastillas Instagram del visual: autor primero, luego colaboradores,
+  // sin repetir si el autor también está entre los colaboradores. Si el
+  // perfil no tiene instagram_handle, se usa la firma/@handle que ya pinta
+  // Visuales (si la cambió del valor por defecto); nunca se inventa otro.
+  const signatureHandle = normalizeInstagramHandle(handle);
+  const effectiveAuthorInstagram =
+    authorInstagram ||
+    (signatureHandle && signatureHandle.toLowerCase() !== "monchihub" ? signatureHandle : "");
+  const collaboratorsInstagram = selectedBeatTrack
+    ? selectedBeatTrack.collaborators_instagram ?? []
+    : presetCollaborators;
+  const instagramHandles = [
+    ...new Map(
+      [effectiveAuthorInstagram, ...collaboratorsInstagram]
+        .map((h) => normalizeInstagramHandle(h))
+        .filter(Boolean)
+        .map((h) => [h.toLowerCase(), h] as const)
+    ).values(),
+  ].slice(0, 5);
+  // El @ suelto (firma) se integra en las pastillas: si es el mismo que el
+  // autor, no se pinta dos veces en ninguna plantilla.
+  const showLooseHandle =
+    showWatermark &&
+    !(effectiveAuthorInstagram && signatureHandle.toLowerCase() === effectiveAuthorInstagram.toLowerCase());
+
   /** Pre-renderiza la capa estática de cada plantilla para evitar draw calls repetidos por frame. */
   const getStaticBackground = useCallback((): HTMLCanvasElement => {
-    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showWatermark}|${activeFont}|${JSON.stringify(layout)}`;
+    const cacheKey = `${template}|${title}|${handle}|${coverImg?.src || ""}|${customBg}|${customAccent}|${showCoverInWave}|${showLooseHandle}|${activeFont}|${JSON.stringify(layout)}`;
     if (bgCacheCanvasRef.current && bgCacheKeyRef.current === cacheKey) {
       return bgCacheCanvasRef.current;
     }
@@ -699,7 +848,7 @@ export default function VisualsApp() {
       bctx.font = `600 52px ${activeFont}`;
       bctx.fillText(title.slice(0, 32), CANVAS_W / 2 + layoutOff("title").x, 330 + layoutOff("title").y);
 
-      if (showWatermark) {
+      if (showLooseHandle) {
         bctx.fillStyle = "rgba(255, 255, 255, 0.45)";
         bctx.font = `500 30px ${activeFont}`;
         bctx.fillText(
@@ -730,7 +879,7 @@ export default function VisualsApp() {
       bctx.fill();
       bctx.restore();
 
-      if (showWatermark) {
+      if (showLooseHandle) {
         const rawTag = (handle || "[monchihub]").trim();
         const tagLabel =
           rawTag.startsWith("[") && rawTag.endsWith("]")
@@ -789,7 +938,7 @@ export default function VisualsApp() {
       bctx.font = `700 54px ${activeFont}`;
       bctx.fillText(title.slice(0, 26), CANVAS_W / 2 + layoutOff("title").x, 1410 + layoutOff("title").y);
 
-      if (showWatermark) {
+      if (showLooseHandle) {
         bctx.fillStyle = "#a0a6b2";
         bctx.font = `500 32px ${activeFont}`;
         bctx.fillText(handle, CANVAS_W / 2 + layoutOff("handle").x, 1470 + layoutOff("handle").y);
@@ -837,7 +986,7 @@ export default function VisualsApp() {
       bctx.fillStyle = vig;
       bctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-      if (showWatermark) {
+      if (showLooseHandle) {
         const rawTag = (handle || "[monchihub]").trim();
         const tagLabel =
           rawTag.startsWith("[") && rawTag.endsWith("]")
@@ -853,9 +1002,10 @@ export default function VisualsApp() {
     bgCacheCanvasRef.current = bg;
     bgCacheKeyRef.current = cacheKey;
     return bg;
-  }, [activeFont, coverImg, customAccent, customBg, handle, layout, showCoverInWave, showWatermark, template, title]);
+  }, [activeFont, coverImg, customAccent, customBg, handle, layout, showCoverInWave, showLooseHandle, template, title]);
 
   // Renderizado optimizado en Canvas 1080x1920
+
   const drawFrame = useCallback(
     (timeSec: number, customBins?: Uint8Array, customTimeDomain?: Float32Array) => {
       const canvas = canvasRef.current;
@@ -932,6 +1082,7 @@ export default function VisualsApp() {
             1610 + layoutOff("timecode").y
           );
         }
+        drawInstagramPills(ctx, instagramHandles, activeFont, false, 460);
         return;
       }
 
@@ -979,6 +1130,7 @@ export default function VisualsApp() {
           (showCoverInWave && coverImg ? 690 : 670) + layoutOff("wave").y,
           showCoverInWave && coverImg ? 670 : 700
         );
+        drawInstagramPills(ctx, instagramHandles, activeFont, template === "untitled-light", 1680);
         return;
       }
 
@@ -1120,6 +1272,7 @@ export default function VisualsApp() {
         }
         ctx.fillText(title.slice(0, 26), CANVAS_W / 2 + layoutOff("title").x, barY + 108 + layoutOff("title").y);
         ctx.restore();
+        drawInstagramPills(ctx, instagramHandles, activeFont, false, 1660);
         return;
       }
 
@@ -1193,12 +1346,17 @@ export default function VisualsApp() {
         ctx.font = `600 44px ${activeFont}`;
         ctx.fillText(title.slice(0, 26), cx + layoutOff("title").x, textY + layoutOff("title").y);
 
-        ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-        ctx.font = `400 26px ${activeFont}`;
-        ctx.fillText(handle.slice(0, 32), cx + layoutOff("handle").x, textY + 46 + layoutOff("handle").y);
+        const showPlayerHandle =
+          !(effectiveAuthorInstagram &&
+            signatureHandle.toLowerCase() === effectiveAuthorInstagram.toLowerCase());
+        if (showPlayerHandle) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.font = `400 26px ${activeFont}`;
+          ctx.fillText(handle.slice(0, 32), cx + layoutOff("handle").x, textY + 46 + layoutOff("handle").y);
+        }
 
         // Onda interactiva animada estilo [untitled]
-        const waveY = textY + 150 + layoutOff("wave").y;
+        const waveY = textY + (showPlayerHandle ? 150 : 104) + layoutOff("wave").y;
         const barCount = 64;
         const barGap = 5;
         const barW = (coverSize - (barCount - 1) * barGap) / barCount;
@@ -1277,6 +1435,7 @@ export default function VisualsApp() {
         ctx.roundRect(centerX + 166, ctrlY - 18, 6, 36, 2);
         ctx.fill();
 
+        drawInstagramPills(ctx, instagramHandles, activeFont, false, 1680);
         return;
       }
 
@@ -1296,7 +1455,7 @@ export default function VisualsApp() {
         ctx.font = `700 46px ${activeFont}`;
         ctx.fillText(title.slice(0, 32), CANVAS_W / 2 + layoutOff("title").x, 180 + layoutOff("title").y);
 
-        if (showWatermark) {
+        if (showLooseHandle) {
           ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
           ctx.font = `500 32px ${activeFont}`;
           ctx.fillText(handle.slice(0, 32) || "@monchihub", CANVAS_W / 2 + layoutOff("handle").x, 232 + layoutOff("handle").y);
@@ -1347,6 +1506,7 @@ export default function VisualsApp() {
         ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
         ctx.textAlign = "center";
         ctx.fillText(pillLabel, CANVAS_W / 2 + layoutOff("pill").x, pillY + 42);
+        drawInstagramPills(ctx, instagramHandles, activeFont, false, 1420);
         return;
       }
 
@@ -1380,8 +1540,13 @@ export default function VisualsApp() {
           1530 + layoutOff("timecode").y
         );
       }
+      drawInstagramPills(ctx, instagramHandles, activeFont, false, 1720);
     },
     [
+      instagramHandles,
+      effectiveAuthorInstagram,
+      signatureHandle,
+      showLooseHandle,
       activeFont,
       audioDuration,
       clipDuration,
@@ -1682,7 +1847,8 @@ export default function VisualsApp() {
       {(Object.keys(layoutAnchors) as LayoutElementId[]).map((elId) => {
         const anchor = layoutAnchors[elId];
         if (!anchor) return null;
-        if (elId === "handle" && !showWatermark && template !== "untitled-player") return null;
+        if (elId === "handle" && !showLooseHandle && template !== "untitled-player") return null;
+        if (elId === "handle" && template === "untitled-player" && effectiveAuthorInstagram && signatureHandle.toLowerCase() === effectiveAuthorInstagram.toLowerCase()) return null;
         if (elId === "timecode" && !showTimecode) return null;
         if (
           elId === "cover" &&

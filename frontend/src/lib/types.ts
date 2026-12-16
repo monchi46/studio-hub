@@ -165,6 +165,8 @@ export interface BeatTrack {
   title: string;
   bpm: number | null;
   musical_key: string | null;
+  style_tags?: string[];
+  collaborators_instagram?: string[];
   position: number;
   active_version_id: string | null;
   versions: BeatVersion[];
@@ -227,4 +229,15 @@ export interface SharedProjectResponse {
   soundcloud_url?: string | null;
   spotify_url?: string | null;
   tracks?: BeatTrack[];
+}
+
+export interface BeatTrackSearchItem extends BeatTrack {
+  project_title: string;
+  project_share_slug: string;
+  cover_url: string | null;
+  cover_finish: string | null;
+}
+export interface BeatTrackSearchResponse {
+  items: BeatTrackSearchItem[];
+  facets: { tags: string[]; keys: string[]; collaborators: string[] };
 }
