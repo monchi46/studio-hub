@@ -433,7 +433,12 @@
 }
 
 .yt-enter {
-  animation: yt-enter 0.24s var(--ease) both;
+  /* backwards, nunca both: con both, el keyframe final (transform: none)
+     se sigue aplicando para siempre y el ancestro queda como bloque
+     contenedor de sus descendientes fixed (reproductor, modales), que
+     dejan de anclarse al viewport. Con backwards la entrada se ve igual
+     y al terminar no queda transform ninguno. */
+  animation: yt-enter 0.24s var(--ease) backwards;
 }
 
 .yt-skel {
@@ -682,17 +687,36 @@
  * ============================================================================ */
 
 /* Mini reproductor flotante de Beats.
-   OJO: antes el bottom iba en una clase Tailwind arbitraria
-   bottom-[calc(82px+env(safe-area-inset-bottom))], que es CSS inválido
-   (calc exige espacios alrededor del +), así que no se aplicaba ningún
-   bottom y la navegación inferior tapaba el reproductor en el iPhone.
-   Ahora el bottom vive aquí: nav (bottom max(14px, safe) + ~58px de alto)
-   + 10px de aire. */
+   Vive en un portal a <body> (BeatsMiniPlayer.tsx): dentro de la raíz
+   .yt-enter de Beats, la animación de entrada dejaba un transform en el
+   ancestro y este fixed se anclaba a ese ancestro (desplazado por el
+   safe-area superior) en vez de al viewport: en el iPhone quedaba 47px
+   más bajo de lo calculado y la nav lo tapaba, aunque el bottom era
+   correcto. Fuera de ese ancestro, bottom es bottom.
+   Nav móvil: bottom max(10px, safe-area) + 58px de alto. Reproductor:
+   safe-area + 78px (iPhone: 34 + 78 = 112, 20px de aire sobre la nav;
+   sin safe-area: 78, 10px de aire). Sin max() anidado en calc. */
+.beats-mini-player {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  box-sizing: border-box;
+}
 .beats-mini-player--with-nav {
-  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 68px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 78px);
 }
 .beats-mini-player--no-nav {
-  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 8px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+}
+@media (min-width: 768px) {
+  /* Escritorio: nav sin safe-area, bottom 14px + ~60px de alto. */
+  .beats-mini-player--with-nav {
+    bottom: 82px;
+  }
+  .beats-mini-player--no-nav {
+    bottom: 20px;
+  }
 }
 
 @media (max-width: 767px) {
@@ -877,14 +901,16 @@
     min-width: 0;
   }
 
-  /* Mini reproductor flotante: ancho completo útil, por encima de la nav
-     (bottom en .beats-mini-player--with-nav), título con sitio de verdad
-     y controles SVG de 44px. Antes el título se aplastaba a 64px
-     («det ...») y la onda quedaba apretada entre título y botones. */
+  /* Mini reproductor flotante: anclado con left/right, sin width en vw
+     ni translate que lo desplace; no puede salirse por ningún lado.
+     Por encima de la nav (bottom en .beats-mini-player--with-nav),
+     título con sitio de verdad y controles SVG de 44px. */
   .beats-mini-player {
-    width: calc(
-      100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
-    );
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    transform: none;
   }
   .yt-floating-player {
     width: 100%;

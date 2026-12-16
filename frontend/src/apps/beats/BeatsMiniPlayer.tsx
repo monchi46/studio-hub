@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
 import { FloatingPlayer } from "../../untitled-ui-kit";
 import { resolveBeatCoverUrl } from "./mascotCovers";
@@ -68,9 +69,13 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
     seed: beatMeta?.projectId || projectTitle,
   });
 
-  return (
+  // Portal a <body>: el reproductor es fixed y no puede vivir dentro de
+  // la raíz de Beats (.yt-enter), porque su animación de entrada deja un
+  // transform en el ancestro y el fixed se ancla a ese ancestro en vez
+  // de al viewport (en iPhone quedaba 47px más bajo, tapado por la nav).
+  return createPortal(
     <div
-      className={`beats-mini-player fixed left-1/2 z-40 -translate-x-1/2 ${
+      className={`beats-mini-player ${
         hasBottomNav ? "beats-mini-player--with-nav" : "beats-mini-player--no-nav"
       }`}
     >
@@ -91,6 +96,7 @@ export function BeatsMiniPlayer({ hasBottomNav = true, onExpand }: BeatsMiniPlay
         onNext={playNext}
         onTitleClick={onExpand}
       />
-    </div>
+    </div>,
+    document.body,
   );
 }
