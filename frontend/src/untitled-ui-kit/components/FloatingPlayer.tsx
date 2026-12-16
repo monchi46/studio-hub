@@ -23,6 +23,43 @@ const DEFAULT_PEAKS = [
   28, 54, 82, 45, 92, 64, 38, 76, 88, 52, 30, 68, 95, 48, 22, 42, 35, 28, 20, 30, 18, 24, 16, 20,
 ];
 
+/** Iconos SVG del transporte (antes glifos emoji, azules en iOS). */
+const SkipBackIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M6 5h2v14H6zM20 5.8v12.4c0 .8-.9 1.3-1.6.9L9.6 13a1.15 1.15 0 0 1 0-2L18.4 4.9c.7-.4 1.6.1 1.6.9Z" />
+  </svg>
+);
+const SkipForwardIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M16 5h2v14h-2zM4 5.8v12.4c0 .8.9 1.3 1.6.9l8.8-6.1a1.15 1.15 0 0 0 0-2L5.6 4.9C4.9 4.5 4 5 4 5.8Z" />
+  </svg>
+);
+const PlayIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M8 5.5v13c0 .8.9 1.3 1.6.9l10-6.5a1.15 1.15 0 0 0 0-1.8l-10-6.5C8.9 4.2 8 4.7 8 5.5Z" />
+  </svg>
+);
+const PauseIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z" />
+  </svg>
+);
+const BufferingIcon = () => (
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.4"
+    strokeLinecap="round"
+    aria-hidden="true"
+    style={{ animation: "untitledSpinDisc 0.9s linear infinite" }}
+  >
+    <path d="M12 3a9 9 0 1 0 9 9" />
+  </svg>
+);
+
 const fmtTime = (sec: number) => {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -191,6 +228,7 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
           />
         ))}
         <div
+          className="yt-floating-playhead"
           style={{
             position: "absolute",
             top: 2,
@@ -223,16 +261,23 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
             type="button"
             onClick={onPrev}
             aria-label="Anterior"
+            className="yt-floating-btn"
             style={{
+              width: 44,
+              height: 44,
+              borderRadius: 999,
               background: "none",
               border: "none",
               color: "#e5e5e5",
               cursor: "pointer",
-              fontSize: 14,
-              padding: "4px",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 0,
+              flexShrink: 0,
             }}
           >
-            ⏮
+            <SkipBackIcon />
           </button>
         )}
         <button
@@ -240,36 +285,44 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
           onClick={onTogglePlay}
           aria-label={isPlaying ? "Pausar" : "Reproducir"}
           style={{
-            width: 34,
-            height: 34,
+            width: 44,
+            height: 44,
             borderRadius: 999,
-            background: "rgba(255,255,255,0.12)",
+            background: "#f5f5f5",
             border: "none",
-            color: "#fff",
+            color: "#111",
             cursor: "pointer",
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: 13,
+            padding: 0,
+            flexShrink: 0,
           }}
         >
-          {isBuffering ? "…" : isPlaying ? "❚❚" : "▶"}
+          {isBuffering ? <BufferingIcon /> : isPlaying ? <PauseIcon /> : <PlayIcon />}
         </button>
         {onNext && (
           <button
             type="button"
             onClick={onNext}
             aria-label="Siguiente"
+            className="yt-floating-btn"
             style={{
+              width: 44,
+              height: 44,
+              borderRadius: 999,
               background: "none",
               border: "none",
               color: "#e5e5e5",
               cursor: "pointer",
-              fontSize: 14,
-              padding: "4px",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 0,
+              flexShrink: 0,
             }}
           >
-            ⏭
+            <SkipForwardIcon />
           </button>
         )}
       </div>

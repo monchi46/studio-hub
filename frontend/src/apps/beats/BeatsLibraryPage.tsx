@@ -150,10 +150,10 @@ export default function BeatsLibraryPage() {
       data-beats-theme="dark"
     >
       <main className="mx-auto max-w-5xl px-4 pb-12 pt-4 sm:px-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <CatMascot variant="cascos" size={64} />
-            <div>
+        <div className="beats-library-header flex items-center justify-between gap-3 sm:items-end sm:gap-4">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
+            <CatMascot variant="cascos" size={64} className="beats-library-cat shrink-0" />
+            <div className="min-w-0">
               <div className="yt-eyebrow">Proyectos y maquetas</div>
               <h1 className="yt-h1 mt-1">Mis Beats</h1>
               {!loading && (
@@ -168,7 +168,7 @@ export default function BeatsLibraryPage() {
           <button
             type="button"
             onClick={() => setShowMobileGuide(true)}
-            className="yt-pill-btn"
+            className="yt-pill-btn shrink-0"
           >
             <Smartphone className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Añadir al móvil</span>
@@ -177,7 +177,7 @@ export default function BeatsLibraryPage() {
         </div>
 
         {/* Campo principal tipo YT to MP3 con botón blanco integrado */}
-        <div className="yt-field mt-5 mb-7">
+        <div className="yt-field beats-library-search mt-5 mb-7">
           <Search className="h-[17px] w-[17px] shrink-0 text-[var(--label-3)]" />
           <input
             type="search"
@@ -187,13 +187,13 @@ export default function BeatsLibraryPage() {
             spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filtrar proyectos por nombre o nota…"
+            placeholder="Filtrar proyectos…"
             aria-label="Buscar proyectos"
           />
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="beats-pill-blue !min-h-[44px] !px-4 md:!min-h-[38px]"
+            className="beats-pill-blue shrink-0 !min-h-[44px] !px-3.5 sm:!px-4 md:!min-h-[38px]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden min-[480px]:inline">Nuevo proyecto</span>

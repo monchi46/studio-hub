@@ -680,6 +680,21 @@
  * Solo ajustes seguros: táctiles >=44px, safe areas, sin desbordes y sin
  * zoom automático de iOS al enfocar inputs. Escritorio intacto.
  * ============================================================================ */
+
+/* Mini reproductor flotante de Beats.
+   OJO: antes el bottom iba en una clase Tailwind arbitraria
+   bottom-[calc(82px+env(safe-area-inset-bottom))], que es CSS inválido
+   (calc exige espacios alrededor del +), así que no se aplicaba ningún
+   bottom y la navegación inferior tapaba el reproductor en el iPhone.
+   Ahora el bottom vive aquí: nav (bottom max(14px, safe) + ~58px de alto)
+   + 10px de aire. */
+.beats-mini-player--with-nav {
+  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 68px);
+}
+.beats-mini-player--no-nav {
+  bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 8px);
+}
+
 @media (max-width: 767px) {
   html,
   body {
@@ -837,39 +852,74 @@
     min-height: 44px;
   }
 
-  /* Mini reproductor flotante: botones y onda táctiles, sin desbordar.
-     En 360px, portada+título+onda+3 botones de 44px no cabían y la onda
-     se aplastaba a ~20px: se aprietan huecos y título para dejarle sitio. */
-  .yt-floating-player {
-    max-width: calc(
+  /* Cabecera de Beats (Mis Beats): gato, título y pastilla Móvil en una
+     fila alineada al centro; gato más pequeño para que la jerarquía
+     eyebrow/título/contador no quede descolgada. */
+  .beats-library-cat {
+    width: 56px !important;
+    height: 56px !important;
+  }
+  .beats-library-header .yt-eyebrow {
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+  }
+  .beats-library-header .yt-h1 {
+    font-size: 27px;
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+  .beats-library-search {
+    gap: 8px;
+    padding: 5px 5px 5px 12px;
+  }
+  .beats-library-search input {
+    min-width: 0;
+  }
+
+  /* Mini reproductor flotante: ancho completo útil, por encima de la nav
+     (bottom en .beats-mini-player--with-nav), título con sitio de verdad
+     y controles SVG de 44px. Antes el título se aplastaba a 64px
+     («det ...») y la onda quedaba apretada entre título y botones. */
+  .beats-mini-player {
+    width: calc(
       100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
-    ) !important;
-    gap: 8px !important;
-    padding: 0 8px !important;
+    );
   }
-
-  .yt-floating-player button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .yt-floating-head {
+  .yt-floating-player {
+    width: 100%;
+    max-width: 100% !important;
+    height: 64px !important;
     gap: 6px !important;
+    padding: 0 6px 0 10px !important;
+    box-sizing: border-box;
   }
-
+  .yt-floating-head {
+    flex: 1 1 auto;
+    gap: 8px !important;
+  }
   .yt-floating-title {
+    flex: 1 1 auto;
     min-width: 0 !important;
-    max-width: 64px !important;
+    max-width: none !important;
   }
-
   .yt-floating-wave {
-    width: 84px !important;
-    min-width: 48px;
+    width: 56px !important;
+    min-width: 56px;
     height: 44px !important;
+    flex-shrink: 0;
   }
-
+  /* 28 barras en 56px se aplastaban a nada: en móvil se pinta una de cada
+     dos y la onda se lee; el arrastre sigue calculando sobre todo el ancho */
+  .yt-floating-wave > div:nth-child(even):not(.yt-floating-playhead) {
+    display: none;
+  }
   .yt-floating-controls {
     gap: 0 !important;
+  }
+  .yt-floating-btn {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   /* Modales con estilos inline (portada / detalles de pista): táctil y
