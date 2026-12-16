@@ -38,14 +38,33 @@ function RouteSkeleton() {
   );
 }
 
-function BootLoadingScreen() {
+function BootLoadingScreen({ sessionCheck = false }: { sessionCheck?: boolean }) {
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    if (!sessionCheck) return;
+    const timer = window.setTimeout(() => setSlow(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [sessionCheck]);
+
   return (
     <div
-      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] px-6 text-center text-[var(--text-secondary)]"
       role="status"
     >
-      <CatMascot variant="loading" size={88} interactive={false} />
-      <span className="font-mono text-xs">Verificando sesión...</span>
+      {slow ? (
+        <>
+          <CatMascot variant="cansado" size={112} interactive={false} />
+          <span className="max-w-sm text-sm leading-relaxed">
+            Parece que nadie se conectó recientemente, puede que tarde 20-30 segundos en cargar...
+          </span>
+        </>
+      ) : (
+        <>
+          <CatMascot variant="loading" size={88} interactive={false} />
+          <span className="font-mono text-xs">Verificando sesión...</span>
+        </>
+      )}
     </div>
   );
 }
@@ -254,7 +273,7 @@ export function App() {
   );
 
   const renderProtected = (node: ReactNode, appId?: string, hubMode = false) => {
-    if (authChecking) return <BootLoadingScreen />;
+    if (authChecking) return <BootLoadingScreen sessionCheck />;
     if (!user) {
       return (
         <WelcomePage
@@ -309,7 +328,7 @@ export function App() {
             path="/admin"
             element={
               authChecking ? (
-                <BootLoadingScreen />
+                <BootLoadingScreen sessionCheck />
               ) : user ? (
                 withShell(
                   <Suspense fallback={<RouteSkeleton />}>
@@ -353,7 +372,7 @@ export function App() {
             path="/login"
             element={
               authChecking ? (
-                <BootLoadingScreen />
+                <BootLoadingScreen sessionCheck />
               ) : user ? (
                 <Navigate to="/" replace />
               ) : (
