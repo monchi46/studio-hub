@@ -29,6 +29,7 @@ import {
   deleteBeatTrack,
   fetchBeatProjectDetail,
   fetchUserCovers,
+  searchBeatTracks,
   getBeatVersionDownloadUrl,
   updateBeatProject,
   updateBeatTrack,
@@ -50,6 +51,17 @@ import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePla
 import { BeatsBottomNav } from "./BeatsBottomNav";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
+import {
+  BeatMetaFields,
+  BeatTagChips,
+  CollaboratorsBox,
+  bpmFromName,
+  draftFromTrack,
+  emptyBeatMetaDraft,
+  parseBeatMetaDraft,
+  type BeatMetaDraft,
+  type BeatMetaSuggestions,
+} from "./BeatMeta";
 import {
   DEFAULT_MASCOT_COVER_ID,
   MASCOT_COVERS,
@@ -91,6 +103,12 @@ export default function BeatsProjectPage() {
   const [trackNotes, setTrackNotes] = useState("");
   const [trackFile, setTrackFile] = useState<File | null>(null);
   const [uploadingTrack, setUploadingTrack] = useState(false);
+  const [trackMeta, setTrackMeta] = useState<BeatMetaDraft>(emptyBeatMetaDraft);
+  const [editMetaTrack, setEditMetaTrack] = useState<BeatTrack | null>(null);
+  const [editMetaTitle, setEditMetaTitle] = useState("");
+  const [editMeta, setEditMeta] = useState<BeatMetaDraft>(emptyBeatMetaDraft);
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [metaSuggestions, setMetaSuggestions] = useState<BeatMetaSuggestions>({});
 
   // Modal Nueva Versión ("Replace audio")
   const [versionTarget, setVersionTarget] = useState<BeatTrack | null>(null);
@@ -182,6 +200,29 @@ export default function BeatsProjectPage() {
   useEffect(() => {
     void loadDetail(false);
   }, [loadDetail]);
+
+  // Sugerencias de tags/colaboraciones ya usados en cualquier beat del
+  // usuario (facetas del buscador), con los del proyecto como respaldo.
+  useEffect(() => {
+    if (!uploadModalOpen && !editMetaTrack) return;
+    const localTags = [...new Set((project?.tracks ?? []).flatMap((t) => t.style_tags ?? []))];
+    const localCollabs = [...new Set((project?.tracks ?? []).flatMap((t) => t.collaborators_instagram ?? []))];
+    setMetaSuggestions((prev) => ({
+      tags: prev.tags?.length ? prev.tags : localTags,
+      collaborators: prev.collaborators?.length ? prev.collaborators : localCollabs,
+    }));
+    let active = true;
+    void searchBeatTracks({})
+      .then((res) => {
+        if (!active) return;
+        setMetaSuggestions({
+          tags: [...new Set([...(res.facets.tags ?? []), ...localTags])],
+          collaborators: [...new Set([...(res.facets.collaborators ?? []), ...localCollabs])],
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [uploadModalOpen, editMetaTrack, project]);
 
   useEffect(() => {
     if (!project || searchParams.get("expand") !== "1") return;
@@ -403,10 +444,11 @@ export default function BeatsProjectPage() {
     setError(null);
     setNotice(null);
     try {
-      await uploadBeatTrack(projectId, trackFile, trackTitle.trim(), trackNotes.trim());
+      await uploadBeatTrack(projectId, trackFile, trackTitle.trim(), trackNotes.trim(), parseBeatMetaDraft(trackMeta));
       setTrackFile(null);
       setTrackTitle("");
       setTrackNotes("");
+      setTrackMeta(emptyBeatMetaDraft);
       setUploadModalOpen(false);
       setNotice("Archivo recibido. Optimizando audio y picos de onda en segundo plano…");
       await loadDetail(true);
@@ -414,6 +456,26 @@ export default function BeatsProjectPage() {
       setError(err instanceof Error ? err.message : "No se pudo subir la pista");
     } finally {
       setUploadingTrack(false);
+    }
+  }
+
+  async function handleSaveTrackMeta(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editMetaTrack) return;
+    setSavingMeta(true);
+    setError(null);
+    try {
+      await updateBeatTrack(editMetaTrack.id, {
+        title: editMetaTitle.trim() || editMetaTrack.title,
+        ...parseBeatMetaDraft(editMeta),
+      });
+      setEditMetaTrack(null);
+      setNotice("Tags, BPM, key y colaboradores actualizados.");
+      await loadDetail(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudieron guardar los datos del beat");
+    } finally {
+      setSavingMeta(false);
     }
   }
 
@@ -598,12 +660,16 @@ export default function BeatsProjectPage() {
       return;
     }
     if (action === "Move") {
-      const nextName = window.prompt("Nuevo título de la pista:", target.title);
-      if (nextName && nextName.trim() && nextName.trim() !== target.title) {
-        await updateBeatTrack(target.id, { title: nextName.trim() });
-        await loadDetail(true);
-      }
+      // Editar beat existente: título, tags, BPM, key e Instagram colab.
       setDetailsTrack(null);
+      setEditMetaTrack(target);
+      setEditMetaTitle(target.title);
+      const draft = draftFromTrack(target);
+      if (!draft.bpm) {
+        const detected = bpmFromName(target.title);
+        if (detected) draft.bpm = String(detected);
+      }
+      setEditMeta(draft);
       return;
     }
     if (action === "Duplicate" && ver) {
@@ -617,6 +683,8 @@ export default function BeatsProjectPage() {
             audioUrl: ver.stream_url || getBeatVersionDownloadUrl(ver.id),
             filename: ver.original_filename || `${target.title}.mp3`,
             coverUrl: activeCoverUrl,
+            collaboratorsInstagram: target.collaborators_instagram ?? [],
+            styleTags: target.style_tags ?? [],
           },
         },
       });
@@ -1034,6 +1102,12 @@ export default function BeatsProjectPage() {
                                 track.bpm ? ` · ${track.bpm} BPM` : ""
                               }${track.musical_key ? ` · ${track.musical_key}` : ""}`}
                       </p>
+                      {(track.style_tags?.length || track.collaborators_instagram?.length) ? (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <BeatTagChips track={track} />
+                          <CollaboratorsBox handles={track.collaborators_instagram} compact />
+                        </div>
+                      ) : null}
                     </div>
                   </div>
 
@@ -1211,6 +1285,14 @@ export default function BeatsProjectPage() {
                     if (f && !trackTitle.trim()) {
                       setTrackTitle(f.name.replace(/\.[^.]+$/, ""));
                     }
+                    if (f) {
+                      const detected = bpmFromName(f.name);
+                      if (detected) {
+                        setTrackMeta((prev) =>
+                          prev.bpm ? prev : { ...prev, bpm: String(detected) }
+                        );
+                      }
+                    }
                   }}
                 />
               </label>
@@ -1223,7 +1305,15 @@ export default function BeatsProjectPage() {
                   type="text"
                   required
                   value={trackTitle}
-                  onChange={(e) => setTrackTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTrackTitle(e.target.value);
+                    const detected = bpmFromName(e.target.value);
+                    if (detected) {
+                      setTrackMeta((prev) =>
+                        prev.bpm ? prev : { ...prev, bpm: String(detected) }
+                      );
+                    }
+                  }}
                   placeholder="sample-track"
                   style={{
                     backgroundColor: "var(--untitled-bg-surface)",
@@ -1233,6 +1323,8 @@ export default function BeatsProjectPage() {
                   className="w-full rounded-[12px] border px-3.5 py-2.5 text-sm focus:outline-none"
                 />
               </div>
+
+              <BeatMetaFields draft={trackMeta} onChange={setTrackMeta} suggestions={metaSuggestions} />
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--untitled-label-secondary)]">
@@ -1266,6 +1358,74 @@ export default function BeatsProjectPage() {
                   className="beats-pill-blue disabled:opacity-50"
                 >
                   {uploadingTrack ? "Uploading…" : "Upload"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+
+      {/* Modal editar beat existente: tags/BPM/key/Instagram colab */}
+      {editMetaTrack && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditMetaTrack(null);
+          }}
+        >
+          <div
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-[20px] border p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-[20px] sm:pb-6"
+            style={{
+              backgroundColor: "var(--untitled-bg-primary)",
+              borderColor: "var(--untitled-border-subtle)",
+              color: "var(--untitled-label-primary)",
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[19px] font-medium">Editar beat</h2>
+              <button
+                type="button"
+                onClick={() => setEditMetaTrack(null)}
+                style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full md:h-7 md:w-7"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveTrackMeta(e)} className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--untitled-label-secondary)]">
+                  Título
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editMetaTitle}
+                  onChange={(e) => {
+                    setEditMetaTitle(e.target.value);
+                    const detected = bpmFromName(e.target.value);
+                    if (detected) {
+                      setEditMeta((prev) =>
+                        prev.bpm ? prev : { ...prev, bpm: String(detected) }
+                      );
+                    }
+                  }}
+                  style={{
+                    backgroundColor: "var(--untitled-bg-surface)",
+                    borderColor: "var(--untitled-border-subtle)",
+                    color: "var(--untitled-label-primary)",
+                  }}
+                  className="w-full rounded-[12px] border px-3.5 py-2.5 text-base focus:outline-none sm:text-sm"
+                />
+              </div>
+              <BeatMetaFields draft={editMeta} onChange={setEditMeta} suggestions={metaSuggestions} />
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setEditMetaTrack(null)} className="beats-pill-outline">
+                  Cancelar
+                </button>
+                <button type="submit" disabled={savingMeta} className="beats-pill-blue disabled:opacity-50">
+                  {savingMeta ? "Guardando…" : "Guardar"}
                 </button>
               </div>
             </form>
@@ -1356,7 +1516,7 @@ export default function BeatsProjectPage() {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="truncate text-[19px] font-medium">
-                  {shareTargetTrack ? `Share beat` : "Share project"}
+                  {shareTargetTrack ? "Compartir" : "Compartir proyecto"}
                 </h2>
                 {shareTargetTrack && (
                   <p className="mt-0.5 truncate text-xs text-[var(--untitled-label-secondary)]">

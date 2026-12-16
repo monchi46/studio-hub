@@ -26,6 +26,7 @@ import { isMascotCoverUrl, resolveBeatCoverUrl } from "./mascotCovers";
 import { BeatExpandablePlayer, beatTrackToSampleItem } from "./BeatExpandablePlayer";
 import { BeatsMiniPlayer } from "./BeatsMiniPlayer";
 import { DownloadBeatMenu } from "./DownloadBeatMenu";
+import { BeatTagChips, CollaboratorsBox } from "./BeatMeta";
 
 function formatDuration(ms?: number): string {
   if (!ms) return "—";
@@ -295,29 +296,22 @@ export default function BeatsSharedPage() {
       data-theme="dark"
       data-beats-theme="dark"
     >
-      <header className="beats-shared-topbar">
-        <div className="mx-auto flex min-h-12 max-w-4xl items-center justify-between px-4 pt-[env(safe-area-inset-top,0px)] sm:px-6">
-          <span className="text-[15px] font-medium text-[var(--untitled-label-primary)]">
-            MonchiHub · Beats
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(window.location.href);
-                setCopiedLink(true);
-                setTimeout(() => setCopiedLink(false), 1800);
-              }}
-              className="beats-pill-outline"
-            >
-              {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedLink ? "Copied" : "Share"}
-            </button>
-          </div>
-        </div>
-      </header>
+      <div className="mx-auto flex max-w-4xl justify-end px-4 pt-[calc(env(safe-area-inset-top,0px)+12px)] sm:px-6">
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(window.location.href);
+            setCopiedLink(true);
+            setTimeout(() => setCopiedLink(false), 1800);
+          }}
+          className="beats-pill-outline"
+        >
+          {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+          {copiedLink ? "Copied" : "Share"}
+        </button>
+      </div>
 
-      <main className="mx-auto max-w-4xl px-4 pb-12 pt-10 sm:px-6 sm:pt-12">
+      <main className="mx-auto max-w-4xl px-4 pb-12 pt-6 sm:px-6 sm:pt-10">
         {/* Cabecera [untitled] con ProjectCoverDisc y CD giratorio */}
         <div className="flex flex-col items-center gap-8 pb-10 text-center sm:flex-row sm:items-end sm:gap-14 sm:text-left">
           <div className="shrink-0 pr-6 sm:pr-8">
@@ -346,13 +340,25 @@ export default function BeatsSharedPage() {
               style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
             >
               {singleTrackId && tracks.length === 1
-                ? "Shared beat"
+                ? [
+                    formatDuration(tracks[0].active_version?.duration_ms),
+                    tracks[0].bpm ? `${tracks[0].bpm} BPM` : null,
+                    tracks[0].musical_key,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
                 : `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`}
             </p>
             {!singleTrackId && data.description && (
               <p className="mt-3 max-w-xl text-[14.5px] text-[var(--untitled-label-secondary)]">
                 {data.description}
               </p>
+            )}
+            {singleTrackId && tracks.length === 1 && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                <BeatTagChips track={tracks[0]} />
+                <CollaboratorsBox handles={tracks[0].collaborators_instagram} />
+              </div>
             )}
           </div>
         </div>
@@ -425,6 +431,12 @@ export default function BeatsSharedPage() {
                       {track.bpm ? ` · ${track.bpm} BPM` : ""}
                       {track.musical_key ? ` · ${track.musical_key}` : ""}
                     </p>
+                    {(track.style_tags?.length || track.collaborators_instagram?.length) ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <BeatTagChips track={track} />
+                        <CollaboratorsBox handles={track.collaborators_instagram} compact />
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 

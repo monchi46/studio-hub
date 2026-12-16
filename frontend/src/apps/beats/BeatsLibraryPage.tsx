@@ -8,9 +8,11 @@ import {
   deleteBeatProject,
   fetchBeatProjects,
   peekBeatProjectsCache,
+  searchBeatTracks,
   uploadBeatProjectCover,
 } from "../../lib/api";
-import type { BeatProject } from "../../lib/types";
+import type { BeatProject, BeatTrackSearchItem } from "../../lib/types";
+import { BeatTagChips, CollaboratorsBox } from "./BeatMeta";
 import {
   DEFAULT_DISC_URL,
   FEATURED_COVERS,
@@ -33,6 +35,13 @@ export default function BeatsLibraryPage() {
     () => peekBeatProjectsCache()?.items ?? []
   );
   const [query, setQuery] = useState("");
+  const [searchItems, setSearchItems] = useState<BeatTrackSearchItem[] | null>(null);
+  const [searchFacets, setSearchFacets] = useState<{ tags: string[]; keys: string[]; collaborators: string[] }>({ tags: [], keys: [], collaborators: [] });
+  const [filterTag, setFilterTag] = useState("");
+  const [filterKey, setFilterKey] = useState("");
+  const [filterCollab, setFilterCollab] = useState("");
+  const [filterBpm, setFilterBpm] = useState("");
+  const searching = Boolean(query.trim() || filterTag || filterKey || filterCollab || filterBpm);
   const [loading, setLoading] = useState(() => peekBeatProjectsCache() === null);
   const [showCreate, setShowCreate] = useState(searchParams.get("new") === "1");
   const [showMobileGuide, setShowMobileGuide] = useState(false);
@@ -67,6 +76,37 @@ export default function BeatsLibraryPage() {
   useEffect(() => {
     void loadProjects();
   }, [loadProjects]);
+
+  useEffect(() => {
+    let active = true;
+    const bpmRanges: Record<string, { bpm_min?: number; bpm_max?: number }> = {
+      "≤120": { bpm_max: 120 },
+      "121-140": { bpm_min: 121, bpm_max: 140 },
+      "141-160": { bpm_min: 141, bpm_max: 160 },
+      "160+": { bpm_min: 161 },
+    };
+    const timer = setTimeout(() => {
+      void searchBeatTracks({
+        q: query.trim() || undefined,
+        tag: filterTag || undefined,
+        musical_key: filterKey || undefined,
+        collaborator: filterCollab || undefined,
+        ...(bpmRanges[filterBpm] ?? {}),
+      })
+        .then((res) => {
+          if (!active) return;
+          setSearchFacets(res.facets);
+          setSearchItems(searching ? res.items : null);
+        })
+        .catch(() => {
+          if (active && searching) setSearchItems([]);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query, filterTag, filterKey, filterCollab, filterBpm, searching]);
 
   useEffect(() => {
     if (searchParams.get("new") === "1") {
@@ -186,8 +226,8 @@ export default function BeatsLibraryPage() {
             spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filtrar proyectos…"
-            aria-label="Buscar proyectos"
+            placeholder="Buscar beats, tags, key, @colab…"
+            aria-label="Buscar beats por nombre, tags, BPM, key o colaboración"
           />
           <button
             type="button"
@@ -200,6 +240,40 @@ export default function BeatsLibraryPage() {
           </button>
         </div>
 
+
+        {/* Filtros rápidos: tags, key, colaboración y BPM */}
+        <div className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+          {[
+            ...searchFacets.tags.map((t) => ({ label: `#${t}`, active: filterTag === t, toggle: () => setFilterTag(filterTag === t ? "" : t) })),
+            ...searchFacets.keys.map((k) => ({ label: k, active: filterKey === k, toggle: () => setFilterKey(filterKey === k ? "" : k) })),
+            ...searchFacets.collaborators.map((c) => ({ label: `@${c}`, active: filterCollab === c, toggle: () => setFilterCollab(filterCollab === c ? "" : c) })),
+            ...["≤120", "121-140", "141-160", "160+"].map((r) => ({ label: `${r} BPM`, active: filterBpm === r, toggle: () => setFilterBpm(filterBpm === r ? "" : r) })),
+          ].map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              onClick={chip.toggle}
+              className="min-h-[44px] shrink-0 rounded-full border px-3.5 text-[13px] font-medium sm:min-h-[36px]"
+              style={{
+                backgroundColor: chip.active ? "#fff" : "var(--untitled-bg-surface)",
+                borderColor: "var(--untitled-border-subtle)",
+                color: chip.active ? "#000" : "var(--untitled-label-primary)",
+              }}
+            >
+              {chip.label}
+            </button>
+          ))}
+          {searching && (
+            <button
+              type="button"
+              onClick={() => { setQuery(""); setFilterTag(""); setFilterKey(""); setFilterCollab(""); setFilterBpm(""); }}
+              className="min-h-[44px] shrink-0 rounded-full px-3 text-[13px] text-[var(--untitled-label-secondary)] sm:min-h-[36px]"
+            >
+              Limpiar
+            </button>
+          )}
+        </div>
+
         {error && (
           <div className="mb-6 flex items-center gap-3 rounded-[12px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-[var(--untitled-red)]">
             <CatMascot variant="error" size={44} className="-my-1" />
@@ -207,7 +281,42 @@ export default function BeatsLibraryPage() {
           </div>
         )}
 
-        {loading ? (
+        {searching ? (
+          <div className="space-y-3">
+            <p className="text-[13px] text-[var(--label-2)]">
+              {searchItems === null ? "Buscando…" : `${searchItems.length} ${searchItems.length === 1 ? "beat" : "beats"}`}
+            </p>
+            {(searchItems ?? []).map((track) => (
+              <div
+                key={track.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate(`/beats/${track.project_id}`)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") navigate(`/beats/${track.project_id}`);
+                }}
+                className="block w-full cursor-pointer rounded-[16px] border px-4 py-3.5 text-left"
+                style={{ backgroundColor: "var(--untitled-bg-surface)", borderColor: "var(--untitled-border-subtle)" }}
+              >
+                <span className="block truncate text-[15px] font-medium text-[var(--untitled-label-primary)]">{track.title}</span>
+                <span className="mt-0.5 block truncate text-[12px] text-[var(--untitled-label-secondary)]">
+                  {track.project_title}
+                  {track.bpm ? ` · ${track.bpm} BPM` : ""}
+                  {track.musical_key ? ` · ${track.musical_key}` : ""}
+                </span>
+                {(track.style_tags?.length || track.collaborators_instagram?.length) ? (
+                  <span className="mt-2 flex flex-wrap items-center gap-2">
+                    <BeatTagChips track={track} />
+                    <CollaboratorsBox handles={track.collaborators_instagram} compact />
+                  </span>
+                ) : null}
+              </div>
+            ))}
+            {searchItems !== null && searchItems.length === 0 && (
+              <p className="py-10 text-center text-sm text-[var(--untitled-label-secondary)]">Sin beats con ese filtro.</p>
+            )}
+          </div>
+        ) : loading ? (
           <div className="space-y-6">
             <div className="flex flex-col items-center justify-center gap-2 py-2">
               <CatMascot variant="loading" size={76} interactive={false} />

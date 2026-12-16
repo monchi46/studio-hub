@@ -258,7 +258,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
                     {label === "Export"
                       ? "Export MP3"
                       : label === "Move"
-                        ? "Rename / Edit title"
+                        ? "Editar beat · tags, BPM, key, Instagram"
                         : label === "Duplicate"
                           ? "Create 9:16 Visual"
                           : label}

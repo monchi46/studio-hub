@@ -64,6 +64,20 @@ def parse_filename_musical_hints(filename: str) -> tuple[int | None, str | None]
         val = int(bpm_match.group(1))
         if 40 <= val <= 240:
             bpm = val
+    if bpm is None:
+        # Muchos beats llevan el BPM como tres cifras en el nombre, incluso
+        # pegado a una palabra: «amazing 138 mmm», «mango150 mmm».
+        # Solo 70-200, sin dígitos a los lados y sin unidad detrás:
+        # fuera 808, años (4 cifras) y trampas tipo «128kbps».
+        # Si hay varios candidatos plausibles, manda el último del nombre.
+        for m in re.finditer(
+            r"(?<!\d)(\d{3})(?!\d)(?!\s*(?:kbps|khz|hz|mb)\b)",
+            filename,
+            re.IGNORECASE,
+        ):
+            val = int(m.group(1))
+            if 70 <= val <= 200:
+                bpm = val
     key_match = KEY_REGEX.search(filename)
     if key_match:
         key = key_match.group(1)

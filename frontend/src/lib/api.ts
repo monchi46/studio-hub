@@ -6,6 +6,7 @@ import type {
   BeatProject,
   BeatProjectDetail,
   BeatTrack,
+  BeatTrackSearchResponse,
   BeatVersion,
   FeedbackItem,
   HealthResponse,
@@ -573,16 +574,29 @@ export async function uploadBeatProjectCover(
   });
 }
 
+export interface BeatTrackMetaInput {
+  style_tags?: string[];
+  collaborators_instagram?: string[];
+  bpm?: number | null;
+  musical_key?: string | null;
+}
+
 export async function uploadBeatTrack(
   projectId: string,
   file: File,
   title?: string,
-  notes?: string
+  notes?: string,
+  meta?: BeatTrackMetaInput
 ): Promise<{ track: BeatTrack }> {
   const form = new FormData();
   form.append("file", file);
   if (title) form.append("title", title);
   if (notes) form.append("notes", notes);
+  if (meta?.style_tags?.length) form.append("style_tags", meta.style_tags.join(","));
+  if (meta?.collaborators_instagram?.length)
+    form.append("collaborators_instagram", meta.collaborators_instagram.join(","));
+  if (meta?.bpm) form.append("bpm", String(meta.bpm));
+  if (meta?.musical_key) form.append("musical_key", meta.musical_key);
   return apiFetch(`/api/beats/projects/${projectId}/tracks`, {
     method: "POST",
     body: form,
@@ -605,7 +619,7 @@ export async function uploadBeatTrackVersion(
 
 export async function updateBeatTrack(
   trackId: string,
-  payload: { title?: string; active_version_id?: string; position?: number }
+  payload: { title?: string; active_version_id?: string; position?: number } & BeatTrackMetaInput
 ): Promise<{ ok: boolean }> {
   return apiFetch(`/api/beats/tracks/${trackId}`, {
     method: "PATCH",
@@ -615,6 +629,17 @@ export async function updateBeatTrack(
 
 export async function deleteBeatTrack(trackId: string): Promise<{ deleted: boolean }> {
   return apiFetch(`/api/beats/tracks/${trackId}`, { method: "DELETE" });
+}
+
+export async function searchBeatTracks(params: {
+  q?: string; tag?: string; musical_key?: string; collaborator?: string;
+  bpm_min?: number; bpm_max?: number;
+}): Promise<BeatTrackSearchResponse> {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== "") qs.set(k, String(v));
+  });
+  return apiFetch(`/api/beats/tracks/search?${qs.toString()}`);
 }
 
 export function getBeatVersionDownloadUrl(

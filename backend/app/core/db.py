@@ -206,6 +206,10 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
             ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES beats.projects(id) ON DELETE CASCADE;
             ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS active_version_id UUID;
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS bpm INTEGER;
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS musical_key TEXT;
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS style_tags TEXT[] NOT NULL DEFAULT '{}';
+            ALTER TABLE beats.tracks ADD COLUMN IF NOT EXISTS collaborators_instagram TEXT[] NOT NULL DEFAULT '{}';
 
             CREATE TABLE IF NOT EXISTS beats.track_versions (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -239,6 +243,8 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_beats_covers_user ON beats.user_covers (user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_beats_projects_owner_updated ON beats.projects (owner_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_beats_tracks_style_tags ON beats.tracks USING GIN (style_tags);
+            CREATE INDEX IF NOT EXISTS idx_beats_tracks_collabs ON beats.tracks USING GIN (collaborators_instagram);
             CREATE INDEX IF NOT EXISTS idx_beats_tracks_project_pos ON beats.tracks (project_id, position ASC);
             CREATE INDEX IF NOT EXISTS idx_beats_versions_track_num ON beats.track_versions (track_id, version_number DESC);
             CREATE INDEX IF NOT EXISTS idx_beats_comments_track_ts ON beats.comments (track_id, created_at ASC);
