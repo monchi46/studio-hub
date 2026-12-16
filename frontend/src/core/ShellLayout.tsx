@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   Bug,
@@ -91,6 +91,50 @@ export function ShellLayout({
     (item) =>
       (showAllInUi || !hiddenSet.has(item.id)) && (!isMobile || item.id !== "rekordbox")
   );
+
+  // Tab pill glide: la píldora activa de la barra inferior viaja a la
+  // pestaña nueva; el borde delantero llega primero y el trasero alcanza
+  // después (transiciones asimétricas según la dirección del salto).
+  const navRef = useRef<HTMLElement>(null);
+  const glidePrevRef = useRef<{ left: number; width: number } | null>(null);
+  const [glide, setGlide] = useState<{
+    left: number;
+    width: number;
+    transition: string;
+  } | null>(null);
+
+  useEffect(() => {
+    function measure(animate: boolean) {
+      const nav = navRef.current;
+      if (!nav) return;
+      const active = nav.querySelector<HTMLElement>(".yt-tab.active");
+      if (!active) {
+        setGlide(null);
+        glidePrevRef.current = null;
+        return;
+      }
+      const next = { left: active.offsetLeft, width: active.offsetWidth };
+      const prev = glidePrevRef.current;
+      glidePrevRef.current = next;
+      if (!animate || !prev) {
+        setGlide({ ...next, transition: "none" });
+        return;
+      }
+      const movingRight = next.left + next.width / 2 > prev.left + prev.width / 2;
+      // Delantero primero: a la derecha manda el ancho (borde derecho),
+      // a la izquierda manda el left; el otro borde llega con retraso.
+      const transition = movingRight
+        ? "width 0.2s var(--ease), left 0.38s var(--ease) 0.06s"
+        : "left 0.2s var(--ease), width 0.38s var(--ease) 0.06s";
+      setGlide({ ...next, transition });
+    }
+    measure(true);
+    const onResize = () => measure(false);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+    // visibleLinks cambia con móvil/devView: remedimos al cambiar la barra.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, isMobile, isDevView, hiddenApps.join(",")]);
 
   async function handleSendFeedback(e: React.FormEvent) {
     e.preventDefault();
@@ -280,7 +324,18 @@ export function ShellLayout({
       </div>
 
       {/* Barra de navegación inferior flotante (idéntica a YT to MP3 escritorio) */}
-      <nav aria-label="Navegación principal de MonchiHub" className="yt-tabbar">
+      <nav
+        ref={navRef}
+        aria-label="Navegación principal de MonchiHub"
+        className={`yt-tabbar ${glide ? "yt-tabbar--glide" : ""}`}
+      >
+        {glide && (
+          <span
+            aria-hidden="true"
+            className="mh-tab-glide"
+            style={{ left: glide.left, width: glide.width, transition: glide.transition }}
+          />
+        )}
         {visibleLinks.map((item) => {
           const Icon = item.icon;
           const isActive =

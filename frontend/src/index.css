@@ -1002,3 +1002,206 @@
     min-height: 48px;
   }
 }
+
+/* ============================================================================
+ * Micro-interacciones (reel «10 high-craft transitions», sin 3/9/10):
+ * 1 toggle squash · 2 hold to confirm · 4 tab pill glide ·
+ * 5 skeleton handoff · 6 button to progress · 7 origin-aware menu ·
+ * 8 search expand. Todas respetan prefers-reduced-motion (bloque global).
+ * ========================================================================== */
+
+/* 1 · Toggle squash: el knob se estira al deslizar y aterriza redondo.
+   La animación se relanza con key={checked} solo tras tocar el switch. */
+@keyframes mh-toggle-on {
+  0% { transform: translateX(0) scaleX(1); }
+  45% { transform: translateX(11px) scaleX(1.6); }
+  75% { transform: translateX(20px) scaleX(0.9); }
+  100% { transform: translateX(20px) scaleX(1); }
+}
+@keyframes mh-toggle-off {
+  0% { transform: translateX(20px) scaleX(1); }
+  45% { transform: translateX(9px) scaleX(1.6); }
+  75% { transform: translateX(0) scaleX(0.9); }
+  100% { transform: translateX(0) scaleX(1); }
+}
+.mh-toggle-knob {
+  will-change: transform;
+}
+.mh-toggle-knob[data-on="true"] {
+  transform: translateX(20px);
+}
+.mh-toggle-knob[data-anim="on"] {
+  animation: mh-toggle-on 0.42s var(--spring) both;
+}
+.mh-toggle-knob[data-anim="off"] {
+  animation: mh-toggle-off 0.42s var(--spring) both;
+}
+
+/* 2 · Hold to confirm: mantener pulsado llena el botón; soltar antes
+   de tiempo lo vacía de vuelta. El relleno lo marca --hold (0..1) por JS. */
+.mh-hold-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.mh-hold-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: rgba(0, 0, 0, 0.32);
+  transform-origin: left center;
+  transform: scaleX(var(--hold, 0));
+  pointer-events: none;
+}
+.mh-hold-btn.is-draining .mh-hold-fill {
+  transition: transform 0.38s var(--ease);
+}
+.mh-hold-label {
+  position: relative;
+  z-index: 1;
+}
+
+/* 4 · Tab pill glide: la píldora activa viaja; el borde delantero llega
+   primero y el trasero alcanza después (transiciones asimétricas por JS
+   según dirección). Sin JS, .yt-tab.active conserva su fondo de siempre. */
+.yt-tabbar {
+  isolation: isolate;
+}
+.mh-tab-glide {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  z-index: 0;
+  border-radius: 999px;
+  background: #2e2e32;
+  pointer-events: none;
+}
+.yt-tabbar--glide .yt-tab {
+  position: relative;
+  z-index: 1;
+}
+.yt-tabbar--glide .yt-tab.active {
+  background: transparent;
+}
+
+/* 5 · Skeleton handoff: el brillo del skeleton revela el contenido, sin
+   corte seco. La portada entra con un barrido en la dirección del shimmer
+   y un destello que se apaga, escalonado por --i. */
+@keyframes mh-skel-reveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0 round 16px);
+    filter: brightness(1.7);
+  }
+  60% {
+    opacity: 1;
+    filter: brightness(1.25);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round 16px);
+    filter: brightness(1);
+  }
+}
+.mh-skel-reveal {
+  animation: mh-skel-reveal 0.6s var(--ease) backwards;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+@keyframes mh-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.mh-fade-up {
+  animation: mh-fade-up 0.45s var(--ease) backwards;
+  animation-delay: calc(var(--i, 0) * 70ms + 120ms);
+}
+
+/* 6 · Button to progress: el botón se convierte en barra mientras trabaja
+   (relleno indeterminado, la API no da %) y vuelve a ser botón al acabar. */
+.mh-btn-progress {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    min-width 0.35s var(--ease),
+    background-color 150ms var(--ease),
+    transform 150ms var(--ease);
+}
+.mh-btn-progress.is-busy {
+  min-width: 190px;
+}
+.mh-btn-progress-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  width: 45%;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  animation: mh-btn-progress-slide 1.05s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+@keyframes mh-btn-progress-slide {
+  from { transform: translateX(-30%); }
+  to { transform: translateX(155%); }
+}
+.mh-btn-progress-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* 7 · Origin-aware menu: el panel crece desde el botón que lo abrió.
+   --mh-origin lo calcula el componente desde el punto de toque. */
+@keyframes mh-origin-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.mh-origin-pop {
+  animation: mh-origin-pop 0.28s var(--spring) backwards;
+  transform-origin: var(--mh-origin, 50% 50%);
+}
+
+/* 8 · Search expand: el buscador se desenrolla al tocarlo y la lupa se
+   aparta a la izquierda; el botón Nuevo se encoge a solo «+». */
+.mh-search-expand {
+  transition:
+    flex-grow 0.5s var(--ease),
+    border-color 0.16s var(--ease),
+    background 0.16s var(--ease);
+}
+.mh-search-expand .mh-search-icon {
+  transition: transform 0.5s var(--ease), color 0.3s var(--ease);
+}
+.mh-search-expand[data-expanded="false"] .mh-search-icon {
+  transform: translateX(4px) scale(0.92);
+}
+.mh-search-expand[data-expanded="true"] .mh-search-icon {
+  transform: translateX(0) scale(1);
+  color: var(--text);
+}
+.mh-search-new-label {
+  display: inline-block;
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: middle;
+  transition: max-width 0.45s var(--ease), opacity 0.3s var(--ease);
+}
+.mh-search-new[data-compact="true"] .mh-search-new-label {
+  max-width: 0;
+  opacity: 0;
+}

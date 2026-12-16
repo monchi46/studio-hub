@@ -121,6 +121,8 @@ export default function BeatsProjectPage() {
 
   // Modal [untitled] TrackDetailsModal (•••)
   const [detailsTrack, setDetailsTrack] = useState<BeatTrack | null>(null);
+  // Punto de toque del ••• para que el menú crezca desde ahí.
+  const [detailsOrigin, setDetailsOrigin] = useState<{ x: number; y: number } | null>(null);
 
   // Modal [untitled] CoverModal + WebGLVisualStudio
   const [coverModalOpen, setCoverModalOpen] = useState(false);
@@ -134,6 +136,8 @@ export default function BeatsProjectPage() {
   const [shareTargetTrack, setShareTargetTrack] = useState<BeatTrack | null>(null);
   const [isPublic, setIsPublic] = useState(true);
   const [allowDownloads, setAllowDownloads] = useState(false);
+  // Toggle squash: solo animar el knob tras tocar el switch, no al abrir.
+  const [shareToggleTouched, setShareToggleTouched] = useState(false);
   const [allowGuestComments, setAllowGuestComments] = useState(true);
   const [sharePassword, setSharePassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
@@ -598,6 +602,7 @@ export default function BeatsProjectPage() {
     setClearPassword(false);
     setManualShareUrl(null);
     setShareTargetTrack(target);
+    setShareToggleTouched(false);
     setShareModalOpen(true);
   }
 
@@ -1260,7 +1265,10 @@ export default function BeatsProjectPage() {
 
                     <button
                       type="button"
-                      onClick={() => setDetailsTrack(track)}
+                      onClick={(e) => {
+                        setDetailsOrigin({ x: e.clientX, y: e.clientY });
+                        setDetailsTrack(track);
+                      }}
                       title="Track details (•••)"
                       aria-label="Detalles de pista"
                       className="flex h-11 w-11 items-center justify-center rounded-[10px] text-[var(--untitled-label-secondary)] hover:bg-[var(--untitled-bg-primary)] hover:text-[var(--untitled-label-primary)] md:h-8 md:w-8"
@@ -1298,6 +1306,7 @@ export default function BeatsProjectPage() {
       {/* [untitled] TrackDetailsModal (tarjetas agrupadas) */}
       <TrackDetailsModal
         open={Boolean(detailsTrack)}
+        originPoint={detailsOrigin}
         title={detailsTrack?.title || ""}
         durationLabel={formatDuration(detailsTrack?.active_version?.duration_ms ?? 0)}
         bpmLabel={detailsTrack?.bpm ? `${detailsTrack.bpm} BPM` : undefined}
@@ -1470,9 +1479,17 @@ export default function BeatsProjectPage() {
                 <button
                   type="submit"
                   disabled={!trackFile || uploadingTrack}
-                  className="beats-pill-blue disabled:opacity-50"
+                  aria-busy={uploadingTrack}
+                  className={`beats-pill-blue mh-btn-progress disabled:opacity-50 ${
+                    uploadingTrack ? "is-busy !opacity-100" : ""
+                  }`}
                 >
-                  {uploadingTrack ? "Uploading…" : "Upload"}
+                  {uploadingTrack && (
+                    <span className="mh-btn-progress-fill" aria-hidden="true" />
+                  )}
+                  <span className="mh-btn-progress-label">
+                    {uploadingTrack ? "Uploading…" : "Upload"}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1660,7 +1677,10 @@ export default function BeatsProjectPage() {
                     role="switch"
                     aria-checked={allowDownloads}
                     aria-label="Permitir descarga"
-                    onClick={() => setAllowDownloads((v) => !v)}
+                    onClick={() => {
+                      setShareToggleTouched(true);
+                      setAllowDownloads((v) => !v);
+                    }}
                     className="relative h-8 w-[52px] shrink-0 rounded-full transition-colors"
                     style={{
                       backgroundColor: allowDownloads
@@ -1669,8 +1689,12 @@ export default function BeatsProjectPage() {
                     }}
                   >
                     <span
-                      className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
-                      style={{ left: allowDownloads ? 24 : 4 }}
+                      key={String(allowDownloads)}
+                      data-on={allowDownloads}
+                      data-anim={
+                        shareToggleTouched ? (allowDownloads ? "on" : "off") : undefined
+                      }
+                      className="mh-toggle-knob absolute left-1 top-1 h-6 w-6 rounded-full bg-white shadow"
                     />
                   </button>
                 </div>
