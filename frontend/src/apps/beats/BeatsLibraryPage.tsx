@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, Search, Smartphone, Trash2, X } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
@@ -35,6 +35,10 @@ export default function BeatsLibraryPage() {
     () => peekBeatProjectsCache()?.items ?? []
   );
   const [query, setQuery] = useState("");
+  // Search expand: el buscador se desenrolla al tocarlo (y se queda
+  // abierto mientras haya texto); Nuevo se encoge a solo «+».
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchExpanded = searchFocused || query.trim().length > 0;
   const [searchItems, setSearchItems] = useState<BeatTrackSearchItem[] | null>(null);
   const [searchFacets, setSearchFacets] = useState<{ tags: string[]; keys: string[]; collaborators: string[] }>({ tags: [], keys: [], collaborators: [] });
   const [filterTag, setFilterTag] = useState("");
@@ -215,28 +219,51 @@ export default function BeatsLibraryPage() {
           </button>
         </div>
 
-        {/* Campo principal tipo YT to MP3 con botón blanco integrado */}
-        <div className="yt-field beats-library-search mt-5 mb-7">
-          <Search className="h-[17px] w-[17px] shrink-0 text-[var(--label-3)]" />
-          <input
-            type="search"
-            enterKeyHint="search"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar beats, tags, key, @colab…"
-            aria-label="Buscar beats por nombre, tags, BPM, key o colaboración"
-          />
+        {/* Search expand: el buscador se desenrolla al tocarlo, la lupa se
+            aparta a la izquierda y Nuevo se encoge a solo «+». */}
+        <div className="mt-5 mb-7 flex items-stretch gap-2">
+          <div
+            data-expanded={searchExpanded}
+            className="yt-field beats-library-search mh-search-expand min-w-0"
+            style={{ flexGrow: searchExpanded ? 1 : 0.62, flexBasis: 0 }}
+          >
+            <Search className="mh-search-icon h-[17px] w-[17px] shrink-0 text-[var(--label-3)]" />
+            <input
+              type="search"
+              enterKeyHint="search"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              placeholder="Buscar beats, tags, key, @colab…"
+              aria-label="Buscar beats por nombre, tags, BPM, key o colaboración"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Limpiar búsqueda"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--fill-2)] text-[var(--label-2)] md:h-6 md:w-6"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="beats-pill-blue shrink-0 !min-h-[44px] !px-3.5 sm:!px-4 md:!min-h-[38px]"
+            data-compact={searchExpanded}
+            aria-label="Nuevo proyecto"
+            className="beats-pill-blue mh-search-new shrink-0 !min-h-[44px] !px-3.5 sm:!px-4 md:!min-h-[38px]"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span className="hidden min-[480px]:inline">Nuevo proyecto</span>
-            <span className="min-[480px]:hidden">Nuevo</span>
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <span className="mh-search-new-label">
+              <span className="hidden min-[480px]:inline">Nuevo proyecto</span>
+              <span className="min-[480px]:hidden">Nuevo</span>
+            </span>
           </button>
         </div>
 
@@ -325,14 +352,8 @@ export default function BeatsLibraryPage() {
             <div className="grid grid-cols-2 gap-x-6 gap-y-9 md:grid-cols-4">
               {[1, 2, 3, 4].map((i) => (
                 <div key={i} className="space-y-2.5">
-                  <div
-                    className="aspect-square animate-pulse rounded-[16px]"
-                    style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                  />
-                  <div
-                    className="h-3.5 w-3/4 animate-pulse rounded-full"
-                    style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-                  />
+                  <div className="yt-skel aspect-square !rounded-[16px]" />
+                  <div className="yt-skel h-3.5 w-3/4 !rounded-full" />
                 </div>
               ))}
             </div>
@@ -406,13 +427,16 @@ export default function BeatsLibraryPage() {
                     />
 
                     <div
-                      className="relative z-10 h-full w-full overflow-hidden rounded-[16px] border shadow-lg"
-                      style={{
-                        backgroundColor: coverIsMascot
-                          ? "#000000"
-                          : "var(--untitled-bg-surface)",
-                        borderColor: "var(--untitled-border-subtle)",
-                      }}
+                      className="mh-skel-reveal relative z-10 h-full w-full overflow-hidden rounded-[16px] border shadow-lg"
+                      style={
+                        {
+                          "--i": index,
+                          backgroundColor: coverIsMascot
+                            ? "#000000"
+                            : "var(--untitled-bg-surface)",
+                          borderColor: "var(--untitled-border-subtle)",
+                        } as CSSProperties
+                      }
                     >
                       <img
                         src={coverSrc}
@@ -440,7 +464,10 @@ export default function BeatsLibraryPage() {
                     </div>
                   </div>
 
-                  <div className="mt-3 px-0.5">
+                  <div
+                    className="mh-fade-up mt-3 px-0.5"
+                    style={{ "--i": index } as CSSProperties}
+                  >
                     <p className="truncate text-[15px] font-medium text-[var(--untitled-label-primary)]">
                       {project.title}
                     </p>

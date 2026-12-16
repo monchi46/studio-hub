@@ -16,6 +16,8 @@ export interface TrackDetailsModalProps {
   versionNumber?: number;
   onClose: () => void;
   onAction?: (action: string) => void;
+  /** Punto de toque del botón ••• para crecer desde ahí (origin-aware). */
+  originPoint?: { x: number; y: number } | null;
 }
 
 export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
@@ -32,6 +34,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
   versionNumber,
   onClose,
   onAction,
+  originPoint,
 }) => {
   if (!open) return null;
 
@@ -69,6 +72,17 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
         { label: "Compartir", action: "share", hint: `${accessLabel} ›` },
       ];
 
+  // Origin-aware: el menú crece desde el botón ••• tocado. El panel va
+  // centrado, así que el origen se calcula contra el viewport.
+  const originStyle: React.CSSProperties = originPoint
+    ? {
+        ["--mh-origin" as string]: `${Math.min(
+          100,
+          Math.max(0, (originPoint.x / window.innerWidth) * 100)
+        )}% ${Math.min(100, Math.max(0, (originPoint.y / window.innerHeight) * 100))}%`,
+      }
+    : {};
+
   return (
     <div
       onClick={(e) => {
@@ -88,8 +102,9 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
       }}
     >
       <div
-        className="yt-track-modal grid grid-cols-1 md:grid-cols-[260px_1fr]"
+        className="yt-track-modal mh-origin-pop grid grid-cols-1 md:grid-cols-[260px_1fr]"
         style={{
+          ...originStyle,
           width: "100%",
           maxWidth: 700,
           maxHeight: "calc(100dvh - 32px)",

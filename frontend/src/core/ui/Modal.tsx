@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 export interface ModalProps {
@@ -10,6 +10,26 @@ export interface ModalProps {
   maxWidthClass?: string;
 }
 
+/**
+ * Origin-aware menu: recordamos el último punto de toque/clic para que el
+ * panel crezca desde el botón que lo abrió, no desde la nada. Si la
+ * apertura viene de teclado (sin toque reciente), crece desde el centro.
+ */
+let lastPointer: { x: number; y: number; t: number } | null = null;
+let pointerListenerInstalled = false;
+
+function installPointerListener() {
+  if (pointerListenerInstalled || typeof window === "undefined") return;
+  pointerListenerInstalled = true;
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() };
+    },
+    { capture: true, passive: true }
+  );
+}
+
 export function Modal({
   open,
   onClose,
@@ -18,6 +38,13 @@ export function Modal({
   children,
   maxWidthClass = "max-w-lg",
 }: ModalProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [origin, setOrigin] = useState("50% 50%");
+
+  useEffect(() => {
+    installPointerListener();
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -33,6 +60,23 @@ export function Modal({
     };
   }, [open, onClose]);
 
+  // Al abrir, el origen de crecimiento es el botón tocado (si fue hace
+  // menos de un segundo); si no, el centro del panel. Layout effect para
+  // fijarlo antes del primer frame de la animación.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const panel = panelRef.current;
+    if (!panel || !lastPointer || performance.now() - lastPointer.t > 1000) {
+      setOrigin("50% 50%");
+      return;
+    }
+    const rect = panel.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const x = Math.min(100, Math.max(0, ((lastPointer.x - rect.left) / rect.width) * 100));
+    const y = Math.min(100, Math.max(0, ((lastPointer.y - rect.top) / rect.height) * 100));
+    setOrigin(`${x}% ${y}%`);
+  }, [open]);
+
   if (!open) return null;
 
   return (
@@ -46,7 +90,9 @@ export function Modal({
       }}
     >
       <div
-        className={`yt-enter max-h-[calc(100dvh-24px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full ${maxWidthClass} overflow-y-auto overscroll-contain rounded-[24px] border border-[var(--border-hi)] bg-[#141416] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:max-h-[calc(100dvh-32px)] sm:p-6`}
+        ref={panelRef}
+        style={{ "--mh-origin": origin } as CSSProperties}
+        className={`mh-origin-pop max-h-[calc(100dvh-24px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full ${maxWidthClass} overflow-y-auto overscroll-contain rounded-[24px] border border-[var(--border-hi)] bg-[#141416] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:max-h-[calc(100dvh-32px)] sm:p-6`}
       >
         <div className="flex items-start justify-between gap-4">
           <div>
