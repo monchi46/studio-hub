@@ -139,6 +139,8 @@ export default function BeatsProjectPage() {
   const [clearPassword, setClearPassword] = useState(false);
   const [savingShare, setSavingShare] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState(false);
+  const [manualShareUrl, setManualShareUrl] = useState<string | null>(null);
+  const [copyingShare, setCopyingShare] = useState(false);
 
   // Drag & Drop de audio
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -584,6 +586,88 @@ export default function BeatsProjectPage() {
     setTimeout(() => setCopiedSlug(false), 1800);
   }
 
+  // Abre Compartir sincronizando los interruptores con el estado actual
+  // del enlace. Con beat: mini menú (descarga sí/no + copiar). Sin beat
+  // (proyecto): modal completo de ajustes, como antes.
+  function openShareModal(target: BeatTrack | null) {
+    if (!project) return;
+    setIsPublic(project.is_public);
+    setAllowDownloads(project.allow_downloads);
+    setAllowGuestComments(project.allow_guest_comments);
+    setSharePassword("");
+    setClearPassword(false);
+    setManualShareUrl(null);
+    setShareTargetTrack(target);
+    setShareModalOpen(true);
+  }
+
+  // Copiar desde el mini menú Compartir del beat: activa el enlace,
+  // aplica el interruptor de descarga tal como lo dejó el usuario y
+  // copia el enlace directo a ese beat.
+  async function copyBeatShareLink(target: BeatTrack, downloadsAllowed: boolean) {
+    if (!project || copyingShare) return;
+    const url = `${window.location.origin}/s/${project.share_slug}?t=${target.id}`;
+    setManualShareUrl(null);
+    setError(null);
+    setCopyingShare(true);
+
+    let activationError: unknown = null;
+    const activation: Promise<void> =
+      project.is_public && project.allow_downloads === downloadsAllowed
+        ? Promise.resolve()
+        : updateBeatProject(project.id, {
+            is_public: true,
+            allow_downloads: downloadsAllowed,
+          }).then(
+            () => {
+              setIsPublic(true);
+              setAllowDownloads(downloadsAllowed);
+              setProject((prev) =>
+                prev
+                  ? { ...prev, is_public: true, allow_downloads: downloadsAllowed }
+                  : prev
+              );
+            },
+            (err) => {
+              activationError = err;
+              throw err;
+            }
+          );
+
+    try {
+      // En iOS el portapapeles exige gesto del usuario: se arranca la copia
+      // en el mismo toque con una promesa que se resuelve al activar el
+      // enlace, en vez de copiar después del await.
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": activation.then(
+              () => new Blob([url], { type: "text/plain" })
+            ),
+          }),
+        ]);
+      } else {
+        await activation;
+        await navigator.clipboard.writeText(url);
+      }
+      setShareModalOpen(false);
+      setNotice("Enlace copiado");
+      setTimeout(() => {
+        setNotice((prev) => (prev === "Enlace copiado" ? null : prev));
+      }, 2500);
+    } catch {
+      if (activationError) {
+        setError("No se pudo activar el enlace para compartir.");
+      } else {
+        // Copiar falló (p. ej. iOS sin permiso): enlace a mano.
+        setShareModalOpen(false);
+        setManualShareUrl(url);
+      }
+    } finally {
+      setCopyingShare(false);
+    }
+  }
+
   function handlePlayTrack(track: BeatTrack) {
     if (!project) return;
     const ver = track.active_version;
@@ -617,8 +701,7 @@ export default function BeatsProjectPage() {
 
     if (action === "share") {
       setDetailsTrack(null);
-      setShareTargetTrack(target);
-      setShareModalOpen(true);
+      openShareModal(target);
       return;
     }
     if (action === "Notes" || action === "Comments") {
@@ -808,8 +891,7 @@ export default function BeatsProjectPage() {
             <button
               type="button"
               onClick={() => {
-                setShareTargetTrack(null);
-                setShareModalOpen(true);
+                openShareModal(null);
               }}
               className="beats-pill-outline"
             >
@@ -933,8 +1015,7 @@ export default function BeatsProjectPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setShareTargetTrack(null);
-                  setShareModalOpen(true);
+                  openShareModal(null);
                 }}
                 className="beats-btn-ghost md:hidden"
               >
@@ -967,6 +1048,41 @@ export default function BeatsProjectPage() {
             }}
           >
             {notice}
+          </div>
+        )}
+        {manualShareUrl && (
+          <div
+            className="mb-4 rounded-[12px] border px-4 py-3"
+            style={{
+              backgroundColor: "var(--untitled-bg-surface)",
+              borderColor: "var(--untitled-border-subtle)",
+              color: "var(--untitled-label-primary)",
+            }}
+          >
+            <p className="text-xs font-medium">
+              No se pudo copiar solo. Copia el enlace a mano:
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                readOnly
+                value={manualShareUrl}
+                onFocus={(e) => e.target.select()}
+                ref={(el) => el?.select()}
+                className="min-h-[44px] min-w-0 flex-1 rounded-[10px] border px-3 text-xs"
+                style={{
+                  backgroundColor: "var(--untitled-bg-primary)",
+                  borderColor: "var(--untitled-border-subtle)",
+                  color: "var(--untitled-label-primary)",
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setManualShareUrl(null)}
+                className="beats-pill-outline shrink-0"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         )}
         {error && (
@@ -1217,8 +1333,7 @@ export default function BeatsProjectPage() {
         onSelectTrack={(t) => setExpandedTrack(t)}
         onShareBeat={(t) => {
           setExpandedTrack(null);
-          setShareTargetTrack(t);
-          setShareModalOpen(true);
+          openShareModal(t);
         }}
         onSwitchVersion={handleSwitchVersion}
         onCommentCountChange={(tid, cnt) => {
@@ -1533,6 +1648,53 @@ export default function BeatsProjectPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {shareTargetTrack ? (
+              <div className="mt-4 space-y-4">
+                <div
+                  className="flex items-center justify-between gap-3 rounded-[12px] px-3.5 py-3"
+                  style={{ backgroundColor: "var(--untitled-bg-surface)" }}
+                >
+                  <span className="text-sm font-medium">Permitir descarga</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={allowDownloads}
+                    aria-label="Permitir descarga"
+                    onClick={() => setAllowDownloads((v) => !v)}
+                    className="relative h-8 w-[52px] shrink-0 rounded-full transition-colors"
+                    style={{
+                      backgroundColor: allowDownloads
+                        ? "var(--untitled-yellow)"
+                        : "var(--untitled-border-subtle)",
+                    }}
+                  >
+                    <span
+                      className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
+                      style={{ left: allowDownloads ? 24 : 4 }}
+                    />
+                  </button>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShareModalOpen(false)}
+                    className="beats-pill-outline"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={copyingShare}
+                    onClick={() =>
+                      void copyBeatShareLink(shareTargetTrack, allowDownloads)
+                    }
+                    className="beats-pill-blue"
+                  >
+                    {copyingShare ? "Copiando…" : "Copiar enlace"}
+                  </button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={(e) => void handleSaveShareSettings(e)} className="mt-4 space-y-4">
               <div
                 className="flex items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5 text-xs"
@@ -1634,6 +1796,7 @@ export default function BeatsProjectPage() {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

@@ -29,8 +29,6 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
   accessLabel = "Private",
   readOnly = false,
   allowExport = true,
-  hasOriginalExport = false,
-  commentCount,
   versionNumber,
   onClose,
   onAction,
@@ -39,11 +37,12 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
 
   const rowStyle: React.CSSProperties = {
     width: "100%",
-    padding: "12px 14px",
+    padding: "14px",
+    minHeight: 52,
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    fontSize: 13,
+    fontSize: 14.5,
     fontWeight: 500,
     background: "transparent",
     color: "inherit",
@@ -55,24 +54,19 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
 
   const metaParts = [durationLabel, bpmLabel, musicalKey].filter(Boolean);
 
-  const primaryActions = readOnly
-    ? ["Comments", "Add to queue"]
-    : ["Notes", "Comments", "Replace audio", "Split stems", "Add to queue"];
-
-  const secondaryActions = readOnly
-    ? allowExport
-      ? hasOriginalExport
-        ? ["Export", "Export Original"]
-        : ["Export"]
-      : []
+  // Menú simple del beat: solo estas acciones. Las demás funciones
+  // (notas, comentarios, reemplazar audio, stems, cola, original, borrar)
+  // ya no viven en este menú.
+  const actions: { label: string; action: string; hint?: string }[] = readOnly
+    ? [
+        { label: "Compartir", action: "share", hint: `${accessLabel} ›` },
+        ...(allowExport ? [{ label: "Exportar MP3", action: "Export" }] : []),
+      ]
     : [
-        ...(allowExport
-          ? hasOriginalExport
-            ? ["Export", "Export Original"]
-            : ["Export"]
-          : []),
-        "Move",
-        "Duplicate",
+        { label: "Editar tags", action: "Move" },
+        ...(allowExport ? [{ label: "Exportar MP3", action: "Export" }] : []),
+        { label: "Hacer visuales", action: "Duplicate" },
+        { label: "Compartir", action: "share", hint: `${accessLabel} ›` },
       ];
 
   return (
@@ -192,100 +186,26 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
               overflow: "hidden",
             }}
           >
-            <button
-              type="button"
-              className="yt-track-row"
-              style={{ ...rowStyle, borderBottom: "none" }}
-              onClick={() => onAction?.("share")}
-            >
-              <span>Share</span>
-              <span style={{ color: "var(--untitled-label-secondary)", fontSize: 12 }}>
-                {accessLabel} ›
-              </span>
-            </button>
-          </div>
-
-          <div
-            style={{
-              background: "var(--untitled-bg-surface)",
-              borderRadius: 12,
-              overflow: "hidden",
-            }}
-          >
-            {primaryActions.map((label, i, arr) => (
+            {actions.map((item, i, arr) => (
               <button
-                key={label}
+                key={item.action}
                 type="button"
                 className="yt-track-row"
                 style={{
                   ...rowStyle,
                   borderBottom: i === arr.length - 1 ? "none" : rowStyle.borderBottom,
                 }}
-                onClick={() => onAction?.(label)}
+                onClick={() => onAction?.(item.action)}
               >
-                <span>
-                  {label === "Split stems" ? "Split stems / Pioneer DJ" : label}
-                </span>
-                {label === "Comments" && commentCount != null && (
+                <span>{item.label}</span>
+                {item.hint && (
                   <span style={{ color: "var(--untitled-label-secondary)", fontSize: 12 }}>
-                    {commentCount} ›
+                    {item.hint}
                   </span>
                 )}
               </button>
             ))}
           </div>
-
-          {secondaryActions.length > 0 && (
-            <div
-              style={{
-                background: "var(--untitled-bg-surface)",
-                borderRadius: 12,
-                overflow: "hidden",
-              }}
-            >
-              {secondaryActions.map((label, i, arr) => (
-                <button
-                  key={label}
-                  type="button"
-                  className="yt-track-row"
-                  style={{
-                    ...rowStyle,
-                    borderBottom: i === arr.length - 1 ? "none" : rowStyle.borderBottom,
-                  }}
-                  onClick={() => onAction?.(label)}
-                >
-                  <span>
-                    {label === "Export"
-                      ? "Export MP3"
-                      : label === "Move"
-                        ? "Editar beat · tags, BPM, key, Instagram"
-                        : label === "Duplicate"
-                          ? "Create 9:16 Visual"
-                          : label}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {!readOnly && (
-            <div
-              style={{
-                background: "var(--untitled-bg-surface)",
-                borderRadius: 12,
-                overflow: "hidden",
-              }}
-            >
-              <button
-                type="button"
-                className="yt-track-row"
-                style={{ ...rowStyle, borderBottom: "none", color: "var(--untitled-red)" }}
-                onClick={() => onAction?.("delete")}
-              >
-                <span>Delete</span>
-              </button>
-            </div>
-          )}
         </div>
       </div>
     </div>
