@@ -715,15 +715,11 @@ export default function BeatsProjectPage() {
         </div>
       )}
 
-      {/* Barra superior */}
-      <header
-        className="sticky top-0 z-20 border-b backdrop-blur-[20px]"
-        style={{
-          backgroundColor: "var(--beats-frost)",
-          borderColor: "var(--untitled-border-subtle)",
-        }}
-      >
-        <div className="mx-auto flex min-h-12 max-w-4xl items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top,0px)]">
+      {/* Barra superior: en móvil no hay barra (sin sticky, fondo, línea ni
+          blur que difumine el contenido al hacer scroll); solo el botón de
+          volver, bajado bajo el safe-area. En escritorio, como siempre. */}
+      <header className="beats-project-topbar">
+        <div className="beats-project-topbar-inner mx-auto flex min-h-12 max-w-4xl items-center justify-between gap-3 px-4">
           <Link
             to="/beats"
             className="inline-flex min-h-[44px] items-center gap-1.5 pr-2 text-[13.5px] font-medium text-[var(--untitled-label-secondary)] hover:text-[var(--untitled-label-primary)] md:min-h-0"
@@ -732,7 +728,7 @@ export default function BeatsProjectPage() {
             Library
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-2 md:flex">
             <button
               type="button"
               onClick={() => void openCoverModal()}
@@ -764,7 +760,7 @@ export default function BeatsProjectPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-4 pb-12 pt-8 sm:px-6 sm:pt-12">
+      <main className="mx-auto max-w-4xl px-4 pb-12 pt-4 sm:px-6 md:pt-12">
         {/* Cabecera estilo [untitled] con ProjectCoverDisc y CD animado */}
         <div className="flex flex-col items-center gap-8 pb-10 text-center sm:flex-row sm:items-end sm:gap-14 sm:text-left">
           <div className="shrink-0 pr-6 sm:pr-8" title="Haz clic para cambiar portada o abrir WebGL Shaders">
@@ -861,6 +857,21 @@ export default function BeatsProjectPage() {
               >
                 <Upload className="h-4 w-4" />
                 Add tracks
+              </button>
+
+              {/* En móvil Share ya no vive en la barra superior: aquí,
+                  junto a Add tracks. Portada: tocando el disco. Borrar:
+                  papelera en la biblioteca. */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShareTargetTrack(null);
+                  setShareModalOpen(true);
+                }}
+                className="beats-btn-ghost md:hidden"
+              >
+                <Share2 className="h-4 w-4" />
+                Share
               </button>
 
               {project.is_public && (
@@ -1271,7 +1282,7 @@ export default function BeatsProjectPage() {
           }}
         >
           <div
-            className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-md overflow-y-auto overscroll-contain rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[calc(100dvh_-_2rem_-_env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))] w-full max-w-md overflow-y-auto overscroll-contain rounded-[20px] border p-6 shadow-2xl"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",
@@ -1335,7 +1346,7 @@ export default function BeatsProjectPage() {
           }}
         >
           <div
-            className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-md overflow-y-auto overscroll-contain rounded-[20px] border p-6 shadow-2xl"
+            className="max-h-[calc(100dvh_-_2rem_-_env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))] w-full max-w-md overflow-y-auto overscroll-contain rounded-[20px] border p-6 shadow-2xl"
             style={{
               backgroundColor: "var(--untitled-bg-primary)",
               borderColor: "var(--untitled-border-subtle)",

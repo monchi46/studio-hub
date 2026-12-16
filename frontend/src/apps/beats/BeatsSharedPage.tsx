@@ -295,13 +295,7 @@ export default function BeatsSharedPage() {
       data-theme="dark"
       data-beats-theme="dark"
     >
-      <header
-        className="border-b backdrop-blur-md"
-        style={{
-          backgroundColor: "var(--beats-frost)",
-          borderColor: "var(--untitled-border-subtle)",
-        }}
-      >
+      <header className="beats-shared-topbar">
         <div className="mx-auto flex min-h-12 max-w-4xl items-center justify-between px-4 pt-[env(safe-area-inset-top,0px)] sm:px-6">
           <span className="text-[15px] font-medium text-[var(--untitled-label-primary)]">
             MonchiHub · Beats
