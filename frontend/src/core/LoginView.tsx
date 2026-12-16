@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Disc3, KeyRound, MessageSquare, Sparkles, User as UserIcon } from "lucide-react";
+import { KeyRound, MessageSquare, Sparkles, User as UserIcon } from "lucide-react";
 import { loginUser, requestAccess, setToken } from "../lib/api";
 import type { BackendStatus, User } from "../lib/types";
-import { AlertBanner, Button, Input, Modal, SurfaceCard } from "./ui";
+import { AlertBanner, Button, CatMascot, Input, Modal } from "./ui";
 
 interface AuthFormProps {
   backendStatus: BackendStatus;
@@ -10,6 +10,10 @@ interface AuthFormProps {
   idPrefix?: string;
 }
 
+/**
+ * Formulario único de acceso: solo iniciar sesión o pedir acceso.
+ * Al pedir acceso bien, ventanita con el gato: «Ya has pedido acceso».
+ */
 export function StudioAuthForm({
   backendStatus,
   onSuccess,
@@ -21,21 +25,20 @@ export function StudioAuthForm({
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [requestedMsg, setRequestedMsg] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setSuccessMsg(null);
     setLoading(true);
     try {
       if (mode === "login") {
-        const res = await loginUser(username, password);
+        const res = await loginUser(username.trim(), password);
         setToken(res.access_token);
         onSuccess(res.user);
       } else {
-        const res = await requestAccess(username, password, message);
-        setSuccessMsg(res.message);
+        const res = await requestAccess(username.trim(), password, message.trim());
+        setRequestedMsg(res.message);
         setUsername("");
         setPassword("");
         setMessage("");
@@ -56,28 +59,27 @@ export function StudioAuthForm({
     });
   }
 
+  function switchMode(next: "login" | "request") {
+    setMode(next);
+    setError(null);
+  }
+
   return (
     <div>
-      {/* Selector segmentado monocromo tipo YT to MP3 */}
+      {/* Solo dos cosas: iniciar sesión o pedir acceso */}
       <div className="yt-pill-strip mb-5 grid w-full grid-cols-2">
         <button
+          id={`${idPrefix}-tab-login`}
           type="button"
-          onClick={() => {
-            setMode("login");
-            setError(null);
-            setSuccessMsg(null);
-          }}
+          onClick={() => switchMode("login")}
           className={`yt-pill-tab py-2 ${mode === "login" ? "active" : ""}`}
         >
           Iniciar sesión
         </button>
         <button
+          id={`${idPrefix}-tab-request`}
           type="button"
-          onClick={() => {
-            setMode("request");
-            setError(null);
-            setSuccessMsg(null);
-          }}
+          onClick={() => switchMode("request")}
           className={`yt-pill-tab py-2 ${mode === "request" ? "active" : ""}`}
         >
           Pedir acceso
@@ -96,7 +98,7 @@ export function StudioAuthForm({
           spellCheck={false}
           enterKeyHint="next"
           label="Usuario"
-          placeholder="Monchi808"
+          placeholder="Tu nombre de productor"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           leftIcon={<UserIcon className="h-4 w-4" />}
@@ -130,7 +132,6 @@ export function StudioAuthForm({
         )}
 
         {error && <AlertBanner tone="error">{error}</AlertBanner>}
-        {successMsg && <AlertBanner tone="success">{successMsg}</AlertBanner>}
 
         <Button
           id={`${idPrefix}-submit`}
@@ -140,7 +141,7 @@ export function StudioAuthForm({
           loading={loading}
           className="w-full"
         >
-          {mode === "login" ? "Entrar al estudio" : "Pedir acceso al admin"}
+          {mode === "login" ? "Iniciar sesión" : "Pedir acceso"}
         </Button>
       </form>
 
@@ -162,6 +163,59 @@ export function StudioAuthForm({
           </Button>
         </div>
       )}
+
+      {/* Ventanita al pedir acceso: gato + «Ya has pedido acceso» */}
+      <Modal
+        open={requestedMsg !== null}
+        onClose={() => setRequestedMsg(null)}
+        title="Ya has pedido acceso"
+        maxWidthClass="max-w-sm"
+      >
+        <div className="flex flex-col items-center text-center">
+          <CatMascot variant="cascos" size={96} />
+          <p className="mt-3 text-[13.5px] leading-relaxed text-[var(--label-2)]">
+            {requestedMsg}
+          </p>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--label-3)]">
+            Cuando el admin apruebe tu solicitud podrás entrar con tu usuario y contraseña.
+          </p>
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            className="mt-5 w-full"
+            onClick={() => {
+              setRequestedMsg(null);
+              switchMode("login");
+            }}
+          >
+            Vale
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/** Portal simple: gato + «MonchiHub» + el formulario. Nada más. */
+export function MonchiHubPortal({
+  backendStatus,
+  onSuccess,
+  idPrefix = "portal",
+}: AuthFormProps) {
+  return (
+    <div className="flex w-full max-w-[380px] flex-col items-center">
+      <CatMascot variant="idle" size={96} />
+      <h1 className="mt-3 text-[28px] font-[760] tracking-[-0.02em] text-[var(--text)]">
+        MonchiHub
+      </h1>
+      <div className="mt-6 w-full">
+        <StudioAuthForm
+          backendStatus={backendStatus}
+          onSuccess={onSuccess}
+          idPrefix={idPrefix}
+        />
+      </div>
     </div>
   );
 }
@@ -169,35 +223,18 @@ export function StudioAuthForm({
 export function LoginView({
   backendStatus,
   onSuccess,
-  contextLabel,
 }: {
   backendStatus: BackendStatus;
   onSuccess: (user: User) => void;
   contextLabel?: string;
 }) {
   return (
-    <main className="yt-enter mx-auto flex min-h-[calc(100dvh-140px)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
-      <SurfaceCard padding="lg">
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--fill)] text-[var(--text)]">
-            <Disc3 className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-[18px] font-[720] tracking-[-0.02em] text-[var(--text)]">
-              Acceso a MonchiHub
-            </h1>
-            <p className="text-[12.5px] text-[var(--label-2)]">
-              {contextLabel || "Sesión única para Beats, Sonidos, Radar y Visuales"}
-            </p>
-          </div>
-        </div>
-
-        <StudioAuthForm
-          backendStatus={backendStatus}
-          onSuccess={onSuccess}
-          idPrefix="page-login"
-        />
-      </SurfaceCard>
+    <main className="yt-enter mx-auto flex min-h-[calc(100dvh-140px)] w-full max-w-md flex-col items-center justify-center px-4 py-10 sm:px-6">
+      <MonchiHubPortal
+        backendStatus={backendStatus}
+        onSuccess={onSuccess}
+        idPrefix="page-login"
+      />
     </main>
   );
 }
@@ -214,20 +251,20 @@ export function AuthModal({
   onSuccess: (user: User) => void;
 }) {
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Identificación de Productor"
-      subtitle="Sesión compartida entre todos los módulos de MonchiHub."
-    >
-      <StudioAuthForm
-        backendStatus={backendStatus}
-        onSuccess={(u) => {
-          onSuccess(u);
-          onClose();
-        }}
-        idPrefix="modal-login"
-      />
+    <Modal open={open} onClose={onClose} title="MonchiHub" maxWidthClass="max-w-sm">
+      <div className="flex flex-col items-center">
+        <CatMascot variant="idle" size={80} />
+        <div className="mt-5 w-full">
+          <StudioAuthForm
+            backendStatus={backendStatus}
+            onSuccess={(u) => {
+              onSuccess(u);
+              onClose();
+            }}
+            idPrefix="modal-login"
+          />
+        </div>
+      </div>
     </Modal>
   );
 }

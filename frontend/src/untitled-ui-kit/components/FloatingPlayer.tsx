@@ -63,7 +63,7 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
         alignItems: "center",
         gap: 12,
         color: "#fff",
-        fontFamily: "var(--untitled-font-sans)",
+        fontFamily: "var(--font-sans)",
       }}
     >
       <button
@@ -207,7 +207,8 @@ export const FloatingPlayer: React.FC<FloatingPlayerProps> = ({
       <div
         className="hidden sm:block"
         style={{
-          fontFamily: "var(--untitled-font-mono)",
+          fontFamily: "var(--font-sans)",
+          fontVariantNumeric: "tabular-nums",
           fontSize: 11,
           color: "#d4d4d4",
           whiteSpace: "nowrap",

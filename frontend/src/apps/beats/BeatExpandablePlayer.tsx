@@ -585,7 +585,7 @@ export function BeatExpandablePlayer({
 
             {/* Minutero centrado (preview en blanco mientras se arrastra) */}
             <div
-              className={`mt-3 text-center font-mono text-xs tabular-nums ${
+              className={`mt-3 text-center font-sans text-xs tabular-nums ${
                 scrubRatio !== null ? "text-white" : "text-white/70"
               }`}
             >
@@ -680,7 +680,7 @@ export function BeatExpandablePlayer({
                 onChange={setVolume}
                 className="w-36"
               />
-              <span className="w-8 text-right font-mono text-[11px] tabular-nums text-white/50">
+              <span className="w-8 text-right font-sans text-[11px] tabular-nums text-white/50">
                 {Math.round((isMuted ? 0 : volume) * 100)}%
               </span>
             </div>
@@ -724,7 +724,7 @@ export function BeatExpandablePlayer({
                   <span className="truncate font-medium">
                     {idx + 1}. {t.title}
                   </span>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] text-white/45">
+                  <span className="ml-2 shrink-0 font-sans tabular-nums text-[11px] text-white/45">
                     {formatTimeSec((t.active_version?.duration_ms ?? 0) / 1000)}
                   </span>
                 </button>
@@ -749,13 +749,13 @@ export function BeatExpandablePlayer({
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-xl bg-white/[0.05] p-3">
                 <p className="text-[10px] uppercase text-white/45">BPM</p>
-                <p className="mt-0.5 font-mono text-sm font-semibold">
+                <p className="mt-0.5 font-sans tabular-nums text-sm font-semibold">
                   {track.bpm || "—"}
                 </p>
               </div>
               <div className="rounded-xl bg-white/[0.05] p-3">
                 <p className="text-[10px] uppercase text-white/45">Tonalidad</p>
-                <p className="mt-0.5 font-mono text-sm font-semibold">
+                <p className="mt-0.5 font-sans tabular-nums text-sm font-semibold">
                   {track.musical_key || "—"}
                 </p>
               </div>
@@ -855,7 +855,7 @@ export function BeatExpandablePlayer({
                                 setActiveTab("player");
                               }
                             }}
-                            className="relative inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-white/80 after:absolute after:inset-[-12px_-6px] after:content-[''] md:after:hidden"
+                            className="relative inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 font-sans tabular-nums text-[10px] text-white/80 after:absolute after:inset-[-12px_-6px] after:content-[''] md:after:hidden"
                           >
                             <Clock className="h-2.5 w-2.5" />
                             {formatTimeSec(c.timestamp_sec)}
@@ -942,7 +942,7 @@ export function BeatExpandablePlayer({
               <div className="flex items-center justify-between text-xs">
                 <span className="text-white/65">
                   Velocidad:{" "}
-                  <strong className="font-mono text-white tabular-nums">
+                  <strong className="font-sans text-white tabular-nums">
                     {playbackRate.toFixed(2)}x
                   </strong>
                 </span>
@@ -978,7 +978,7 @@ export function BeatExpandablePlayer({
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="text-white/65">
                     Volumen:{" "}
-                    <strong className="font-mono text-white tabular-nums">
+                    <strong className="font-sans text-white tabular-nums">
                       {Math.round((isMuted ? 0 : volume) * 100)}%
                     </strong>
                   </span>

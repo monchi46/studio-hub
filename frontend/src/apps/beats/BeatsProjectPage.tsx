@@ -841,7 +841,7 @@ export default function BeatsProjectPage() {
 
             <p
               className="mt-1.5 text-[13px] text-[var(--untitled-label-secondary)]"
-              style={{ fontFamily: "var(--untitled-font-mono)" }}
+              style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
             >
               {project.tracks.length} {project.tracks.length === 1 ? "track" : "tracks"} ·{" "}
               {project.is_public ? "Link active" : "Private"}
@@ -971,7 +971,7 @@ export default function BeatsProjectPage() {
                                 ? "font-semibold text-[var(--untitled-yellow)]"
                                 : "text-[var(--untitled-label-secondary)]"
                             }`}
-                            style={{ fontFamily: "var(--untitled-font-mono)" }}
+                            style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
                           >
                             {index + 1}
                           </span>
@@ -996,7 +996,8 @@ export default function BeatsProjectPage() {
                             className="rounded-md px-1.5 py-0.5 text-[10.5px] text-[var(--untitled-label-secondary)]"
                             style={{
                               backgroundColor: "var(--untitled-bg-primary)",
-                              fontFamily: "var(--untitled-font-mono)",
+                              fontFamily: "var(--font-sans)",
+                              fontVariantNumeric: "tabular-nums",
                             }}
                           >
                             v{ver.version_number}
@@ -1010,7 +1011,7 @@ export default function BeatsProjectPage() {
                       </div>
                       <p
                         className="mt-0.5 truncate text-[12px] text-[var(--untitled-label-secondary)] tabular-nums"
-                        style={{ fontFamily: "var(--untitled-font-mono)" }}
+                        style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
                       >
                         {isError
                           ? ver?.error_message || "Audio processing error"
@@ -1368,7 +1369,7 @@ export default function BeatsProjectPage() {
               >
                 <span
                   className="truncate"
-                  style={{ fontFamily: "var(--untitled-font-mono)" }}
+                  style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
                 >
                   {shareUrl}
                 </span>

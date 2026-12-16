@@ -72,7 +72,7 @@ export const CoverModal: React.FC<CoverModalProps> = ({
         alignItems: "center",
         justifyContent: "center",
         padding: 16,
-        fontFamily: "var(--untitled-font-sans)",
+        fontFamily: "var(--font-sans)",
       }}
     >
       <div

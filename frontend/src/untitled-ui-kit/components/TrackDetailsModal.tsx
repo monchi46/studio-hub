@@ -90,7 +90,7 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
         alignItems: "center",
         justifyContent: "center",
         padding: 16,
-        fontFamily: "var(--untitled-font-sans)",
+        fontFamily: "var(--font-sans)",
       }}
     >
       <div
@@ -171,7 +171,8 @@ export const TrackDetailsModal: React.FC<TrackDetailsModalProps> = ({
           <div
             style={{
               marginTop: 18,
-              fontFamily: "var(--untitled-font-mono)",
+              fontFamily: "var(--font-sans)",
+              fontVariantNumeric: "tabular-nums",
               fontSize: 11,
               color: "var(--untitled-label-secondary)",
               wordBreak: "break-all",

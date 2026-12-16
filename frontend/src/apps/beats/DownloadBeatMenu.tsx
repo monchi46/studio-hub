@@ -103,7 +103,7 @@ export function DownloadBeatMenu({
             >
               <span>MP3 (320 kbps)</span>
               <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                className={`rounded px-1.5 py-0.5 font-sans tabular-nums text-[10px] ${
                   isDark ? "bg-white/10 text-white/75" : "bg-[var(--beats-mist)] text-[var(--beats-slate)]"
                 }`}
               >
@@ -123,7 +123,7 @@ export function DownloadBeatMenu({
             >
               <span>Calidad original</span>
               <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                className={`rounded px-1.5 py-0.5 font-sans tabular-nums text-[10px] ${
                   isDark ? "bg-[var(--fill)] text-[var(--label-2)]" : "bg-[var(--beats-mist)] text-[var(--beats-ink)]"
                 }`}
               >

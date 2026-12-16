@@ -157,7 +157,7 @@ export default function BeatsLibraryPage() {
               <div className="yt-eyebrow">Proyectos y maquetas</div>
               <h1 className="yt-h1 mt-1">Mis Beats</h1>
               {!loading && (
-                <p className="mt-1.5 font-mono text-[13px] text-[var(--label-2)] tabular-nums">
+                <p className="mt-1.5 font-sans text-[13px] text-[var(--label-2)] tabular-nums">
                   {filteredProjects.length}{" "}
                   {filteredProjects.length === 1 ? "proyecto" : "proyectos"}
                 </p>
@@ -212,7 +212,7 @@ export default function BeatsLibraryPage() {
           <div className="space-y-6">
             <div className="flex flex-col items-center justify-center gap-2 py-2">
               <CatMascot variant="loading" size={76} interactive={false} />
-              <span className="font-mono text-xs text-[var(--label-2)]">Cargando proyectos…</span>
+              <span className="font-sans tabular-nums text-xs text-[var(--label-2)]">Cargando proyectos…</span>
             </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-9 md:grid-cols-4">
               {[1, 2, 3, 4].map((i) => (
@@ -338,7 +338,7 @@ export default function BeatsLibraryPage() {
                     </p>
                     <p
                       className="mt-0.5 text-[12px] text-[var(--untitled-label-secondary)] tabular-nums"
-                      style={{ fontFamily: "var(--untitled-font-mono)" }}
+                      style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
                     >
                       {project.track_count} {project.track_count === 1 ? "track" : "tracks"}
                       {!project.is_public ? " · Private" : ""}
