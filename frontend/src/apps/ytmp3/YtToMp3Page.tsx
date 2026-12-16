@@ -142,7 +142,7 @@ export function YtToMp3Page() {
         {/* Aviso de disculpas sobre la versión web */}
         <div className="mt-5 rounded-[16px] border border-[rgba(212,184,138,0.32)] bg-[rgba(212,184,138,0.10)] p-4 md:p-5">
           <div className="flex items-center gap-3.5">
-            <CatMascot variant="sorprendido" size={56} />
+            <CatMascot variant="llorando" size={56} />
             <div className="space-y-1 text-sm leading-relaxed text-[var(--label-2)]">
               <p className="font-semibold text-[var(--text)]">
                 Disculpa: de momento solo funciona en la versión de escritorio
