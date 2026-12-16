@@ -300,8 +300,8 @@ export function BeatExpandablePlayer({
       projectId: projectMeta?.projectId,
       projectTitle,
       coverUrl: projectMeta?.coverUrl ?? null,
-                      collaboratorsInstagram: track.collaborators_instagram ?? [],
-                      styleTags: track.style_tags ?? [],
+                      collaboratorsInstagram: track?.collaborators_instagram ?? [],
+                      styleTags: track?.style_tags ?? [],
       coverFinish: projectMeta?.coverFinish ?? null,
       versionNumber: activeVer?.version_number,
     };
@@ -333,8 +333,8 @@ export function BeatExpandablePlayer({
       projectId: projectMeta?.projectId,
       projectTitle,
       coverUrl: projectMeta?.coverUrl ?? null,
-                      collaboratorsInstagram: track.collaborators_instagram ?? [],
-                      styleTags: track.style_tags ?? [],
+                      collaboratorsInstagram: nextTrack.collaborators_instagram ?? [],
+                      styleTags: nextTrack.style_tags ?? [],
       coverFinish: projectMeta?.coverFinish ?? null,
       versionNumber: nextTrack.active_version?.version_number,
     });
@@ -360,8 +360,8 @@ export function BeatExpandablePlayer({
       projectId: projectMeta?.projectId,
       projectTitle,
       coverUrl: projectMeta?.coverUrl ?? null,
-                      collaboratorsInstagram: track.collaborators_instagram ?? [],
-                      styleTags: track.style_tags ?? [],
+                      collaboratorsInstagram: prevTrack.collaborators_instagram ?? [],
+                      styleTags: prevTrack.style_tags ?? [],
       coverFinish: projectMeta?.coverFinish ?? null,
       versionNumber: prevTrack.active_version?.version_number,
     });
@@ -718,8 +718,8 @@ export function BeatExpandablePlayer({
                       projectId: projectMeta?.projectId,
                       projectTitle,
                       coverUrl: projectMeta?.coverUrl ?? null,
-                      collaboratorsInstagram: track.collaborators_instagram ?? [],
-                      styleTags: track.style_tags ?? [],
+                      collaboratorsInstagram: t.collaborators_instagram ?? [],
+                      styleTags: t.style_tags ?? [],
                       coverFinish: projectMeta?.coverFinish ?? null,
                       versionNumber: t.active_version?.version_number,
                     });

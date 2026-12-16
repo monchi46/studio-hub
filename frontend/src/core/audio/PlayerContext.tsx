@@ -15,6 +15,8 @@ export interface BeatPlaybackContextMeta {
   projectTitle: string;
   coverUrl?: string | null;
   coverFinish?: string | null;
+  collaboratorsInstagram?: string[];
+  styleTags?: string[];
   versionNumber?: number;
 }
 
