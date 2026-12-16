@@ -338,7 +338,7 @@ export default function BeatsSharedPage() {
           <div className="min-w-0 flex-1">
             <p
               className="text-xs uppercase tracking-wider text-[var(--untitled-label-secondary)]"
-              style={{ fontFamily: "var(--untitled-font-mono)" }}
+              style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
             >
               {singleTrackId && tracks.length === 1
                 ? `${data.owner_username} · ${data.title}`
@@ -349,7 +349,7 @@ export default function BeatsSharedPage() {
             </h1>
             <p
               className="mt-1 text-[12.5px] text-[var(--untitled-label-secondary)]"
-              style={{ fontFamily: "var(--untitled-font-mono)" }}
+              style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
             >
               {singleTrackId && tracks.length === 1
                 ? "Shared beat"
@@ -404,7 +404,7 @@ export default function BeatsSharedPage() {
                               ? "font-semibold text-[var(--untitled-yellow)]"
                               : "text-[var(--untitled-label-secondary)]"
                           }`}
-                          style={{ fontFamily: "var(--untitled-font-mono)" }}
+                          style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
                         >
                           {idx + 1}
                         </span>
@@ -425,7 +425,7 @@ export default function BeatsSharedPage() {
                     </p>
                     <p
                       className="mt-0.5 text-[12px] text-[var(--untitled-label-secondary)] tabular-nums"
-                      style={{ fontFamily: "var(--untitled-font-mono)" }}
+                      style={{ fontFamily: "var(--font-sans)", fontVariantNumeric: "tabular-nums" }}
                     >
                       {formatDuration(ver?.duration_ms)}
                       {track.bpm ? ` · ${track.bpm} BPM` : ""}

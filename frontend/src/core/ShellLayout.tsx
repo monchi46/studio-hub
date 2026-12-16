@@ -71,6 +71,19 @@ export function ShellLayout({
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
 
   const isAdmin = user?.role === "admin";
+  // En móvil la barra de arriba (Online + usuario/engranaje) solo vive en la
+  // página principal; dentro de cada app no aparece. Escritorio intacto.
+  const isHubHome = location.pathname === "/";
+  const showShellHeader = !isMobile || isHubHome;
+  // Sin barra en móvil, el contenido asume el safe-area superior (isla/notch)
+  // para que el título de la app no quede debajo; el respiro lo da el
+  // pt-4/pt-2 que ya trae cada app, sin hueco extra. Excepción: el proyecto
+  // de Beats (/beats/:id) y el enlace compartido (/s/:slug) ya aplican
+  // env(safe-area-inset-top) en su cabecera propia; sumarlo aquí duplicaría
+  // el inset y dejaría una banda vacía.
+  const contentOwnsSafeTop =
+    /^\/beats\/.+/.test(location.pathname) || location.pathname.startsWith("/s/");
+  const contentNeedsSafeTop = isMobile && !isHubHome && !contentOwnsSafeTop;
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
   // En móvil YT to MP3 no aparece en la barra: es una app de escritorio.
@@ -124,19 +137,21 @@ export function ShellLayout({
 
   return (
     <div className="min-h-dvh overflow-x-clip bg-[var(--bg)] text-[var(--text)]">
-      {/* Barra superior discreta tipo YT to MP3 escritorio */}
-      <header className="yt-shell-header mx-auto flex max-w-6xl flex-nowrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
-        <div className="flex items-center gap-2">
+      {/* Barra superior discreta tipo YT to MP3 escritorio.
+          En móvil solo en la principal (ver showShellHeader). */}
+      {showShellHeader && (
+      <header className="yt-shell-header mx-auto flex w-full max-w-6xl flex-nowrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2">
           <button
             id="hf-health-pill"
             type="button"
             onClick={onRetryHealth}
             title="Estado del servidor (clic para comprobar)"
-            className="yt-pill-btn"
+            className="yt-pill-btn min-w-0"
           >
             <span className={statusMeta.led} />
             <span className="hidden sm:inline">{statusMeta.label}</span>
-            <span className="sm:hidden">{statusMeta.short}</span>
+            <span className="truncate sm:hidden">{statusMeta.short}</span>
             {backendStatus === "offline" && <RefreshCw className="h-3 w-3 opacity-70" />}
           </button>
 
@@ -250,9 +265,14 @@ export function ShellLayout({
           )}
         </div>
       </header>
+      )}
 
-      {/* Contenido de la vista activa con espacio inferior para la barra flotante */}
-      <div className="yt-shell-content pb-24">{children}</div>
+      {/* Contenido de la vista activa con espacio inferior para la barra flotante.
+          Sin barra superior (móvil dentro de una app) el contenido asume el
+          safe-area de arriba para no meterse bajo el notch. */}
+      <div className={`yt-shell-content pb-24 ${contentNeedsSafeTop ? "yt-shell-content--no-topbar" : ""}`}>
+        {children}
+      </div>
 
       {/* Barra de navegación inferior flotante (idéntica a YT to MP3 escritorio) */}
       <nav aria-label="Navegación principal de MonchiHub" className="yt-tabbar">

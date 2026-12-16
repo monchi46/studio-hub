@@ -503,6 +503,20 @@
   background-color: var(--beats-canvas);
   color: var(--beats-ink);
   font-family: var(--font-sans);
+  /* Una sola fuente en todo Beats: la principal del hub. Antes los metadatos
+     (BPM, tiempos, versiones…) iban en IBM Plex Mono vía
+     --untitled-font-mono y el reproductor flotante/modales en UntitledSans
+     vía --untitled-font-sans (tokens.css del kit), y se notaba el cambio.
+     Se redefine solo dentro de Beats: Visuales conserva sus fuentes. */
+  --untitled-font-sans: var(--font-sans);
+  --untitled-font-mono: var(--font-sans);
+}
+
+/* Las clases font-mono/font-sans de Tailwind dentro de Beats también a la
+   fuente principal (los números ya llevan tabular-nums donde importa). */
+.beats-theme .font-mono,
+.beats-theme .font-sans {
+  font-family: var(--font-sans);
 }
 
 .beats-pill-blue {
@@ -778,15 +792,32 @@
     padding: 6px 4px;
   }
 
-  /* Cabecera y contenido del shell con safe areas */
+  /* Cabecera y contenido del shell con safe areas.
+     OJO: era max(16px, env(safe-area-inset-top)), es decir, en iPhone el
+     padding era exactamente el inset y las píldoras quedaban pegadas al
+     borde inferior del notch/isla, sin respiro: se veía mal arriba del
+     todo. Ahora siempre hay 12px de aire bajo el safe-area. */
   .yt-shell-header {
-    padding-top: max(16px, env(safe-area-inset-top, 0px));
+    /* min-height fija la fila en 44px táctiles (12 de aire + 44 + 4) cambie
+       lo que cambie el contenido: sin saltos de altura en Inicio. */
+    min-height: calc(env(safe-area-inset-top, 0px) + 60px);
+    padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+    padding-bottom: 4px;
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
 
   .yt-shell-content {
     padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Móvil dentro de una app: sin barra superior, el contenido asume el
+     safe-area de arriba para que ningún título se meta bajo el notch, y
+     cada app pone su respiro con su pt-4/pt-2: sin hueco donde estaba la
+     barra. ShellLayout no aplica esta clase en /beats/:id ni /s/:slug,
+     que ya meten env(safe-area-inset-top) en su cabecera propia. */
+  .yt-shell-content--no-topbar {
+    padding-top: env(safe-area-inset-top, 0px);
   }
 
   .yt-safe-x {
