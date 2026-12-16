@@ -476,7 +476,10 @@ export default function BeatsLibraryPage() {
             }}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-[19px] font-medium">New project</h2>
+              <div className="flex items-center gap-2.5">
+                <CatMascot variant="feliz_caotico" size={40} />
+                <h2 className="text-[19px] font-medium">New project</h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}

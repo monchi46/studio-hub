@@ -192,9 +192,12 @@ export function ProfilePage({
       </SurfaceCard>
 
       {/* Cambiar contraseña */}
-      <div className="yt-group-label mt-6 mb-2 px-1">
-        <span>Seguridad</span>
-        <span className="yt-hint">Contraseña de acceso</span>
+      <div className="yt-group-label mt-6 mb-2 flex items-center justify-between px-1">
+        <div className="flex items-center gap-2">
+          <span>Seguridad</span>
+          <span className="yt-hint">Contraseña de acceso</span>
+        </div>
+        <CatMascot variant="la_roca" size={40} className="-my-2 shrink-0" />
       </div>
       <SurfaceCard padding="md">
         <form onSubmit={(e) => void handlePassword(e)} className="space-y-3.5">

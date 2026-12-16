@@ -709,6 +709,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
             {filteredRequests.length === 0 ? (
               <EmptyState
+                mascot="la_roca"
                 icon={<Mail className="h-5 w-5" />}
                 title={requests.length === 0 ? "Sin solicitudes todavía" : "Sin resultados con este filtro"}
                 description={
@@ -1014,6 +1015,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
           {feedbacks.length === 0 ? (
             <EmptyState
+              mascot="taladro"
               icon={<MessageSquare className="h-5 w-5" />}
               title="Sin sugerencias ni bugs todavía"
               description="Cuando algún usuario envíe feedback desde la barra superior aparecerá aquí."

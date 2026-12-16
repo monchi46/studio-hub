@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import { CatMascot, type MascotVariant } from "./CatMascot";
 
 export function Skeleton({ className = "" }: { className?: string }) {
@@ -60,7 +60,7 @@ export function AlertBanner({
     },
     success: {
       cls: "border-[rgba(143,214,164,0.30)] bg-[rgba(143,214,164,0.12)] text-[var(--ok)]",
-      icon: <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--ok)]" />,
+      icon: <CatMascot variant="feliz_caotico" size={44} className="-my-1" />,
     },
     warning: {
       cls: "border-[rgba(212,184,138,0.32)] bg-[rgba(212,184,138,0.12)] text-[var(--warn)]",

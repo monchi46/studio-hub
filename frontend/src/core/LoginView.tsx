@@ -66,6 +66,10 @@ export function StudioAuthForm({
 
   return (
     <div>
+      <div className="mb-4 flex items-center justify-center">
+        <CatMascot variant={mode === "login" ? "picaro" : "la_roca"} size={64} />
+      </div>
+
       {/* Solo dos cosas: iniciar sesión o pedir acceso */}
       <div className="yt-pill-strip mb-5 grid w-full grid-cols-2">
         <button

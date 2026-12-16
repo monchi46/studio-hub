@@ -11,6 +11,7 @@ import {
   Play,
 } from "lucide-react";
 import { useGlobalPlayer } from "../../core/audio/PlayerContext";
+import { CatMascot } from "../../core/ui";
 import {
   fetchSharedProject,
   getSharedVersionDownloadUrl,
@@ -194,16 +195,12 @@ export default function BeatsSharedPage() {
   if (loading) {
     return (
       <div
-        className="beats-theme min-h-dvh px-4 py-12"
+        className="beats-theme flex min-h-dvh flex-col items-center justify-center gap-3 px-4 py-12"
         data-theme="dark"
         data-beats-theme="dark"
       >
-        <div className="mx-auto max-w-3xl space-y-4">
-          <div
-            className="h-48 w-full animate-pulse rounded-[16px]"
-            style={{ backgroundColor: "var(--untitled-bg-surface)" }}
-          />
-        </div>
+        <CatMascot variant="loading" size={84} interactive={false} />
+        <p className="text-xs text-[var(--untitled-label-secondary)]">Cargando enlace compartido…</p>
       </div>
     );
   }
@@ -211,12 +208,13 @@ export default function BeatsSharedPage() {
   if (!data) {
     return (
       <div
-        className="beats-theme min-h-dvh px-4 py-12"
+        className="beats-theme flex min-h-dvh items-center justify-center px-4 py-12"
         data-theme="dark"
         data-beats-theme="dark"
       >
-        <div className="mx-auto max-w-xl rounded-[14px] border border-red-500/30 bg-red-500/10 p-4 text-sm text-[var(--untitled-red)]">
-          {error || "Enlace compartido no disponible"}
+        <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-[20px] border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-[var(--untitled-red)]">
+          <CatMascot variant="lagrima" size={88} />
+          <p>{error || "Enlace compartido no disponible"}</p>
         </div>
       </div>
     );
@@ -257,9 +255,12 @@ export default function BeatsSharedPage() {
             )}
           </div>
           <div>
-            <h1 className="text-[24px] font-medium text-[var(--untitled-label-primary)]">
-              {data.title}
-            </h1>
+            <div className="mb-1 flex items-center justify-center gap-2">
+              <h1 className="text-[24px] font-medium text-[var(--untitled-label-primary)]">
+                {data.title}
+              </h1>
+              <CatMascot variant="la_roca" size={40} className="shrink-0" />
+            </div>
             <p className="mt-1 text-sm text-[var(--untitled-label-secondary)]">
               Private project by {data.owner_username}. Enter password to listen.
             </p>

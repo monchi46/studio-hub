@@ -27,7 +27,7 @@ import type { BackendStatus, User } from "../lib/types";
 import { HUB_CHANGELOG } from "./changelog";
 import { useDevView } from "./DevViewContext";
 import { useIsMobile } from "./useIsMobile";
-import { AlertBanner, Button, Modal } from "./ui";
+import { AlertBanner, Button, CatMascot, Modal } from "./ui";
 
 interface ShellLayoutProps {
   backendStatus: BackendStatus;
@@ -142,6 +142,11 @@ export function ShellLayout({
       {showShellHeader && (
       <header className="yt-shell-header mx-auto flex w-full max-w-6xl flex-nowrap items-center justify-between gap-2 px-4 pt-4 pb-2 sm:px-6">
         <div className="flex min-w-0 items-center gap-2">
+          <CatMascot
+            variant={backendStatus === "offline" ? "llorando" : backendStatus === "waking" ? "loading" : "idle"}
+            size={30}
+            className="hidden shrink-0 sm:inline-block"
+          />
           <button
             id="hf-health-pill"
             type="button"
@@ -406,6 +411,19 @@ export function ShellLayout({
         subtitle="Envía ideas o reporta cualquier fallo directamente al administrador."
       >
         <form onSubmit={(e) => void handleSendFeedback(e)} className="space-y-4">
+          <div className="flex items-center justify-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-3.5 py-2.5">
+            <CatMascot
+              variant={feedbackKind === "bug" ? "taladro" : "picaro"}
+              size={58}
+              className="shrink-0"
+            />
+            <p className="text-[12.5px] leading-snug text-[var(--label-2)]">
+              {feedbackKind === "bug"
+                ? "Cuéntanos qué se ha roto para taladrar el bug cuanto antes."
+                : "¿Tienes una idea buena para MonchiHub? Suéltala aquí."}
+            </p>
+          </div>
+
           <div className="yt-pill-strip grid w-full grid-cols-2">
             <button
               type="button"
@@ -482,7 +500,13 @@ export function ShellLayout({
         onClose={() => setChangelogOpen(false)}
         title="Novedades y Actualizaciones"
       >
-        <div className="max-h-[65dvh] space-y-3 overflow-y-auto overscroll-contain pr-1">
+        <div className="mb-3 flex items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--group)] px-3.5 py-2.5">
+          <CatMascot variant="feliz_caotico" size={54} className="shrink-0" />
+          <p className="text-[12.5px] leading-snug text-[var(--label-2)]">
+            Todas las mejoras recientes de <span className="font-semibold text-[var(--text)]">monchihub</span>, recién salidas del horno.
+          </p>
+        </div>
+        <div className="max-h-[60dvh] space-y-3 overflow-y-auto overscroll-contain pr-1">
           {HUB_CHANGELOG.map((entry) => (
             <div
               key={entry.id}

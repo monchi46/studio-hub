@@ -11,7 +11,13 @@ export type MascotVariant =
   | "loading"
   | "lengua"
   | "error"
-  | "sorprendido";
+  | "sorprendido"
+  | "picaro"
+  | "la_roca"
+  | "lagrima"
+  | "llorando"
+  | "feliz_caotico"
+  | "taladro";
 
 export const MASCOT_SRC: Record<MascotVariant, string> = {
   idle: "/mascot/idle_sentado.gif",
@@ -25,6 +31,12 @@ export const MASCOT_SRC: Record<MascotVariant, string> = {
   lengua: "/mascot/meme_lengua.gif",
   error: "/mascot/meme_muyapenado.gif",
   sorprendido: "/mascot/meme_sorprendido.gif",
+  picaro: "/mascot/meme_picaro.gif",
+  la_roca: "/mascot/meme_la_roca.gif",
+  lagrima: "/mascot/meme_lagrima_dramatica.gif",
+  llorando: "/mascot/meme_llorando_triste.gif",
+  feliz_caotico: "/mascot/meme_feliz_caotico.gif",
+  taladro: "/mascot/meme_taladro.gif",
 };
 
 const MASCOT_LABEL: Record<MascotVariant, string> = {
@@ -39,7 +51,22 @@ const MASCOT_LABEL: Record<MascotVariant, string> = {
   lengua: "Gatito sacando la lengua",
   error: "Gatito muy apenado por un error",
   sorprendido: "Gatito sorprendido",
+  picaro: "Gatito con sonrisa pícara",
+  la_roca: "Gatito levantando una ceja",
+  lagrima: "Gatito con lágrima dramática",
+  llorando: "Gatito llorando triste",
+  feliz_caotico: "Gatito feliz caótico",
+  taladro: "Mini gatito taladrando al gatito bizco",
 };
+
+const POKE_REACTIONS: MascotVariant[] = [
+  "lengua",
+  "picaro",
+  "la_roca",
+  "feliz_caotico",
+  "taladro",
+  "sorprendido",
+];
 
 export interface CatMascotProps {
   variant: MascotVariant;
@@ -47,7 +74,7 @@ export interface CatMascotProps {
   size?: number;
   className?: string;
   alt?: string;
-  /** Click the cat to trigger a brief playful tongue-blep easter egg (default: true). */
+  /** Click the cat to trigger a brief playful meme reaction easter egg (default: true). */
   interactive?: boolean;
 }
 
@@ -58,7 +85,7 @@ export function CatMascot({
   alt,
   interactive = true,
 }: CatMascotProps) {
-  const [blepping, setBlepping] = useState(false);
+  const [pokeVariant, setPokeVariant] = useState<MascotVariant | null>(null);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -67,13 +94,15 @@ export function CatMascot({
     };
   }, []);
 
-  const activeVariant: MascotVariant = blepping ? "lengua" : variant;
+  const activeVariant: MascotVariant = pokeVariant ?? variant;
 
   function handlePoke() {
-    if (!interactive || variant === "lengua") return;
-    setBlepping(true);
+    if (!interactive) return;
+    const pool = POKE_REACTIONS.filter((v) => v !== variant);
+    const next = pool[Math.floor(Math.random() * pool.length)] ?? "lengua";
+    setPokeVariant(next);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setBlepping(false), 1600);
+    timerRef.current = window.setTimeout(() => setPokeVariant(null), 1800);
   }
 
   return (
@@ -84,14 +113,14 @@ export function CatMascot({
       height={size}
       draggable={false}
       onClick={interactive ? handlePoke : undefined}
-      title={interactive && variant !== "lengua" ? "Púlsame" : undefined}
+      title={interactive ? "Púlsame" : undefined}
       style={{
         width: size,
         height: size,
         imageRendering: "pixelated",
       }}
       className={`inline-block shrink-0 select-none object-contain ${
-        interactive && variant !== "lengua"
+        interactive
           ? "cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
           : ""
       } ${className}`}

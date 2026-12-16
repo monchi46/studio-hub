@@ -47,9 +47,15 @@ const MASCOT_COVER_LABELS: Record<MascotVariant, string> = {
   lengua: "Gatito lengua",
   error: "Gatito apenado",
   sorprendido: "Gatito sorprendido",
+  picaro: "Gatito pícaro",
+  la_roca: "Gatito La Roca",
+  lagrima: "Gatito lágrima B&N",
+  llorando: "Gatito llorando",
+  feliz_caotico: "Gatito feliz caótico",
+  taladro: "Gatito taladro",
 };
 
-/** Los 11 GIF del gato, en orden de selector (cascos primero: es el de Beats). */
+/** Los 17 GIF del gato, en orden de selector (cascos primero: es el de Beats). */
 export const MASCOT_COVER_VARIANTS: MascotVariant[] = [
   "cascos",
   "idle",
@@ -59,8 +65,14 @@ export const MASCOT_COVER_VARIANTS: MascotVariant[] = [
   "mosca",
   "sorprendido",
   "lengua",
+  "picaro",
+  "la_roca",
+  "feliz_caotico",
+  "taladro",
   "cansado",
   "loading",
+  "lagrima",
+  "llorando",
   "error",
 ];
 
@@ -76,8 +88,8 @@ export const DEFAULT_MASCOT_COVER_ID = "mascot:cascos";
 
 /*
  * Variantes agradables para el fallback automático (sin portada elegida ni
- * subida). Se dejan fuera cansado/error/loading: existen como elección
- * manual, pero no como portada sorpresa de un proyecto nuevo.
+ * subida). Se dejan fuera cansado/error/loading/lagrima/llorando: existen como
+ * elección manual, pero no como portada sorpresa de un proyecto nuevo.
  */
 const FALLBACK_VARIANTS: MascotVariant[] = [
   "cascos",
@@ -88,6 +100,10 @@ const FALLBACK_VARIANTS: MascotVariant[] = [
   "mosca",
   "sorprendido",
   "lengua",
+  "picaro",
+  "la_roca",
+  "feliz_caotico",
+  "taladro",
 ];
 
 /** Valor a guardar en cover_finish para una variante del gato. */

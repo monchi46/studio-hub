@@ -221,5 +221,116 @@
     ],
     "totalMs": 900,
     "sheetBytes": 2609
+  },
+  "picaro": {
+    "file": "meme_picaro",
+    "sheet": "meme_picaro.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      360,
+      140,
+      160,
+      520,
+      120,
+      450,
+      140,
+      260
+    ],
+    "totalMs": 2150,
+    "sheetBytes": 2231
+  },
+  "la_roca": {
+    "file": "meme_la_roca",
+    "sheet": "meme_la_roca.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      520,
+      80,
+      70,
+      700,
+      90,
+      650,
+      90,
+      350
+    ],
+    "totalMs": 2550,
+    "sheetBytes": 2117
+  },
+  "lagrima": {
+    "file": "meme_lagrima_dramatica",
+    "sheet": "meme_lagrima_dramatica.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 9,
+    "durationsMs": [
+      420,
+      260,
+      220,
+      220,
+      220,
+      220,
+      240,
+      260,
+      450
+    ],
+    "totalMs": 2510,
+    "sheetBytes": 2067
+  },
+  "llorando": {
+    "file": "meme_llorando_triste",
+    "sheet": "meme_llorando_triste.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 8,
+    "durationsMs": [
+      320,
+      180,
+      90,
+      110,
+      90,
+      260,
+      280,
+      100
+    ],
+    "totalMs": 1430,
+    "sheetBytes": 2009
+  },
+  "feliz_caotico": {
+    "file": "meme_feliz_caotico",
+    "sheet": "meme_feliz_caotico.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 6,
+    "durationsMs": [
+      70,
+      70,
+      70,
+      70,
+      70,
+      70
+    ],
+    "totalMs": 420,
+    "sheetBytes": 2242
+  },
+  "taladro": {
+    "file": "meme_taladro",
+    "sheet": "meme_taladro.png",
+    "frameWidth": 64,
+    "frameHeight": 64,
+    "frameCount": 6,
+    "durationsMs": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "totalMs": 360,
+    "sheetBytes": 2491
   }
 }

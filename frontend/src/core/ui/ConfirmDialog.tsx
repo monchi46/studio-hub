@@ -42,7 +42,7 @@ export function ConfirmDialog({
       maxWidthClass="max-w-sm"
     >
       <div className="flex flex-col items-center text-center">
-        <CatMascot variant="cansado" size={96} interactive={false} />
+        <CatMascot variant="llorando" size={96} interactive={false} />
         <p className="mt-3 text-[14px] leading-relaxed text-[var(--label-2)]">{message}</p>
         <div className="mt-6 flex w-full justify-center gap-2">
           <button

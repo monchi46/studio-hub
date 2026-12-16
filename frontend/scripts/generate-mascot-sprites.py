@@ -39,6 +39,12 @@ MASCOT_FILES = [
     ("lengua", "meme_lengua"),
     ("error", "meme_muyapenado"),
     ("sorprendido", "meme_sorprendido"),
+    ("picaro", "meme_picaro"),
+    ("la_roca", "meme_la_roca"),
+    ("lagrima", "meme_lagrima_dramatica"),
+    ("llorando", "meme_llorando_triste"),
+    ("feliz_caotico", "meme_feliz_caotico"),
+    ("taladro", "meme_taladro"),
 ]
 
 
