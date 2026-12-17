@@ -5,9 +5,11 @@ en dist/YTtoMP3/YTtoMP3.exe listo para Inno Setup (installer/YTtoMP3.iss).
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import shutil
 import subprocess
 import sys
+import urllib.request
 
 ROOT = Path(__file__).resolve().parent
 ASSETS_DIR = ROOT / "assets"
@@ -15,6 +17,45 @@ ICON_PATH = ASSETS_DIR / "gato.ico"  # nombre nuevo: rompe la caché de iconos d
 WIZARD_BANNER = ASSETS_DIR / "wizard_banner.bmp"
 WIZARD_SMALL = ASSETS_DIR / "wizard_small.bmp"
 BIN_DIR = ROOT / "bin"
+MODELS_DIR = ROOT / "models"
+
+# Beat This! (CPJKU, MIT) final0 en ONNX: no va en el repo (83 MB), se
+# descarga al compilar desde la conversión comunitaria y se verifica por
+# SHA-256 (hashes de la tarjeta del modelo). Si la descarga falla, la app
+# se compila igual y analiza con rbxport como antes.
+_BEAT_MODELS = {
+    "beat_this_final0.onnx": "a7e2c68b27f9db6a73416017f784ea8551a01373f4955a98db018827760c4a14",
+    "logmel.onnx": "f5afa499f5a42b05ea89a214561170cd4b76f92d67d3227f7c9833e8d79bbb43",
+}
+_BEAT_BASE = "https://huggingface.co/nilsbc/beat-this-onnx/resolve/main/"
+
+
+def download_beat_models() -> bool:
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    ok = True
+    for name, sha in _BEAT_MODELS.items():
+        dest = MODELS_DIR / name
+        if dest.is_file() and hashlib.sha256(dest.read_bytes()).hexdigest() == sha:
+            continue
+        for attempt in range(1, 4):
+            try:
+                print(f"Descargando modelo {name} (intento {attempt}/3)")
+                req = urllib.request.Request(_BEAT_BASE + name, headers={"User-Agent": "YTtoMP3-build"})
+                with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as fh:
+                    shutil.copyfileobj(resp, fh)
+                if hashlib.sha256(dest.read_bytes()).hexdigest() == sha:
+                    break
+                print(f"Hash no coincide en {name}, reintentando")
+                dest.unlink(missing_ok=True)
+            except Exception as exc:
+                print(f"Fallo descargando {name}: {exc}")
+                dest.unlink(missing_ok=True)
+        else:
+            ok = False
+    if not ok:
+        print("AVISO: sin modelo Beat This!, la app analizará solo con rbxport")
+    return ok
+
 
 
 def generate_branding_assets() -> None:
@@ -90,6 +131,7 @@ def generate_branding_assets() -> None:
 
 def main() -> None:
     generate_branding_assets()
+    has_beat_models = download_beat_models()
     sep = ";" if sys.platform == "win32" else ":"
     cmd = [
         sys.executable,
@@ -123,10 +165,18 @@ def main() -> None:
         "cryptg",
         "--hidden-import",
         "mutagen",
+        "--collect-all",
+        "onnxruntime",
+        "--collect-all",
+        "numpy",
         "--hidden-import",
         "webview",
         str(ROOT / "main.py"),
     ]
+    if has_beat_models:
+        cmd[cmd.index(str(ROOT / "main.py")):cmd.index(str(ROOT / "main.py"))] = [
+            "--add-data", f"{MODELS_DIR}{sep}models",
+        ]
     subprocess.run(cmd, cwd=str(ROOT), check=True)
 
     dist_bin = ROOT / "dist" / "YTtoMP3" / "bin"

@@ -464,6 +464,64 @@ def _run_bridge_analyze_one(
                 pass
 
 
+def _apply_beat_this(it: dict[str, Any], fpath: str, bpm_min: float, bpm_max: float) -> dict[str, Any]:
+    """Beat This! (modelo general de beats/downbeats) manda en BPM/grid si
+    su confianza es decente; el bridge sigue dando key, waveform y drop.
+    Sin modelo o con confianza baja, se queda el resultado del bridge."""
+    try:
+        from .beat_this_onnx import analyze_beat_this, grid_from_beat_this
+
+        bt = analyze_beat_this(fpath, _find_ffmpeg())
+        if not bt or bt["confidence"] < 0.55:
+            return it
+        bpm = float(bt["bpm"])
+        # Octava: el modelo a veces dobla temas lentos con total confianza
+        # (urbano 88 -> 176 en sintético). Si discrepa del bridge justo en
+        # x2//2, se respeta la octava del bridge y se pliega el grid del
+        # modelo a esa octava (su fase/downbeat se conserva).
+        bridge_bpm0 = float(it.get("bpm") or 0.0)
+        if bridge_bpm0 > 0 and float(it.get("confidence") or 0.0) >= 0.5:
+            ratio = bpm / bridge_bpm0
+            if 1.9 < ratio < 2.1:
+                bt = dict(bt, bpm=round(bpm / 2, 2), beats=bt["beats"][::2])
+                bpm = bt["bpm"]
+            elif 0.47 < ratio < 0.53:
+                import numpy as _np
+                b = bt["beats"]
+                mid = (b[:-1] + b[1:]) / 2 if len(b) > 1 else b
+                bt = dict(bt, bpm=round(bpm * 2, 2),
+                          beats=_np.sort(_np.concatenate([b, mid])))
+                bpm = bt["bpm"]
+        # Rango manual del usuario: si el modelo cae fuera, probar su
+        # mitad/doble dentro del rango; si no encaja, manda el bridge.
+        if bpm < bpm_min or bpm > bpm_max:
+            folded = bpm * 2 if bpm * 2 <= bpm_max else bpm / 2 if bpm / 2 >= bpm_min else 0.0
+            if not folded or folded < bpm_min or folded > bpm_max:
+                return it
+            bt = dict(bt, bpm=round(folded, 2))
+            bpm = folded
+        grid = grid_from_beat_this(bt, float(it.get("drop_secs") or 0.0))
+        bridge_bpm = float(it.get("bpm") or 0.0)
+        reasons = [
+            r for r in (it.get("doubtful_reasons") or [])
+            if not str(r).startswith(("Alias de tempo", "Posible double tempo",
+                                      "Confianza de tempo baja", "BPM en el extremo"))
+        ]
+        if bridge_bpm > 0 and abs(bpm / bridge_bpm - 1.0) > 0.02 and bt["confidence"] < 0.75:
+            reasons.append(
+                f"Los dos análisis discrepan ({bpm:.2} frente a {bridge_bpm:.2} BPM): revisar"
+            )
+        it = dict(it)
+        it.update(grid)
+        it["doubtful_reasons"] = reasons
+        it["doubtful"] = any(
+            not str(r).startswith(("El seguimiento", "Plantilla rítmica")) for r in reasons
+        )
+        return it
+    except Exception:
+        return it
+
+
 def analyze_tracks_in_library(
     track_ids: list[int],
     mode: str = "electronic",
@@ -516,6 +574,7 @@ def analyze_tracks_in_library(
                     )
                     conn.commit()
                 continue
+            it = _apply_beat_this(it, fpath, bpm_min, bpm_max)
             ok_count += 1
             if it.get("doubtful"):
                 doubt_count += 1

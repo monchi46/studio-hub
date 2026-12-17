@@ -8,3 +8,6 @@ cryptg>=0.5.0
 mutagen>=1.47.0
 Pillow>=10.0.0
 certifi>=2024.0.0
+# Beat This! ONNX (análisis BPM general); si faltan, la app sigue con rbxport
+onnxruntime==1.23.2
+numpy>=1.26,<3

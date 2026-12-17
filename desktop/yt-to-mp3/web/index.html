@@ -1194,7 +1194,7 @@
             <div class="org-card-head">
               <div>
                 <strong>Normal</strong>
-                <span class="detail">Un BPM constante para todo el tema · ideal para Reggaeton, Dembow, Urbano, Pop o Hip-Hop.</span>
+                <span class="detail">Un BPM constante para todo el tema · ideal para temas de tempo fijo.</span>
               </div>
               <span class="check"><svg><use href="#i-check"/></svg></span>
             </div>
@@ -1215,10 +1215,6 @@
         <div class="bpm-range-row">
           <div class="an-mode-pills" role="group" aria-label="Preset de rango de BPM">
             <button id="bpmr-all" class="an-pill active" onclick="setBpmRangePreset(70,180)">Todo 70–180</button>
-            <button id="bpmr-dembow" class="an-pill" onclick="setBpmRangePreset(80,110)">Dembow 80–110</button>
-            <button id="bpmr-urbano" class="an-pill" onclick="setBpmRangePreset(80,125)">Urbano 80–125</button>
-            <button id="bpmr-house" class="an-pill" onclick="setBpmRangePreset(115,145)">House/Techno 115–145</button>
-            <button id="bpmr-dnb" class="an-pill" onclick="setBpmRangePreset(160,180)">DnB 160–180</button>
           </div>
           <span class="bpm-range-inputs">
             <input id="bpm-min-input" type="text" inputmode="numeric" value="70" aria-label="BPM mínimo" onchange="onBpmRangeInput()">
@@ -1246,12 +1242,12 @@
           </div>
 
           <!-- Vista general fija (PWV6) -->
-          <div class="wave-overview-wrap" id="wave-overview-wrap" title="Vista general · clic o arrastra para saltar">
+          <div class="wave-overview-wrap" id="wave-overview-wrap" title="Vista general · clic para saltar · arrastra para marcar las barras del loop">
             <canvas id="lib-overview"></canvas>
           </div>
 
           <!-- Waveform de detalle RBXport (PWV7 150 cols/s) desplazándose bajo la aguja fija central -->
-          <div class="wave-canvas-wrap" id="wave-wrap" title="Espacio: play/pausa · Rueda: zoom · Arrastra: jog/mover">
+          <div class="wave-canvas-wrap" id="wave-wrap" title="Arrastra para marcar las barras del loop · Espacio: play/pausa · Rueda: zoom">
             <canvas id="lib-wave"></canvas>
           </div>
 
@@ -1263,7 +1259,7 @@
                 <button id="pal-rgb" class="an-pill" onclick="setWavePalette('rgb')">RGB</button>
                 <button id="pal-blue" class="an-pill" onclick="setWavePalette('blue')">Blue</button>
               </div>
-              <span class="an-hint">Espacio: play/pausa · Arrastra: mover · Rueda: zoom</span>
+              <span class="an-hint">Arrastra en la waveform para marcar 4 barras y sacar el BPM · Espacio: play/pausa · Rueda: zoom</span>
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
               <span id="wave-zoom-label" style="margin-right:4px;">Ventana 10 s</span>
@@ -1295,23 +1291,19 @@
               <input id="g-bpm-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled placeholder="BPM" title="Escribe el BPM exacto (con decimales, vale coma) y pulsa Enter" aria-label="BPM exacto" onkeydown="if (event.key === 'Enter') applyManualBpm()">
               <button id="g-bpm-apply" class="grid-btn" disabled onclick="applyManualBpm()" title="Aplicar el BPM escrito">Aplicar</button>
             </span>
-            <button id="g-loop" class="grid-btn" disabled onclick="toggleLoopMode()" title="Selecciona un tramo en la vista general y calcula el BPM por barras">Loop BPM</button>
             <button id="g-verify" class="grid-btn ok" disabled onclick="saveTrackGrid(true)">Marcar verificado</button>
           </div>
           <div id="loop-bar" class="loop-bar hidden">
-            <span class="loop-info" id="loop-info">Arrastra en la vista general para seleccionar el tramo del loop.</span>
-            <div class="an-mode-pills" role="group" aria-label="Barras del loop">
+            <span class="loop-info" id="loop-info"></span>
+            <div class="an-mode-pills" role="group" aria-label="Barras del tramo">
               <button id="loop-bars-1" class="an-pill" onclick="setLoopBars(1)">1</button>
               <button id="loop-bars-2" class="an-pill" onclick="setLoopBars(2)">2</button>
-              <button id="loop-bars-4" class="an-pill active" onclick="setLoopBars(4)">4</button>
+              <button id="loop-bars-4" class="an-pill active" onclick="setLoopBars(4)">4 barras</button>
               <button id="loop-bars-8" class="an-pill" onclick="setLoopBars(8)">8</button>
             </div>
-            <button class="grid-btn" onclick="nudgeLoop('start',-0.01)" title="Inicio 10 ms antes">Inicio −</button>
-            <button class="grid-btn" onclick="nudgeLoop('start',0.01)" title="Inicio 10 ms después">Inicio +</button>
-            <button class="grid-btn" onclick="nudgeLoop('end',-0.01)" title="Fin 10 ms antes">Fin −</button>
-            <button class="grid-btn" onclick="nudgeLoop('end',0.01)" title="Fin 10 ms después">Fin +</button>
-            <button id="loop-play-btn" class="grid-btn" onclick="toggleLoopPlay()">Escuchar loop</button>
-            <button id="loop-apply-btn" class="grid-btn ok" onclick="applyLoopBpm()">Aplicar BPM</button>
+            <button id="loop-play-btn" class="grid-btn" onclick="toggleLoopPlay()">Escuchar</button>
+            <button id="loop-apply-btn" class="grid-btn ok" onclick="applyLoopBpm()">Confirmar</button>
+            <button class="grid-btn" onclick="cancelLoopSelection()" title="Quitar la selección">Cancelar</button>
           </div>
         </div>
 
@@ -1733,7 +1725,7 @@
         analysisMode: "electronic",
         bpmMin: 70,
         bpmMax: 180,
-        loop: { active: false, selecting: false, start: null, end: null, bars: 4, playing: false },
+        loop: { selecting: false, start: null, end: null, bars: 4, playing: false, anchor: null, edge: null, moved: false, downX: 0 },
         selectedId: null,
         selectedDetail: null,
         palette: "3band", // "3band" | "rgb" | "blue"
@@ -3045,7 +3037,7 @@
     }
 
     function _setGridButtonsEnabled(enabled) {
-      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-bpm-input", "g-bpm-apply", "g-loop", "g-verify"].forEach((id) => {
+      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-bpm-input", "g-bpm-apply", "g-verify"].forEach((id) => {
         const el = $(id);
         if (el) el.disabled = !enabled;
       });
@@ -3274,7 +3266,7 @@
 
         // Región del loop BPM
         const lp = state.lib.loop;
-        if (lp.active && lp.start != null && lp.end != null) {
+        if (lp.start != null && lp.end != null) {
           const lx0 = Math.max(0, (lp.start / dur) * W);
           const lx1 = Math.min(W, (lp.end / dur) * W);
           ctx.fillStyle = "rgba(255,255,255,0.20)";
@@ -3389,6 +3381,20 @@
             }
           }
           drawRbxColumn(ctx, x, centre, halfH, lo, mi, hi, pal);
+        }
+      }
+
+      // Selección de barras (arrastre directo): tramo en blanco
+      const lpSel = state.lib.loop;
+      if (lpSel.start != null && lpSel.end != null) {
+        const sx0 = Math.max(0, ((Math.min(lpSel.start, lpSel.end) - tMin) / spanSecs) * W);
+        const sx1 = Math.min(W, ((Math.max(lpSel.start, lpSel.end) - tMin) / spanSecs) * W);
+        if (sx1 > 0 && sx0 < W) {
+          ctx.fillStyle = "rgba(255,255,255,0.16)";
+          ctx.fillRect(sx0, topInset, Math.max(2, sx1 - sx0), H - topInset - botInset);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(sx0 - 1, topInset, 2, H - topInset - botInset);
+          ctx.fillRect(sx1 - 1, topInset, 2, H - topInset - botInset);
         }
       }
 
@@ -3599,9 +3605,9 @@
       $("an-card-norm").setAttribute("aria-pressed", String(!isElec));
     }
 
-    const BPM_RANGE_PRESETS = [[70,180],[80,110],[80,125],[115,145],[160,180]];
+    const BPM_RANGE_PRESETS = [[70,180]];
     function _renderBpmRange() {
-      const ids = ["bpmr-all","bpmr-dembow","bpmr-urbano","bpmr-house","bpmr-dnb"];
+      const ids = ["bpmr-all"];
       BPM_RANGE_PRESETS.forEach(([lo,hi], i) => {
         const el = $(ids[i]);
         if (el) el.classList.toggle("active", state.lib.bpmMin === lo && state.lib.bpmMax === hi);
@@ -3638,42 +3644,31 @@
         if (b) b.classList.toggle("active", lp.bars === n);
       });
       const bpm = loopBpm();
+      $("loop-bar").classList.toggle("hidden", !(bpm > 0));
       el.innerHTML = bpm > 0
-        ? `${lp.start.toFixed(2)}–${lp.end.toFixed(2)} s · <strong>${bpm.toFixed(2)} BPM</strong>`
-        : "Arrastra en la vista general para seleccionar el tramo del loop.";
+        ? `${lp.bars} barra${lp.bars > 1 ? "s" : ""} = <strong>${bpm.toFixed(2)} BPM</strong>`
+        : "";
       const pb = $("loop-play-btn");
-      if (pb) pb.textContent = lp.playing ? "Parar loop" : "Escuchar loop";
+      if (pb) pb.textContent = lp.playing ? "Parar" : "Escuchar";
     }
     function resetLoopSelection() {
       const lp = state.lib.loop;
       lp.selecting = false; lp.start = null; lp.end = null; lp.playing = false;
+      lp.anchor = null; lp.edge = null; lp.moved = false;
       _renderLoopInfo();
     }
-    function toggleLoopMode() {
-      const lp = state.lib.loop;
-      lp.active = !lp.active;
-      $("loop-bar").classList.toggle("hidden", !lp.active);
-      $("g-loop").classList.toggle("active", lp.active);
-      if (!lp.active) { lp.playing = false; }
-      _renderLoopInfo();
+    function cancelLoopSelection() {
+      const audio = $("lib-audio");
+      if (state.lib.loop.playing && audio) audio.pause();
+      resetLoopSelection();
       drawWaveform();
     }
     function setLoopBars(n) { state.lib.loop.bars = n; _renderLoopInfo(); }
-    function nudgeLoop(which, delta) {
-      const lp = state.lib.loop;
-      if (lp.start == null || lp.end == null) return;
-      const d = state.lib.selectedDetail;
-      const dur = d ? (d.duration_sec || 0) : 0;
-      if (which === "start") lp.start = Math.max(0, Math.min(lp.end - 0.05, lp.start + delta));
-      else lp.end = Math.max(lp.start + 0.05, Math.min(dur || lp.end + delta, lp.end + delta));
-      _renderLoopInfo();
-      drawWaveform();
-    }
     function toggleLoopPlay() {
       const lp = state.lib.loop;
       const audio = $("lib-audio");
       if (!audio || lp.start == null || lp.end == null || !(lp.end > lp.start)) {
-        showToast("Selecciona primero el tramo del loop arrastrando en la vista general.");
+        showToast("Arrastra primero en la waveform para marcar el tramo.");
         return;
       }
       if (lp.playing) {
@@ -3705,7 +3700,9 @@
       _renderWaveMeta(d);
       drawWaveform();
       saveTrackGrid(true);
-      showToast(`BPM del loop aplicado: ${bpm.toFixed(2)} (downbeat en ${lp.start.toFixed(2)} s)`);
+      showToast(`BPM confirmado: ${bpm.toFixed(2)} (downbeat en ${lp.start.toFixed(2)} s)`);
+      resetLoopSelection();
+      drawWaveform();
     }
 
     async function _startAnalysisForIds(ids) {
@@ -4091,20 +4088,42 @@
       return frac * dur;
     }
 
-    $("wave-overview-wrap").addEventListener("mousedown", (e) => {
+    function _detailTime(clientX) {
+      const d = state.lib.selectedDetail;
+      const audio = $("lib-audio");
+      if (!d || !audio) return null;
+      const dur = d.duration_sec || audio.duration || 0;
+      if (!(dur > 0)) return null;
+      const rect = $("wave-wrap").getBoundingClientRect();
+      const frac = (clientX - rect.left) / Math.max(1, rect.width);
+      const t = (audio.currentTime || 0) + (frac - 0.5) * state.lib.spanSecs;
+      return Math.max(0, Math.min(dur, t));
+    }
+    // ¿El clic cae junto a un borde de la selección? Entonces se arrastra ese borde.
+    function _loopEdgeAt(t, tolSecs) {
       const lp = state.lib.loop;
-      if (lp.active) {
-        const t = _overviewTime(e.clientX);
-        if (t == null) return;
-        lp.selecting = true;
-        lp.start = t;
-        lp.end = t;
-        _renderLoopInfo();
-        drawWaveform();
-        return;
-      }
-      state.lib.overviewDragging = true;
-      _seekFromOverview(e.clientX);
+      if (lp.start == null || lp.end == null || t == null) return null;
+      if (Math.abs(t - lp.start) <= tolSecs) return "start";
+      if (Math.abs(t - lp.end) <= tolSecs) return "end";
+      return null;
+    }
+    function _beginLoopDrag(t, clientX, tolSecs) {
+      const lp = state.lib.loop;
+      lp.selecting = true; lp.moved = false; lp.downX = clientX;
+      lp.edge = _loopEdgeAt(t, tolSecs);
+      lp.anchor = t;
+      if (!lp.edge) { lp.start = t; lp.end = t; }
+      _renderLoopInfo();
+      drawWaveform();
+    }
+
+    // Vista general: clic = saltar; arrastrar = marcar barras.
+    $("wave-overview-wrap").addEventListener("mousedown", (e) => {
+      const t = _overviewTime(e.clientX);
+      if (t == null) return;
+      const d = state.lib.selectedDetail;
+      const rect = $("wave-overview-wrap").getBoundingClientRect();
+      _beginLoopDrag(t, e.clientX, ((d.duration_sec || 0) / Math.max(1, rect.width)) * 10);
     });
 
     $("wave-wrap").addEventListener("wheel", (e) => {
@@ -4113,52 +4132,58 @@
       zoomWaveSpan(e.deltaY < 0 ? (1 / 1.25) : 1.25);
     }, { passive: false });
 
+    // Waveform grande: arrastrar directamente marca el tramo (4 barras por
+    // defecto) y al soltar aparece Confirmar. Sin botón previo.
     $("wave-wrap").addEventListener("mousedown", (e) => {
-      const audio = $("lib-audio");
-      if (!state.lib.selectedDetail || !audio) return;
-      state.lib.dragging = true;
-      state.lib.dragStartX = e.clientX;
-      state.lib.dragStartTime = audio.currentTime || 0;
+      if (!state.lib.selectedDetail) return;
+      const t = _detailTime(e.clientX);
+      if (t == null) return;
+      const rect = $("wave-wrap").getBoundingClientRect();
+      _beginLoopDrag(t, e.clientX, (state.lib.spanSecs / Math.max(1, rect.width)) * 10);
     });
 
     window.addEventListener("mousemove", (e) => {
       const lp = state.lib.loop;
-      if (lp.active && lp.selecting) {
-        const t = _overviewTime(e.clientX);
-        if (t != null) { lp.end = t; _renderLoopInfo(); drawWaveform(); }
-        return;
-      }
-      if (state.lib.overviewDragging) {
-        _seekFromOverview(e.clientX);
-        return;
-      }
-      if (!state.lib.dragging) return;
-      const d = state.lib.selectedDetail;
+      if (!lp.selecting) return;
+      if (Math.abs(e.clientX - lp.downX) > 4) lp.moved = true;
+      if (!lp.moved) return;
+      // El tiempo se lee de la waveform grande si el arrastre empezó ahí
+      // (anchor dentro de la ventana visible) y si no, de la vista general.
       const audio = $("lib-audio");
-      if (!d || !audio) return;
-      const dur = d.duration_sec || audio.duration || 0;
-      if (!(dur > 0)) return;
-      const rect = $("wave-wrap").getBoundingClientRect();
-      const dx = e.clientX - state.lib.dragStartX;
-      // Arrastrar hacia la izquierda avanza la pista (como mover el jogwheel / arrastrar la waveform en RBXport)
-      const dt = -(dx / Math.max(1, rect.width)) * state.lib.spanSecs;
-      audio.currentTime = Math.max(0, Math.min(dur, state.lib.dragStartTime + dt));
-      $("lib-time").textContent = `${fmtClock(audio.currentTime)} / ${fmtClock(dur)}`;
+      const inDetail = audio && Math.abs(lp.anchor - (audio.currentTime || 0)) <= state.lib.spanSecs / 2;
+      const t = inDetail ? _detailTime(e.clientX) : _overviewTime(e.clientX);
+      if (t == null) return;
+      if (lp.edge === "start") lp.start = Math.min(t, lp.end - 0.05);
+      else if (lp.edge === "end") lp.end = Math.max(t, lp.start + 0.05);
+      else { lp.start = Math.min(lp.anchor, t); lp.end = Math.max(lp.anchor, t); }
+      _renderLoopInfo();
       drawWaveform();
     });
 
-    window.addEventListener("mouseup", () => {
-      state.lib.dragging = false;
-      state.lib.overviewDragging = false;
+    window.addEventListener("mouseup", (e) => {
       const lp = state.lib.loop;
-      if (lp.active && lp.selecting) {
-        lp.selecting = false;
-        if (lp.start != null && lp.end != null && lp.end < lp.start) {
-          const tmp = lp.start; lp.start = lp.end; lp.end = tmp;
+      if (!lp.selecting) return;
+      lp.selecting = false;
+      const wasEdge = !!lp.edge;
+      lp.edge = null;
+      if (!lp.moved && !wasEdge) {
+        // Clic sin arrastrar: saltar a ese punto y quitar selección.
+        const t = lp.anchor;
+        resetLoopSelection();
+        const audio = $("lib-audio");
+        if (audio && t != null) {
+          audio.currentTime = t;
+          const d = state.lib.selectedDetail;
+          $("lib-time").textContent = `${fmtClock(t)} / ${fmtClock(d ? (d.duration_sec || 0) : 0)}`;
         }
-        _renderLoopInfo();
         drawWaveform();
+        return;
       }
+      if (lp.start != null && lp.end != null && lp.end - lp.start < 0.2) {
+        resetLoopSelection();
+      }
+      _renderLoopInfo();
+      drawWaveform();
     });
 
     // Atajos de teclado en RBXport: Espacio = Play/Pausa, ← / → = ±5 s
