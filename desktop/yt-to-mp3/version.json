@@ -1,12 +1,9 @@
 {
-  "version": "1.9.7",
+  "version": "1.9.8",
   "date": "2026-12-17",
   "changes": [
-    "El icono del gatito ahora sí se ve en la barra de tareas y los accesos directos (Windows guardaba el icono antiguo en caché).",
-    "La exportación a USB ya lleva la waveform nueva de 3 bandas completa: Rekordbox ya no debería avisar de análisis antiguo y el CDJ-3000 la mostrará en 3 bandas.",
-    "RBXport: el BPM ya se decide también por plantilla rítmica (bombo, caja dembow 3+3+2, hats): el dembow sale bien sin preset y ya no se dobla ni se va a 76/80 en silencio; si el alias es ambiguo, lo marca dudoso.",
-    "RBXport: rango de BPM configurable al analizar (preset Dembow 80-110, Urbano, House/Techno, DnB o a mano), recordado entre sesiones.",
-    "RBXport: corrección manual de BPM por loop: selecciona un tramo, di cuántas barras son, escúchalo en loop y aplica.",
-    "RBXport: la fase del compás (triángulos rojos) se corrige por estructura y el drop principal se marca en rojo con etiqueta DROP en la vista general."
+    "RBXport: nuevo motor de BPM general (Beat This!, modelo de beats/downbeats de la Universidad de Linz) sin presets de género: analiza el tema entero y manda en BPM y beatgrid; el motor anterior queda de respaldo para key, waveform y drop. Fuera los presets de rango por género, queda el rango manual.",
+    "RBXport: ya no marca dudosos en masa. El aviso de alias ambiguo solo salta en empate real de plantilla con evidencia débil; si el análisis global y la plantilla coinciden, el BPM se da por bueno.",
+    "RBXport: corregir el BPM por loop ahora es directo: arrastra en la waveform grande para marcar el tramo (4 barras por defecto), escúchalo si quieres y pulsa Confirmar. Sin botón previo ni pasos."
   ]
 }

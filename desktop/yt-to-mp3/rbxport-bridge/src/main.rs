@@ -285,14 +285,15 @@ fn genre_score(envs: &[OnsetEnvelope; 3], bpm: f64, duration: f64) -> (f64, f64)
 }
 
 /// Elige entre los alias de las semillas por plantilla. Devuelve
-/// (bpm elegido, margen sobre el segundo, puntuación de plantilla).
+/// (bpm elegido, margen sobre el segundo, puntuación de plantilla,
+/// si el elegido es la semilla global, bpm del segundo).
 fn rescore_aliases(
     samples: &[f32],
     sample_rate: u32,
     seeds: &[f64],
     range: BpmRange,
     duration: f64,
-) -> Option<(f64, f64, f64)> {
+) -> Option<(f64, f64, f64, bool, f64)> {
     if seeds.is_empty() || duration < 8.0 { return None; }
     let envs = [
         normalized_env(onset_envelope_band(samples, sample_rate, Band::LOW)),
@@ -313,9 +314,14 @@ fn rescore_aliases(
     let top_seed = seeds[0];
     let mut scored: Vec<(f64, f64, f64)> = cands.iter().map(|&c| {
         let (genre, _phase) = genre_score(&envs, c, duration);
-        // Bonus pequeño a la semilla del candidato global (su evidencia
-        // acústica cuenta) y prior débil centrado en 112 sin preset.
-        let seed_bonus = if (c - top_seed).abs() < c * 0.01 { 0.04 } else { 0.0 };
+        // Bonus a la semilla del candidato global: su evidencia acústica
+        // (autocorrelación + Fourier) cuenta de verdad. Con 0.04 la
+        // plantilla tumbaba la semilla por márgenes ridículos y el
+        // criterio de dudoso marcaba media biblioteca (50/120 reales).
+        // 0.10: un alias solo gana si explica el patrón claramente mejor
+        // (el dembow doblado pierde por ~0.25 de plantilla, sigue
+        // corrigiéndose); prior débil centrado en 112 sin preset.
+        let seed_bonus = if (c - top_seed).abs() < c * 0.01 { 0.10 } else { 0.0 };
         let prior = if range.custom() { 0.0 } else {
             0.05 * (-0.5 * ((c / 112.0).ln() / 0.85).powi(2)).exp()
         };
@@ -323,7 +329,9 @@ fn rescore_aliases(
     }).collect();
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let margin = scored[0].0 - scored.get(1).map_or(0.0, |s| s.0);
-    Some((scored[0].1, margin, scored[0].2))
+    let is_seed = (scored[0].1 - top_seed).abs() < scored[0].1 * 0.01;
+    let runner = scored.get(1).map_or(0.0, |s| s.1);
+    Some((scored[0].1, margin, scored[0].2, is_seed, runner))
 }
 
 /// Fase del compás (qué beat es el 1, el triángulo rojo) y drop principal.
@@ -489,7 +497,7 @@ fn analyze_one(
     // Re-puntuación de alias por plantilla (sin preset también): si el
     // alias elegido por plantilla difiere del candidato global, se
     // re-analiza restringido a ese BPM para que grid/fase sean los suyos.
-    let mut template_margin: Option<f64> = None;
+    let mut template_info: Option<(f64, f64, bool, f64)> = None;
     {
         let env = onset_envelope(&audio.samples, audio.sample_rate);
         let cands = tempo_candidates(&env, options.tempo);
@@ -498,10 +506,10 @@ fn analyze_one(
         if res.tempo.bpm > 0.0 && !seeds.iter().any(|b| (b - res.tempo.bpm).abs() < 1.0) {
             seeds.push(res.tempo.bpm);
         }
-        if let Some((chosen, margin, _genre)) =
+        if let Some((chosen, margin, genre, is_seed, runner)) =
             rescore_aliases(&audio.samples, audio.sample_rate, &seeds, range, duration_secs)
         {
-            template_margin = Some(margin);
+            template_info = Some((margin, genre, is_seed, runner));
             if res.tempo.bpm > 0.0 && (chosen / res.tempo.bpm - 1.0).abs() > 0.015 {
                 let mut narrow = options;
                 narrow.tempo.min_bpm = (chosen * 0.975).max(range.min);
@@ -574,18 +582,32 @@ fn analyze_one(
         let cands = tempo_candidates(&env, options.tempo);
         if let Some(win) = cands.first() {
             if let Some(half) = cands.iter().find(|c| (c.bpm - bpm / 2.0).abs() < bpm * 0.02) {
-                if win.score > 0.0 && half.score >= win.score * 0.7 {
+                if win.score > 0.0 && half.score >= win.score * 0.85 {
                     reasons.push(format!(
-                        "Posible double tempo: la mitad ({:.2} BPM) puntúa parecido; si es dembow/urbano, usa el rango 80-110",
+                        "Posible double tempo: la mitad ({:.2} BPM) puntúa parecido; revisar",
                         half.bpm
                     ));
                 }
             }
         }
     }
-    if let Some(margin) = template_margin {
-        if margin < 0.03 && bpm > 0.0 {
-            reasons.push("Alias de tempo ambiguo (la plantilla no separa el BPM de su doble/mitad): revisar".to_string());
+    // Dudoso por alias SOLO en empate realísimo con evidencia débil.
+    // Antes: margen <0.03 a secas -> 50 de 120 temas reales dudosos,
+    // porque en música real (voces, 808, swing) los márgenes de
+    // plantilla son pequeños casi siempre. Si la semilla global y la
+    // plantilla coinciden, hay dos evidencias de acuerdo: no es dudoso
+    // aunque el margen sea corto. Solo se avisa cuando la plantilla
+    // tumba a la semilla por menos de 0.01 (empate que decide el azar)
+    // o cuando el empate es total (<0.004) con plantilla y confianza
+    // flojas. Simulación variada (work/sim_margins.py): dudosos por
+    // alias ~1% y acierto mejor que con el criterio anterior.
+    if let Some((margin, genre, is_seed, runner)) = template_info {
+        let overturn_tie = margin < 0.01 && !is_seed && confidence < 0.80;
+        let dead_tie_weak = margin < 0.004 && genre < 0.30 && confidence < 0.65;
+        if bpm > 0.0 && (overturn_tie || dead_tie_weak) {
+            reasons.push(format!(
+                "Alias de tempo ambiguo ({bpm:.2} frente a {runner:.2} BPM, empate de plantilla): revisar"
+            ));
         }
     }
     if res.tempo.segments.len() > 3 {
