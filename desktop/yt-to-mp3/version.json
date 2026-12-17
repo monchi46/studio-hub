@@ -1,9 +1,8 @@
 {
-  "version": "1.9.4",
-  "date": "2026-12-15",
+  "version": "1.9.5",
+  "date": "2026-12-16",
   "changes": [
-    "Corregidas las animaciones del gatito (ovillo de lana, mosca y sorprendido) para eliminar las patitas delanteras duplicadas en reposo cuando mueve las manos."
+    "En RBXport (Waveform y Beatgrid) ahora puedes escribir el BPM exacto a mano, con decimales, junto al botón Tap BPM: escribe el número y pulsa Enter o «Aplicar» y el beatgrid se recalcula y se guarda igual que con el tap.",
+    "En «Descarga completada», cada tema de «Incidencias y otra fuente» (dudoso/no-320) tiene botón «Escuchar» para oír el archivo descargado tal cual desde la propia app, con pausa, progreso y tiempo, y comprobar si corresponde antes de cambiar el enlace."
   ]
 }
-
-

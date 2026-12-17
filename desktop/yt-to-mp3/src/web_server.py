@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -54,6 +55,41 @@ from src.core.url_parser import (
 
 GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/monchi46/studio-hub/releases/latest"
 _PREVIEW_CACHE: dict[str, bytes] = {}
+
+# Pre-escucha de incidencias: solo archivos que la propia app acaba de descargar.
+# El frontend recibe un id opaco, nunca una ruta; nada de rutas arbitrarias.
+_ISSUE_AUDIO: dict[str, Path] = {}
+_ISSUE_AUDIO_LOCK = threading.Lock()
+_AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
+
+
+def _register_issue_audio_file(file_path: str | Path, allowed_root: Path | None = None) -> str:
+    try:
+        fp = Path(str(file_path or "")).expanduser().resolve()
+    except Exception:
+        return ""
+    if fp.suffix.lower() not in _AUDIO_EXTS or not fp.is_file():
+        return ""
+    if allowed_root is not None:
+        try:
+            fp.relative_to(Path(allowed_root).expanduser().resolve())
+        except Exception:
+            return ""
+    pid = uuid.uuid4().hex
+    with _ISSUE_AUDIO_LOCK:
+        _ISSUE_AUDIO[pid] = fp
+    return pid
+
+
+def _attach_issue_preview_ids(tracks: list[dict[str, Any]], allowed_root: Path) -> None:
+    """Sustituye file_path por un preview_id opaco validado dentro de allowed_root."""
+    for tr in tracks:
+        raw = tr.pop("file_path", "")
+        if tr.get("preview_id"):
+            continue
+        pid = _register_issue_audio_file(raw, allowed_root) if raw else ""
+        if pid:
+            tr["preview_id"] = pid
 _ANALYZE_LOCK = threading.Lock()
 _ANALYZE_STATE: dict[str, Any] = {
     "busy": False,
@@ -394,6 +430,7 @@ def _run_download_worker(
         except Exception:
             pass
 
+        _attach_issue_preview_ids(fallback_tracks, dest_root)
         summary = {
             "exported_tracks": copied,
             "folders": folders,
@@ -478,6 +515,7 @@ def _run_retry_worker(
             real_320_cnt = int(prev_summary.get("real_320_count") or 0)
             direct_cnt = int(prev_summary.get("direct_count") or 0)
 
+        _attach_issue_preview_ids(merged_fallbacks, dest_root)
         summary = {
             "exported_tracks": total_ok,
             "folders": prev_summary.get("folders") or [],
@@ -592,6 +630,51 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_audio_file(self, fpath: Path) -> None:
+        """Sirve un archivo de audio local con soporte Range (seek en el reproductor)."""
+        mime = {
+            ".mp3": "audio/mpeg", ".flac": "audio/flac", ".wav": "audio/wav",
+            ".m4a": "audio/mp4", ".aiff": "audio/aiff", ".aif": "audio/aiff",
+            ".ogg": "audio/ogg", ".opus": "audio/opus",
+        }.get(fpath.suffix.lower(), "application/octet-stream")
+        file_size = fpath.stat().st_size
+        rng = self.headers.get("Range")
+        start, end = 0, file_size - 1
+        status_code = 200
+        if rng and rng.startswith("bytes=") and file_size > 0:
+            parts = rng.replace("bytes=", "").split("-", 1)
+            try:
+                if parts[0]:
+                    start = int(parts[0])
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+                elif len(parts) > 1 and parts[1]:  # sufijo: últimos N bytes
+                    start = max(0, file_size - int(parts[1]))
+                end = min(end, file_size - 1)
+                if 0 <= start <= end < file_size:
+                    status_code = 206
+                else:
+                    start, end = 0, file_size - 1
+            except ValueError:
+                start, end = 0, file_size - 1
+        length = max(0, end - start + 1) if file_size > 0 else 0
+        self.send_response(status_code)
+        self.send_header("Content-Type", mime)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        if status_code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        self.end_headers()
+        with fpath.open("rb") as f:
+            f.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = f.read(min(65536, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
@@ -726,47 +809,19 @@ class _Handler(BaseHTTPRequestHandler):
             if not detail or not Path(detail["path"]).is_file():
                 self._send_json(404, {"error": "Archivo de audio no encontrado."})
                 return
-            fpath = Path(detail["path"])
-            ext = fpath.suffix.lower()
-            mime = {
-                ".mp3": "audio/mpeg",
-                ".flac": "audio/flac",
-                ".wav": "audio/wav",
-                ".m4a": "audio/mp4",
-                ".aiff": "audio/aiff",
-                ".aif": "audio/aiff",
-            }.get(ext, "application/octet-stream")
-            file_size = fpath.stat().st_size
-            rng = self.headers.get("Range")
-            start, end = 0, file_size - 1
-            status_code = 200
-            if rng and rng.startswith("bytes="):
-                parts = rng.replace("bytes=", "").split("-", 1)
-                try:
-                    start = int(parts[0]) if parts[0] else 0
-                    end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
-                    end = min(end, file_size - 1)
-                    if start <= end < file_size:
-                        status_code = 206
-                except ValueError:
-                    start, end = 0, file_size - 1
-            length = max(0, end - start + 1)
-            self.send_response(status_code)
-            self.send_header("Content-Type", mime)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(length))
-            if status_code == 206:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
-            self.end_headers()
-            with fpath.open("rb") as f:
-                f.seek(start)
-                remaining = length
-                while remaining > 0:
-                    chunk = f.read(min(65536, remaining))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
+            self._send_audio_file(Path(detail["path"]))
+            return
+
+        if path == "/api/issues/audio":
+            # Solo ids registrados por la propia descarga; nunca rutas del cliente.
+            qs = parse_qs(urlparse(self.path).query)
+            pid = str((qs.get("id") or [""])[0] or "")
+            with _ISSUE_AUDIO_LOCK:
+                fpath = _ISSUE_AUDIO.get(pid)
+            if fpath is None or fpath.suffix.lower() not in _AUDIO_EXTS or not fpath.is_file():
+                self._send_json(404, {"error": "Archivo de audio no encontrado."})
+                return
+            self._send_audio_file(fpath)
             return
 
         self._send_json(404, {"error": "Not found"})
@@ -1020,7 +1075,8 @@ class _Handler(BaseHTTPRequestHandler):
                     cover_url=cover_url,
                     clean_metadata=True,
                 )
-                self._send_json(200, {"ok": True, "filename": dest.name, "path": str(dest), "size_bytes": dest.stat().st_size})
+                preview_id = _register_issue_audio_file(dest, Path(target_folder).expanduser())
+                self._send_json(200, {"ok": True, "filename": dest.name, "path": str(dest), "size_bytes": dest.stat().st_size, "preview_id": preview_id})
             except Exception as exc:  # noqa: BLE001
                 self._send_json(500, {"error": str(exc)})
             return

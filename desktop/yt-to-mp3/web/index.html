@@ -442,6 +442,12 @@
     .issue-main { flex: 1; min-width: 0; }
     .issue-title { font-size: 14.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .issue-reason { font-size: 12.5px; color: var(--label-2); margin-top: 2px; line-height: 1.4; }
+    .issue-actions { display: flex; gap: 8px; flex-shrink: 0; }
+    .issue-player { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    .issue-player.hidden { display: none; }
+    .issue-seek { flex: 1; height: 6px; border-radius: 999px; background: var(--fill-2); cursor: pointer; position: relative; }
+    .issue-seek-fill { position: absolute; inset: 0 auto 0 0; width: 0%; border-radius: 999px; background: var(--text); }
+    .issue-time { font-size: 12px; color: var(--label-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .manual-box { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
     .manual-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .candidates { display: flex; flex-direction: column; }
@@ -652,6 +658,16 @@
     .grid-btn.active { background: #ffffff; color: #000000; border-color: #ffffff; }
     .grid-btn:disabled { opacity: 0.35; }
     .grid-btn.ok { background: #ffffff; color: #000000; border-color: #ffffff; }
+    .bpm-manual { display: inline-flex; align-items: center; gap: 6px; }
+    .bpm-manual input {
+      width: 76px; min-height: 30px; padding: 0 10px; border-radius: 999px;
+      background: var(--fill-2); border: 1px solid var(--border); color: var(--text);
+      font-size: 12px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums;
+      outline: none; transition: border-color 0.14s, background 0.14s;
+    }
+    .bpm-manual input:focus { border-color: #ffffff; background: #38383b; }
+    .bpm-manual input.invalid { border-color: #ff453a; }
+    .bpm-manual input:disabled { opacity: 0.35; }
 
     /* Banner explicativo de pista dudosa o error */
     .track-alert {
@@ -751,6 +767,7 @@
       <symbol id="i-arrow-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
       <symbol id="i-arrow-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
       <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 14 8-14 8V4z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.36 6.36L3 16"/><path d="M3 21v-5h5"/></symbol>
       <symbol id="i-folder-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2"/></symbol>
@@ -971,6 +988,7 @@
           <button class="icon-btn" aria-label="Cerrar pre-escucha" onclick="stopPreview()"><svg class="icon"><use href="#i-x"/></svg></button>
         </div>
 
+        <audio id="issue-audio" preload="metadata"></audio>
         <div id="issues-wrap" class="hidden">
           <div class="group-label">Incidencias y otra fuente</div>
           <div id="issues-list" class="group"></div>
@@ -1207,6 +1225,10 @@
             <button id="g-half" class="grid-btn" disabled onclick="scaleBpm(0.5)" title="Dividir BPM entre 2">÷2</button>
             <button id="g-double" class="grid-btn" disabled onclick="scaleBpm(2)" title="Multiplicar BPM por 2">×2</button>
             <button id="g-tap" class="grid-btn" disabled onclick="tapBpm()" title="Pulsa al ritmo para ajustar el BPM">Tap BPM</button>
+            <span class="bpm-manual">
+              <input id="g-bpm-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled placeholder="BPM" title="Escribe el BPM exacto (con decimales, vale coma) y pulsa Enter" aria-label="BPM exacto" onkeydown="if (event.key === 'Enter') applyManualBpm()">
+              <button id="g-bpm-apply" class="grid-btn" disabled onclick="applyManualBpm()" title="Aplicar el BPM escrito">Aplicar</button>
+            </span>
             <span style="flex:1"></span>
             <button id="g-verify" class="grid-btn ok" disabled onclick="saveTrackGrid(true)">Marcar verificado</button>
           </div>
@@ -1618,6 +1640,7 @@
       etaLastPct: 0,
       etaSmoothed: null,
       issues: [],
+      issuePreviewIdx: -1,
       lastDownloadPlaylistId: null,
       lib: {
         substep: 1,
@@ -1723,6 +1746,7 @@
       const prevStep = state.step;
       const dir = n >= state.step ? "enter-next" : "enter-prev";
       state.step = n;
+      if (prevStep === 3 && n !== 3 && typeof stopIssuePreview === "function") stopIssuePreview();
       if (prevStep === 5 && n !== 5) {
         const la = $("lib-audio");
         if (la && !la.paused) la.pause();
@@ -2330,6 +2354,7 @@
 
     /* ===== PRE-ESCUCHA E INCIDENCIAS ===== */
     function playPreview(url, label) {
+      stopIssuePreview();
       if (!url) { showToast("Pega primero un enlace para pre-escuchar."); return; }
       const audio = $("preview-audio");
       $("preview-label").textContent = "Cargando pre-escucha…";
@@ -2358,6 +2383,59 @@
       $("preview-bar").classList.add("hidden");
     }
 
+    /* Pre-escucha del archivo descargado de una incidencia (dudoso/no-320).
+       Una sola a la vez; el servidor solo sirve ids registrados por la descarga. */
+    function _syncIssuePlayerUI() {
+      const audio = $("issue-audio");
+      state.issues.forEach((it, idx) => {
+        const btn = $("issue-play-" + idx);
+        const row = $("issue-player-" + idx);
+        const active = idx === state.issuePreviewIdx;
+        if (btn) {
+          const playing = active && audio && !audio.paused;
+          btn.innerHTML = `<svg class="icon"><use href="#${playing ? "i-pause" : "i-play"}"/></svg>${playing ? "Pausar" : "Escuchar"}`;
+          btn.setAttribute("aria-pressed", String(!!playing));
+        }
+        if (row) row.classList.toggle("hidden", !active);
+      });
+      if (state.issuePreviewIdx >= 0 && audio) {
+        const fill = $("issue-seek-fill-" + state.issuePreviewIdx);
+        const time = $("issue-time-" + state.issuePreviewIdx);
+        const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+        if (fill) fill.style.width = (dur > 0 ? Math.min(100, (audio.currentTime / dur) * 100) : 0) + "%";
+        if (time) time.textContent = fmtClock(audio.currentTime || 0) + " / " + fmtClock(dur);
+      }
+    }
+    function stopIssuePreview() {
+      const audio = $("issue-audio");
+      if (audio) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+      state.issuePreviewIdx = -1;
+      _syncIssuePlayerUI();
+    }
+    function toggleIssuePreview(idx) {
+      const it = state.issues[idx];
+      const audio = $("issue-audio");
+      if (!it || !it.preview_id || !audio) return;
+      if (state.issuePreviewIdx === idx && audio.src) {
+        if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+        _syncIssuePlayerUI();
+        return;
+      }
+      stopPreview();
+      state.issuePreviewIdx = idx;
+      audio.src = "/api/issues/audio?id=" + encodeURIComponent(it.preview_id);
+      audio.play().catch(() => showToast("No se pudo reproducir el archivo descargado."));
+      _syncIssuePlayerUI();
+    }
+    function seekIssuePreview(idx, ev) {
+      const audio = $("issue-audio");
+      if (idx !== state.issuePreviewIdx || !audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      audio.currentTime = frac * audio.duration;
+      _syncIssuePlayerUI();
+    }
+
     function updateRetryButton() {
       const pending = state.issues.filter((it) => it.type === "err" && !it.resolved);
       const btn = $("retry-btn");
@@ -2380,6 +2458,7 @@
     async function _startRetry(tracks, only320) {
       if (!tracks.length || state.running) return;
       stopPreview();
+      stopIssuePreview();
       beginRun(only320
         ? `Reintentando ${tracks.length} pista${tracks.length === 1 ? "" : "s"} en 320…`
         : `Reintentando ${tracks.length} fallida${tracks.length === 1 ? "" : "s"}…`);
@@ -2434,10 +2513,18 @@
               <div class="issue-title">${escapeHtml(it.artist || "Pista")} — ${escapeHtml(it.title || "")}</div>
               <div class="issue-reason">${escapeHtml(it.resolvedMsg || it.reason || "")}</div>
             </div>
-            <button class="btn btn-sm" aria-expanded="${!!it.open}" onclick="toggleManual(${idx})">
-              ${it.resolved || it.type !== "err" ? "Cambiar enlace" : "Poner enlace"}
-            </button>
+            <div class="issue-actions">
+              ${it.preview_id ? `<button id="issue-play-${idx}" class="btn btn-sm" aria-pressed="false" title="Escuchar el archivo descargado" onclick="toggleIssuePreview(${idx})"><svg class="icon"><use href="#i-play"/></svg>Escuchar</button>` : ""}
+              <button class="btn btn-sm" aria-expanded="${!!it.open}" onclick="toggleManual(${idx})">
+                ${it.resolved || it.type !== "err" ? "Cambiar enlace" : "Poner enlace"}
+              </button>
+            </div>
           </div>
+          ${it.preview_id ? `
+          <div id="issue-player-${idx}" class="issue-player hidden">
+            <div class="issue-seek" role="slider" aria-label="Posición de la pre-escucha" onclick="seekIssuePreview(${idx}, event)"><div id="issue-seek-fill-${idx}" class="issue-seek-fill"></div></div>
+            <span id="issue-time-${idx}" class="issue-time">00:00 / 00:00</span>
+          </div>` : ""}
           <div id="manual-box-${idx}" class="manual-box ${it.open ? "" : "hidden"}">
             <div class="field">
               <svg class="icon"><use href="#i-link"/></svg>
@@ -2463,6 +2550,7 @@
           </div>
         </div>
       `).join("");
+      _syncIssuePlayerUI();
     }
 
     function toggleManual(idx) {
@@ -2542,6 +2630,7 @@
         }
         it.resolved = true;
         it.open = false;
+        if (data.preview_id) it.preview_id = data.preview_id;
         it.resolvedMsg = `Guardada manualmente (${data.filename})`;
         showToast("Guardada: " + data.filename);
       } catch (e) {
@@ -2633,6 +2722,7 @@
             cover_url: f.cover_url || "",
             target_folder: f.target_folder || sum.output_dir || state.outputDir,
             source: f.source || "",
+            preview_id: f.preview_id || "",
             open: false, resolved: false, customUrl: "", candidates: [],
           });
           state.issues = [
@@ -2871,7 +2961,7 @@
     }
 
     function _setGridButtonsEnabled(enabled) {
-      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-verify"].forEach((id) => {
+      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-bpm-input", "g-bpm-apply", "g-verify"].forEach((id) => {
         const el = $(id);
         if (el) el.disabled = !enabled;
       });
@@ -2952,6 +3042,11 @@
       else if (d.analyzed) pills.push('<span class="act-pill ok">Analizado</span>');
       else pills.push('<span class="act-pill">Sin analizar</span>');
       $("wave-meta").innerHTML = pills.join("");
+      const bpmInput = $("g-bpm-input");
+      if (bpmInput && document.activeElement !== bpmInput) {
+        bpmInput.value = d.bpm > 0 ? d.bpm.toFixed(2) : "";
+        bpmInput.classList.remove("invalid");
+      }
     }
 
     /* ===== MOTOR DE WAVEFORM EXACTO DE RBXPORT (src/canvas/waveform.ts + theme.ts) ===== */
@@ -3358,6 +3453,30 @@
           saveTrackGrid(false);
         }
       }
+    }
+
+    function applyManualBpm() {
+      const d = state.lib.selectedDetail;
+      const input = $("g-bpm-input");
+      if (!d || !input) return;
+      const raw = String(input.value || "").trim().replace(",", ".");
+      const value = Number(raw);
+      if (!raw || !Number.isFinite(value) || value < 40 || value > 260) {
+        input.classList.add("invalid");
+        input.focus();
+        input.select();
+        showToast("Escribe un BPM entre 40 y 260 (vale coma decimal).");
+        return;
+      }
+      input.classList.remove("invalid");
+      d.bpm = Math.round(value * 100) / 100;
+      state.lib.tapTimes = [];
+      _renderWaveMeta(d);
+      drawWaveform();
+      saveTrackGrid(false);
+      showToast(`BPM fijado a ${d.bpm.toFixed(2)}`);
+      input.value = d.bpm.toFixed(2);
+      input.blur();
     }
 
     function setLibAnalysisMode(mode) {
@@ -3806,6 +3925,12 @@
       }
     });
 
+    ["timeupdate", "loadedmetadata", "play", "pause"].forEach((ev) =>
+      $("issue-audio").addEventListener(ev, _syncIssuePlayerUI));
+    $("issue-audio").addEventListener("ended", () => { state.issuePreviewIdx = -1; _syncIssuePlayerUI(); });
+    $("issue-audio").addEventListener("error", () => {
+      if (state.issuePreviewIdx >= 0) showToast("No se pudo reproducir el archivo descargado.");
+    });
     $("lib-audio").addEventListener("ended", () => {
       $("lib-play-btn").textContent = "Reproducir (Espacio)";
       drawWaveform();
