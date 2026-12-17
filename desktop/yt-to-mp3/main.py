@@ -45,6 +45,33 @@ def _shutdown_server_safely(server: object) -> None:
     t.join(timeout=1.5)
 
 
+class WindowApi:
+    """Botones semáforo (macOS) de la franja superior: JS -> pywebview."""
+
+    def __init__(self) -> None:
+        self._window = None
+        self._maximized = False
+
+    def close_window(self) -> None:
+        if self._window is not None:
+            self._window.destroy()
+
+    def minimize_window(self) -> None:
+        if self._window is not None:
+            self._window.minimize()
+
+    def toggle_maximize_window(self) -> bool:
+        if self._window is None:
+            return False
+        if self._maximized:
+            self._window.restore()
+            self._maximized = False
+        else:
+            self._window.maximize()
+            self._maximized = True
+        return self._maximized
+
+
 def main() -> None:
     _setup_bundled_bins()
     from src.web_server import RUNTIME, start_local_server
@@ -74,6 +101,7 @@ def main() -> None:
 
     window_created = False
     try:
+        window_api = WindowApi()
         win = webview_mod.create_window(
             "YT to MP3 — MonchiHub",
             url=url,
@@ -81,7 +109,11 @@ def main() -> None:
             height=760,
             min_size=(760, 620),
             background_color="#000000",
+            frameless=True,  # sin barra de título de Windows
+            easy_drag=False,  # se arrastra solo desde la franja .pywebview-drag-region
+            js_api=window_api,
         )
+        window_api._window = win
         RUNTIME._webview_window = win
         window_created = True
         webview_mod.start()

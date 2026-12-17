@@ -1,8 +1,8 @@
 {
-  "version": "1.9.5",
+  "version": "1.9.6",
   "date": "2026-12-17",
   "changes": [
-    "En RBXport (Waveform y Beatgrid) ahora puedes escribir el BPM exacto a mano, con decimales, junto al botón Tap BPM: escribe el número y pulsa Enter o «Aplicar» y el beatgrid se recalcula y se guarda igual que con el tap.",
-    "En «Descarga completada», cada tema de «Incidencias y otra fuente» (dudoso/no-320) tiene botón «Escuchar» para oír el archivo descargado tal cual desde la propia app, con pausa, progreso y tiempo, y comprobar si corresponde antes de cambiar el enlace."
+    "Nuevo icono: el gatito de MonchiHub en la barra de tareas, el acceso directo y el instalador.",
+    "La ventana ya no muestra la barra de título de Windows: arriba queda una franja fina con los botones de cerrar, minimizar y maximizar estilo macOS (semáforo rojo, amarillo y verde); la ventana se mueve arrastrando esa franja."
   ]
 }

@@ -40,8 +40,37 @@
     .hidden { display: none !important; }
     ::selection { background: #ffffff; color: #000000; }
 
+
+    /* Franja superior propia (ventana sin barra de título): semáforo macOS
+       a la derecha en orden Windows (minimizar, maximizar, cerrar);
+       el resto de la franja arrastra. */
+    .titlebar {
+      position: fixed; top: 0; left: 0; right: 0; height: 38px; z-index: 200;
+      display: none; align-items: center;
+      padding: 0 14px;
+      background: rgba(0,0,0,0.92);
+      -webkit-user-select: none; user-select: none;
+    }
+    body.has-titlebar .titlebar { display: flex; }
+    body.has-titlebar { padding-top: 38px; }
+    .traffic { display: flex; align-items: center; gap: 8px; }
+    .traffic button {
+      width: 12px; height: 12px; border-radius: 50%;
+      display: grid; place-items: center;
+      font-size: 9px; line-height: 1; font-weight: 700;
+      color: rgba(0,0,0,0);
+      box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.25);
+      transition: color 0.12s var(--ease), filter 0.12s var(--ease);
+    }
+    .traffic:hover button { color: rgba(0,0,0,0.55); }
+    .traffic button:active { filter: brightness(0.82); }
+    .traffic .t-close { background: #ff5f57; }
+    .traffic .t-min { background: #febc2e; }
+    .traffic .t-max { background: #28c840; }
+    .titlebar-drag { flex: 1; align-self: stretch; }
+
     /* Contenedor principal optimizado para 980x760 */
-    .wrap { max-width: 820px; margin: 0 auto; padding: 16px 22px 96px; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 14px 22px 96px; }
 
     /* Barra superior discreta: indicador Telegram en esquina + engranaje de Ajustes */
     .topbar {
@@ -776,6 +805,17 @@
       <symbol id="i-library" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3"/></symbol>
     </defs>
   </svg>
+
+
+  <!-- Franja superior: semáforo macOS + zona de arrastre (solo en la app) -->
+  <div class="titlebar" id="titlebar">
+    <div class="titlebar-drag pywebview-drag-region" ondblclick="winToggleMaximize()"></div>
+    <div class="traffic">
+      <button class="t-min" onclick="winMinimize()" title="Minimizar" aria-label="Minimizar">−</button>
+      <button class="t-max" onclick="winToggleMaximize()" title="Maximizar" aria-label="Maximizar">+</button>
+      <button class="t-close" onclick="winClose()" title="Cerrar" aria-label="Cerrar">×</button>
+    </div>
+  </div>
 
   <div id="app-wrap" class="wrap">
     <!-- Barra superior discreta -->
@@ -4053,6 +4093,15 @@
         img.src = img.dataset.base || base;
       }, 1600);
     });
-  </script>
+  
+    // --- Ventana: semáforo macOS (pywebview) ---
+    function winApi() { return (window.pywebview && window.pywebview.api) || null; }
+    function winClose() { const a = winApi(); if (a) a.close_window(); }
+    function winMinimize() { const a = winApi(); if (a) a.minimize_window(); }
+    function winToggleMaximize() { const a = winApi(); if (a) a.toggle_maximize_window(); }
+    function showTitlebar() { document.body.classList.add('has-titlebar'); }
+    if (window.pywebview) showTitlebar();
+    window.addEventListener('pywebviewready', showTitlebar);
+</script>
 </body>
 </html>

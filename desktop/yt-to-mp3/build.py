@@ -22,55 +22,67 @@ def generate_branding_assets() -> None:
 
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1) Icono .ico
-    size = 256
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    pad = 12
-    draw.rounded_rectangle(
-        [pad, pad, size - pad, size - pad],
-        radius=56,
-        fill=(11, 13, 18, 255),
-        outline=(56, 189, 248, 235),
-        width=8,
-    )
-    heights = [0.28, 0.56, 0.82, 0.48, 0.72, 0.40]
-    bar_w, gap = 18, 12
-    total_w = len(heights) * bar_w + (len(heights) - 1) * gap
-    x0 = (size - total_w) // 2
-    for i, h in enumerate(heights):
-        bh = int(h * 130)
-        x = x0 + i * (bar_w + gap)
-        y = (size - bh) // 2
-        color = (52, 211, 153, 255) if i < 2 else (56, 189, 248, 255)
-        draw.rounded_rectangle([x, y, x + bar_w, y + bh], radius=8, fill=color)
-    img.save(ICON_PATH, format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
+    # 1) Icono .ico: el gatito exacto de MonchiHub (idle_sentado, sin redibujar),
+    #    primer fotograma del GIF del repo, escalado pixel-perfect (NEAREST)
+    #    sobre fondo oscuro redondeado.
+    cat_src = ROOT / "web" / "mascot" / "idle_sentado.gif"
+    cat = Image.open(cat_src)
+    cat.seek(0)
+    cat = cat.convert("RGBA")
+    bbox = cat.getbbox()
+    if bbox:
+        cat = cat.crop(bbox)
 
-    # 2) Banner lateral del Wizard Inno Setup (164x314, BMP 24-bit)
+    def make_icon(size: int) -> Image.Image:
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        pad = max(1, round(size * 0.045))
+        draw.rounded_rectangle(
+            [pad, pad, size - pad - 1, size - pad - 1],
+            radius=max(2, round(size * 0.22)),
+            fill=(22, 22, 24, 255),
+            outline=(255, 255, 255, 36),
+            width=max(1, round(size / 128)),
+        )
+        # Gato al ~72% del icono, múltiplo entero si cabe para no deformar píxeles
+        target = int(size * 0.72)
+        scale = max(1, target // max(cat.width, cat.height))
+        w, h = cat.width * scale, cat.height * scale
+        if w > target or h > target:  # iconos pequeños: ajuste directo
+            ratio = target / max(cat.width, cat.height)
+            w, h = max(1, round(cat.width * ratio)), max(1, round(cat.height * ratio))
+            resized = cat.resize((w, h), Image.Resampling.NEAREST)
+        else:
+            resized = cat.resize((w, h), Image.Resampling.NEAREST)
+        img.alpha_composite(resized, ((size - w) // 2, (size - h) // 2))
+        return img
+
+    icon_sizes = [256, 128, 64, 48, 32, 16]
+    icons = [make_icon(sz) for sz in icon_sizes]
+    img = icons[0]
+    img.save(
+        ICON_PATH,
+        format="ICO",
+        sizes=[(sz, sz) for sz in icon_sizes],
+        append_images=icons[1:],
+    )
+    img.save(ASSETS_DIR / "app_icon.png", format="PNG")
+
+    # 2) Banner lateral del Wizard Inno Setup (164x314, BMP 24-bit): gatito
     bw, bh = 164, 314
-    banner = Image.new("RGB", (bw, bh), (9, 10, 13))
+    banner = Image.new("RGB", (bw, bh), (10, 10, 11))
     bd = ImageDraw.Draw(banner)
     for y in range(bh):
         t = y / max(1, bh - 1)
-        r = int(9 + 10 * t)
-        g = int(12 + 22 * t)
-        b = int(18 + 38 * t)
-        bd.line([(0, y), (bw, y)], fill=(r, g, b))
-    # Barras de onda decorativas centradas
-    b_heights = [0.26, 0.52, 0.78, 0.44, 0.68, 0.36]
-    b_w, b_gap = 12, 8
-    bx0 = (bw - (len(b_heights) * b_w + (len(b_heights) - 1) * b_gap)) // 2
-    for i, h in enumerate(b_heights):
-        bar_h = int(h * 96)
-        x = bx0 + i * (b_w + b_gap)
-        y = 148 - bar_h // 2
-        col = (52, 211, 153) if i < 2 else (56, 189, 248)
-        bd.rounded_rectangle([x, y, x + b_w, y + bar_h], radius=5, fill=col)
-    bd.line([(bw - 1, 0), (bw - 1, bh)], fill=(38, 52, 72))
+        v = int(10 + 12 * t)
+        bd.line([(0, y), (bw, y)], fill=(v, v, v + 2))
+    banner_cat = cat.resize((cat.width * 3, cat.height * 3), Image.Resampling.NEAREST)
+    banner.paste(banner_cat, ((bw - banner_cat.width) // 2, 96), banner_cat)
+    bd.line([(bw - 1, 0), (bw - 1, bh)], fill=(44, 44, 48))
     banner.save(WIZARD_BANNER, format="BMP")
 
     # 3) Icono superior del Wizard Inno Setup (55x55, BMP 24-bit)
-    small = Image.new("RGB", (55, 55), (11, 13, 18))
+    small = Image.new("RGB", (55, 55), (22, 22, 24))
     small_icon = img.resize((47, 47), Image.Resampling.LANCZOS)
     small.paste(small_icon, (4, 4), small_icon)
     small.save(WIZARD_SMALL, format="BMP")
