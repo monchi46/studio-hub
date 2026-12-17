@@ -58,6 +58,9 @@ function BootLoadingScreen({ sessionCheck = false }: { sessionCheck?: boolean })
           <span className="max-w-sm text-sm leading-relaxed">
             Parece que nadie se conectó recientemente, puede que tarde 20-30 segundos en cargar...
           </span>
+          <span className="max-w-sm text-sm leading-relaxed">
+            Espera por favor, estamos arrancando.
+          </span>
         </>
       ) : (
         <>

@@ -864,6 +864,7 @@ def _download_spotify_entries(
                         "url": str(entry.get("url") or ""),
                         "cover_url": str(entry.get("cover_url") or ""),
                         "target_folder": str(dest_folder or ""),
+                        "file_path": str(path),
                         "source": src,
                         "reason": reason,
                     })
@@ -1368,7 +1369,7 @@ def retry_failed_tracks(
                     fallbacks.append({
                         "playlist": playlist, "artist": artist, "title": title,
                         "url": entry["url"], "cover_url": cover_url or "",
-                        "target_folder": str(dest_folder), "source": src,
+                        "target_folder": str(dest_folder), "file_path": str(dest_file), "source": src,
                         "reason": f"Descargada desde {source_labels.get(src, src)}",
                     })
             else:
@@ -1378,7 +1379,8 @@ def retry_failed_tracks(
                     fallbacks.append({
                         "playlist": playlist, "artist": artist, "title": title,
                         "url": entry["url"], "cover_url": cover_url or "",
-                        "target_folder": str(dest_folder), "source": str(tr.get("source") or "direct"),
+                        "target_folder": str(dest_folder), "file_path": str(tr.get("file_path") or ""),
+                        "source": str(tr.get("source") or "direct"),
                         "reason": str(tr.get("reason") or f"No es 320 real ({reason})"),
                     })
                 else:
