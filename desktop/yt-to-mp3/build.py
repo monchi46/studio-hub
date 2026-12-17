@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 ASSETS_DIR = ROOT / "assets"
-ICON_PATH = ASSETS_DIR / "app_icon.ico"
+ICON_PATH = ASSETS_DIR / "gato.ico"  # nombre nuevo: rompe la caché de iconos de Windows
 WIZARD_BANNER = ASSETS_DIR / "wizard_banner.bmp"
 WIZARD_SMALL = ASSETS_DIR / "wizard_small.bmp"
 BIN_DIR = ROOT / "bin"
@@ -66,7 +66,7 @@ def generate_branding_assets() -> None:
         sizes=[(sz, sz) for sz in icon_sizes],
         append_images=icons[1:],
     )
-    img.save(ASSETS_DIR / "app_icon.png", format="PNG")
+    img.save(ASSETS_DIR / "gato.png", format="PNG")
 
     # 2) Banner lateral del Wizard Inno Setup (164x314, BMP 24-bit): gatito
     bw, bh = 164, 314
@@ -107,6 +107,8 @@ def main() -> None:
         f"{ROOT / 'web'}{sep}web",
         "--add-data",
         f"{ROOT / 'version.json'}{sep}.",
+        "--add-data",
+        f"{ICON_PATH}{sep}assets",
         "--collect-all",
         "yt_dlp_ejs",
         "--collect-all",

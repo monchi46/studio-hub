@@ -10,10 +10,17 @@ use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use rbl_analysis::{analyse_with, AnalysisPreset};
-use rbl_anlz::encode::{author as author_anlz, pwv6, pwv7, BandColumn, Existing};
+use rbl_analysis::downbeat::{band_frames, beat_profiles_from};
+use rbl_analysis::onset::{onset_envelope, onset_envelope_band, Band, OnsetEnvelope};
+use rbl_analysis::tempo::tempo_candidates;
+use rbl_analysis::{analyse_grid_with, analyse_with, AnalysisOptions, AnalysisPreset};
+use rbl_anlz::encode::{
+    author as author_anlz, author_with_rekordbox_waves_and_pvbr, pwv6, pwv7, BandColumn, Existing,
+    RekordboxWaves,
+};
 use rbl_anlz::Beat as AnlzBeat;
-use rbl_audio::decode_mono;
+use rbl_analysis::wave_creator::WaveCreator;
+use rbl_audio::{decode_mono, MonoStream};
 use rbl_export::{
     export_with_options, CompatibilityFormat, ExportOptions, SourcePlaylist, SourceTrack,
 };
@@ -41,6 +48,7 @@ struct TrackAnalysisOut {
     confidence: f64,
     first_beat_secs: f64,
     first_downbeat_secs: Option<f64>,
+    drop_secs: Option<f64>,
     key_name: Option<String>,
     key_camelot: Option<String>,
     segment_count: usize,
@@ -145,10 +153,291 @@ fn collect_dir(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+
+/// Rango de BPM pedido por el usuario (restricción dura de búsqueda).
+#[derive(Clone, Copy)]
+struct BpmRange { min: f64, max: f64 }
+impl Default for BpmRange { fn default() -> Self { Self { min: 70.0, max: 180.0 } } }
+impl BpmRange {
+    fn custom(self) -> bool { (self.min - 70.0).abs() > 0.01 || (self.max - 180.0).abs() > 0.01 }
+    fn options(self, preset: AnalysisPreset) -> AnalysisOptions {
+        let mut o = preset.options();
+        o.tempo.min_bpm = self.min;
+        o.tempo.max_bpm = self.max;
+        if !self.custom() {
+            // Prior mucho más plano y centrado más abajo: el de 132/0.5
+            // empujaba un dembow de 85 a su doble (170) sin preset. Con
+            // centro 112 y ancho 0.85 el doble solo gana ~7% de prior y
+            // decide la plantilla rítmica de abajo.
+            o.tempo.prior_centre = 112.0;
+            o.tempo.prior_width = 0.85;
+        }
+        if self.custom() {
+            // El prior por defecto (132) empuja un dembow de 85 a su doble
+            // (170) y un 95 a 142. Con rango elegido, el prior se centra en
+            // el rango: la octava la decide el rango, no el género house.
+            o.tempo.prior_centre = (self.min * self.max).sqrt();
+            o.tempo.prior_width = ((self.max / self.min).ln() / 2.0).max(0.18);
+        }
+        o
+    }
+}
+
+/// Ratios que un patrón rítmico produce solo (tresillo/dembow): un
+/// «cambio de tempo» de exactamente eso es el patrón, no un cambio.
+/// 0.8/1.25 es el del dembow con la caja fuerte: las ventanas locales
+/// miden 5 semicorcheas (1.25 beats) y el modo que sigue cambios
+/// reetiquetaba todo el tema a 0.8x (95 -> 76, 100 -> 80).
+fn alias_ratio(a: f64, b: f64) -> bool {
+    if a <= 0.0 || b <= 0.0 { return false; }
+    let r = a / b;
+    [0.5, 2.0 / 3.0, 0.75, 0.8, 1.25, 4.0 / 3.0, 1.5, 2.0]
+        .iter().any(|&x| (r - x).abs() < 0.015 * x)
+}
+
+
+// ---------------------------------------------------------------------------
+// Re-puntuación de alias por plantilla rítmica por bandas.
+//
+// El candidato global (autocorrelación + Fourier) confunde el patrón con el
+// tempo: dembow 85 -> 170 (doble, los hats a corcheas mandan), 95 -> 76
+// (el hueco de 5 semicorcheas entre cajas). Aquí cada alias del candidato
+// (x0.5, x0.75, x0.8, x1.25, x1.5, x2...) se puntúa contra plantillas de
+// género sobre perfiles de 16 semicorcheas por banda (grave/medio/agudo):
+// bombo en los beats, caja dembow 3+3+2 (semicorcheas 3,6,11,14), caja en
+// 2 y 4, caja trap en el 3, hats a corcheas/contratiempo/semicorcheas.
+// La fase se busca en 64 pasos por compás, así que tempo y posición del
+// compás se deciden juntos. Sin preset: en el sintético dembow 85-105
+// (20 temas) el verdadero gana a su doble por ~0.25 de plantilla.
+
+fn normalized_env(mut env: OnsetEnvelope) -> OnsetEnvelope {
+    if env.values.is_empty() { return env; }
+    let mut sorted = env.values.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p99 = sorted[((sorted.len() as f64 * 0.99) as usize).min(sorted.len() - 1)].max(1e-6);
+    for v in &mut env.values { *v = (*v / p99).clamp(0.0, 1.2); }
+    env
+}
+
+fn env_peak(env: &OnsetEnvelope, t: f64) -> f64 {
+    if env.rate <= 0.0 || env.values.is_empty() { return 0.0; }
+    let i = ((t - env.origin_secs) * env.rate).round() as i64;
+    let mut best = 0.0f64;
+    for j in (i - 2)..=(i + 2) {
+        if j >= 0 {
+            if let Some(v) = env.values.get(j as usize) { best = best.max(f64::from(*v)); }
+        }
+    }
+    best
+}
+
+fn slot_profile(env: &OnsetEnvelope, bars: &[f64], period: f64) -> [f64; 16] {
+    let mut prof = [0.0f64; 16];
+    for (k, slot) in prof.iter_mut().enumerate() {
+        let t_off = k as f64 * period / 4.0;
+        *slot = bars.iter().map(|b| env_peak(env, b + t_off)).sum::<f64>() / bars.len().max(1) as f64;
+    }
+    let m = prof.iter().copied().fold(0.0f64, f64::max);
+    if m > 0.0 { for v in &mut prof { *v /= m; } }
+    prof
+}
+
+fn template_slots(prof: &[f64; 16], slots: &[usize], penalty: f64) -> f64 {
+    let on: f64 = slots.iter().map(|&i| prof[i]).sum::<f64>() / slots.len().max(1) as f64;
+    let off: Vec<f64> = (0..16).filter(|i| !slots.contains(i)).map(|i| prof[i]).collect();
+    let off_mean = off.iter().sum::<f64>() / off.len().max(1) as f64;
+    on - penalty * off_mean
+}
+
+/// Puntuación de género (la mejor plantilla) y fase del compás para un BPM.
+fn genre_score(envs: &[OnsetEnvelope; 3], bpm: f64, duration: f64) -> (f64, f64) {
+    let period = 60.0 / bpm;
+    let bar = 4.0 * period;
+    let mut best = (f64::NEG_INFINITY, 0.0f64);
+    for ph in 0..64 {
+        let phase = ph as f64 / 64.0 * bar;
+        let mut bars = Vec::new();
+        let mut t = phase;
+        while t + bar <= duration { bars.push(t); t += bar; }
+        if bars.len() < 4 { continue; }
+        let lp = slot_profile(&envs[0], &bars, period);
+        let mp = slot_profile(&envs[1], &bars, period);
+        let hp = slot_profile(&envs[2], &bars, period);
+        let kick4 = template_slots(&lp, &[0, 4, 8, 12], 0.45);
+        let kick2 = template_slots(&lp, &[0, 8], 0.45);
+        let kick = kick4.max(kick2 * 0.95);
+        let dem_sn = template_slots(&mp, &[3, 6, 11, 14], 0.45);
+        let back = template_slots(&mp, &[4, 12], 0.45);
+        let trap_sn = template_slots(&mp, &[8], 0.45);
+        let hat8 = template_slots(&hp, &[0, 2, 4, 6, 8, 10, 12, 14], 0.3);
+        let offhat = template_slots(&hp, &[2, 6, 10, 14], 0.3);
+        let hat16 = hp.iter().sum::<f64>() / 16.0;
+        let trap_kick = template_slots(&lp, &[0, 3, 8, 10], 0.45);
+        let dnb_kick = template_slots(&lp, &[0, 10], 0.45);
+        let dembow = 0.40 * kick + 0.40 * dem_sn + 0.20 * hat8;
+        let house = 0.45 * kick4 + 0.25 * back + 0.30 * offhat;
+        let trap = 0.30 * trap_kick + 0.30 * trap_sn + 0.40 * hat16;
+        let dnb = 0.35 * dnb_kick + 0.35 * back + 0.30 * hat8;
+        let genre = dembow.max(house).max(trap).max(dnb);
+        if genre > best.0 { best = (genre, phase); }
+    }
+    best
+}
+
+/// Elige entre los alias de las semillas por plantilla. Devuelve
+/// (bpm elegido, margen sobre el segundo, puntuación de plantilla).
+fn rescore_aliases(
+    samples: &[f32],
+    sample_rate: u32,
+    seeds: &[f64],
+    range: BpmRange,
+    duration: f64,
+) -> Option<(f64, f64, f64)> {
+    if seeds.is_empty() || duration < 8.0 { return None; }
+    let envs = [
+        normalized_env(onset_envelope_band(samples, sample_rate, Band::LOW)),
+        normalized_env(onset_envelope_band(samples, sample_rate, Band { low_hz: 1200.0, high_hz: 5000.0, frame: 1024 })),
+        normalized_env(onset_envelope_band(samples, sample_rate, Band { low_hz: 6000.0, high_hz: f32::INFINITY, frame: 1024 })),
+    ];
+    if envs.iter().any(|e| e.values.is_empty()) { return None; }
+    let mut cands: Vec<f64> = Vec::new();
+    for &seed in seeds {
+        for ratio in [1.0, 0.8, 1.25, 0.5, 2.0, 0.75, 1.5, 2.0 / 3.0, 4.0 / 3.0] {
+            let c = seed * ratio;
+            if c >= range.min && c <= range.max && !cands.iter().any(|b| (b - c).abs() < c * 0.01) {
+                cands.push(c);
+            }
+        }
+    }
+    if cands.len() < 2 { return None; }
+    let top_seed = seeds[0];
+    let mut scored: Vec<(f64, f64, f64)> = cands.iter().map(|&c| {
+        let (genre, _phase) = genre_score(&envs, c, duration);
+        // Bonus pequeño a la semilla del candidato global (su evidencia
+        // acústica cuenta) y prior débil centrado en 112 sin preset.
+        let seed_bonus = if (c - top_seed).abs() < c * 0.01 { 0.04 } else { 0.0 };
+        let prior = if range.custom() { 0.0 } else {
+            0.05 * (-0.5 * ((c / 112.0).ln() / 0.85).powi(2)).exp()
+        };
+        (genre + seed_bonus + prior, c, genre)
+    }).collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let margin = scored[0].0 - scored.get(1).map_or(0.0, |s| s.0);
+    Some((scored[0].1, margin, scored[0].2))
+}
+
+/// Fase del compás (qué beat es el 1, el triángulo rojo) y drop principal.
+///
+/// La marca roja son los downbeats: si la fase va corrida 1-3 beats, el
+/// drop no cae en rojo aunque el BPM esté bien. Se re-evalúan las 4
+/// rotaciones con novedad estructural en los downbeats (la música cambia
+/// en frases) + entrada de grave en el 1, y solo se rota con margen claro.
+/// El drop se busca como salto sostenido de energía grave+percusión tras
+/// intro/build, anclado a downbeat y con bonus de frase 4/8/16 compases;
+/// no el primer pico. Devuelve el segundo del drop si lo hay.
+fn fix_phase_and_drop(
+    samples: &[f32],
+    sample_rate: u32,
+    beats: &mut [rbl_analysis::Beat],
+) -> Option<f64> {
+    if beats.len() < 32 { return None; }
+    let beat_secs: Vec<f64> = beats.iter().map(|b| f64::from(b.time_ms) / 1000.0).collect();
+    let frames = band_frames(samples, sample_rate);
+    if frames.is_empty() { return None; }
+    let profiles = beat_profiles_from(&frames, sample_rate, &beat_secs);
+    if profiles.len() != beats.len() { return None; }
+    let low_of = |p: &[f64; rbl_analysis::downbeat::BANDS]| p[0..4].iter().sum::<f64>() / 4.0;
+
+    // --- rotación de fase ---
+    let current = beats.iter().position(|b| b.beat_number == 1).map_or(0, |i| i % 4);
+    let mut rot_scores = [0.0f64; 4];
+    for (r, score) in rot_scores.iter_mut().enumerate() {
+        // Novedad en downbeats: distancia de perfil 4 compases antes/después.
+        let mut novelties: Vec<f64> = Vec::new();
+        let mut i = r;
+        while i + 16 <= profiles.len() {
+            if i >= 16 {
+                let mut d = 0.0;
+                for b in 0..rbl_analysis::downbeat::BANDS {
+                    let before: f64 = profiles[i - 16..i].iter().map(|p| p[b]).sum::<f64>() / 16.0;
+                    let after: f64 = profiles[i..i + 16].iter().map(|p| p[b]).sum::<f64>() / 16.0;
+                    d += (after - before).powi(2);
+                }
+                novelties.push(d.sqrt());
+            }
+            i += 4;
+        }
+        novelties.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        let novelty: f64 = novelties.iter().take(3).sum();
+        // Grave en el 1 frente a los demás beats.
+        let (mut on, mut on_n, mut off, mut off_n) = (0.0, 0usize, 0.0, 0usize);
+        for (idx, p) in profiles.iter().enumerate() {
+            if idx % 4 == r { on += low_of(p); on_n += 1; } else { off += low_of(p); off_n += 1; }
+        }
+        let low_entrance = on / on_n.max(1) as f64 - off / off_n.max(1) as f64;
+        *score = novelty + 0.8 * low_entrance;
+    }
+    let best_r = (0..4).max_by(|&a, &b| rot_scores[a].partial_cmp(&rot_scores[b]).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(current);
+    if best_r != current && rot_scores[best_r] > rot_scores[current] + 0.35 {
+        for (idx, beat) in beats.iter_mut().enumerate() {
+            beat.beat_number = (((idx + 4 - best_r) % 4) + 1) as u16;
+        }
+    }
+
+    // --- drop principal ---
+    let downbeats: Vec<usize> = beats.iter().enumerate()
+        .filter(|(_, b)| b.beat_number == 1).map(|(i, _)| i).collect();
+    if downbeats.len() < 8 { return None; }
+    // Energía log por compás: grave / medio / agudo.
+    let bar_energy: Vec<[f64; 3]> = downbeats.iter().map(|&i| {
+        let end = (i + 4).min(profiles.len());
+        let mut e = [0.0f64; 3];
+        for p in &profiles[i..end] {
+            e[0] += p[0..4].iter().sum::<f64>() / 4.0;
+            e[1] += p[4..9].iter().sum::<f64>() / 5.0;
+            e[2] += p[9..12].iter().sum::<f64>() / 3.0;
+        }
+        let n = (end - i).max(1) as f64;
+        [e[0] / n, e[1] / n, e[2] / n]
+    }).collect();
+    let mean = |rows: &[[f64; 3]]| -> [f64; 3] {
+        let mut m = [0.0f64; 3];
+        for r in rows { for k in 0..3 { m[k] += r[k]; } }
+        let n = rows.len().max(1) as f64;
+        [m[0] / n, m[1] / n, m[2] / n]
+    };
+    // Si ya empieza a tope (grave de los 4 primeros compases cerca del
+    // máximo), el primer drop es el compás 0, no el segundo drop.
+    let max_low4 = (0..bar_energy.len().saturating_sub(3))
+        .map(|j| mean(&bar_energy[j..j + 4])[0]).fold(f64::NEG_INFINITY, f64::max);
+    if mean(&bar_energy[0..4.min(bar_energy.len())])[0] >= max_low4 - 0.35 {
+        return Some(beat_secs[downbeats[0]]);
+    }
+    let mut best: Option<(f64, usize)> = None;
+    for j in 2..bar_energy.len().saturating_sub(3) {
+        let prev = mean(&bar_energy[j.saturating_sub(4)..j]);
+        let next = mean(&bar_energy[j..j + 4]);
+        let next8 = mean(&bar_energy[j..(j + 8).min(bar_energy.len())]);
+        let mut s = 1.2 * (next[0] - prev[0]) + 0.7 * (next[1] - prev[1]) + 0.25 * (next[2] - prev[2]);
+        s += 0.35 * (next8[0] - prev[0]);
+        if j >= 6 {
+            // Build antes: agudo subiendo sin grave.
+            s += 0.2 * (mean(&bar_energy[j - 2..j])[2] - mean(&bar_energy[j - 6..j - 2])[2]).max(0.0);
+        }
+        if j % 16 == 0 { s += 0.35; } else if j % 8 == 0 { s += 0.28; } else if j % 4 == 0 { s += 0.18; }
+        s -= 0.012 * j as f64;
+        if best.is_none_or(|(bs, _)| s > bs) { best = Some((s, j)); }
+    }
+    let (score, j) = best?;
+    if score < 0.6 { return None; }
+    Some(beat_secs[downbeats[j]])
+}
+
 fn analyze_one(
     path: &Path,
     preset: AnalysisPreset,
     mode_name: &str,
+    range: BpmRange,
     pwv6_out: Option<&Path>,
     pwv7_out: Option<&Path>,
 ) -> TrackAnalysisOut {
@@ -173,6 +462,7 @@ fn analyze_one(
                 confidence: 0.0,
                 first_beat_secs: 0.0,
                 first_downbeat_secs: None,
+                drop_secs: None,
                 key_name: None,
                 key_camelot: None,
                 segment_count: 0,
@@ -193,25 +483,110 @@ fn analyze_one(
     };
 
     let duration_secs = audio.duration_secs();
-    let res = analyse_with(&audio.samples, audio.sample_rate, preset.options());
+    let options = range.options(preset);
+    let mut res = analyse_with(&audio.samples, audio.sample_rate, options);
+    let mut guard_reason: Option<String> = None;
+    // Re-puntuación de alias por plantilla (sin preset también): si el
+    // alias elegido por plantilla difiere del candidato global, se
+    // re-analiza restringido a ese BPM para que grid/fase sean los suyos.
+    let mut template_margin: Option<f64> = None;
+    {
+        let env = onset_envelope(&audio.samples, audio.sample_rate);
+        let cands = tempo_candidates(&env, options.tempo);
+        let mut seeds: Vec<f64> = Vec::new();
+        if let Some(top) = cands.first() { seeds.push(top.bpm); }
+        if res.tempo.bpm > 0.0 && !seeds.iter().any(|b| (b - res.tempo.bpm).abs() < 1.0) {
+            seeds.push(res.tempo.bpm);
+        }
+        if let Some((chosen, margin, _genre)) =
+            rescore_aliases(&audio.samples, audio.sample_rate, &seeds, range, duration_secs)
+        {
+            template_margin = Some(margin);
+            if res.tempo.bpm > 0.0 && (chosen / res.tempo.bpm - 1.0).abs() > 0.015 {
+                let mut narrow = options;
+                narrow.tempo.min_bpm = (chosen * 0.975).max(range.min);
+                narrow.tempo.max_bpm = (chosen * 1.025).min(range.max);
+                narrow.tempo.prior_centre = chosen;
+                narrow.tempo.prior_width = 0.2;
+                let re = analyse_with(&audio.samples, audio.sample_rate, narrow);
+                if re.tempo.bpm > 0.0 && (re.tempo.bpm / chosen - 1.0).abs() < 0.03 {
+                    guard_reason = Some(format!(
+                        "Plantilla rítmica: {:.2} BPM explica el patrón mejor que {:.2} (alias); se usa {:.2}",
+                        chosen, res.tempo.bpm, re.tempo.bpm
+                    ));
+                    res = re;
+                }
+            }
+        }
+    }
+    if options.tempo.follow_changes && res.tempo.bpm > 0.0 {
+        // Referencia a tempo constante: el candidato global sin seguir
+        // cambios. Si el modo que sigue cambios arranca en un alias
+        // rítmico de ese candidato (o fuera del rango pedido), ha
+        // confundido el patrón con un cambio de tempo: se usa la
+        // referencia, cuyo grid es el del candidato.
+        let mut ref_options = options;
+        ref_options.tempo.follow_changes = false;
+        let reference = analyse_grid_with(&audio.samples, audio.sample_rate, ref_options);
+        let out_of_range = res.tempo.segments.iter().any(|sg| {
+            let b = sg.bpm();
+            b > 0.0 && (b < range.min - 0.5 || b > range.max + 0.5)
+        });
+        if reference.bpm > 0.0
+            && (out_of_range
+                || ((res.tempo.bpm / reference.bpm - 1.0).abs() > 0.02
+                    && alias_ratio(res.tempo.bpm, reference.bpm)))
+        {
+            guard_reason = Some(format!(
+                "El seguimiento de cambios leía {:.2} BPM (alias rítmico del patrón); se usa el tempo constante {:.2}",
+                res.tempo.bpm, reference.bpm
+            ));
+            res.tempo = reference;
+        }
+    }
+    // Fase del compás (triángulo rojo) y drop principal.
+    let drop_secs = fix_phase_and_drop(&audio.samples, audio.sample_rate, &mut res.tempo.beats);
     let bpm = (res.tempo.bpm * 100.0).round() / 100.0;
     let confidence = (res.tempo.confidence * 1000.0).round() / 1000.0;
-    let first_downbeat_secs = res
+    let first_downbeat_secs = drop_secs.or_else(|| res
         .tempo
         .beats
         .iter()
         .find(|b| b.beat_number == 1)
-        .map(|b| f64::from(b.time_ms) / 1000.0);
+        .map(|b| f64::from(b.time_ms) / 1000.0));
 
     let mut reasons = Vec::new();
+    if let Some(g) = guard_reason { reasons.push(g); }
     if bpm <= 0.0 || res.tempo.beats.is_empty() {
         reasons.push("No se detectó beatgrid estable".to_string());
     }
     if confidence < 0.35 {
         reasons.push(format!("Confianza de tempo baja ({:.0}%)", confidence * 100.0));
     }
-    if bpm > 0.0 && (bpm < 78.0 || bpm > 176.0) {
+    if bpm > 0.0 && !range.custom() && (bpm < 78.0 || bpm > 176.0) {
         reasons.push(format!("BPM en el extremo ({bpm:.2}): revisar posible half/double tempo"));
+    }
+    // La confianza ignora la octava (el rival relacionado se excluye), así
+    // que un dembow doblado sale con confianza 100%. Si el candidato a la
+    // mitad puntúa casi como el ganador, avisar aunque la confianza sea alta.
+    if bpm >= 150.0 && bpm / 2.0 >= range.min {
+        let env = onset_envelope(&audio.samples, audio.sample_rate);
+        let cands = tempo_candidates(&env, options.tempo);
+        if let Some(win) = cands.first() {
+            if let Some(half) = cands.iter().find(|c| (c.bpm - bpm / 2.0).abs() < bpm * 0.02) {
+                if win.score > 0.0 && half.score >= win.score * 0.7 {
+                    reasons.push(format!(
+                        "Posible double tempo: la mitad ({:.2} BPM) puntúa parecido; si es dembow/urbano, usa el rango 80-110",
+                        half.bpm
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(margin) = template_margin {
+        if margin < 0.03 && bpm > 0.0 {
+            reasons.push("Alias de tempo ambiguo (la plantilla no separa el BPM de su doble/mitad): revisar".to_string());
+        }
     }
     if res.tempo.segments.len() > 3 {
         reasons.push(format!(
@@ -274,6 +649,7 @@ fn analyze_one(
         confidence,
         first_beat_secs: (res.tempo.first_beat_secs * 1000.0).round() / 1000.0,
         first_downbeat_secs,
+        drop_secs,
         key_name: res.key.as_ref().map(|k| k.name.clone()),
         key_camelot: res.key.as_ref().map(|k| k.camelot()),
         segment_count: segments.len(),
@@ -286,7 +662,8 @@ fn analyze_one(
         waveform_high,
         peak: res.peak,
         rms: res.rms,
-        doubtful: !reasons.is_empty(),
+        // El aviso de la guarda anti-alias es informativo: el grid ya es el bueno.
+        doubtful: reasons.iter().any(|r| !r.starts_with("El seguimiento") && !r.starts_with("Plantilla rítmica")),
         doubtful_reasons: reasons,
         elapsed_ms: t0.elapsed().as_millis(),
     }
@@ -402,6 +779,41 @@ fn build_band_columns(t: &ExportTrackSpec) -> Vec<BandColumn> {
     out
 }
 
+/// Waveforms tal como las escribe rekordbox 6/7 (azul, RGB y 3 bandas con su
+/// ganancia PWVC), calculadas desde el audio con el WaveCreator de rbxport.
+/// Sin esto el .2EX salía sin PWVC y rekordbox avisaba de análisis antiguo.
+fn rekordbox_waves_from_audio(path: &Path) -> Option<RekordboxWaves> {
+    let mut stream = MonoStream::open(path).ok()?;
+    let mut creator = WaveCreator::new(stream.sample_rate());
+    if let Some(frames) = stream.expected_frames() {
+        creator.reserve(frames);
+    }
+    let mut any = false;
+    while let Some((_mono, frames)) = stream.next_frames() {
+        if !frames.is_empty() {
+            any = true;
+            creator.push(frames);
+        }
+    }
+    if !any {
+        return None;
+    }
+    let w = creator.finish();
+    if w.pwv7.is_empty() || w.pwv6.is_empty() {
+        return None;
+    }
+    Some(RekordboxWaves {
+        pwav: w.pwav,
+        pwv2: w.pwv2,
+        pwvc: w.pwvc,
+        pwv3: w.pwv3,
+        pwv4: w.pwv4,
+        pwv5: w.pwv5,
+        pwv6: w.pwv6,
+        pwv7: w.pwv7,
+    })
+}
+
 fn build_one_source_track(t: &ExportTrackSpec) -> SourceTrack {
     let tempo_x100 = (t.bpm.max(0.0) * 100.0).round().clamp(0.0, 65000.0) as u16;
     let anlz_beats: Vec<AnlzBeat> = t
@@ -413,16 +825,39 @@ fn build_one_source_track(t: &ExportTrackSpec) -> SourceTrack {
             time_ms: b[0],
         })
         .collect();
-    let cols = build_band_columns(t);
-    let analysis = if !cols.is_empty() || !anlz_beats.is_empty() {
-        let af = author_anlz("", &anlz_beats, &cols, Existing::default());
-        vec![
-            ("DAT".to_string(), af.dat),
-            ("EXT".to_string(), af.ext),
-            ("2EX".to_string(), af.two_ex),
-        ]
-    } else {
-        Vec::new()
+    // Análisis completo estilo rekordbox (PWAV/PWV2/PWV3/PWV4/PWV5/PWV6/
+    // PWV7/PWVC + PVBR real) desde el audio; si no se puede decodificar,
+    // respaldo con las columnas guardadas (sin PWVC).
+    let src = Path::new(&t.source_path);
+    let analysis = match rekordbox_waves_from_audio(src) {
+        Some(waves) => {
+            let pvbr = rbl_anlz::pvbr::from_path(src);
+            let af = author_with_rekordbox_waves_and_pvbr(
+                "/pending",
+                &anlz_beats,
+                &waves,
+                Existing::default(),
+                pvbr.as_ref(),
+            );
+            vec![
+                ("DAT".to_string(), af.dat),
+                ("EXT".to_string(), af.ext),
+                ("2EX".to_string(), af.two_ex),
+            ]
+        }
+        None => {
+            let cols = build_band_columns(t);
+            if !cols.is_empty() || !anlz_beats.is_empty() {
+                let af = author_anlz("", &anlz_beats, &cols, Existing::default());
+                vec![
+                    ("DAT".to_string(), af.dat),
+                    ("EXT".to_string(), af.ext),
+                    ("2EX".to_string(), af.two_ex),
+                ]
+            } else {
+                Vec::new()
+            }
+        }
     };
     let fsize = fs::metadata(&t.source_path).map(|m| m.len()).unwrap_or(0);
     SourceTrack {
@@ -440,6 +875,15 @@ fn build_one_source_track(t: &ExportTrackSpec) -> SourceTrack {
         duration_sec: t.duration_sec.round().clamp(0.0, 65535.0) as u16,
         file_size: fsize,
         analysis,
+        // Sin esto analysedBits salía 0 y rekordbox marcaba los temas como
+        // analizados con una versión antigua aunque llevaran PWV6/PWV7.
+        // 105 es el valor de un análisis completo de rekordbox (ANALYSED_FULL
+        // en rbxport); content_link local como en su exportación USB.
+        metadata: rbl_core::ExportMetadata {
+            analysed: 105,
+            content_link: rbl_core::device_content_link(rbl_core::CONTENT_LINK_LOCAL),
+            ..rbl_core::ExportMetadata::default()
+        },
         ..SourceTrack::default()
     }
 }
@@ -682,7 +1126,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         eprintln!(
-            "Uso:\n  rbxport-bridge analyze [--mode electronic|normal] [--csv salida.csv] <archivo_o_carpeta...>\n  rbxport-bridge export-usb --spec <export.json>"
+            "Uso:\n  rbxport-bridge analyze [--mode electronic|normal] [--min-bpm N] [--max-bpm N] [--csv salida.csv] <archivo_o_carpeta...>\n  rbxport-bridge export-usb --spec <export.json>"
         );
         process::exit(0);
     }
@@ -718,12 +1162,21 @@ fn main() {
     let mut csv_out: Option<PathBuf> = None;
     let mut pwv6_out: Option<PathBuf> = None;
     let mut pwv7_out: Option<PathBuf> = None;
+    let mut range = BpmRange::default();
     let mut raw_paths: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--mode" if i + 1 < args.len() => {
                 mode_name = args[i + 1].to_ascii_lowercase();
+                i += 2;
+            }
+            "--min-bpm" if i + 1 < args.len() => {
+                range.min = args[i + 1].parse().unwrap_or(70.0);
+                i += 2;
+            }
+            "--max-bpm" if i + 1 < args.len() => {
+                range.max = args[i + 1].parse().unwrap_or(180.0);
                 i += 2;
             }
             "--csv" if i + 1 < args.len() => {
@@ -745,6 +1198,12 @@ fn main() {
         }
     }
 
+    range.min = range.min.clamp(40.0, 260.0);
+    range.max = range.max.clamp(40.0, 260.0);
+    if range.max - range.min < 5.0 {
+        eprintln!("Rango de BPM inválido: {:.0}-{:.0} (mínimo 5 BPM de ancho)", range.min, range.max);
+        process::exit(2);
+    }
     let preset = if mode_name == "normal" {
         AnalysisPreset::Rekordbox
     } else {
@@ -775,6 +1234,7 @@ fn main() {
             p,
             preset,
             &mode_name,
+            range,
             if total == 1 { pwv6_out.as_deref() } else { None },
             if total == 1 { pwv7_out.as_deref() } else { None },
         );

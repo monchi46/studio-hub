@@ -94,6 +94,7 @@ def _connect() -> sqlite3.Connection:
             analysis_mode TEXT DEFAULT '',
             first_beat_secs REAL DEFAULT 0,
             first_downbeat_secs REAL DEFAULT 0,
+            drop_secs REAL DEFAULT 0,
             beats_json TEXT DEFAULT '[]',
             waveform_json TEXT DEFAULT '[]',
             waveform_low_json TEXT DEFAULT '[]',
@@ -120,6 +121,7 @@ def _connect() -> sqlite3.Connection:
         ("waveform_mid_json", "TEXT DEFAULT '[]'"),
         ("waveform_high_json", "TEXT DEFAULT '[]'"),
         ("last_error", "TEXT DEFAULT ''"),
+        ("drop_secs", "REAL DEFAULT 0"),
     ):
         if col not in cols:
             conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {ddl}")
@@ -263,7 +265,7 @@ def get_library_state() -> dict[str, Any]:
         for r in conn.execute(
             """
             SELECT id, path, filename, title, artist, duration_sec, bpm, confidence,
-                   key_name, key_camelot, analysis_mode, first_beat_secs, first_downbeat_secs,
+                   key_name, key_camelot, analysis_mode, first_beat_secs, first_downbeat_secs, drop_secs,
                    doubtful, doubtful_reasons, last_error, verified, exported, analyzed_at
             FROM tracks
             ORDER BY updated_at DESC, id DESC
@@ -290,6 +292,8 @@ def get_library_state() -> dict[str, Any]:
                 "analysis_mode": str(r["analysis_mode"] or ""),
                 "first_beat_secs": float(r["first_beat_secs"] or 0.0),
                 "first_downbeat_secs": float(r["first_downbeat_secs"] or 0.0),
+            "drop_secs": float(r["drop_secs"] or 0.0) if "drop_secs" in r.keys() else 0.0,
+                "drop_secs": float(r["drop_secs"] or 0.0),
                 "doubtful": bool(r["doubtful"]) and not bool(r["verified"]),
                 "doubtful_reasons": reasons,
                 "last_error": str(r["last_error"] or ""),
@@ -394,6 +398,8 @@ def _run_bridge_analyze_one(
     fpath: str,
     mode: str,
     track_id: int | None = None,
+    bpm_min: float = 70.0,
+    bpm_max: float = 180.0,
 ) -> tuple[dict[str, Any] | None, str]:
     """Ejecuta rbxport-bridge sobre un archivo; si falla el decoder, reintenta decodificando a WAV con FFmpeg."""
     extra_args: list[str] = []
@@ -403,7 +409,7 @@ def _run_bridge_analyze_one(
 
     def _invoke(target: str) -> tuple[dict[str, Any] | None, str]:
         proc = subprocess.run(
-            [str(bridge), "analyze", "--mode", mode, *extra_args, target],
+            [str(bridge), "analyze", "--mode", mode, "--min-bpm", str(bpm_min), "--max-bpm", str(bpm_max), *extra_args, target],
             **_subprocess_kwargs(90),
         )
         if proc.returncode != 0:
@@ -462,6 +468,8 @@ def analyze_tracks_in_library(
     track_ids: list[int],
     mode: str = "electronic",
     progress_cb: Callable[[int, int, str], None] | None = None,
+    bpm_min: float = 70.0,
+    bpm_max: float = 180.0,
 ) -> dict[str, Any]:
     bridge = find_bridge_binary()
     if bridge is None:
@@ -498,7 +506,7 @@ def analyze_tracks_in_library(
                 conn.commit()
             continue
         try:
-            it, err_msg = _run_bridge_analyze_one(bridge, fpath, mode, tid)
+            it, err_msg = _run_bridge_analyze_one(bridge, fpath, mode, tid, bpm_min, bpm_max)
             if it is None:
                 errors += 1
                 with _DB_LOCK, _connect() as conn:
@@ -517,7 +525,7 @@ def analyze_tracks_in_library(
                     UPDATE tracks
                     SET duration_sec = CASE WHEN ? > 0 THEN ? ELSE duration_sec END,
                         bpm = ?, confidence = ?, key_name = ?, key_camelot = ?,
-                        analysis_mode = ?, first_beat_secs = ?, first_downbeat_secs = ?,
+                        analysis_mode = ?, first_beat_secs = ?, first_downbeat_secs = ?, drop_secs = ?,
                         beats_json = ?, waveform_json = ?, waveform_low_json = ?,
                         waveform_mid_json = ?, waveform_high_json = ?,
                         doubtful = ?, doubtful_reasons = ?, last_error = '', verified = 0,
@@ -534,6 +542,7 @@ def analyze_tracks_in_library(
                         mode,
                         float(it.get("first_beat_secs") or 0.0),
                         float(it.get("first_downbeat_secs") or 0.0),
+                        float(it.get("drop_secs") or 0.0),
                         json.dumps(it.get("beats") or []),
                         json.dumps(it.get("waveform") or []),
                         json.dumps(it.get("waveform_low") or []),

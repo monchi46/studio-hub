@@ -247,6 +247,8 @@ def _load_config() -> dict[str, Any]:
         "allow_soundcloud_fallback": True,
         "quality_mode": "direct",
         "onboarding_done": False,
+        "bpm_min": 70,
+        "bpm_max": 180,
     }
     p = _config_path()
     if p.exists():
@@ -842,6 +844,14 @@ class _Handler(BaseHTTPRequestHandler):
                 cfg["allow_soundcloud_fallback"] = bool(body["allow_soundcloud_fallback"])
             if "onboarding_done" in body and body["onboarding_done"] is not None:
                 cfg["onboarding_done"] = bool(body["onboarding_done"])
+            for k in ("bpm_min", "bpm_max"):
+                if k in body and body[k] is not None:
+                    try:
+                        cfg[k] = max(40, min(260, int(round(float(body[k])))))
+                    except (TypeError, ValueError):
+                        pass
+            if int(cfg.get("bpm_max", 180)) - int(cfg.get("bpm_min", 70)) < 5:
+                cfg["bpm_min"], cfg["bpm_max"] = 70, 180
             _save_config(cfg)
             self._send_json(200, cfg)
             return
@@ -1134,6 +1144,18 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/library/analyze":
             track_ids = [int(x) for x in (body.get("track_ids") or []) if str(x).isdigit()]
             mode = str(body.get("mode") or "electronic").strip().lower()
+            cfg = _load_config()
+            def _bpm(v, fallback):
+                try:
+                    return max(40.0, min(260.0, float(v)))
+                except (TypeError, ValueError):
+                    return fallback
+            bpm_min = _bpm(body.get("bpm_min"), _bpm(cfg.get("bpm_min"), 70.0))
+            bpm_max = _bpm(body.get("bpm_max"), _bpm(cfg.get("bpm_max"), 180.0))
+            if bpm_max - bpm_min < 5:
+                bpm_min, bpm_max = 70.0, 180.0
+            cfg["bpm_min"], cfg["bpm_max"] = int(round(bpm_min)), int(round(bpm_max))
+            _save_config(cfg)
             if not track_ids:
                 self._send_json(400, {"error": "Selecciona al menos una canción para analizar."})
                 return
@@ -1158,7 +1180,7 @@ class _Handler(BaseHTTPRequestHandler):
                             _ANALYZE_STATE["total"] = t
                             _ANALYZE_STATE["current"] = msg
 
-                    res = analyze_tracks_in_library(track_ids, mode=mode, progress_cb=_prog)
+                    res = analyze_tracks_in_library(track_ids, mode=mode, progress_cb=_prog, bpm_min=bpm_min, bpm_max=bpm_max)
                     with _ANALYZE_LOCK:
                         _ANALYZE_STATE["result"] = res
                         _ANALYZE_STATE["done"] = res["total"]
