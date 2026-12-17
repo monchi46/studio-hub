@@ -675,9 +675,10 @@
     }
     .rgb-legend { display: inline-flex; align-items: center; gap: 10px; }
     .rgb-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; margin-right: 4px; vertical-align: middle; }
-    .wave-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .wave-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .wave-controls .grid-btn { padding: 0 8px; }
     .wave-sep { width: 1px; height: 22px; background: var(--separator); margin: 0 3px; }
-    .wave-time { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--label-2); min-width: 92px; }
+    .wave-time { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--label-2); min-width: 80px; }
     .grid-btn {
       padding: 0 11px; min-height: 30px; border-radius: 999px; font-size: 12px; font-weight: 600;
       background: var(--fill-2); border: 1px solid var(--border); color: var(--text);
@@ -711,6 +712,14 @@
 
     .lib-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
     .an-mode-pills { display: inline-flex; gap: 3px; background: var(--fill); padding: 3px; border-radius: 999px; }
+    .bpm-range-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+    .bpm-range-inputs { display: inline-flex; align-items: center; gap: 6px; color: var(--label-2); font-size: 13px; }
+    .bpm-range-inputs input { width: 58px; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border-hi); background: var(--group-2); color: #fff; font: inherit; text-align: center; }
+    .bpm-range-inputs input.invalid { border-color: #ff453a; }
+    .loop-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--border-hi); border-radius: 12px; background: var(--group-2); }
+    .loop-bar .loop-info { font-size: 13px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+    .loop-bar .loop-info strong { color: #fff; }
+    .loop-bar .grid-btn { padding: 0 8px; }
     .an-pill {
       padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--label-2);
       transition: background 0.16s, color 0.16s;
@@ -1165,7 +1174,7 @@
             <div class="org-card-head">
               <div>
                 <strong>Electrónica<span class="badge-rec">Recomendada</span></strong>
-                <span class="detail">Rango 85–175 BPM · anti half-tempo para Techno, House, Tech-House, DnB y Hard.</span>
+                <span class="detail">Sigue cambios de tempo (edits, rampas) · Techno, House, Tech-House, DnB y Hard.</span>
               </div>
               <span class="check"><svg><use href="#i-check"/></svg></span>
             </div>
@@ -1185,7 +1194,7 @@
             <div class="org-card-head">
               <div>
                 <strong>Normal</strong>
-                <span class="detail">Rango 70–180 BPM · ideal para Reggaeton, Urbano, Pop, Hip-Hop o temas acústicos.</span>
+                <span class="detail">Un BPM constante para todo el tema · ideal para Reggaeton, Dembow, Urbano, Pop o Hip-Hop.</span>
               </div>
               <span class="check"><svg><use href="#i-check"/></svg></span>
             </div>
@@ -1200,6 +1209,23 @@
               <span class="gb" style="--h0:38%;--h1:54%"></span>
             </div>
           </button>
+        </div>
+
+        <div class="group-label"><span>3. Rango de BPM</span><span class="hint">El análisis solo buscará dentro de este rango</span></div>
+        <div class="bpm-range-row">
+          <div class="an-mode-pills" role="group" aria-label="Preset de rango de BPM">
+            <button id="bpmr-all" class="an-pill active" onclick="setBpmRangePreset(70,180)">Todo 70–180</button>
+            <button id="bpmr-dembow" class="an-pill" onclick="setBpmRangePreset(80,110)">Dembow 80–110</button>
+            <button id="bpmr-urbano" class="an-pill" onclick="setBpmRangePreset(80,125)">Urbano 80–125</button>
+            <button id="bpmr-house" class="an-pill" onclick="setBpmRangePreset(115,145)">House/Techno 115–145</button>
+            <button id="bpmr-dnb" class="an-pill" onclick="setBpmRangePreset(160,180)">DnB 160–180</button>
+          </div>
+          <span class="bpm-range-inputs">
+            <input id="bpm-min-input" type="text" inputmode="numeric" value="70" aria-label="BPM mínimo" onchange="onBpmRangeInput()">
+            <span>–</span>
+            <input id="bpm-max-input" type="text" inputmode="numeric" value="180" aria-label="BPM máximo" onchange="onBpmRangeInput()">
+            <span>BPM</span>
+          </span>
         </div>
 
         <div class="footer-nav" style="margin-top:16px;">
@@ -1269,8 +1295,23 @@
               <input id="g-bpm-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" disabled placeholder="BPM" title="Escribe el BPM exacto (con decimales, vale coma) y pulsa Enter" aria-label="BPM exacto" onkeydown="if (event.key === 'Enter') applyManualBpm()">
               <button id="g-bpm-apply" class="grid-btn" disabled onclick="applyManualBpm()" title="Aplicar el BPM escrito">Aplicar</button>
             </span>
-            <span style="flex:1"></span>
+            <button id="g-loop" class="grid-btn" disabled onclick="toggleLoopMode()" title="Selecciona un tramo en la vista general y calcula el BPM por barras">Loop BPM</button>
             <button id="g-verify" class="grid-btn ok" disabled onclick="saveTrackGrid(true)">Marcar verificado</button>
+          </div>
+          <div id="loop-bar" class="loop-bar hidden">
+            <span class="loop-info" id="loop-info">Arrastra en la vista general para seleccionar el tramo del loop.</span>
+            <div class="an-mode-pills" role="group" aria-label="Barras del loop">
+              <button id="loop-bars-1" class="an-pill" onclick="setLoopBars(1)">1</button>
+              <button id="loop-bars-2" class="an-pill" onclick="setLoopBars(2)">2</button>
+              <button id="loop-bars-4" class="an-pill active" onclick="setLoopBars(4)">4</button>
+              <button id="loop-bars-8" class="an-pill" onclick="setLoopBars(8)">8</button>
+            </div>
+            <button class="grid-btn" onclick="nudgeLoop('start',-0.01)" title="Inicio 10 ms antes">Inicio −</button>
+            <button class="grid-btn" onclick="nudgeLoop('start',0.01)" title="Inicio 10 ms después">Inicio +</button>
+            <button class="grid-btn" onclick="nudgeLoop('end',-0.01)" title="Fin 10 ms antes">Fin −</button>
+            <button class="grid-btn" onclick="nudgeLoop('end',0.01)" title="Fin 10 ms después">Fin +</button>
+            <button id="loop-play-btn" class="grid-btn" onclick="toggleLoopPlay()">Escuchar loop</button>
+            <button id="loop-apply-btn" class="grid-btn ok" onclick="applyLoopBpm()">Aplicar BPM</button>
           </div>
         </div>
 
@@ -1690,6 +1731,9 @@
         bridgeAvailable: false,
         filter: "all", // "all" | "doubtful" | "unanalyzed"
         analysisMode: "electronic",
+        bpmMin: 70,
+        bpmMax: 180,
+        loop: { active: false, selecting: false, start: null, end: null, bars: 4, playing: false },
         selectedId: null,
         selectedDetail: null,
         palette: "3band", // "3band" | "rgb" | "blue"
@@ -3001,7 +3045,7 @@
     }
 
     function _setGridButtonsEnabled(enabled) {
-      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-bpm-input", "g-bpm-apply", "g-verify"].forEach((id) => {
+      ["lib-play-btn", "g-downbeat", "g-half", "g-double", "g-tap", "g-bpm-input", "g-bpm-apply", "g-loop", "g-verify"].forEach((id) => {
         const el = $(id);
         if (el) el.disabled = !enabled;
       });
@@ -3040,6 +3084,7 @@
     async function selectLibTrack(id, keepAudio = false) {
       state.lib.selectedId = id;
       state.lib.tapTimes = [];
+      resetLoopSelection();
       renderLibraryTable();
       try {
         const [res, ovRes, detRes] = await Promise.all([
@@ -3227,6 +3272,18 @@
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.fillRect(0, 0, px, H);
 
+        // Región del loop BPM
+        const lp = state.lib.loop;
+        if (lp.active && lp.start != null && lp.end != null) {
+          const lx0 = Math.max(0, (lp.start / dur) * W);
+          const lx1 = Math.min(W, (lp.end / dur) * W);
+          ctx.fillStyle = "rgba(255,255,255,0.20)";
+          ctx.fillRect(lx0, 0, Math.max(2, lx1 - lx0), H);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(lx0 - 1, 0, 2, H);
+          ctx.fillRect(lx1 - 1, 0, 2, H);
+        }
+
         // Caja de ventana visible de la waveform de detalle
         const halfSpan = state.lib.spanSecs / 2;
         const x0 = Math.max(0, ((curTime - halfSpan) / dur) * W);
@@ -3234,6 +3291,16 @@
         ctx.strokeStyle = "rgba(255,255,255,0.75)";
         ctx.lineWidth = Math.max(1.2, dpr);
         ctx.strokeRect(x0, 1, Math.max(4, x1 - x0), H - 2);
+
+        // Marca del drop principal (roja, con etiqueta)
+        const dropT = Number(d && d.drop_secs || 0);
+        if (dropT > 0 && dropT < dur) {
+          const dx = (dropT / dur) * W;
+          ctx.fillStyle = "#EA3323";
+          ctx.fillRect(dx - Math.max(1, dpr), 0, Math.max(2, 2 * dpr), H);
+          ctx.font = `700 ${Math.round(9 * dpr)}px sans-serif`;
+          ctx.fillText("DROP", Math.min(dx + 4 * dpr, W - 34 * dpr), 11 * dpr);
+        }
 
         // Aguja blanca
         ctx.strokeStyle = "#FFFFFF";
@@ -3401,6 +3468,10 @@
       const d = state.lib.selectedDetail;
       if (audio && d) {
         const dur = d.duration_sec || audio.duration || 0;
+        const lp = state.lib.loop;
+        if (lp.playing && lp.start != null && lp.end != null && audio.currentTime >= lp.end) {
+          audio.currentTime = lp.start;
+        }
         $("lib-time").textContent = `${fmtClock(audio.currentTime || 0)} / ${fmtClock(dur)}`;
         drawWaveform();
       }
@@ -3528,6 +3599,115 @@
       $("an-card-norm").setAttribute("aria-pressed", String(!isElec));
     }
 
+    const BPM_RANGE_PRESETS = [[70,180],[80,110],[80,125],[115,145],[160,180]];
+    function _renderBpmRange() {
+      const ids = ["bpmr-all","bpmr-dembow","bpmr-urbano","bpmr-house","bpmr-dnb"];
+      BPM_RANGE_PRESETS.forEach(([lo,hi], i) => {
+        const el = $(ids[i]);
+        if (el) el.classList.toggle("active", state.lib.bpmMin === lo && state.lib.bpmMax === hi);
+      });
+      const mi = $("bpm-min-input"), ma = $("bpm-max-input");
+      if (mi && document.activeElement !== mi) mi.value = state.lib.bpmMin;
+      if (ma && document.activeElement !== ma) ma.value = state.lib.bpmMax;
+    }
+    function setBpmRange(lo, hi, persist = true) {
+      lo = Math.max(40, Math.min(260, Math.round(Number(lo) || 70)));
+      hi = Math.max(40, Math.min(260, Math.round(Number(hi) || 180)));
+      if (hi - lo < 5) { showToast("El rango debe tener al menos 5 BPM de ancho."); _renderBpmRange(); return; }
+      state.lib.bpmMin = lo;
+      state.lib.bpmMax = hi;
+      _renderBpmRange();
+      if (persist) saveConfigPatch({ bpm_min: lo, bpm_max: hi });
+    }
+    function setBpmRangePreset(lo, hi) { setBpmRange(lo, hi, true); }
+    function onBpmRangeInput() {
+      setBpmRange($("bpm-min-input").value, $("bpm-max-input").value, true);
+    }
+
+    function loopBpm() {
+      const lp = state.lib.loop;
+      if (lp.start == null || lp.end == null || !(lp.end > lp.start)) return 0;
+      return Math.round((lp.bars * 4 * 60 / (lp.end - lp.start)) * 100) / 100;
+    }
+    function _renderLoopInfo() {
+      const lp = state.lib.loop;
+      const el = $("loop-info");
+      if (!el) return;
+      [1,2,4,8].forEach((n) => {
+        const b = $("loop-bars-" + n);
+        if (b) b.classList.toggle("active", lp.bars === n);
+      });
+      const bpm = loopBpm();
+      el.innerHTML = bpm > 0
+        ? `${lp.start.toFixed(2)}–${lp.end.toFixed(2)} s · <strong>${bpm.toFixed(2)} BPM</strong>`
+        : "Arrastra en la vista general para seleccionar el tramo del loop.";
+      const pb = $("loop-play-btn");
+      if (pb) pb.textContent = lp.playing ? "Parar loop" : "Escuchar loop";
+    }
+    function resetLoopSelection() {
+      const lp = state.lib.loop;
+      lp.selecting = false; lp.start = null; lp.end = null; lp.playing = false;
+      _renderLoopInfo();
+    }
+    function toggleLoopMode() {
+      const lp = state.lib.loop;
+      lp.active = !lp.active;
+      $("loop-bar").classList.toggle("hidden", !lp.active);
+      $("g-loop").classList.toggle("active", lp.active);
+      if (!lp.active) { lp.playing = false; }
+      _renderLoopInfo();
+      drawWaveform();
+    }
+    function setLoopBars(n) { state.lib.loop.bars = n; _renderLoopInfo(); }
+    function nudgeLoop(which, delta) {
+      const lp = state.lib.loop;
+      if (lp.start == null || lp.end == null) return;
+      const d = state.lib.selectedDetail;
+      const dur = d ? (d.duration_sec || 0) : 0;
+      if (which === "start") lp.start = Math.max(0, Math.min(lp.end - 0.05, lp.start + delta));
+      else lp.end = Math.max(lp.start + 0.05, Math.min(dur || lp.end + delta, lp.end + delta));
+      _renderLoopInfo();
+      drawWaveform();
+    }
+    function toggleLoopPlay() {
+      const lp = state.lib.loop;
+      const audio = $("lib-audio");
+      if (!audio || lp.start == null || lp.end == null || !(lp.end > lp.start)) {
+        showToast("Selecciona primero el tramo del loop arrastrando en la vista general.");
+        return;
+      }
+      if (lp.playing) {
+        lp.playing = false;
+        audio.pause();
+        $("lib-play-btn").textContent = "Reproducir (Espacio)";
+      } else {
+        lp.playing = true;
+        audio.currentTime = lp.start;
+        audio.play().then(() => {
+          $("lib-play-btn").textContent = "Pausar (Espacio)";
+          cancelAnimationFrame(state.lib.rafId);
+          state.lib.rafId = requestAnimationFrame(_libTick);
+        }).catch(() => { lp.playing = false; _renderLoopInfo(); });
+      }
+      _renderLoopInfo();
+    }
+    function applyLoopBpm() {
+      const d = state.lib.selectedDetail;
+      const lp = state.lib.loop;
+      const bpm = loopBpm();
+      if (!d || !(bpm >= 40 && bpm <= 260)) {
+        showToast("Loop no válido: el BPM resultante debe estar entre 40 y 260.");
+        return;
+      }
+      d.bpm = bpm;
+      d.first_downbeat_secs = Math.max(0, lp.start);
+      state.lib.tapTimes = [];
+      _renderWaveMeta(d);
+      drawWaveform();
+      saveTrackGrid(true);
+      showToast(`BPM del loop aplicado: ${bpm.toFixed(2)} (downbeat en ${lp.start.toFixed(2)} s)`);
+    }
+
     async function _startAnalysisForIds(ids) {
       if (!ids.length) { showToast("No hay canciones para analizar."); return; }
       if (!state.lib.bridgeAvailable) { showToast("Motor RBXport no disponible en esta build."); return; }
@@ -3540,7 +3720,7 @@
         const res = await fetch("/api/library/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ track_ids: ids, mode: state.lib.analysisMode }),
+          body: JSON.stringify({ track_ids: ids, mode: state.lib.analysisMode, bpm_min: state.lib.bpmMin, bpm_max: state.lib.bpmMax }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "No se pudo iniciar el análisis.");
@@ -3900,7 +4080,29 @@
       drawWaveform();
     }
 
+    function _overviewTime(clientX) {
+      const d = state.lib.selectedDetail;
+      const audio = $("lib-audio");
+      if (!d || !audio) return null;
+      const dur = d.duration_sec || audio.duration || 0;
+      if (!(dur > 0)) return null;
+      const rect = $("wave-overview-wrap").getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return frac * dur;
+    }
+
     $("wave-overview-wrap").addEventListener("mousedown", (e) => {
+      const lp = state.lib.loop;
+      if (lp.active) {
+        const t = _overviewTime(e.clientX);
+        if (t == null) return;
+        lp.selecting = true;
+        lp.start = t;
+        lp.end = t;
+        _renderLoopInfo();
+        drawWaveform();
+        return;
+      }
       state.lib.overviewDragging = true;
       _seekFromOverview(e.clientX);
     });
@@ -3920,6 +4122,12 @@
     });
 
     window.addEventListener("mousemove", (e) => {
+      const lp = state.lib.loop;
+      if (lp.active && lp.selecting) {
+        const t = _overviewTime(e.clientX);
+        if (t != null) { lp.end = t; _renderLoopInfo(); drawWaveform(); }
+        return;
+      }
       if (state.lib.overviewDragging) {
         _seekFromOverview(e.clientX);
         return;
@@ -3942,6 +4150,15 @@
     window.addEventListener("mouseup", () => {
       state.lib.dragging = false;
       state.lib.overviewDragging = false;
+      const lp = state.lib.loop;
+      if (lp.active && lp.selecting) {
+        lp.selecting = false;
+        if (lp.start != null && lp.end != null && lp.end < lp.start) {
+          const tmp = lp.start; lp.start = lp.end; lp.end = tmp;
+        }
+        _renderLoopInfo();
+        drawWaveform();
+      }
     });
 
     // Atajos de teclado en RBXport: Espacio = Play/Pausa, ← / → = ±5 s
@@ -4061,6 +4278,7 @@
         setOrg(cfg.org_mode === "single" ? "single" : "playlist", false);
         setScFallback(cfg.allow_soundcloud_fallback !== false);
         setQualityMode(cfg.quality_mode === "prefer_320" ? "prefer_320" : "direct", false);
+        setBpmRange(cfg.bpm_min != null ? cfg.bpm_min : 70, cfg.bpm_max != null ? cfg.bpm_max : 180, false);
         const match = document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"][data-br="${cfg.mp3_bitrate}"]`)
           || document.querySelector(`#format-chips .chip[data-fmt="${cfg.audio_format}"]`);
         if (match) pickFormat(match);

@@ -8,6 +8,28 @@ import threading
 import webbrowser
 
 
+def _set_windows_app_id_and_icon() -> str | None:
+    """AppUserModelID propio (barra de tareas no agrupa con el icono viejo)
+    y ruta al gato.ico empaquetado para el icono de la ventana."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "MonchiHub.YTtoMP3"
+            )
+        except Exception:
+            pass
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "gato.ico")
+    candidates.append(Path(__file__).resolve().parent / "assets" / "gato.ico")
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    return None
+
+
 def _setup_bundled_bins() -> None:
     """Añade binarios empaquetados (ffmpeg.exe, ffprobe.exe, deno.exe) al PATH."""
     roots: list[Path] = []
@@ -102,6 +124,7 @@ def main() -> None:
     window_created = False
     try:
         window_api = WindowApi()
+        _icon = _set_windows_app_id_and_icon()
         win = webview_mod.create_window(
             "YT to MP3 — MonchiHub",
             url=url,
@@ -116,7 +139,10 @@ def main() -> None:
         window_api._window = win
         RUNTIME._webview_window = win
         window_created = True
-        webview_mod.start()
+        try:
+            webview_mod.start(icon=_icon) if _icon else webview_mod.start()
+        except TypeError:
+            webview_mod.start()
     except Exception:
         # Si la ventana ya llegó a crearse, cualquier excepción al cerrar es de
         # teardown de WebView2/WinForms: nunca debemos reabrir en el navegador.
