@@ -1,6 +1,6 @@
 {
   "version": "1.9.5",
-  "date": "2026-12-16",
+  "date": "2026-12-17",
   "changes": [
     "En RBXport (Waveform y Beatgrid) ahora puedes escribir el BPM exacto a mano, con decimales, junto al botón Tap BPM: escribe el número y pulsa Enter o «Aplicar» y el beatgrid se recalcula y se guarda igual que con el tap.",
     "En «Descarga completada», cada tema de «Incidencias y otra fuente» (dudoso/no-320) tiene botón «Escuchar» para oír el archivo descargado tal cual desde la propia app, con pausa, progreso y tiempo, y comprobar si corresponde antes de cambiar el enlace."
