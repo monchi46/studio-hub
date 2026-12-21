@@ -196,10 +196,17 @@ export function renderEditorFrame(
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, w, h);
 
-  // Active video/image clip at timeSec
-  const visualClip = project.clips.find(
-    (c) => c.track === "video" && timeSec >= c.start && timeSec < c.start + c.duration
-  );
+  // Active video/image clip at timeSec (incluye borde final para no parpadear a negro al acabar)
+  const visualClip =
+    project.clips.find(
+      (c) => c.track === "video" && timeSec >= c.start && timeSec < c.start + c.duration
+    ) ??
+    project.clips.find(
+      (c) =>
+        c.track === "video" &&
+        timeSec >= c.start &&
+        Math.abs(timeSec - (c.start + c.duration)) <= 0.06
+    );
 
   if (visualClip && visualClip.mediaId) {
     const rel = timeSec - visualClip.start;

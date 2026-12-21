@@ -175,6 +175,7 @@ export function EditorWorkspacePage() {
 
   // Refs for media sources, canvas, timeline scroll, and Web Audio playback
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoPoolRef = useRef<HTMLDivElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
@@ -205,6 +206,7 @@ export function EditorWorkspacePage() {
 
   // Mobile scroll guard (so programmatic centering never fights finger scroll)
   const progScrollUntilRef = useRef<number>(0);
+  const userScrubbingTimelineRef = useRef<boolean>(false);
   const pinchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartDistRef = useRef<number>(0);
   const pinchStartPpsRef = useRef<number>(56);
@@ -240,13 +242,19 @@ export function EditorWorkspacePage() {
       });
       sourcesRef.current.images.set(asset.id, img);
     } else if (asset.kind === "video") {
+      const prevVid = sourcesRef.current.videos.get(asset.id);
+      if (prevVid && prevVid.parentNode) prevVid.parentNode.removeChild(prevVid);
+
       const vid = document.createElement("video");
       vid.muted = true;
       vid.playsInline = true;
       vid.setAttribute("playsinline", "");
       vid.setAttribute("webkit-playsinline", "");
-      vid.preload = "metadata";
+      vid.preload = "auto";
       vid.src = url;
+      if (videoPoolRef.current) {
+        videoPoolRef.current.appendChild(vid);
+      }
       vid.load();
       await new Promise<void>((resolve) => {
         let settled = false;
@@ -260,6 +268,24 @@ export function EditorWorkspacePage() {
         vid.addEventListener("loadedmetadata", done, { once: true });
         vid.addEventListener("loadeddata", done, { once: true });
         vid.addEventListener("error", done, { once: true });
+      });
+      // Nudge first frame decode so preview is immediately visible on iOS Safari
+      try {
+        if (vid.readyState < 2 && Number.isFinite(vid.duration) && vid.duration > 0.05) {
+          vid.currentTime = 0.01;
+        }
+      } catch {
+        // ignore
+      }
+      vid.addEventListener("seeked", () => {
+        if (!isPlayingRef.current) {
+          const canvas = previewCanvasRef.current;
+          const proj = projectRef.current;
+          if (canvas && proj) {
+            const ctx = canvas.getContext("2d");
+            if (ctx) renderEditorFrame(ctx, proj, sourcesRef.current, playheadRef.current);
+          }
+        }
       });
       sourcesRef.current.videos.set(asset.id, vid);
       if (blob.size <= 35 * 1024 * 1024) {
@@ -379,28 +405,25 @@ export function EditorWorkspacePage() {
     [project, selectedClipId]
   );
 
-  // Render preview canvas at current playhead
-  const paintPreviewAt = useCallback((t: number) => {
-    const canvas = previewCanvasRef.current;
+  // Sync active <video> element(s) for smooth playback or scrubbing
+  const syncActiveVideo = useCallback((t: number, playing: boolean) => {
     const proj = projectRef.current;
-    if (!canvas || !proj) return;
-    const dims = ASPECT_DIMENSIONS[proj.aspectRatio];
-    // Preview canvas at half-res (540p) for ultra-smooth 60fps on iPhone
-    const pw = Math.round(dims.w / 2);
-    const ph = Math.round(dims.h / 2);
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw;
-      canvas.height = ph;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    // Sync active video element if not playing (scrubbing)
+    if (!proj) return;
     const activeVidClip = proj.clips.find(
       (c) => c.track === "video" && t >= c.start && t < c.start + c.duration
     );
-    if (activeVidClip && activeVidClip.mediaId && !activeVidClip.reversed) {
-      const vid = sourcesRef.current.videos.get(activeVidClip.mediaId);
+    const activeMediaId =
+      activeVidClip && !activeVidClip.reversed ? activeVidClip.mediaId : undefined;
+
+    for (const [mid, vid] of sourcesRef.current.videos.entries()) {
+      if (mid !== activeMediaId) {
+        if (!vid.paused) vid.pause();
+        vid.muted = true;
+      }
+    }
+
+    if (activeVidClip && activeMediaId) {
+      const vid = sourcesRef.current.videos.get(activeMediaId);
       if (vid) {
         const srcTime = Math.max(
           0,
@@ -409,30 +432,90 @@ export function EditorWorkspacePage() {
             activeVidClip.trimStart + (t - activeVidClip.start) * (activeVidClip.speed || 1)
           )
         );
-        if (Math.abs(vid.currentTime - srcTime) > 0.04) {
-          try {
-            vid.currentTime = srcTime;
-          } catch {
-            // ignore
+
+        if (playing) {
+          const targetRate = activeVidClip.speed || 1;
+          if (Math.abs(vid.playbackRate - targetRate) > 0.01) {
+            vid.playbackRate = targetRate;
+          }
+          // Si Web Audio no decodificó el audio de este vídeo, usar el audio nativo del <video>
+          const hasWebAudio = audioBuffersRef.current.has(activeMediaId);
+          vid.muted = hasWebAudio || activeVidClip.volume <= 0.01;
+          vid.volume = Math.max(0, Math.min(1, activeVidClip.volume));
+
+          if (Math.abs(vid.currentTime - srcTime) > 0.32) {
+            try {
+              vid.currentTime = srcTime;
+            } catch {
+              // ignore
+            }
+          }
+          if (vid.paused) {
+            void vid.play().catch(() => {
+              // Si Safari bloquea audio nativo sin mute, reintentar en mute para que al menos el vídeo reproduzca
+              vid.muted = true;
+              void vid.play().catch(() => undefined);
+            });
+          }
+        } else {
+          if (!vid.paused) vid.pause();
+          vid.muted = true;
+          if (Math.abs(vid.currentTime - srcTime) > 0.04) {
+            try {
+              vid.currentTime = srcTime;
+            } catch {
+              // ignore
+            }
           }
         }
       }
     }
-
-    renderEditorFrame(ctx, proj, sourcesRef.current, t);
   }, []);
 
+  // Render preview canvas at current playhead
+  const paintPreviewAt = useCallback(
+    (t: number) => {
+      const canvas = previewCanvasRef.current;
+      const proj = projectRef.current;
+      if (!canvas || !proj) return;
+      const dims = ASPECT_DIMENSIONS[proj.aspectRatio];
+      // Preview canvas at half-res (540p) for ultra-smooth 60fps on iPhone
+      const pw = Math.round(dims.w / 2);
+      const ph = Math.round(dims.h / 2);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      syncActiveVideo(t, isPlayingRef.current);
+      renderEditorFrame(ctx, proj, sourcesRef.current, t);
+    },
+    [syncActiveVideo]
+  );
+
   useEffect(() => {
-    paintPreviewAt(playhead);
+    if (!isPlayingRef.current) {
+      paintPreviewAt(playhead);
+    }
   }, [project, playhead, paintPreviewAt]);
 
-  // Stop Web Audio & playback loop
+  // Stop Web Audio, videos & playback loop
   const stopPlayback = useCallback(() => {
     setIsPlaying(false);
     isPlayingRef.current = false;
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+    }
+    for (const vid of sourcesRef.current.videos.values()) {
+      try {
+        if (!vid.paused) vid.pause();
+        vid.muted = true;
+      } catch {
+        // ignore
+      }
     }
     for (const node of activeNodesRef.current) {
       try {
@@ -451,13 +534,13 @@ export function EditorWorkspacePage() {
       if (!isMobileView) return;
       const sc = timelineScrollRef.current;
       if (!sc) return;
-      progScrollUntilRef.current = performance.now() + 140;
+      progScrollUntilRef.current = performance.now() + 220;
       sc.scrollLeft = Math.max(0, t * pxPerSec);
     },
     [isMobileView, pxPerSec]
   );
 
-  // Start real playback (canvas + synced Web Audio clips)
+  // Start real playback (canvas + active <video> + synced Web Audio clips)
   const startPlayback = useCallback(() => {
     const proj = projectRef.current;
     if (!proj) return;
@@ -471,6 +554,11 @@ export function EditorWorkspacePage() {
     const startAt = playheadRef.current >= dur - 0.05 ? 0 : playheadRef.current;
     setPlayhead(startAt);
     playheadRef.current = startAt;
+
+    // Iniciar vídeo activo dentro del gesto directo del usuario (obligatorio en iOS Safari)
+    isPlayingRef.current = true;
+    setIsPlaying(true);
+    syncActiveVideo(startAt, true);
 
     // Schedule Web Audio clips
     const Ctx =
@@ -526,8 +614,6 @@ export function EditorWorkspacePage() {
       }
     }
 
-    setIsPlaying(true);
-    isPlayingRef.current = true;
     playStartWallRef.current = performance.now();
     playStartSecRef.current = startAt;
 
@@ -538,9 +624,9 @@ export function EditorWorkspacePage() {
       if (t >= dur) {
         setPlayhead(dur);
         playheadRef.current = dur;
+        stopPlayback();
         paintPreviewAt(dur);
         syncMobileScrollToTime(dur);
-        stopPlayback();
         return;
       }
       setPlayhead(t);
@@ -550,7 +636,7 @@ export function EditorWorkspacePage() {
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-  }, [paintPreviewAt, showToast, stopPlayback, syncMobileScrollToTime]);
+  }, [paintPreviewAt, showToast, stopPlayback, syncActiveVideo, syncMobileScrollToTime]);
 
   const togglePlay = useCallback(() => {
     if (isPlayingRef.current) stopPlayback();
@@ -1224,7 +1310,10 @@ export function EditorWorkspacePage() {
   const handleMobileTimelineScroll = () => {
     if (!isMobileView) return;
     if (performance.now() < progScrollUntilRef.current) return;
-    if (isPlayingRef.current) stopPlayback();
+    if (isPlayingRef.current) {
+      if (!userScrubbingTimelineRef.current) return;
+      stopPlayback();
+    }
     const sc = timelineScrollRef.current;
     if (!sc) return;
     const t = Math.max(0, Math.min(Math.max(totalDuration, 0.01), sc.scrollLeft / pxPerSec));
@@ -1848,6 +1937,21 @@ export function EditorWorkspacePage() {
 
   return (
     <div className="ed-shell">
+      {/* Pool oculto en DOM para que Safari iOS decodifique los <video> al pintarlos en canvas */}
+      <div
+        ref={videoPoolRef}
+        aria-hidden="true"
+        style={{
+          position: "fixed",
+          left: "-9999px",
+          top: 0,
+          width: "2px",
+          height: "2px",
+          opacity: 0.001,
+          pointerEvents: "none",
+          overflow: "hidden",
+        }}
+      />
       {/* Hidden file inputs */}
       <input
         ref={fileInputRef}
@@ -2276,13 +2380,29 @@ export function EditorWorkspacePage() {
         <div
           ref={timelineScrollRef}
           onScroll={handleMobileTimelineScroll}
+          onTouchStart={() => {
+            userScrubbingTimelineRef.current = true;
+          }}
+          onTouchEnd={() => {
+            userScrubbingTimelineRef.current = false;
+          }}
+          onTouchCancel={() => {
+            userScrubbingTimelineRef.current = false;
+          }}
           onPointerDown={(e) => {
+            userScrubbingTimelineRef.current = true;
             handleTimelinePinchDown(e);
             if (e.target === e.currentTarget) setSelectedClipId(null);
           }}
           onPointerMove={handleTimelinePinchMove}
-          onPointerUp={handleTimelinePinchUp}
-          onPointerCancel={handleTimelinePinchUp}
+          onPointerUp={(e) => {
+            userScrubbingTimelineRef.current = false;
+            handleTimelinePinchUp(e);
+          }}
+          onPointerCancel={(e) => {
+            userScrubbingTimelineRef.current = false;
+            handleTimelinePinchUp(e);
+          }}
           className="ed-tl-scroll"
         >
           <div
