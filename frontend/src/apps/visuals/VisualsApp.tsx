@@ -48,9 +48,22 @@ interface BeatPresetPayload {
   coverUrl?: string | null;
   collaboratorsInstagram?: string[];
   styleTags?: string[];
+  bpm?: number | null;
+  musicalKey?: string | null;
 }
 
-type TemplateId = "gatito" | "untitled-light" | "untitled-dark" | "aura-side" | "minimal" | "untitled-player" | "preview-movil";
+type TemplateId =
+  | "gatito"
+  | "untitled-light"
+  | "untitled-dark"
+  | "punto"
+  | "linea"
+  | "tipografia"
+  | "pasos"
+  | "aura-side"
+  | "minimal"
+  | "untitled-player"
+  | "preview-movil";
 type FontPresetId = "untitled" | "jetbrains" | "inter" | "space" | "plex" | "serif" | "system";
 type ClipDuration = number;
 type ExportFps = 30 | 60;
@@ -63,8 +76,9 @@ const CANVAS_H = 1920;
 const RIBBON_POINTS = 64;
 const RIBBON_X = new Float32Array(RIBBON_POINTS);
 const RIBBON_Y = new Float32Array(RIBBON_POINTS);
-const WAVE_PEAK_COUNT = 140;
+const WAVE_PEAK_COUNT = 240;
 const AURA_SIDE_BARS = 18;
+const MONO_VISUAL_FONT = "'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace";
 
 const FONT_PRESETS: { id: FontPresetId; label: string; family: string }[] = [
   // UntitledSans es la fuente principal del hub (kit untitled, ya vendada
@@ -152,6 +166,30 @@ const LAYOUT_ANCHORS: Record<
     wave: { x: 540, y: 960 },
     timecode: { x: 540, y: 1180 },
     pill: { x: 540, y: 1732 },
+  },
+  punto: {
+    wave: { x: 540, y: 940 },
+    title: { x: 72, y: 1520 },
+    handle: { x: 72, y: 1640 },
+    timecode: { x: 1008, y: 148 },
+  },
+  linea: {
+    title: { x: 72, y: 190 },
+    handle: { x: 72, y: 292 },
+    wave: { x: 540, y: 960 },
+    timecode: { x: 72, y: 1210 },
+  },
+  tipografia: {
+    title: { x: 56, y: 440 },
+    handle: { x: 64, y: 800 },
+    wave: { x: 540, y: 1440 },
+    timecode: { x: 64, y: 1620 },
+  },
+  pasos: {
+    controls: { x: 540, y: 680 },
+    wave: { x: 540, y: 1060 },
+    title: { x: 72, y: 1520 },
+    handle: { x: 72, y: 1640 },
   },
 };
 
@@ -261,7 +299,7 @@ function extractDominantRgb(img: HTMLImageElement): string {
   return "245, 158, 11";
 }
 
-/** Calcula picos normalizados [0.08..1.0] de toda la canción para el selector visual de recorte. */
+/** Calcula picos+RMS normalizados [0.06..1.0] de toda la canción para la onda exacta del beat. */
 async function computeFullWaveformPeaks(file: File, numPeaks = WAVE_PEAK_COUNT): Promise<number[]> {
   const ctx = new AudioContext();
   try {
@@ -269,26 +307,127 @@ async function computeFullWaveformPeaks(file: File, numPeaks = WAVE_PEAK_COUNT):
     const audioBuf = await ctx.decodeAudioData(buf);
     const ch0 = audioBuf.getChannelData(0);
     const step = Math.max(1, Math.floor(ch0.length / numPeaks));
-    const peaks: number[] = [];
+    const values: number[] = [];
     let maxVal = 0.001;
 
     for (let i = 0; i < numPeaks; i++) {
       const start = i * step;
       const end = Math.min(ch0.length, start + step);
       let peak = 0;
-      const stride = Math.max(1, Math.floor((end - start) / 48));
+      let sumSq = 0;
+      let count = 0;
+      const stride = Math.max(1, Math.floor((end - start) / 64));
       for (let j = start; j < end; j += stride) {
-        const abs = Math.abs(ch0[j]);
+        const s = ch0[j];
+        const abs = Math.abs(s);
         if (abs > peak) peak = abs;
+        sumSq += s * s;
+        count++;
       }
-      if (peak > maxVal) maxVal = peak;
-      peaks.push(peak);
+      const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+      const combined = peak * 0.65 + rms * 0.35;
+      if (combined > maxVal) maxVal = combined;
+      values.push(combined);
     }
 
-    return peaks.map((p) => Math.max(0.08, Math.min(1, p / maxVal)));
+    return values.map((v) => Math.max(0.06, Math.min(1, v / maxVal)));
   } finally {
     await ctx.close().catch(() => undefined);
   }
+}
+
+/** Devuelve la onda exacta correspondiente al fragmento [startOffset, startOffset + clipDuration]. */
+function sampleClipWave(
+  waveformPeaks: number[],
+  startOffset: number,
+  clipDuration: number,
+  audioDuration: number,
+  barCount: number
+): number[] {
+  const out = new Array<number>(barCount);
+  if (waveformPeaks.length === 0) {
+    for (let i = 0; i < barCount; i++) out[i] = 0.12;
+    return out;
+  }
+  const totalDur = audioDuration > 0 ? audioDuration : Math.max(1, clipDuration);
+  const clipStartRatio = Math.max(0, Math.min(0.99, startOffset / totalDur));
+  const clipEndRatio = Math.max(
+    clipStartRatio + 0.01,
+    Math.min(1, (startOffset + clipDuration) / totalDur)
+  );
+  const lastIdx = waveformPeaks.length - 1;
+  for (let i = 0; i < barCount; i++) {
+    const t = barCount > 1 ? i / (barCount - 1) : 0;
+    const ratio = clipStartRatio + t * (clipEndRatio - clipStartRatio);
+    const exactIdx = ratio * lastIdx;
+    const i0 = Math.floor(exactIdx);
+    const i1 = Math.min(lastIdx, i0 + 1);
+    const frac = exactIdx - i0;
+    out[i] = waveformPeaks[i0] * (1 - frac) + waveformPeaks[i1] * frac;
+  }
+  return out;
+}
+
+/** Amplitud real [0..1] en el instante actual, leyendo time-domain real si existe y si no el pico exacto de la onda. */
+function sampleRealAmplitude(
+  clipWave: number[],
+  progress: number,
+  customTimeDomain?: Float32Array,
+  analyser?: AnalyserNode | null,
+  liveTdBuf?: Float32Array<ArrayBuffer>
+): number {
+  let waveAmp = 0.12;
+  if (clipWave.length > 0) {
+    const idx = Math.min(clipWave.length - 1, Math.max(0, Math.round(progress * (clipWave.length - 1))));
+    waveAmp = clipWave[idx];
+  }
+
+  let td: Float32Array | null = null;
+  if (customTimeDomain && customTimeDomain.length > 0) {
+    td = customTimeDomain;
+  } else if (analyser && liveTdBuf) {
+    analyser.getFloatTimeDomainData(liveTdBuf);
+    td = liveTdBuf;
+  }
+
+  if (td && td.length > 0) {
+    let sumSq = 0;
+    for (let i = 0; i < td.length; i++) {
+      sumSq += td[i] * td[i];
+    }
+    const rms = Math.sqrt(sumSq / td.length);
+    if (rms > 0.002) {
+      const liveNorm = Math.min(1, rms * 3.2);
+      return Math.min(1, liveNorm * 0.72 + waveAmp * 0.28);
+    }
+  }
+  return waveAmp;
+}
+
+/** Divide el título del beat en dos líneas equilibradas para la plantilla Tipografía. */
+function splitTitleTwoLines(raw: string): [string, string] {
+  const clean = (raw || "UNTITLED BEAT").trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) {
+    if (clean.length <= 8) return [clean.toUpperCase(), ""];
+    const mid = Math.ceil(clean.length / 2);
+    return [clean.slice(0, mid).toUpperCase(), clean.slice(mid).toUpperCase()];
+  }
+  let bestSplit = 1;
+  let bestDiff = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const a = words.slice(0, i).join(" ");
+    const b = words.slice(i).join(" ");
+    const diff = Math.abs(a.length - b.length);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSplit = i;
+    }
+  }
+  return [
+    words.slice(0, bestSplit).join(" ").toUpperCase(),
+    words.slice(bestSplit).join(" ").toUpperCase(),
+  ];
 }
 
 function drawVerticalRibbonWave(
@@ -380,61 +519,63 @@ function drawInstagramPills(
   handles: string[],
   fontFamily: string,
   light = false,
-  centerY = CANVAS_H - 204
+  centerY = CANVAS_H - 204,
+  align: "center" | "left" = "center",
+  leftX = 72
 ) {
   const list = handles.filter(Boolean).slice(0, 5);
   if (list.length === 0) return;
   ctx.save();
-  ctx.font = `600 38px ${fontFamily}`;
-  const pillH = 72;
-  const gap = 18;
-  const maxRowW = CANVAS_W - 96;
-  const widths = list.map((h) => 30 + 42 + 14 + ctx.measureText(`@${h}`).width + 30);
+  ctx.font = `600 34px ${fontFamily}`;
+  const pillH = 66;
+  const gap = 16;
+  const maxRowW = align === "left" ? CANVAS_W - leftX - 72 : CANVAS_W - 96;
+  const widths = list.map((h) => 24 + 36 + 12 + ctx.measureText(`@${h}`).width + 26);
   const rows: number[][] = [];
-  let row: number[] = []; let rowW = 0;
+  let row: number[] = [];
+  let rowW = 0;
   widths.forEach((w, i) => {
     const add = row.length ? gap + w : w;
-    if (row.length && rowW + add > maxRowW) { rows.push(row); row = [i]; rowW = w; }
-    else { row.push(i); rowW += add; }
+    if (row.length && rowW + add > maxRowW) {
+      rows.push(row);
+      row = [i];
+      rowW = w;
+    } else {
+      row.push(i);
+      rowW += add;
+    }
   });
   if (row.length) rows.push(row);
-  const totalH = rows.length * pillH + (rows.length - 1) * 16;
-  let y = centerY - totalH / 2;
+  const totalH = rows.length * pillH + (rows.length - 1) * 14;
+  let y = align === "left" ? centerY - pillH / 2 : centerY - totalH / 2;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   for (const r of rows) {
     const rowTotal = r.reduce((a, i) => a + widths[i], 0) + gap * (r.length - 1);
-    let x = (CANVAS_W - rowTotal) / 2;
+    let x = align === "left" ? leftX : (CANVAS_W - rowTotal) / 2;
     for (const i of r) {
-      const h = list[i]; const w = widths[i];
-      ctx.fillStyle = light ? "rgba(255,255,255,0.88)" : "rgba(24,24,27,0.88)";
-      ctx.strokeStyle = light ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.18)";
+      const h = list[i];
+      const w = widths[i];
+      ctx.fillStyle = light ? "rgba(255,255,255,0.88)" : "#262626";
+      ctx.strokeStyle = light ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.14)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.roundRect(x, y, w, pillH, pillH / 2);
       ctx.fill();
       ctx.stroke();
-      // Logo oficial de Instagram, tal cual (asset embebido, sin redibujar)
-      const ix = x + 30; const iy = y + pillH / 2 - 21;
+      // Logo oficial de Instagram exacto (asset embebido, sin trazos extra encima)
+      const ix = x + 24;
+      const iy = y + pillH / 2 - 18;
       const glyph = getInstagramGlyphImg();
       if (glyph.complete && glyph.naturalWidth > 0) {
-        ctx.drawImage(glyph, ix, iy, 42, 42);
+        ctx.drawImage(glyph, ix, iy, 36, 36);
       }
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(ix + 21, y + pillH / 2, 9, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.arc(ix + 32.5, y + pillH / 2 - 11.5, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.font = `600 38px ${fontFamily}`;
-      ctx.fillStyle = light ? "#111" : "#fff";
-      ctx.fillText(`@${h}`, ix + 42 + 14, y + pillH / 2 + 2);
+      ctx.font = `600 34px ${fontFamily}`;
+      ctx.fillStyle = light ? "#111" : "#ffffff";
+      ctx.fillText(`@${h}`, ix + 36 + 12, y + pillH / 2 + 1);
       x += w + gap;
     }
-    y += pillH + 16;
+    y += pillH + 14;
   }
   ctx.restore();
 }
@@ -505,6 +646,8 @@ export default function VisualsApp() {
 
   const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
   const [presetCollaborators, setPresetCollaborators] = useState<string[]>([]);
+  const [presetBpm, setPresetBpm] = useState<number | null>(null);
+  const [presetKey, setPresetKey] = useState<string | null>(null);
   // Instagram del autor (dueño del beat): sale en el visual además de los
   // colaboradores. Fuente real: instagram_handle del perfil (core.users).
   const [authorInstagram, setAuthorInstagram] = useState<string>("");
@@ -672,6 +815,8 @@ export default function VisualsApp() {
       setSelectedProjectId(preset.projectId);
       setSelectedTrackId(preset.trackId);
       setPresetCollaborators(preset.collaboratorsInstagram ?? []);
+      setPresetBpm(preset.bpm ?? null);
+      setPresetKey(preset.musicalKey ?? null);
       try {
         const res = await fetch(preset.audioUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -799,6 +944,8 @@ export default function VisualsApp() {
   }, []);
 
   const selectedBeatTrack = projectTracks.find((t) => t.id === selectedTrackId);
+  const beatBpm = selectedBeatTrack?.bpm ?? presetBpm ?? null;
+  const beatKey = selectedBeatTrack?.musical_key ?? presetKey ?? null;
 
   // Pastillas Instagram del visual: autor primero, luego colaboradores,
   // sin repetir si el autor también está entre los colaboradores. Si el
@@ -1014,6 +1161,375 @@ export default function VisualsApp() {
       if (!ctx) return;
 
       const analyser = analyserRef.current;
+
+      if (
+        template === "punto" ||
+        template === "linea" ||
+        template === "tipografia" ||
+        template === "pasos"
+      ) {
+        const bgHex = customBg || "#1a1a1a";
+        const accentHex = customAccent || "#f5c518";
+        const progress = Math.min(1, Math.max(0, timeSec / Math.max(1, clipDuration)));
+        const currentTotalSec = startOffset + Math.max(0, timeSec);
+        const totalDurationSec = audioDuration > 0 ? audioDuration : clipDuration;
+        const cleanTitle = (title || "UNTITLED BEAT").trim();
+        const fallbackHandleText = signatureHandle ? `@${signatureHandle}` : handle || "@monchihub";
+
+        ctx.fillStyle = bgHex;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        if (template === "punto") {
+          // 1. Punto: onda exacta en el centro (blanco/gris), punto amarillo que viaja y late con amplitud real
+          const barCount = 84;
+          const clipWave = sampleClipWave(
+            waveformPeaks,
+            startOffset,
+            clipDuration,
+            audioDuration,
+            barCount
+          );
+          const realAmp = sampleRealAmplitude(
+            clipWave,
+            progress,
+            customTimeDomain,
+            analyser,
+            liveTdRef.current
+          );
+
+          // BPM pequeño arriba a la derecha en monoespaciada gris
+          if (beatBpm) {
+            ctx.save();
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 28px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(
+              `${Math.round(beatBpm)} BPM`,
+              1008 + layoutOff("timecode").x,
+              148 + layoutOff("timecode").y
+            );
+            ctx.restore();
+          }
+
+          // Onda exacta centrada (reproducido blanco, resto gris oscuro)
+          const marginX = 72;
+          const totalW = CANVAS_W - marginX * 2;
+          const barW = 6;
+          const gap = (totalW - barCount * barW) / Math.max(1, barCount - 1);
+          const startX = marginX + layoutOff("wave").x;
+          const centerY = 940 + layoutOff("wave").y;
+          const maxBarH = 270 * Math.max(0.6, intensity);
+
+          for (let i = 0; i < barCount; i++) {
+            const amp = clipWave[i];
+            const barH = Math.max(12, amp * maxBarH);
+            const bx = startX + i * (barW + gap);
+            const played = i / Math.max(1, barCount - 1) <= progress;
+            ctx.fillStyle = played ? "#ffffff" : "#343438";
+            ctx.beginPath();
+            ctx.roundRect(bx, centerY - barH / 2, barW, barH, 3);
+            ctx.fill();
+          }
+
+          // Punto amarillo viajando sobre la onda y latiendo con la amplitud real
+          const dotX = startX + progress * totalW;
+          const dotR = 14 + realAmp * 22 * Math.max(0.6, intensity);
+          ctx.save();
+          ctx.fillStyle = accentHex;
+          ctx.beginPath();
+          ctx.arc(dotX, centerY, dotR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Nombre del beat y pastillas @ abajo a la izquierda
+          const tx = 72 + layoutOff("title").x;
+          const ty = 1520 + layoutOff("title").y;
+          ctx.save();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `700 58px ${activeFont}`;
+          ctx.fillText(cleanTitle.slice(0, 28), tx, ty);
+          ctx.restore();
+
+          const hy = 1612 + layoutOff("handle").y;
+          const hx = 72 + layoutOff("handle").x;
+          if (instagramHandles.length > 0) {
+            drawInstagramPills(ctx, instagramHandles, activeFont, false, hy, "left", hx);
+          } else if (showWatermark) {
+            ctx.save();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 30px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(fallbackHandleText, hx, hy);
+            ctx.restore();
+          }
+          return;
+        }
+
+        if (template === "linea") {
+          // 2. Línea: la línea es la onda entera de borde a borde (amarillo reproducido, gris resto)
+          const points = 168;
+          const clipWave = sampleClipWave(
+            waveformPeaks,
+            startOffset,
+            clipDuration,
+            audioDuration,
+            points
+          );
+
+          // Nombre y @ arriba a la izquierda
+          const tx = 72 + layoutOff("title").x;
+          const ty = 196 + layoutOff("title").y;
+          ctx.save();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `700 58px ${activeFont}`;
+          ctx.fillText(cleanTitle.slice(0, 28), tx, ty);
+          ctx.restore();
+
+          const hy = 286 + layoutOff("handle").y;
+          const hx = 72 + layoutOff("handle").x;
+          if (instagramHandles.length > 0) {
+            drawInstagramPills(ctx, instagramHandles, activeFont, false, hy, "left", hx);
+          } else if (showWatermark) {
+            ctx.save();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 30px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(fallbackHandleText, hx, hy);
+            ctx.restore();
+          }
+
+          // Onda continua de borde a borde (x = 0..CANVAS_W)
+          const centerY = 960 + layoutOff("wave").y;
+          const maxAmp = 210 * Math.max(0.6, intensity);
+          const playX = progress * CANVAS_W;
+
+          const strokeWaveLine = (strokeColor: string, clipX0: number, clipX1: number) => {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(clipX0, 0, Math.max(0, clipX1 - clipX0), CANVAS_H);
+            ctx.clip();
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = Math.max(3, 5 * strokeScale);
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            for (let i = 0; i < points; i++) {
+              const x = (i / (points - 1)) * CANVAS_W;
+              const sign = i % 2 === 0 ? -1 : 1;
+              const y = centerY + sign * clipWave[i] * maxAmp;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.restore();
+          };
+
+          strokeWaveLine("#4a4a50", playX, CANVAS_W);
+          strokeWaveLine(accentHex, 0, playX);
+
+          // Tiempo 0:00 / duración debajo de la onda en monoespaciada gris
+          if (showTimecode) {
+            ctx.save();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 30px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(
+              `${formatTimecodeShort(currentTotalSec)} / ${formatTimecodeShort(totalDurationSec)}`,
+              72 + layoutOff("timecode").x,
+              1230 + layoutOff("timecode").y
+            );
+            ctx.restore();
+          }
+          return;
+        }
+
+        if (template === "tipografia") {
+          // 3. Tipografía: nombre gigante en 2 líneas pegado a la izquierda, respirando con amplitud real
+          const barCount = 96;
+          const clipWave = sampleClipWave(
+            waveformPeaks,
+            startOffset,
+            clipDuration,
+            audioDuration,
+            barCount
+          );
+          const realAmp = sampleRealAmplitude(
+            clipWave,
+            progress,
+            customTimeDomain,
+            analyser,
+            liveTdRef.current
+          );
+          const [line1, line2] = splitTitleTwoLines(cleanTitle);
+          const breathScale = 1 + realAmp * 0.05 * Math.max(0.6, intensity);
+
+          ctx.save();
+          const tx = 52 + layoutOff("title").x;
+          const ty = 440 + layoutOff("title").y;
+          ctx.translate(tx, ty);
+          ctx.scale(breathScale, breathScale);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `700 156px ${activeFont}`;
+          ctx.fillText(line1, 0, 0);
+          if (line2) {
+            ctx.fillText(line2, 0, 152);
+          }
+          ctx.restore();
+
+          // @ debajo en monoespaciada y/o pastillas oficiales de Instagram
+          const hx = 64 + layoutOff("handle").x;
+          const hy = (line2 ? 730 : 590) + layoutOff("handle").y;
+          if (instagramHandles.length > 0) {
+            drawInstagramPills(ctx, instagramHandles, MONO_VISUAL_FONT, false, hy, "left", hx);
+          } else if (showWatermark) {
+            ctx.save();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 32px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(fallbackHandleText, hx, hy);
+            ctx.restore();
+          }
+
+          // Onda exacta fina en la parte baja (amarillo/gris)
+          const marginX = 64;
+          const totalW = CANVAS_W - marginX * 2;
+          const barW = 4;
+          const gap = (totalW - barCount * barW) / Math.max(1, barCount - 1);
+          const startX = marginX + layoutOff("wave").x;
+          const waveY = 1440 + layoutOff("wave").y;
+          const maxBarH = 128 * Math.max(0.6, intensity);
+
+          for (let i = 0; i < barCount; i++) {
+            const barH = Math.max(8, clipWave[i] * maxBarH);
+            const bx = startX + i * (barW + gap);
+            const played = i / Math.max(1, barCount - 1) <= progress;
+            ctx.fillStyle = played ? accentHex : "#343438";
+            ctx.beginPath();
+            ctx.roundRect(bx, waveY - barH / 2, barW, barH, 2);
+            ctx.fill();
+          }
+
+          // Abajo: «BPM · key» + punto amarillo que parpadea al tempo
+          const metaParts: string[] = [];
+          if (beatBpm) metaParts.push(`${Math.round(beatBpm)} BPM`);
+          if (beatKey) metaParts.push(beatKey);
+          const tempoBpm = beatBpm && beatBpm > 30 ? beatBpm : 120;
+          const beatPhase = (currentTotalSec * (tempoBpm / 60)) % 1;
+          const tempoPulse = Math.pow(1 - beatPhase, 3);
+          const metaX = 64 + layoutOff("timecode").x;
+          const metaY = 1620 + layoutOff("timecode").y;
+
+          ctx.save();
+          // Punto amarillo parpadeando al tempo
+          ctx.globalAlpha = 0.22 + tempoPulse * 0.78;
+          ctx.fillStyle = accentHex;
+          ctx.beginPath();
+          ctx.arc(metaX + 12, metaY, 9 + tempoPulse * 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+
+          if (metaParts.length > 0) {
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 30px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(metaParts.join(" · "), metaX + 38, metaY + 1);
+          }
+          ctx.restore();
+          return;
+        }
+
+        if (template === "pasos") {
+          // 4. Pasos: fila de 16 cuadraditos tipo secuenciador + onda exacta debajo
+          const barCount = 84;
+          const clipWave = sampleClipWave(
+            waveformPeaks,
+            startOffset,
+            clipDuration,
+            audioDuration,
+            barCount
+          );
+
+          const tempoBpm = beatBpm && beatBpm > 30 ? beatBpm : 120;
+          const activeStep = Math.floor(Math.max(0, currentTotalSec) * (tempoBpm / 60) * 4) % 16;
+
+          const marginX = 72;
+          const totalW = CANVAS_W - marginX * 2;
+          const stepGap = 12;
+          const baseSize = (totalW - stepGap * 15) / 16;
+          const seqY = 680 + layoutOff("controls").y;
+          const seqStartX = marginX + layoutOff("controls").x;
+
+          for (let s = 0; s < 16; s++) {
+            const isCurrent = s === activeStep;
+            const isBeatHead = s % 4 === 0;
+            const size = isCurrent ? baseSize + 10 : baseSize;
+            const cx = seqStartX + s * (baseSize + stepGap) + baseSize / 2;
+            ctx.fillStyle = isCurrent
+              ? accentHex
+              : isBeatHead
+                ? "#4a4a50"
+                : "#2b2b2e";
+            ctx.beginPath();
+            ctx.roundRect(cx - size / 2, seqY - size / 2, size, size, 10);
+            ctx.fill();
+          }
+
+          // Onda exacta debajo (amarillo/gris)
+          const barW = 6;
+          const gap = (totalW - barCount * barW) / Math.max(1, barCount - 1);
+          const waveStartX = marginX + layoutOff("wave").x;
+          const waveY = 1040 + layoutOff("wave").y;
+          const maxBarH = 240 * Math.max(0.6, intensity);
+
+          for (let i = 0; i < barCount; i++) {
+            const barH = Math.max(10, clipWave[i] * maxBarH);
+            const bx = waveStartX + i * (barW + gap);
+            const played = i / Math.max(1, barCount - 1) <= progress;
+            ctx.fillStyle = played ? accentHex : "#343438";
+            ctx.beginPath();
+            ctx.roundRect(bx, waveY - barH / 2, barW, barH, 3);
+            ctx.fill();
+          }
+
+          // Nombre y @ abajo a la izquierda
+          const tx = 72 + layoutOff("title").x;
+          const ty = 1520 + layoutOff("title").y;
+          ctx.save();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `700 58px ${activeFont}`;
+          ctx.fillText(cleanTitle.slice(0, 28), tx, ty);
+          ctx.restore();
+
+          const hy = 1612 + layoutOff("handle").y;
+          const hx = 72 + layoutOff("handle").x;
+          if (instagramHandles.length > 0) {
+            drawInstagramPills(ctx, instagramHandles, activeFont, false, hy, "left", hx);
+          } else if (showWatermark) {
+            ctx.save();
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = "#8c8c8c";
+            ctx.font = `500 30px ${MONO_VISUAL_FONT}`;
+            ctx.fillText(fallbackHandleText, hx, hy);
+            ctx.restore();
+          }
+          return;
+        }
+      }
 
       if (template === "gatito") {
         ctx.drawImage(getStaticBackground(), 0, 0);
@@ -1564,6 +2080,10 @@ export default function VisualsApp() {
       startOffset,
       layout,
       strokeScale,
+      beatBpm,
+      beatKey,
+      handle,
+      showWatermark,
       template,
       title,
       waveformPeaks,
@@ -1822,6 +2342,10 @@ export default function VisualsApp() {
 
   const MOBILE_TEMPLATES: { id: TemplateId; label: string }[] = [
     { id: "gatito", label: "Gatito" },
+    { id: "punto", label: "Punto" },
+    { id: "linea", label: "Línea" },
+    { id: "tipografia", label: "Tipografía" },
+    { id: "pasos", label: "Pasos" },
     { id: "untitled-light", label: "Onda Claro" },
     { id: "untitled-dark", label: "Onda Oscuro" },
     { id: "untitled-player", label: "Desplegable Beat" },
@@ -3049,6 +3573,10 @@ export default function VisualsApp() {
                 {(
                   [
                     { id: "gatito", label: "Gatito" },
+                    { id: "punto", label: "Punto" },
+                    { id: "linea", label: "Línea" },
+                    { id: "tipografia", label: "Tipografía" },
+                    { id: "pasos", label: "Pasos" },
                     { id: "untitled-light", label: "Onda Claro" },
                     { id: "untitled-dark", label: "Onda Oscuro" },
                     { id: "untitled-player", label: "Desplegable" },

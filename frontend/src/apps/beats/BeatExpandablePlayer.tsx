@@ -814,6 +814,8 @@ export function BeatExpandablePlayer({
                       coverUrl: projectMeta?.coverUrl ?? null,
                       collaboratorsInstagram: track.collaborators_instagram ?? [],
                       styleTags: track.style_tags ?? [],
+                      bpm: track.bpm ?? null,
+                      musicalKey: track.musical_key ?? null,
                     },
                   }}
                   onClick={onClose}

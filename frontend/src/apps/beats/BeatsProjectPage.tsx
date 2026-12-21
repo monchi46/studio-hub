@@ -773,6 +773,8 @@ export default function BeatsProjectPage() {
             coverUrl: activeCoverUrl,
             collaboratorsInstagram: target.collaborators_instagram ?? [],
             styleTags: target.style_tags ?? [],
+            bpm: target.bpm ?? null,
+            musicalKey: target.musical_key ?? null,
           },
         },
       });
