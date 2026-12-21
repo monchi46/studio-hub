@@ -1,0 +1,599 @@
+/* ============================================================================
+ * MonchiHub Editor — Layout escritorio + móvil (CapCut UX, paleta MonchiHub)
+ * Tokens exactos del hub: --bg (#000), --surface (#161618), --group (#1c1c1e),
+ * --group-2 (#242426), --fill (#262629), --text (#fff), --label-2, --border,
+ * acento blanco (#fff) y rojo (#ff453a) solo en borrado/errores.
+ * ============================================================================ */
+
+.ed-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Barra superior fina */
+.ed-topbar {
+  height: 52px;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.ed-title-input {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 5px 8px;
+  min-width: 0;
+  width: 100%;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.ed-desktop-only {
+  display: inline-flex;
+}
+.ed-mobile-only {
+  display: none !important;
+}
+.ed-title-input:hover,
+.ed-title-input:focus {
+  background: var(--fill);
+  border-color: var(--border-hi);
+}
+
+.ed-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--group);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+.ed-icon-btn:hover:not(:disabled) {
+  background: var(--group-2);
+  border-color: var(--border-hi);
+}
+.ed-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.ed-icon-btn.active {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+.ed-icon-btn.danger {
+  color: #ff453a;
+  border-color: rgba(255, 69, 58, 0.28);
+}
+.ed-icon-btn.danger:hover:not(:disabled) {
+  background: rgba(255, 69, 58, 0.14);
+}
+
+.ed-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 0;
+  background: #ffffff;
+  color: #000000;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.ed-export-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.ed-export-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Área principal escritorio: Rail + Panel + Preview + Inspector */
+.ed-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 74px 290px 1fr 270px;
+  overflow: hidden;
+}
+
+/* Rail izquierdo escritorio */
+.ed-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 6px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.ed-rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--label-2);
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.ed-rail-btn:hover {
+  background: var(--group);
+  color: var(--text);
+}
+.ed-rail-btn.active {
+  background: var(--group-2);
+  border-color: var(--border-hi);
+  color: var(--text);
+}
+
+/* Panel lateral escritorio */
+.ed-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+.ed-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* Escenario central (Canvas + Transporte) */
+.ed-stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+  overflow: hidden;
+}
+.ed-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  position: relative;
+  overflow: hidden;
+}
+.ed-preview-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #000000;
+  object-fit: contain;
+}
+.ed-transport {
+  height: 46px;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* Inspector derecho escritorio */
+.ed-inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* Línea de tiempo inferior */
+.ed-timeline-wrap {
+  height: 256px;
+  min-height: 210px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.ed-tl-bar {
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--group);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ed-tl-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ed-tl-scroll {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--bg);
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ed-tl-canvas {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.ed-ruler {
+  height: 26px;
+  min-height: 26px;
+  position: relative;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.ed-track-row {
+  position: relative;
+  flex: 1;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--separator);
+}
+.ed-track-head {
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  width: 58px;
+  min-width: 58px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--label-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+/* Clips */
+.ed-clip {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hi);
+  background: var(--group-2);
+  color: var(--text);
+  overflow: hidden;
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+}
+.ed-clip:active {
+  cursor: grabbing;
+}
+.ed-clip.selected {
+  border: 2px solid #ffffff;
+  z-index: 4;
+}
+.ed-clip.track-audio {
+  background: #1b2420;
+  border-color: rgba(143, 214, 164, 0.35);
+}
+.ed-clip.track-audio.selected {
+  border-color: #ffffff;
+}
+.ed-clip.track-text {
+  background: #232329;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.ed-clip.blade-cursor {
+  cursor: crosshair;
+}
+
+.ed-trim-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  z-index: 5;
+  cursor: ew-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.14);
+  touch-action: none;
+}
+.ed-trim-handle.left {
+  left: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.28);
+}
+.ed-trim-handle.right {
+  right: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+}
+.ed-trim-handle::after {
+  content: "";
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+  background: #ffffff;
+}
+
+/* Playhead */
+.ed-playhead-desktop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffffff;
+  z-index: 8;
+  pointer-events: none;
+}
+.ed-playhead-desktop::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #ffffff;
+}
+
+.ed-playhead-mobile {
+  display: none;
+}
+
+.ed-snap-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.55);
+  z-index: 7;
+  pointer-events: none;
+}
+
+/* Barra inferior móvil contextual */
+.ed-mbar {
+  display: none;
+}
+
+/* Hoja inferior móvil (Bottom Sheet) */
+.ed-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.ed-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 76dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--group);
+  border-top: 1px solid var(--border);
+  border-radius: 20px 20px 0 0;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  overflow: hidden;
+}
+.ed-sheet-grab {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-hi);
+  margin: 10px auto 4px;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * MÓVIL (<= 900px) — Diseño CapCut móvil para el dedo, cursor fijo en el centro
+ * ============================================================================ */
+@media (max-width: 900px) {
+  .ed-desktop-only {
+    display: none !important;
+  }
+  .ed-mobile-only {
+    display: inline-flex !important;
+  }
+  .ed-topbar {
+    height: calc(48px + env(safe-area-inset-top));
+    min-height: calc(48px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 10px 0;
+  }
+
+  .ed-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .ed-rail,
+  .ed-side,
+  .ed-inspector {
+    display: none;
+  }
+
+  .ed-stage {
+    flex: 1;
+    min-height: 170px;
+  }
+
+  .ed-canvas-wrap {
+    padding: 8px 12px;
+  }
+
+  .ed-transport {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .ed-timeline-wrap {
+    height: 214px;
+    min-height: 196px;
+    position: relative;
+  }
+
+  .ed-tl-bar {
+    height: 42px;
+    min-height: 42px;
+    padding: 0 8px;
+  }
+
+  .ed-track-head {
+    width: 44px;
+    min-width: 44px;
+    font-size: 9.5px;
+  }
+
+  .ed-trim-handle {
+    width: 22px;
+  }
+
+  .ed-playhead-desktop {
+    display: none;
+  }
+
+  /* Cursor fijo en el centro de la línea de tiempo en móvil */
+  .ed-playhead-mobile {
+    display: block;
+    position: absolute;
+    top: 42px;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-1px);
+    width: 2px;
+    background: #ffffff;
+    z-index: 12;
+    pointer-events: none;
+  }
+  .ed-playhead-mobile::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -5px;
+    width: 12px;
+    height: 10px;
+    border-radius: 3px;
+    background: #ffffff;
+  }
+
+  /* Barra inferior contextual móvil (siempre dentro del visor + safe-area) */
+  .ed-mbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px max(8px, env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 0;
+  }
+  .ed-mbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ed-mbar-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 62px;
+    min-height: 48px;
+    padding: 4px 8px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--label-2);
+    font-size: 11px;
+    font-weight: 560;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .ed-mbar-btn.primary {
+    background: var(--group-2);
+    border-color: var(--border-hi);
+    color: var(--text);
+  }
+  .ed-mbar-btn.active {
+    background: #ffffff;
+    color: #000000;
+  }
+  .ed-mbar-btn.danger {
+    color: #ff453a;
+  }
+}

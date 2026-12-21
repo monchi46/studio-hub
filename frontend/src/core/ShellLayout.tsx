@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import {
   Bug,
   CheckCircle2,
+  Clapperboard,
   Code2,
   Disc,
   Download,
@@ -46,6 +47,7 @@ const NAV_ITEMS = [
   { id: "radar", to: "/splice/radar", label: "Radar", shortLabel: "Radar", devLabel: "Radar", icon: Radar },
   { id: "splice", to: "/splice", label: "Sonidos", shortLabel: "Sonidos", devLabel: "Splice", icon: Music2 },
   { id: "visuals", to: "/visuals", label: "Visuales", shortLabel: "Visuales", devLabel: "Visuals", icon: Film },
+  { id: "editor", to: "/editor", label: "Editor", shortLabel: "Editor", devLabel: "Editor", icon: Clapperboard },
   { id: "rekordbox", to: "/yt-to-mp3", label: "YT to MP3", shortLabel: "MP3", devLabel: "YT·MP3", icon: Download },
 ];
 
@@ -74,15 +76,18 @@ export function ShellLayout({
   // En móvil la barra de arriba (Online + usuario/engranaje) solo vive en la
   // página principal; dentro de cada app no aparece. Escritorio intacto.
   const isHubHome = location.pathname === "/";
-  const showShellHeader = !isMobile || isHubHome;
+  const isEditorWorkspace = /^\/editor\/.+/.test(location.pathname);
+  const showShellHeader = !isEditorWorkspace && (!isMobile || isHubHome);
+  const showShellTabbar = !isEditorWorkspace;
   // Sin barra en móvil, el contenido asume el safe-area superior (isla/notch)
   // para que el título de la app no quede debajo; el respiro lo da el
   // pt-4/pt-2 que ya trae cada app, sin hueco extra. Excepción: el proyecto
-  // de Beats (/beats/:id) y el enlace compartido (/s/:slug) ya aplican
-  // env(safe-area-inset-top) en su cabecera propia; sumarlo aquí duplicaría
-  // el inset y dejaría una banda vacía.
+  // de Beats (/beats/:id), el Editor (/editor/:id) y el enlace compartido (/s/:slug)
+  // ya aplican env(safe-area-inset-top) en su cabecera propia.
   const contentOwnsSafeTop =
-    /^\/beats\/.+/.test(location.pathname) || location.pathname.startsWith("/s/");
+    /^\/beats\/.+/.test(location.pathname) ||
+    isEditorWorkspace ||
+    location.pathname.startsWith("/s/");
   const contentNeedsSafeTop = isMobile && !isHubHome && !contentOwnsSafeTop;
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
@@ -319,11 +324,12 @@ export function ShellLayout({
       {/* Contenido de la vista activa con espacio inferior para la barra flotante.
           Sin barra superior (móvil dentro de una app) el contenido asume el
           safe-area de arriba para no meterse bajo el notch. */}
-      <div className={`yt-shell-content pb-24 ${contentNeedsSafeTop ? "yt-shell-content--no-topbar" : ""}`}>
+      <div className={`yt-shell-content ${showShellTabbar ? "pb-24" : ""} ${contentNeedsSafeTop ? "yt-shell-content--no-topbar" : ""}`}>
         {children}
       </div>
 
       {/* Barra de navegación inferior flotante (idéntica a YT to MP3 escritorio) */}
+      {showShellTabbar && (
       <nav
         ref={navRef}
         aria-label="Navegación principal de MonchiHub"
@@ -344,7 +350,8 @@ export function ShellLayout({
               : item.to === "/yt-to-mp3"
                 ? location.pathname === "/yt-to-mp3" || location.pathname === "/rekordbox"
                 : location.pathname === item.to ||
-                  (item.to === "/beats" && location.pathname.startsWith("/beats/"));
+                  (item.to === "/beats" && location.pathname.startsWith("/beats/")) ||
+                  (item.to === "/editor" && location.pathname.startsWith("/editor/"));
 
           return (
             <Link
@@ -366,6 +373,7 @@ export function ShellLayout({
           );
         })}
       </nav>
+      )}
 
 
       {/* Opciones de usuario (engranaje móvil): reutiliza rutas y modales existentes */}

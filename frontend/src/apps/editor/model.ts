@@ -1,0 +1,349 @@
+import type { MascotVariant } from "../../core/ui/CatMascot";
+
+export type AspectRatio = "9:16" | "1:1" | "16:9";
+export type MediaKind = "video" | "image" | "audio";
+export type TrackKind = "text" | "video" | "audio";
+export type FitMode = "fill" | "fit";
+export type BgMode = "black" | "blur";
+export type EffectKind = "none" | "bw" | "warm" | "contrast" | "vintage";
+export type TransitionKind = "none" | "fade" | "dip-black";
+export type TextSize = "sm" | "md" | "lg";
+export type TextPos = "top" | "center" | "bottom";
+
+export interface MediaAsset {
+  id: string;
+  name: string;
+  kind: MediaKind;
+  mimeType: string;
+  duration: number; // seconds (default 4 for images)
+  width?: number;
+  height?: number;
+  thumbDataUrl?: string;
+  waveform?: number[]; // normalized 0..1 peaks
+  sizeBytes?: number;
+  source?: "device" | "beats" | "pinterest";
+  beatMeta?: BeatOverlayMeta;
+}
+
+export interface BeatOverlayMeta {
+  title: string;
+  authorHandle: string; // e.g. "808monchi"
+  collaborators: string[];
+  bpm?: number | null;
+  musicalKey?: string | null;
+}
+
+export interface TimelineClip {
+  id: string;
+  track: TrackKind;
+  mediaId?: string; // undefined for text clips
+  label: string;
+  start: number; // seconds on timeline
+  duration: number; // seconds on timeline (after speed)
+  trimStart: number; // offset inside source media (seconds)
+  sourceDuration: number; // full source media duration
+  speed: 0.5 | 1 | 2;
+  reversed: boolean;
+  volume: number; // 0..1.5 (1 = 100%)
+  fadeIn: number; // seconds
+  fadeOut: number; // seconds
+  fitMode: FitMode;
+  bgMode: BgMode;
+  effect: EffectKind;
+  transitionIn: TransitionKind;
+  // Text-only fields
+  text?: string;
+  textColor?: "#ffffff" | "#f5c518";
+  textSize?: TextSize;
+  textPos?: TextPos;
+}
+
+export interface EditorProject {
+  schemaVersion: 1;
+  id: string;
+  title: string;
+  coverVariant: MascotVariant;
+  aspectRatio: AspectRatio;
+  bpm: number;
+  showBeatOverlay: boolean;
+  beatMeta: BeatOverlayMeta | null;
+  stickerVariant: MascotVariant | null;
+  media: MediaAsset[];
+  clips: TimelineClip[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const ASPECT_DIMENSIONS: Record<AspectRatio, { w: number; h: number; label: string }> = {
+  "9:16": { w: 1080, h: 1920, label: "9:16 Vertical" },
+  "1:1": { w: 1080, h: 1080, label: "1:1 Cuadrado" },
+  "16:9": { w: 1920, h: 1080, label: "16:9 Horizontal" },
+};
+
+export const MIN_CLIP_DUR = 0.25;
+export const FPS_STEP = 1 / 30;
+
+export function uid(prefix = "id"): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID().slice(0, 10)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createEmptyProject(title = "Nuevo proyecto", coverVariant: MascotVariant = "cascos"): EditorProject {
+  const now = Date.now();
+  return {
+    schemaVersion: 1,
+    id: uid("proj"),
+    title,
+    coverVariant,
+    aspectRatio: "9:16",
+    bpm: 140,
+    showBeatOverlay: false,
+    beatMeta: null,
+    stickerVariant: null,
+    media: [],
+    clips: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function getProjectDuration(clips: TimelineClip[]): number {
+  let maxEnd = 0;
+  for (const c of clips) {
+    const end = c.start + c.duration;
+    if (end > maxEnd) maxEnd = end;
+  }
+  return maxEnd;
+}
+
+export function formatTimecode(sec: number, showTenths = true): string {
+  const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const mins = Math.floor(s / 60);
+  const rem = s - mins * 60;
+  if (!showTenths) {
+    const whole = Math.floor(rem);
+    return `${mins}:${String(whole).padStart(2, "0")}`;
+  }
+  const whole = Math.floor(rem);
+  const tenths = Math.floor((rem - whole) * 10);
+  return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${tenths}`;
+}
+
+export function getBarDuration(bpm: number): number {
+  const safeBpm = Math.max(40, Math.min(260, bpm || 140));
+  return (60 / safeBpm) * 4;
+}
+
+export function getBeatDuration(bpm: number): number {
+  const safeBpm = Math.max(40, Math.min(260, bpm || 140));
+  return 60 / safeBpm;
+}
+
+/** Snap a time value to nearby clip edges, playhead, or BPM beat grid. */
+export function snapTime(
+  rawTime: number,
+  opts: {
+    enabled: boolean;
+    clips: TimelineClip[];
+    ignoreClipId?: string;
+    playhead: number;
+    bpm: number;
+    thresholdSec: number;
+  }
+): { time: number; snappedTo: number | null } {
+  const clamped = Math.max(0, rawTime);
+  if (!opts.enabled) return { time: clamped, snappedTo: null };
+
+  const candidates: number[] = [0, opts.playhead];
+  for (const c of opts.clips) {
+    if (c.id === opts.ignoreClipId) continue;
+    candidates.push(c.start, c.start + c.duration);
+  }
+  const beat = getBeatDuration(opts.bpm);
+  const nearestBeat = Math.round(clamped / beat) * beat;
+  candidates.push(nearestBeat);
+
+  let best = clamped;
+  let bestDist = opts.thresholdSec;
+  let snappedTo: number | null = null;
+
+  for (const cand of candidates) {
+    const d = Math.abs(clamped - cand);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = cand;
+      snappedTo = cand;
+    }
+  }
+  return { time: Math.max(0, best), snappedTo };
+}
+
+export function createClipFromMedia(
+  asset: MediaAsset,
+  start: number
+): TimelineClip {
+  const track: TrackKind = asset.kind === "audio" ? "audio" : "video";
+  const dur = asset.kind === "image" ? 4 : Math.max(MIN_CLIP_DUR, asset.duration || 4);
+  return {
+    id: uid("clip"),
+    track,
+    mediaId: asset.id,
+    label: asset.name.replace(/\.[^.]+$/, ""),
+    start: Math.max(0, start),
+    duration: dur,
+    trimStart: 0,
+    sourceDuration: asset.kind === "image" ? 60 : Math.max(dur, asset.duration || dur),
+    speed: 1,
+    reversed: false,
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+    fitMode: "fill",
+    bgMode: "black",
+    effect: "none",
+    transitionIn: "none",
+  };
+}
+
+export function createTextClip(start: number, text = "Tu texto"): TimelineClip {
+  return {
+    id: uid("txt"),
+    track: "text",
+    label: text,
+    start: Math.max(0, start),
+    duration: 3.5,
+    trimStart: 0,
+    sourceDuration: 120,
+    speed: 1,
+    reversed: false,
+    volume: 0,
+    fadeIn: 0.2,
+    fadeOut: 0.2,
+    fitMode: "fit",
+    bgMode: "black",
+    effect: "none",
+    transitionIn: "none",
+    text,
+    textColor: "#ffffff",
+    textSize: "md",
+    textPos: "bottom",
+  };
+}
+
+/** Split clip at timeline position `cutSec`. Returns updated clips + new right clip id. */
+export function splitClipAt(
+  clips: TimelineClip[],
+  clipId: string,
+  cutSec: number
+): { clips: TimelineClip[]; rightId: string | null } {
+  const idx = clips.findIndex((c) => c.id === clipId);
+  if (idx < 0) return { clips, rightId: null };
+  const c = clips[idx];
+  const rel = cutSec - c.start;
+  if (rel < MIN_CLIP_DUR || c.duration - rel < MIN_CLIP_DUR) {
+    return { clips, rightId: null };
+  }
+  const left: TimelineClip = {
+    ...c,
+    duration: rel,
+    fadeOut: Math.min(c.fadeOut, rel / 2),
+  };
+  const rightId = uid("clip");
+  const right: TimelineClip = {
+    ...c,
+    id: rightId,
+    start: cutSec,
+    duration: c.duration - rel,
+    trimStart: c.trimStart + rel * c.speed,
+    fadeIn: 0,
+    transitionIn: "none",
+  };
+  const next = [...clips];
+  next.splice(idx, 1, left, right);
+  return { clips: next, rightId };
+}
+
+/** Ripple trim left (CapCut Q): cuts start of clip at playhead and shifts track left. */
+export function rippleTrimLeft(
+  clips: TimelineClip[],
+  clipId: string,
+  cutSec: number
+): TimelineClip[] {
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return clips;
+  const rel = cutSec - target.start;
+  if (rel <= 0.05 || target.duration - rel < MIN_CLIP_DUR) return clips;
+  return clips.map((c) => {
+    if (c.id === clipId) {
+      return {
+        ...c,
+        duration: c.duration - rel,
+        trimStart: c.trimStart + rel * c.speed,
+      };
+    }
+    if (c.track === target.track && c.start > target.start) {
+      return { ...c, start: Math.max(0, c.start - rel) };
+    }
+    return c;
+  });
+}
+
+/** Ripple trim right (CapCut W): cuts end of clip at playhead and pulls later clips on same track left. */
+export function rippleTrimRight(
+  clips: TimelineClip[],
+  clipId: string,
+  cutSec: number
+): TimelineClip[] {
+  const target = clips.find((c) => c.id === clipId);
+  if (!target) return clips;
+  const rel = cutSec - target.start;
+  const removed = target.duration - rel;
+  if (rel < MIN_CLIP_DUR || removed <= 0.05) return clips;
+  return clips.map((c) => {
+    if (c.id === clipId) {
+      return { ...c, duration: rel };
+    }
+    if (c.track === target.track && c.start >= target.start + target.duration - 0.01) {
+      return { ...c, start: Math.max(0, c.start - removed) };
+    }
+    return c;
+  });
+}
+
+export function duplicateClip(
+  clips: TimelineClip[],
+  clipId: string
+): { clips: TimelineClip[]; newId: string | null } {
+  const c = clips.find((x) => x.id === clipId);
+  if (!c) return { clips, newId: null };
+  const newId = uid("clip");
+  const copy: TimelineClip = {
+    ...c,
+    id: newId,
+    start: c.start + c.duration,
+  };
+  return { clips: [...clips, copy], newId };
+}
+
+export function getCutPoints(clips: TimelineClip[]): number[] {
+  const set = new Set<number>([0]);
+  for (const c of clips) {
+    set.add(Number(c.start.toFixed(3)));
+    set.add(Number((c.start + c.duration).toFixed(3)));
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+/** Change clip speed while keeping timeline duration consistent with available source length. */
+export function changeClipSpeed(clip: TimelineClip, nextSpeed: 0.5 | 1 | 2): TimelineClip {
+  if (clip.speed === nextSpeed) return clip;
+  const sourceUsed = clip.duration * clip.speed;
+  const nextDur = Math.max(MIN_CLIP_DUR, sourceUsed / nextSpeed);
+  return {
+    ...clip,
+    speed: nextSpeed,
+    duration: nextDur,
+  };
+}

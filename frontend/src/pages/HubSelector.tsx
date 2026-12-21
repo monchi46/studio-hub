@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
+  Clapperboard,
   Disc,
   Download,
   Film,
@@ -137,6 +138,32 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       { h0: "68%", h1: "94%", hi: true },
       { h0: "50%", h1: "74%" },
       { h0: "58%", h1: "86%" },
+    ],
+  },
+  {
+    id: "editor",
+    title: "Editor de Vídeos",
+    shortTitle: "Editor",
+    devTitle: "Editor CapCut",
+    badge: "Local · MP4",
+    badgeTone: "white",
+    description:
+      "Recorta clips, añade fotos, pon reversa, monta tu beat encima y exporta MP4 vertical con sonido.",
+    devDescription:
+      "Línea de tiempo multipista, cursor centrado en móvil, reversa local, IndexedDB y exportación H.264 + AAC.",
+    to: "/editor",
+    icon: Clapperboard,
+    mascot: "picaro",
+    vizType: "bars",
+    vizCap: "9:16 · Reversa · Audio AAC",
+    bars: [
+      { h0: "40%", h1: "72%" },
+      { h0: "68%", h1: "96%", hi: true },
+      { h0: "54%", h1: "82%" },
+      { h0: "72%", h1: "100%", hi: true },
+      { h0: "46%", h1: "70%" },
+      { h0: "62%", h1: "90%", hi: true },
+      { h0: "50%", h1: "78%" },
     ],
   },
   {

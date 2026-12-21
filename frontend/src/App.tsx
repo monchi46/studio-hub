@@ -15,6 +15,8 @@ import { WelcomePage } from "./pages/WelcomePage";
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
 const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
+const EditorProjectsPage = lazy(() => import("./apps/editor/EditorProjectsPage"));
+const EditorWorkspacePage = lazy(() => import("./apps/editor/EditorWorkspacePage"));
 const YtToMp3Page = lazy(() => import("./apps/ytmp3/YtToMp3Page"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
 const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
@@ -104,6 +106,7 @@ function getAppSection(pathname: string): string {
   if (pathname.startsWith("/splice/radar")) return "radar";
   if (pathname.startsWith("/splice")) return "splice";
   if (pathname.startsWith("/visuals")) return "visuals";
+  if (pathname.startsWith("/editor")) return "editor";
   if (pathname.startsWith("/rekordbox") || pathname.startsWith("/yt-to-mp3")) return "rekordbox";
   if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/s/")) return "share";
@@ -396,6 +399,11 @@ export function App() {
             element={renderProtected(<RadarView initialDemoMode={isDemoSession} />, "radar")}
           />
           <Route path="/visuals" element={renderProtected(<VisualsApp />, "visuals")} />
+          <Route path="/editor" element={renderProtected(<EditorProjectsPage />, "editor")} />
+          <Route
+            path="/editor/:projectId"
+            element={renderProtected(<EditorWorkspacePage />, "editor")}
+          />
           <Route path="/yt-to-mp3" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
