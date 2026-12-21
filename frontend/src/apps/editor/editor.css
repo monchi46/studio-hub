@@ -385,29 +385,46 @@
   background: #ffffff;
 }
 
-/* Playhead */
-.ed-playhead-desktop {
+/* Playhead arrastrable (escritorio y móvil) */
+.ed-playhead {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
   background: #ffffff;
-  z-index: 8;
+  z-index: 12;
   pointer-events: none;
 }
-.ed-playhead-desktop::before {
-  content: "";
+.ed-playhead-head {
   position: absolute;
   top: 0;
-  left: -5px;
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
+  left: -7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px 4px 7px 7px;
   background: #ffffff;
+  pointer-events: none;
 }
-
-.ed-playhead-mobile {
-  display: none;
+.ed-playhead-hit {
+  position: absolute;
+  top: 0;
+  left: -18px;
+  width: 38px;
+  height: 34px;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 13;
+}
+.ed-playhead-stem-hit {
+  position: absolute;
+  top: 34px;
+  bottom: 0;
+  left: -10px;
+  width: 22px;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
 }
 
 .ed-snap-line {
@@ -522,32 +539,16 @@
     width: 22px;
   }
 
-  .ed-playhead-desktop {
-    display: none;
+  .ed-playhead-hit {
+    left: -22px;
+    width: 46px;
+    height: 40px;
   }
 
-  /* Cursor fijo en el centro de la línea de tiempo en móvil */
-  .ed-playhead-mobile {
-    display: block;
-    position: absolute;
-    top: 42px;
-    bottom: 0;
-    left: 50%;
-    transform: translateX(-1px);
-    width: 2px;
-    background: #ffffff;
-    z-index: 12;
-    pointer-events: none;
-  }
-  .ed-playhead-mobile::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: -5px;
-    width: 12px;
-    height: 10px;
-    border-radius: 3px;
-    background: #ffffff;
+  .ed-ruler {
+    height: 30px;
+    min-height: 30px;
+    touch-action: none;
   }
 
   /* Barra inferior contextual móvil (siempre dentro del visor + safe-area) */

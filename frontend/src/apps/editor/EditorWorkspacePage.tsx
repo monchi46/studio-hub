@@ -204,9 +204,7 @@ export function EditorWorkspacePage() {
   const playStartWallRef = useRef<number>(0);
   const playStartSecRef = useRef<number>(0);
 
-  // Mobile scroll guard (so programmatic centering never fights finger scroll)
-  const progScrollUntilRef = useRef<number>(0);
-  const userScrubbingTimelineRef = useRef<boolean>(false);
+  // Pinch-to-zoom pointer tracking
   const pinchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartDistRef = useRef<number>(0);
   const pinchStartPpsRef = useRef<number>(56);
@@ -528,14 +526,20 @@ export function EditorWorkspacePage() {
     activeNodesRef.current = [];
   }, []);
 
-  // Center mobile timeline scroll on a given time without fighting finger
+  // Mantener visible el cursor en la línea de tiempo si sale de pantalla al reproducir
   const syncMobileScrollToTime = useCallback(
     (t: number) => {
-      if (!isMobileView) return;
       const sc = timelineScrollRef.current;
       if (!sc) return;
-      progScrollUntilRef.current = performance.now() + 220;
-      sc.scrollLeft = Math.max(0, t * pxPerSec);
+      const headOffset = isMobileView ? MOBILE_HEAD_PX : DESKTOP_HEAD_PX;
+      const x = headOffset + t * pxPerSec;
+      const viewLeft = sc.scrollLeft + headOffset;
+      const viewRight = sc.scrollLeft + sc.clientWidth - 36;
+      if (x > viewRight) {
+        sc.scrollLeft = Math.max(0, x - sc.clientWidth * 0.35);
+      } else if (x < viewLeft) {
+        sc.scrollLeft = Math.max(0, x - headOffset - 24);
+      }
     },
     [isMobileView, pxPerSec]
   );
@@ -1296,29 +1300,46 @@ export function EditorWorkspacePage() {
     window.addEventListener("pointercancel", onUp);
   };
 
-  // Timeline geometry (desktop vs mobile centered playhead)
+  // Timeline geometry (playhead arrastrable en escritorio y móvil)
   const headPx = isMobileView ? MOBILE_HEAD_PX : DESKTOP_HEAD_PX;
-  const scrollViewportW =
-    timelineScrollRef.current?.clientWidth ||
-    (typeof window !== "undefined" ? window.innerWidth : 390);
-  const mobilePadLeft = isMobileView ? Math.max(0, scrollViewportW / 2 - headPx) : 0;
+  const mobilePadLeft = 0;
   const timelineEndSec = Math.max(totalDuration + 6, 15);
-  const canvasWidthPx = isMobileView
-    ? mobilePadLeft + headPx + timelineEndSec * pxPerSec + scrollViewportW / 2
-    : headPx + timelineEndSec * pxPerSec + 120;
+  const canvasWidthPx = headPx + timelineEndSec * pxPerSec + 120;
 
-  const handleMobileTimelineScroll = () => {
-    if (!isMobileView) return;
-    if (performance.now() < progScrollUntilRef.current) return;
-    if (isPlayingRef.current) {
-      if (!userScrubbingTimelineRef.current) return;
-      stopPlayback();
-    }
+  const startPlayheadDrag = (e: ReactPointerEvent, jumpToClick: boolean) => {
+    e.stopPropagation();
     const sc = timelineScrollRef.current;
     if (!sc) return;
-    const t = Math.max(0, Math.min(Math.max(totalDuration, 0.01), sc.scrollLeft / pxPerSec));
-    setPlayhead(t);
-    playheadRef.current = t;
+    stopPlayback();
+
+    const calcTimeFromClientX = (clientX: number) => {
+      const rect = sc.getBoundingClientRect();
+      const x = clientX - rect.left + sc.scrollLeft - headPx;
+      const maxT = Math.max(totalDuration, 0);
+      return Math.max(0, Math.min(maxT > 0 ? maxT : timelineEndSec, x / pxPerSec));
+    };
+
+    if (jumpToClick) {
+      const t0 = calcTimeFromClientX(e.clientX);
+      setPlayhead(t0);
+      playheadRef.current = t0;
+    }
+
+    const onMove = (ev: PointerEvent) => {
+      const t = calcTimeFromClientX(ev.clientX);
+      setPlayhead(t);
+      playheadRef.current = t;
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const handleTimelinePinchDown = (e: ReactPointerEvent) => {
@@ -1345,12 +1366,7 @@ export function EditorWorkspacePage() {
   };
 
   const handleRulerSeek = (e: ReactPointerEvent) => {
-    if (isMobileView) return;
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const x = e.clientX - rect.left - headPx - mobilePadLeft;
-    const t = Math.max(0, x / pxPerSec);
-    stopPlayback();
-    setPlayhead(t);
+    startPlayheadDrag(e, true);
   };
 
   // BPM bar ticks for ruler
@@ -2373,36 +2389,16 @@ export function EditorWorkspacePage() {
           </div>
         </div>
 
-        {/* Cursor fijo en el centro (solo móvil) */}
-        <div className="ed-playhead-mobile" aria-hidden="true" />
-
         {/* Contenedor desplazable de pistas */}
         <div
           ref={timelineScrollRef}
-          onScroll={handleMobileTimelineScroll}
-          onTouchStart={() => {
-            userScrubbingTimelineRef.current = true;
-          }}
-          onTouchEnd={() => {
-            userScrubbingTimelineRef.current = false;
-          }}
-          onTouchCancel={() => {
-            userScrubbingTimelineRef.current = false;
-          }}
           onPointerDown={(e) => {
-            userScrubbingTimelineRef.current = true;
             handleTimelinePinchDown(e);
             if (e.target === e.currentTarget) setSelectedClipId(null);
           }}
           onPointerMove={handleTimelinePinchMove}
-          onPointerUp={(e) => {
-            userScrubbingTimelineRef.current = false;
-            handleTimelinePinchUp(e);
-          }}
-          onPointerCancel={(e) => {
-            userScrubbingTimelineRef.current = false;
-            handleTimelinePinchUp(e);
-          }}
+          onPointerUp={handleTimelinePinchUp}
+          onPointerCancel={handleTimelinePinchUp}
           className="ed-tl-scroll"
         >
           <div
@@ -2587,11 +2583,26 @@ export function EditorWorkspacePage() {
               />
             )}
 
-            {/* Cursor de escritorio */}
+            {/* Cursor arrastrable (escritorio y móvil) */}
             <div
-              className="ed-playhead-desktop"
+              className="ed-playhead"
               style={{ left: `${headPx + playhead * pxPerSec}px` }}
-            />
+            >
+              <div className="ed-playhead-head" />
+              <div
+                className="ed-playhead-hit"
+                role="slider"
+                aria-label="Posición del reproductor"
+                aria-valuemin={0}
+                aria-valuemax={Math.round(totalDuration * 10) / 10}
+                aria-valuenow={Math.round(playhead * 10) / 10}
+                onPointerDown={(e) => startPlayheadDrag(e, false)}
+              />
+              <div
+                className="ed-playhead-stem-hit"
+                onPointerDown={(e) => startPlayheadDrag(e, false)}
+              />
+            </div>
           </div>
         </div>
       </section>
