@@ -15,7 +15,6 @@ import {
   Film,
   FolderPlus,
   Gauge,
-  Image as ImageIcon,
   Layers,
   Magnet,
   MousePointer2,
@@ -86,7 +85,7 @@ import {
 import "./editor.css";
 
 type RailTab = "media" | "audio" | "text" | "effects" | "transitions";
-type MediaSourceTab = "device" | "beats" | "pinterest";
+type MediaSourceTab = "device" | "beats";
 type MobileSheet =
   | null
   | "media"
@@ -160,9 +159,6 @@ export function EditorWorkspacePage() {
   const [beatsLoading, setBeatsLoading] = useState(false);
   const [beatsError, setBeatsError] = useState<string | null>(null);
   const [activeBeatProject, setActiveBeatProject] = useState<BeatProjectDetail | null>(null);
-
-  // Pinterest Plan B URL input
-  const [pinterestUrl, setPinterestUrl] = useState("");
 
   // Export modal + long task overlay
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -245,17 +241,34 @@ export function EditorWorkspacePage() {
       sourcesRef.current.images.set(asset.id, img);
     } else if (asset.kind === "video") {
       const vid = document.createElement("video");
-      vid.src = url;
       vid.muted = true;
       vid.playsInline = true;
-      vid.preload = "auto";
+      vid.setAttribute("playsinline", "");
+      vid.setAttribute("webkit-playsinline", "");
+      vid.preload = "metadata";
+      vid.src = url;
+      vid.load();
       await new Promise<void>((resolve) => {
-        vid.addEventListener("loadeddata", () => resolve(), { once: true });
-        vid.addEventListener("error", () => resolve(), { once: true });
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(done, 4000);
+        vid.addEventListener("loadedmetadata", done, { once: true });
+        vid.addEventListener("loadeddata", done, { once: true });
+        vid.addEventListener("error", done, { once: true });
       });
       sourcesRef.current.videos.set(asset.id, vid);
-      const abuf = await decodeBlobToAudioBuffer(blob);
-      if (abuf) audioBuffersRef.current.set(asset.id, abuf);
+      if (blob.size <= 35 * 1024 * 1024) {
+        const abuf = await Promise.race([
+          decodeBlobToAudioBuffer(blob).catch(() => null),
+          new Promise<null>((r) => window.setTimeout(() => r(null), 5000)),
+        ]);
+        if (abuf) audioBuffersRef.current.set(asset.id, abuf);
+      }
     } else if (asset.kind === "audio") {
       const abuf = await decodeBlobToAudioBuffer(blob);
       if (abuf) audioBuffersRef.current.set(asset.id, abuf);
@@ -1270,25 +1283,23 @@ export function EditorWorkspacePage() {
     );
   }
 
-  // Reusable Media / Beats / Pinterest panel content (used in Desktop side panel AND Mobile bottom sheet)
+  // Reusable Media / Beats panel content (used in Desktop side panel AND Mobile bottom sheet)
   const renderMediaPanel = (defaultSource?: MediaSourceTab) => {
     const srcTab = defaultSource ?? mediaSourceTab;
     return (
       <div className="space-y-3">
-        {/* Siempre a la vista arriba: Mi Pinterest, Mis beats, Dispositivo */}
-        <div className="grid grid-cols-3 gap-1 rounded-[12px] border border-[var(--border)] bg-[var(--fill)] p-1">
+        <div className="grid grid-cols-2 gap-1 rounded-[12px] border border-[var(--border)] bg-[var(--fill)] p-1">
           {(
             [
               { id: "device", label: "Dispositivo" },
               { id: "beats", label: "Mis beats" },
-              { id: "pinterest", label: "Mi Pinterest" },
             ] as const
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setMediaSourceTab(t.id)}
-              className={`min-h-[34px] rounded-[9px] px-1.5 text-[11.5px] font-semibold transition-colors ${
+              className={`min-h-[34px] rounded-[9px] px-2 text-[12px] font-semibold transition-colors ${
                 srcTab === t.id
                   ? "bg-[#ffffff] text-[#000000]"
                   : "text-[var(--label-2)] hover:text-[var(--text)]"
@@ -1301,14 +1312,24 @@ export function EditorWorkspacePage() {
 
         {srcTab === "device" && (
           <div className="space-y-3">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--border-hi)] bg-[var(--group)] px-3 py-3 text-[13px] font-semibold text-[var(--text)] transition-colors hover:bg-[var(--group-2)]"
-            >
-              <Upload className="h-4 w-4" />
-              Importar vídeo, foto o audio
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-[50px] items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--border-hi)] bg-[var(--group)] px-2.5 py-2.5 text-[12.5px] font-semibold text-[var(--text)] transition-colors hover:bg-[var(--group-2)]"
+              >
+                <Upload className="h-4 w-4 shrink-0" />
+                <span>Vídeo o foto</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => audioInputRef.current?.click()}
+                className="flex min-h-[50px] items-center justify-center gap-2 rounded-[14px] border border-dashed border-[var(--border)] bg-[var(--group)] px-2.5 py-2.5 text-[12.5px] font-semibold text-[var(--label-2)] transition-colors hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+              >
+                <Music className="h-4 w-4 shrink-0" />
+                <span>Audio local</span>
+              </button>
+            </div>
 
             {project.media.length === 0 ? (
               <div className="flex flex-col items-center rounded-[14px] border border-[var(--border)] bg-[var(--group)] px-4 py-6 text-center">
@@ -1471,63 +1492,6 @@ export function EditorWorkspacePage() {
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {srcTab === "pinterest" && (
-          <div className="space-y-3 rounded-[14px] border border-[var(--border)] bg-[var(--group)] p-3.5">
-            <div className="flex items-center gap-2">
-              <ImageIcon className="h-4 w-4 text-[var(--text)]" />
-              <span className="text-[13px] font-semibold text-[var(--text)]">
-                Mi Pinterest (API v5)
-              </span>
-            </div>
-            <p className="text-[12px] leading-relaxed text-[var(--label-2)]">
-              Para listar tus tableros y pines directamente aquí hace falta registrar la app gratuita en{" "}
-              <span className="font-mono text-[var(--text)]">developers.pinterest.com</span>{" "}
-              (acceso Trial de solo lectura: <span className="font-mono">boards:read</span>,{" "}
-              <span className="font-mono">pins:read</span>) y pegar el secreto en Render.
-            </p>
-            <div className="space-y-2 border-t border-[var(--separator)] pt-2.5">
-              <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                Plan B · Enlace directo de imagen
-              </span>
-              <div className="flex gap-1.5">
-                <input
-                  type="url"
-                  value={pinterestUrl}
-                  onChange={(e) => setPinterestUrl(e.target.value)}
-                  placeholder="https://i.pinimg.com/..."
-                  className="min-w-0 flex-1 rounded-[10px] border border-[var(--border)] bg-[var(--fill)] px-2.5 py-2 text-[12px] text-[var(--text)] placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)] focus:outline-none"
-                />
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={async () => {
-                    const u = pinterestUrl.trim();
-                    if (!u) return;
-                    try {
-                      const r = await fetch(u);
-                      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-                      const b = await r.blob();
-                      const ext = b.type.includes("video") ? "mp4" : "jpg";
-                      const f = new File([b], `pinterest_${Date.now()}.${ext}`, {
-                        type: b.type || "image/jpeg",
-                      });
-                      await handleImportFiles([f]);
-                      setPinterestUrl("");
-                    } catch {
-                      showToast(
-                        "Pinterest bloqueó CORS directo en ese enlace. Guarda la imagen/vídeo e impórtalo desde Dispositivo."
-                      );
-                    }
-                  }}
-                >
-                  Traer
-                </Button>
-              </div>
-            </div>
           </div>
         )}
       </div>
@@ -1889,7 +1853,7 @@ export function EditorWorkspacePage() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="video/*,image/*,audio/*"
+        accept="video/*,image/*"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) void handleImportFiles(e.target.files);

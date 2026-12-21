@@ -19,8 +19,8 @@ import {
 export function detectMediaKind(file: { type?: string; name?: string }): MediaKind | null {
   const mime = (file.type || "").toLowerCase();
   const name = (file.name || "").toLowerCase();
-  if (mime.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/.test(name)) return "video";
-  if (mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|heic)$/.test(name)) return "image";
+  if (mime.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv|3gp|avi)$/.test(name)) return "video";
+  if (mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|heic|heif)$/.test(name)) return "image";
   if (mime.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/.test(name)) return "audio";
   return null;
 }
@@ -182,36 +182,65 @@ export async function probeMediaFile(
     };
   }
 
-  // Video
+  // Video (compatible con iOS Safari: usar loadedmetadata + load() + timeouts)
   const url = URL.createObjectURL(file);
   try {
     const vid = document.createElement("video");
     vid.muted = true;
     vid.playsInline = true;
-    vid.preload = "auto";
+    vid.setAttribute("playsinline", "");
+    vid.setAttribute("webkit-playsinline", "");
+    vid.preload = "metadata";
     vid.src = url;
+    vid.load();
+
     await new Promise<void>((resolve, reject) => {
-      const onLoaded = () => resolve();
-      const onErr = () => reject(new Error(`No se pudo cargar el vídeo ${name}`));
-      vid.addEventListener("loadeddata", onLoaded, { once: true });
-      vid.addEventListener("error", onErr, { once: true });
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(new Error(`No se pudo cargar el vídeo ${name}`));
+      };
+      const timer = window.setTimeout(done, 6000);
+      vid.addEventListener("loadedmetadata", done, { once: true });
+      vid.addEventListener("loadeddata", done, { once: true });
+      vid.addEventListener("canplay", done, { once: true });
+      vid.addEventListener("error", fail, { once: true });
     });
 
     const duration = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
-    await seekVideoEl(vid, Math.min(0.4, duration * 0.2));
+    await seekVideoEl(vid, Math.min(0.25, duration * 0.1));
 
-    const thumbCanvas = document.createElement("canvas");
-    thumbCanvas.width = 240;
-    thumbCanvas.height = 180;
-    const tctx = thumbCanvas.getContext("2d");
-    if (tctx && vid.videoWidth > 0) {
-      const s = Math.max(240 / vid.videoWidth, 180 / vid.videoHeight);
-      const dw = vid.videoWidth * s;
-      const dh = vid.videoHeight * s;
-      tctx.drawImage(vid, (240 - dw) / 2, (180 - dh) / 2, dw, dh);
+    let thumbDataUrl: string | undefined;
+    if (vid.videoWidth > 0 && vid.videoHeight > 0 && vid.readyState >= 2) {
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = 240;
+      thumbCanvas.height = 180;
+      const tctx = thumbCanvas.getContext("2d");
+      if (tctx) {
+        const s = Math.max(240 / vid.videoWidth, 180 / vid.videoHeight);
+        const dw = vid.videoWidth * s;
+        const dh = vid.videoHeight * s;
+        tctx.drawImage(vid, (240 - dw) / 2, (180 - dh) / 2, dw, dh);
+        thumbDataUrl = thumbCanvas.toDataURL("image/jpeg", 0.7);
+      }
     }
 
-    const audioBuffer = await decodeBlobToAudioBuffer(file).catch(() => null);
+    // Evitar bloquear o agotar RAM en iPhone decodificando audio de vídeos enormes
+    let audioBuffer: AudioBuffer | null = null;
+    if (file.size <= 35 * 1024 * 1024) {
+      audioBuffer = await Promise.race([
+        decodeBlobToAudioBuffer(file).catch(() => null),
+        new Promise<null>((r) => window.setTimeout(() => r(null), 5000)),
+      ]);
+    }
     const waveform = audioBuffer ? extractWaveformPeaks(audioBuffer, 80) : undefined;
 
     return {
@@ -221,9 +250,9 @@ export async function probeMediaFile(
         kind: "video",
         mimeType: file.type || "video/mp4",
         duration,
-        width: vid.videoWidth,
-        height: vid.videoHeight,
-        thumbDataUrl: thumbCanvas.toDataURL("image/jpeg", 0.7),
+        width: vid.videoWidth || undefined,
+        height: vid.videoHeight || undefined,
+        thumbDataUrl,
         waveform,
         sizeBytes: file.size,
         source,
@@ -252,15 +281,31 @@ export async function buildReversedVideoStrip(
   const vid = document.createElement("video");
   vid.muted = true;
   vid.playsInline = true;
-  vid.preload = "auto";
+  vid.setAttribute("playsinline", "");
+  vid.setAttribute("webkit-playsinline", "");
+  vid.preload = "metadata";
   vid.src = url;
+  vid.load();
 
   try {
     await new Promise<void>((resolve, reject) => {
-      vid.addEventListener("loadeddata", () => resolve(), { once: true });
-      vid.addEventListener("error", () => reject(new Error("No se pudo abrir el vídeo para reversa")), {
-        once: true,
-      });
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(new Error("No se pudo abrir el vídeo para reversa"));
+      };
+      const timer = window.setTimeout(done, 6000);
+      vid.addEventListener("loadedmetadata", done, { once: true });
+      vid.addEventListener("loadeddata", done, { once: true });
+      vid.addEventListener("error", fail, { once: true });
     });
 
     const duration = Math.max(0.25, Math.min(30, vid.duration || 5));
