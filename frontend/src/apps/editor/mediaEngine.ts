@@ -309,13 +309,14 @@ export async function buildReversedVideoStrip(
     });
 
     const duration = Math.max(0.25, Math.min(30, vid.duration || 5));
-    const fps = opts.fps ?? (duration > 12 ? 12 : 18);
-    const maxDim = opts.maxDim ?? 720;
-    const scale = Math.min(1, maxDim / Math.max(vid.videoWidth || 720, vid.videoHeight || 720));
-    const fw = Math.max(64, Math.round((vid.videoWidth || 720) * scale));
-    const fh = Math.max(64, Math.round((vid.videoHeight || 1280) * scale));
+    const isLong = duration > 10;
+    const fps = opts.fps ?? (isLong ? 10 : 16);
+    const maxDim = opts.maxDim ?? (isLong ? 540 : 640);
+    const scale = Math.min(1, maxDim / Math.max(vid.videoWidth || 640, vid.videoHeight || 640));
+    const fw = Math.max(64, Math.round((vid.videoWidth || 640) * scale));
+    const fh = Math.max(64, Math.round((vid.videoHeight || 1138) * scale));
 
-    const total = Math.max(2, Math.min(240, Math.ceil(duration * fps)));
+    const total = Math.max(2, Math.min(150, Math.ceil(duration * fps)));
     const frames: HTMLCanvasElement[] = [];
 
     for (let i = 0; i < total; i++) {
@@ -481,15 +482,31 @@ export async function exportEditorProjectToMp4(opts: {
   project: EditorProject;
   sources: LoadedVisualSources;
   audioBuffers: Map<string, AudioBuffer>;
+  mediaBlobs?: Map<string, Blob>;
   resolution?: "1080p" | "720p";
   fps?: 30;
   onProgress: (pct: number, stage: string) => void;
   signal?: AbortSignal;
 }): Promise<EditorExportResult> {
-  const { project, sources, audioBuffers, onProgress, signal } = opts;
+  const { project, sources, audioBuffers, mediaBlobs, onProgress, signal } = opts;
   const durationSec = getProjectDuration(project.clips);
   if (durationSec < 0.25) {
     throw new Error("Añade al menos un vídeo, foto o audio antes de exportar.");
+  }
+
+  // Si algún clip de vídeo con volumen > 0 no se decodificó al importar (>35 MB),
+  // intentar decodificar su audio bajo demanda antes de mezclar.
+  if (mediaBlobs) {
+    for (const clip of project.clips) {
+      if (clip.track === "video" && clip.mediaId && clip.volume > 0.001 && !audioBuffers.has(clip.mediaId)) {
+        const blob = mediaBlobs.get(clip.mediaId);
+        if (blob) {
+          onProgress(2, "Extrayendo audio del vídeo…");
+          const decoded = await decodeBlobToAudioBuffer(blob).catch(() => null);
+          if (decoded) audioBuffers.set(clip.mediaId, decoded);
+        }
+      }
+    }
   }
 
   const baseDims = ASPECT_DIMENSIONS[project.aspectRatio];

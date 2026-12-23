@@ -128,3 +128,25 @@ export async function loadAllProjectBlobs(
   }
   return { blobs, missingNames };
 }
+
+/** Elimina de IndexedDB los blobs huérfanos de un proyecto que ya no están en project.media. */
+export async function pruneUnusedProjectBlobs(project: EditorProject): Promise<void> {
+  const db = await openDb();
+  const prefix = `${project.id}::`;
+  const validKeys = new Set(project.media.map((m) => blobKey(project.id, m.id)));
+  return new Promise((resolve) => {
+    const tx = db.transaction(STORE_BLOBS, "readwrite");
+    const store = tx.objectStore(STORE_BLOBS);
+    const req = store.getAllKeys();
+    req.onsuccess = () => {
+      const keys = (req.result as IDBValidKey[]) ?? [];
+      for (const k of keys) {
+        if (typeof k === "string" && k.startsWith(prefix) && !validKeys.has(k)) {
+          store.delete(k);
+        }
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}

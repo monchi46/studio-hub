@@ -79,6 +79,7 @@ import {
 import {
   getEditorProject,
   loadAllProjectBlobs,
+  pruneUnusedProjectBlobs,
   saveEditorProject,
   saveMediaBlob,
 } from "./storage";
@@ -346,6 +347,7 @@ export function EditorWorkspacePage() {
     setSaveState("saving");
     const timer = window.setTimeout(() => {
       void saveEditorProject(project)
+        .then(() => pruneUnusedProjectBlobs(project))
         .then(() => setSaveState("saved"))
         .catch(() => setSaveState("saved"));
     }, 350);
@@ -1121,6 +1123,7 @@ export function EditorWorkspacePage() {
         project: proj,
         sources: sourcesRef.current,
         audioBuffers: audioBuffersRef.current,
+        mediaBlobs: blobsRef.current,
         resolution: exportRes,
         fps: 30,
         onProgress: (pct, stage) => {

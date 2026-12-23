@@ -292,7 +292,6 @@ def get_library_state() -> dict[str, Any]:
                 "analysis_mode": str(r["analysis_mode"] or ""),
                 "first_beat_secs": float(r["first_beat_secs"] or 0.0),
                 "first_downbeat_secs": float(r["first_downbeat_secs"] or 0.0),
-            "drop_secs": float(r["drop_secs"] or 0.0) if "drop_secs" in r.keys() else 0.0,
                 "drop_secs": float(r["drop_secs"] or 0.0),
                 "doubtful": bool(r["doubtful"]) and not bool(r["verified"]),
                 "doubtful_reasons": reasons,
@@ -330,6 +329,7 @@ def get_track_detail(track_id: int) -> dict[str, Any] | None:
             "analysis_mode": str(r["analysis_mode"] or ""),
             "first_beat_secs": float(r["first_beat_secs"] or 0.0),
             "first_downbeat_secs": float(r["first_downbeat_secs"] or 0.0),
+            "drop_secs": float(r["drop_secs"] or 0.0),
             "beats": json.loads(r["beats_json"] or "[]"),
             "waveform": json.loads(r["waveform_json"] or "[]"),
             "waveform_low": json.loads(r["waveform_low_json"] or "[]"),
@@ -472,34 +472,34 @@ def _apply_beat_this(it: dict[str, Any], fpath: str, bpm_min: float, bpm_max: fl
         from .beat_this_onnx import analyze_beat_this, grid_from_beat_this
 
         bt = analyze_beat_this(fpath, _find_ffmpeg())
-        if not bt or bt["confidence"] < 0.55:
+        if not bt or bt["confidence"] < 0.52:
             return it
         bpm = float(bt["bpm"])
-        # Octava: el modelo a veces dobla temas lentos con total confianza
-        # (urbano 88 -> 176 en sintético). Si discrepa del bridge justo en
-        # x2//2, se respeta la octava del bridge y se pliega el grid del
-        # modelo a esa octava (su fase/downbeat se conserva).
+        # Octava: solo ceder ante el bridge en x2//2 cuando Beat This! NO tiene
+        # confirmación de compás por downbeats y su confianza no es alta (<0.72).
         bridge_bpm0 = float(it.get("bpm") or 0.0)
-        if bridge_bpm0 > 0 and float(it.get("confidence") or 0.0) >= 0.5:
+        bt_downbeat_ok = bool(bt.get("downbeat_confirmed"))
+        if (
+            not bt_downbeat_ok
+            and bt["confidence"] < 0.72
+            and bridge_bpm0 > 0
+            and float(it.get("confidence") or 0.0) >= 0.58
+        ):
             ratio = bpm / bridge_bpm0
             if 1.9 < ratio < 2.1:
-                bt = dict(bt, bpm=round(bpm / 2, 2), beats=bt["beats"][::2])
-                bpm = bt["bpm"]
+                bpm = round(bpm / 2.0, 2)
+                bt = dict(bt, bpm=bpm)
             elif 0.47 < ratio < 0.53:
-                import numpy as _np
-                b = bt["beats"]
-                mid = (b[:-1] + b[1:]) / 2 if len(b) > 1 else b
-                bt = dict(bt, bpm=round(bpm * 2, 2),
-                          beats=_np.sort(_np.concatenate([b, mid])))
-                bpm = bt["bpm"]
+                bpm = round(bpm * 2.0, 2)
+                bt = dict(bt, bpm=bpm)
         # Rango manual del usuario: si el modelo cae fuera, probar su
-        # mitad/doble dentro del rango; si no encaja, manda el bridge.
+        # mitad/doble dentro del rango; grid_from_beat_this regenera la rejilla uniforme.
         if bpm < bpm_min or bpm > bpm_max:
-            folded = bpm * 2 if bpm * 2 <= bpm_max else bpm / 2 if bpm / 2 >= bpm_min else 0.0
+            folded = bpm * 2.0 if bpm * 2.0 <= bpm_max else bpm / 2.0 if bpm / 2.0 >= bpm_min else 0.0
             if not folded or folded < bpm_min or folded > bpm_max:
                 return it
-            bt = dict(bt, bpm=round(folded, 2))
-            bpm = folded
+            bpm = round(folded, 2)
+            bt = dict(bt, bpm=bpm)
         grid = grid_from_beat_this(bt, float(it.get("drop_secs") or 0.0))
         bridge_bpm = float(it.get("bpm") or 0.0)
         reasons = [
@@ -509,7 +509,7 @@ def _apply_beat_this(it: dict[str, Any], fpath: str, bpm_min: float, bpm_max: fl
         ]
         if bridge_bpm > 0 and abs(bpm / bridge_bpm - 1.0) > 0.02 and bt["confidence"] < 0.75:
             reasons.append(
-                f"Los dos análisis discrepan ({bpm:.2} frente a {bridge_bpm:.2} BPM): revisar"
+                f"Los dos análisis discrepan ({bpm:.2f} frente a {bridge_bpm:.2f} BPM): revisar"
             )
         it = dict(it)
         it.update(grid)
@@ -528,6 +528,7 @@ def analyze_tracks_in_library(
     progress_cb: Callable[[int, int, str], None] | None = None,
     bpm_min: float = 70.0,
     bpm_max: float = 180.0,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     bridge = find_bridge_binary()
     if bridge is None:
@@ -547,8 +548,14 @@ def analyze_tracks_in_library(
     ok_count = 0
     doubt_count = 0
     errors = 0
+    cancelled = False
 
     for idx, row in enumerate(rows, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            if progress_cb:
+                progress_cb(idx - 1, total, "Análisis cancelado por el usuario.")
+            break
         tid = int(row["id"])
         fpath = str(row["path"])
         fname = str(row["filename"])
@@ -632,6 +639,7 @@ def analyze_tracks_in_library(
         "analyzed": ok_count,
         "doubtful": doubt_count,
         "errors": errors,
+        "cancelled": cancelled,
         "mode": mode,
     }
 

@@ -91,6 +91,7 @@ def _attach_issue_preview_ids(tracks: list[dict[str, Any]], allowed_root: Path) 
         if pid:
             tr["preview_id"] = pid
 _ANALYZE_LOCK = threading.Lock()
+_ANALYZE_CANCEL = threading.Event()
 _ANALYZE_STATE: dict[str, Any] = {
     "busy": False,
     "done": 0,
@@ -1141,6 +1142,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, updated)
             return
 
+        if path == "/api/library/analyze/cancel":
+            _ANALYZE_CANCEL.set()
+            self._send_json(200, {"cancelling": True})
+            return
+
         if path == "/api/library/analyze":
             track_ids = [int(x) for x in (body.get("track_ids") or []) if str(x).isdigit()]
             mode = str(body.get("mode") or "electronic").strip().lower()
@@ -1163,6 +1169,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if _ANALYZE_STATE["busy"]:
                     self._send_json(409, {"error": "Ya hay un análisis en curso."})
                     return
+                _ANALYZE_CANCEL.clear()
                 _ANALYZE_STATE.update({
                     "busy": True,
                     "done": 0,
@@ -1180,7 +1187,14 @@ class _Handler(BaseHTTPRequestHandler):
                             _ANALYZE_STATE["total"] = t
                             _ANALYZE_STATE["current"] = msg
 
-                    res = analyze_tracks_in_library(track_ids, mode=mode, progress_cb=_prog, bpm_min=bpm_min, bpm_max=bpm_max)
+                    res = analyze_tracks_in_library(
+                        track_ids,
+                        mode=mode,
+                        progress_cb=_prog,
+                        bpm_min=bpm_min,
+                        bpm_max=bpm_max,
+                        cancel_event=_ANALYZE_CANCEL,
+                    )
                     with _ANALYZE_LOCK:
                         _ANALYZE_STATE["result"] = res
                         _ANALYZE_STATE["done"] = res["total"]
