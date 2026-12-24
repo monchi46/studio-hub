@@ -81,6 +81,7 @@ const HUB_APP_CONTROLS = [
   { id: "visuals", label: "Visuals 9:16 IG", desc: "Exportador de Reels MP4 en el navegador" },
   { id: "editor", label: "Editor de Vídeos", desc: "Editor tipo CapCut en el navegador con exportación MP4" },
   { id: "rekordbox", label: "Pioneer USB Sync", desc: "Preparador de USB Rekordbox, Beatgrid y Hot Cues" },
+  { id: "monchisync", label: "MonchiSync (FL Studio)", desc: "App de bandeja de Windows para subir exports de FL Studio a Mis Beats" },
   { id: "desktop", label: "App de Escritorio", desc: "Enlace de descarga de la app Tauri" },
 ];
 

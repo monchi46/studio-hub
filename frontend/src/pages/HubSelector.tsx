@@ -6,6 +6,7 @@ import {
   Disc,
   Download,
   Film,
+  FolderSync,
   Music2,
   Radar,
 } from "lucide-react";
@@ -193,6 +194,32 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       { h0: "56%", h1: "84%" },
     ],
   },
+  {
+    id: "monchisync",
+    title: "MonchiSync",
+    shortTitle: "MonchiSync",
+    devTitle: "MonchiSync (FL Studio)",
+    badge: "Windows · FL",
+    badgeTone: "ok",
+    description:
+      "Vigilante en la bandeja de Windows: exporta un beat en FL Studio y súbelo a Mis Beats al instante.",
+    devDescription:
+      "Watchdog recursivo, pre-despertar de Render, agrupación WAV+MP3 y subida v1/v2 en un clic.",
+    to: "/monchi-sync",
+    icon: FolderSync,
+    mascot: "feliz_caotico",
+    vizType: "bars",
+    vizCap: "FL Studio → Mis Beats",
+    bars: [
+      { h0: "42%", h1: "78%" },
+      { h0: "72%", h1: "98%", hi: true },
+      { h0: "56%", h1: "84%" },
+      { h0: "66%", h1: "94%", hi: true },
+      { h0: "48%", h1: "76%" },
+      { h0: "70%", h1: "96%", hi: true },
+      { h0: "54%", h1: "82%" },
+    ],
+  },
 ];
 
 function formatMadridClock(now: Date): string {
@@ -219,9 +246,11 @@ export function HubSelector({
 
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  // En móvil YT to MP3 no aparece: es una app de escritorio (Windows).
+  // En móvil YT to MP3 y MonchiSync no aparecen: son apps de escritorio (Windows).
   const items = LAUNCHER_MODULES.filter(
-    (m) => (showAllInUi || !hiddenSet.has(m.id)) && (!isMobile || m.id !== "rekordbox")
+    (m) =>
+      (showAllInUi || !hiddenSet.has(m.id)) &&
+      (!isMobile || (m.id !== "rekordbox" && m.id !== "monchisync"))
   );
 
   const [selected, setSelected] = useState(0);

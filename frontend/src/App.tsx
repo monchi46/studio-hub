@@ -18,6 +18,7 @@ const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
 const EditorProjectsPage = lazy(() => import("./apps/editor/EditorProjectsPage"));
 const EditorWorkspacePage = lazy(() => import("./apps/editor/EditorWorkspacePage"));
 const YtToMp3Page = lazy(() => import("./apps/ytmp3/YtToMp3Page"));
+const MonchiSyncPage = lazy(() => import("./apps/monchisync/MonchiSyncPage"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
 const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
 const BeatsProjectPage = lazy(() => import("./apps/beats/BeatsProjectPage"));
@@ -406,6 +407,7 @@ export function App() {
           />
           <Route path="/yt-to-mp3" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
+          <Route path="/monchi-sync" element={renderProtected(<MonchiSyncPage />, "monchisync")} />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
           <Route
             path="/beats/:projectId"
