@@ -57,6 +57,47 @@ def decode_access_token(token: str) -> dict[str, Any]:
         ) from exc
 
 
+async def _refresh_user_from_db(payload: dict[str, Any]) -> dict[str, Any]:
+    """El rol va dentro del JWT al iniciar sesión; si un admin cambia el rol
+    de alguien, su token viejo seguiría diciendo el rol anterior hasta
+    caducar (y no podría entrar al panel). Se lee el usuario de la base de
+    datos en cada petición para que el rol vigente sea el de la BD."""
+    from uuid import UUID
+
+    try:
+        user_id = str(UUID(str(payload.get("sub", ""))))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token inválido o expirado",
+        ) from exc
+
+    try:
+        from app.core.db import get_db_pool
+
+        pool = get_db_pool()
+    except HTTPException:
+        # Sin base de datos configurada se usa el token tal cual.
+        return payload
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id::text, email, username, role FROM core.users WHERE id = $1::uuid",
+            user_id,
+        )
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="La cuenta ya no existe",
+        )
+    refreshed = dict(payload)
+    refreshed["sub"] = row["id"]
+    refreshed["email"] = row["email"] or ""
+    refreshed["username"] = row["username"]
+    refreshed["role"] = row["role"]
+    return refreshed
+
+
 async def get_current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> dict[str, Any]:
@@ -65,7 +106,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Autenticación JWT requerida",
         )
-    return decode_access_token(creds.credentials)
+    return await _refresh_user_from_db(decode_access_token(creds.credentials))
 
 
 async def get_current_admin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
@@ -148,5 +189,5 @@ async def get_current_user_for_stream(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Autenticación JWT requerida para descargar",
         )
-    return decode_access_token(raw_token)
+    return await _refresh_user_from_db(decode_access_token(raw_token))
 
