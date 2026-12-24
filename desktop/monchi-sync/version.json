@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "date": "2026-12-24",
+  "changes": [
+    "Primera versión de MonchiSync: vigilante ultraligero en bandeja de Windows para exportar desde FL Studio y subir a Mis Beats en MonchiHub al instante.",
+    "Pre-despertar automático de Render mientras FL Studio renderiza.",
+    "Detección automática de BPM, Key, agrupación WAV+MP3 y subida como nueva versión (v2/v3) si el beat ya existe.",
+    "Copia automática del enlace /s/ al portapapeles y credenciales cifradas en Windows Credential Manager."
+  ]
+}
