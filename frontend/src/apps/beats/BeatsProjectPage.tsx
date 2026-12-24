@@ -581,13 +581,65 @@ export default function BeatsProjectPage() {
     }
   }
 
-  function handleCopyShareUrl(targetTrack: BeatTrack | null = null) {
-    if (!project) return;
+  // Copiar el enlace del proyecto: antes de copiar se activa el enlace
+  // (público y sin contraseña) para que quien lo reciba pueda ver los
+  // beats tal cual, sin cuenta de MonchiHub ni contraseña.
+  async function handleCopyShareUrl(targetTrack: BeatTrack | null = null) {
+    if (!project || copyingShare) return;
     const suffix = targetTrack ? `?t=${targetTrack.id}` : "";
     const url = `${window.location.origin}/s/${project.share_slug}${suffix}`;
-    void navigator.clipboard.writeText(url);
-    setCopiedSlug(true);
-    setTimeout(() => setCopiedSlug(false), 1800);
+    setCopyingShare(true);
+    setError(null);
+
+    let activationError: unknown = null;
+    const activation: Promise<void> =
+      project.is_public && !project.has_password
+        ? Promise.resolve()
+        : updateBeatProject(project.id, {
+            is_public: true,
+            clear_share_password: true,
+          }).then(
+            () => {
+              setIsPublic(true);
+              setClearPassword(false);
+              setProject((prev) =>
+                prev ? { ...prev, is_public: true, has_password: false } : prev
+              );
+            },
+            (err) => {
+              activationError = err;
+              throw err;
+            }
+          );
+
+    try {
+      // En iOS el portapapeles exige gesto del usuario: se arranca la copia
+      // en el mismo toque con una promesa que se resuelve al activar el
+      // enlace, en vez de copiar después del await.
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/plain": activation.then(
+              () => new Blob([url], { type: "text/plain" })
+            ),
+          }),
+        ]);
+      } else {
+        await activation;
+        await navigator.clipboard.writeText(url);
+      }
+      setCopiedSlug(true);
+      setTimeout(() => setCopiedSlug(false), 1800);
+    } catch {
+      if (activationError) {
+        setError("No se pudo activar el enlace para compartir.");
+      } else {
+        // Copiar falló (p. ej. iOS sin permiso): enlace a mano.
+        setManualShareUrl(url);
+      }
+    } finally {
+      setCopyingShare(false);
+    }
   }
 
   // Abre Compartir sincronizando los interruptores con el estado actual
@@ -618,10 +670,13 @@ export default function BeatsProjectPage() {
 
     let activationError: unknown = null;
     const activation: Promise<void> =
-      project.is_public && project.allow_downloads === downloadsAllowed
+      project.is_public &&
+      !project.has_password &&
+      project.allow_downloads === downloadsAllowed
         ? Promise.resolve()
         : updateBeatProject(project.id, {
             is_public: true,
+            clear_share_password: true,
             allow_downloads: downloadsAllowed,
           }).then(
             () => {
@@ -629,7 +684,12 @@ export default function BeatsProjectPage() {
               setAllowDownloads(downloadsAllowed);
               setProject((prev) =>
                 prev
-                  ? { ...prev, is_public: true, allow_downloads: downloadsAllowed }
+                  ? {
+                      ...prev,
+                      is_public: true,
+                      has_password: false,
+                      allow_downloads: downloadsAllowed,
+                    }
                   : prev
               );
             },
@@ -1031,7 +1091,7 @@ export default function BeatsProjectPage() {
               </button>
 
               {project.is_public && (
-                <button type="button" onClick={() => handleCopyShareUrl(null)} className="beats-btn-ghost">
+                <button type="button" onClick={() => void handleCopyShareUrl(null)} className="beats-btn-ghost">
                   {copiedSlug ? (
                     <Check className="h-4 w-4 text-emerald-400" />
                   ) : (
@@ -1652,9 +1712,13 @@ export default function BeatsProjectPage() {
                 <h2 className="truncate text-[19px] font-medium">
                   {shareTargetTrack ? "Compartir" : "Compartir proyecto"}
                 </h2>
-                {shareTargetTrack && (
+                {shareTargetTrack ? (
                   <p className="mt-0.5 truncate text-xs text-[var(--untitled-label-secondary)]">
                     Solo se compartirá “{shareTargetTrack.title}”
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs text-[var(--untitled-label-secondary)]">
+                    Quien tenga el enlace puede verlo sin cuenta.
                   </p>
                 )}
               </div>
@@ -1735,7 +1799,7 @@ export default function BeatsProjectPage() {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleCopyShareUrl(shareTargetTrack)}
+                    onClick={() => void handleCopyShareUrl(shareTargetTrack)}
                     className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-[var(--untitled-yellow)] md:min-h-0"
                   >
                     {copiedSlug ? "Copied" : "Copy"}

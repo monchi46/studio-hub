@@ -441,10 +441,10 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
   const pendingCount = overview?.stats.pending_requests_count ?? 0;
 
   return (
-    <main className="yt-enter mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pt-4 pb-10 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <main className="yt-enter mx-auto max-w-6xl space-y-4 overflow-x-clip px-3 pt-3 pb-10 sm:space-y-6 sm:px-6 sm:pt-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4">
         <div className="flex items-center gap-3.5">
-          <CatMascot variant={loadingData ? "loading" : "lengua"} size={64} />
+          <CatMascot variant={loadingData ? "loading" : "lengua"} size={48} />
           <div>
             <div className="yt-eyebrow">MonchiHub · Consola</div>
             <h1 className="yt-h1 mt-1">Panel de Administración</h1>
@@ -457,6 +457,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
         <Button
           variant="oled"
           size="sm"
+          className="w-full justify-center sm:w-auto"
           onClick={() => void loadDashboard()}
           loading={loadingData}
           leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
@@ -638,7 +639,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             <TagBadge>{hiddenApps.length} ocultas</TagBadge>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
             {HUB_APP_CONTROLS.map((app) => {
               const isHidden = hiddenApps.includes(app.id);
               const busy = savingAppId === app.id;
@@ -787,7 +788,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                       {req.status === "pending" ? (
                         <>
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                             <select
                               aria-label={`Rol para ${req.username}`}
                               value={approveRoles[req.id] || "producer"}
@@ -797,7 +798,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                                   [req.id]: e.target.value as "producer" | "admin",
                                 }))
                               }
-                              className="oled-well h-8 rounded-[12px] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                              className="oled-well h-10 w-full rounded-[12px] px-2.5 text-xs text-[var(--text-primary)] focus:outline-none sm:h-8 sm:w-auto"
                             >
                               <option value="producer">Rol: Productor</option>
                               <option value="admin">Rol: Admin</option>
@@ -805,6 +806,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                             <Button
                               variant="primary"
                               size="sm"
+                              className="flex-1 justify-center sm:flex-none"
                               loading={busyRequestId === req.id}
                               onClick={() => void handleApprove(req)}
                               leftIcon={<Check className="h-3.5 w-3.5" />}
@@ -814,6 +816,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                             <Button
                               variant="ghost"
                               size="sm"
+                              className="flex-1 justify-center sm:flex-none"
                               disabled={busyRequestId === req.id}
                               onClick={() => void handleReject(req)}
                               leftIcon={<X className="h-3.5 w-3.5" />}
@@ -965,55 +968,34 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                     key={u.id}
                     className="rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3.5 py-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface)] text-sm font-semibold text-[var(--text-primary)]">
+                        {u.username.slice(0, 1).toUpperCase()}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="min-w-0 truncate text-sm font-semibold text-[var(--text-primary)]">
                             {u.username}
                           </span>
                           <TagBadge>{u.role}</TagBadge>
                         </div>
-                        <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                          Alta: {new Date(u.created_at).toLocaleDateString("es-ES")}
+                        <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                          Alta: {new Date(u.created_at).toLocaleDateString("es-ES")} ·{" "}
+                          {formatBytes(totalBytes)} · {quotaPct.toFixed(1)}%
                         </p>
                       </div>
-
-                      <div className="flex items-center gap-2">
-                        <div className="text-right">
-                          <div className="font-mono text-sm font-medium tabular-nums text-[var(--text-primary)]">
-                            {formatBytes(totalBytes)}
-                          </div>
-                          <div className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-                            {quotaPct.toFixed(2)}% del total
-                          </div>
-                        </div>
-                        {u.id !== user?.id && (
-                          <>
-                            <Button
-                              variant={u.role === "admin" ? "ghost" : "primary"}
-                              size="sm"
-                              disabled={updatingRoleId === u.id}
-                              title={
-                                u.role === "admin"
-                                  ? "Quitar rol de administrador"
-                                  : "Hacer administrador"
-                              }
-                              onClick={() => void handleToggleUserRole(u)}
-                              leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
-                            >
-                              {u.role === "admin" ? "Quitar admin" : "Hacer admin"}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              title="Eliminar usuario"
-                              onClick={() => void handleDeleteUser(u)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5 text-[var(--untitled-red)]" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
+                      {u.id !== user?.id && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="shrink-0"
+                          title="Eliminar usuario"
+                          aria-label={`Eliminar a ${u.username}`}
+                          onClick={() => void handleDeleteUser(u)}
+                        >
+                          <Trash2 className="h-4 w-4 text-[var(--untitled-red)]" />
+                        </Button>
+                      )}
                     </div>
 
                     <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
@@ -1032,6 +1014,29 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                         pistas ({formatBytes(beatsBytes)})
                       </span>
                     </div>
+                    {u.id !== user?.id && (
+                      <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+                        <Button
+                          variant={u.role === "admin" ? "ghost" : "primary"}
+                          size="sm"
+                          className="w-full justify-center sm:w-auto"
+                          disabled={updatingRoleId === u.id}
+                          title={
+                            u.role === "admin"
+                              ? "Quitar rol de administrador"
+                              : "Hacer administrador"
+                          }
+                          onClick={() => void handleToggleUserRole(u)}
+                          leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
+                        >
+                          {updatingRoleId === u.id
+                            ? "Guardando…"
+                            : u.role === "admin"
+                              ? "Quitar admin"
+                              : "Hacer admin"}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
