@@ -46,6 +46,7 @@ import {
   setToken,
   updateAdminAppsVisibility,
   updateAdminFeedbackStatus,
+  updateAdminUserRole,
 } from "../../lib/api";
 import type {
   AccessRequestItem,
@@ -302,6 +303,34 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
       });
     } finally {
       setCreatingUser(false);
+    }
+  }
+
+  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
+
+  async function handleToggleUserRole(u: AdminUserItem) {
+    const nextRole: "producer" | "admin" = u.role === "admin" ? "producer" : "admin";
+    setBanner(null);
+    setUpdatingRoleId(u.id);
+    try {
+      await updateAdminUserRole(u.id, nextRole);
+      setUsers((prev) =>
+        prev.map((item) => (item.id === u.id ? { ...item, role: nextRole } : item))
+      );
+      setBanner({
+        tone: "success",
+        text:
+          nextRole === "admin"
+            ? `${u.username} ahora es administrador.`
+            : `Rol de administrador quitado a ${u.username}.`,
+      });
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text: err instanceof Error ? err.message : "No se pudo cambiar el rol del usuario",
+      });
+    } finally {
+      setUpdatingRoleId(null);
     }
   }
 
@@ -958,14 +987,30 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                           </div>
                         </div>
                         {u.id !== user?.id && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            title="Eliminar usuario"
-                            onClick={() => void handleDeleteUser(u)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-[var(--untitled-red)]" />
-                          </Button>
+                          <>
+                            <Button
+                              variant={u.role === "admin" ? "ghost" : "primary"}
+                              size="sm"
+                              disabled={updatingRoleId === u.id}
+                              title={
+                                u.role === "admin"
+                                  ? "Quitar rol de administrador"
+                                  : "Hacer administrador"
+                              }
+                              onClick={() => void handleToggleUserRole(u)}
+                              leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
+                            >
+                              {u.role === "admin" ? "Quitar admin" : "Hacer admin"}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              title="Eliminar usuario"
+                              onClick={() => void handleDeleteUser(u)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-[var(--untitled-red)]" />
+                            </Button>
+                          </>
                         )}
                       </div>
                     </div>

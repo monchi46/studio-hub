@@ -243,6 +243,16 @@ export async function createAdminUser(payload: {
   });
 }
 
+export async function updateAdminUserRole(
+  userId: string,
+  role: "producer" | "admin"
+): Promise<{ ok: boolean; user: AdminUserItem }> {
+  return apiFetch(`/api/admin/users/${userId}/role`, {
+    method: "PATCH",
+    body: JSON.stringify({ role }),
+  });
+}
+
 export async function deleteAdminUser(userId: string): Promise<{ ok: boolean }> {
   return apiFetch(`/api/admin/users/${userId}`, {
     method: "DELETE",

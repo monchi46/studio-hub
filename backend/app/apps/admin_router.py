@@ -379,6 +379,36 @@ async def create_user(
     return {"user": dict(row)}
 
 
+class UpdateUserRolePayload(BaseModel):
+    role: Literal["producer", "admin"]
+
+
+@router.patch("/users/{user_id}/role")
+async def update_user_role(
+    user_id: str,
+    payload: UpdateUserRolePayload,
+    admin: dict = Depends(get_current_admin),
+):
+    if user_id == admin["sub"] and payload.role != "admin":
+        raise HTTPException(status_code=400, detail="No puedes quitarte el rol de administrador a ti mismo")
+
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE core.users
+            SET role = $1
+            WHERE id = $2::uuid
+            RETURNING id::text, COALESCE(email, '') AS email, username, role, created_at
+            """,
+            payload.role,
+            user_id,
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    return {"ok": True, "user": dict(row)}
+
+
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: str,
