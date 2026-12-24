@@ -150,3 +150,28 @@ export async function pruneUnusedProjectBlobs(project: EditorProject): Promise<v
     tx.onerror = () => resolve();
   });
 }
+
+/** Duplica un proyecto junto con sus archivos locales en IndexedDB (útil como plantilla). */
+export async function duplicateEditorProject(
+  projectId: string,
+  newId: string
+): Promise<EditorProject | null> {
+  const orig = await getEditorProject(projectId);
+  if (!orig) return null;
+  const now = Date.now();
+  const copy: EditorProject = {
+    ...orig,
+    id: newId,
+    title: `${orig.title} (copia)`,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await saveEditorProject(copy);
+  for (const m of orig.media) {
+    const blob = await getMediaBlob(orig.id, m.id).catch(() => null);
+    if (blob) {
+      await saveMediaBlob(copy.id, m.id, blob);
+    }
+  }
+  return copy;
+}

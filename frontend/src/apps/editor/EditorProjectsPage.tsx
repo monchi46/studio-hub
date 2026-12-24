@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Clapperboard, Film, Image as ImageIcon, Plus, Trash2 } from "lucide-react";
+import { Clapperboard, Copy, Film, Image as ImageIcon, Plus, Trash2 } from "lucide-react";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
 import {
   AlertBanner,
@@ -15,11 +15,13 @@ import {
   createEmptyProject,
   formatTimecode,
   getProjectDuration,
+  uid,
   type AspectRatio,
   type EditorProject,
 } from "./model";
 import {
   deleteEditorProject,
+  duplicateEditorProject,
   listEditorProjects,
   saveEditorProject,
 } from "./storage";
@@ -227,14 +229,31 @@ export function EditorProjectsPage() {
                 </button>
 
                 <div className="flex items-center justify-between border-t border-[var(--separator)] px-3 py-2">
-                  <button
-                    type="button"
-                    onClick={() => setCoverEditTarget(proj)}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-[var(--label-2)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--text)]"
-                  >
-                    <ImageIcon className="h-3.5 w-3.5" />
-                    Portada
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setCoverEditTarget(proj)}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-[var(--label-2)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--text)]"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      Portada
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const copy = await duplicateEditorProject(proj.id, uid("proj"));
+                          if (copy) setProjects((prev) => [copy, ...prev]);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "No se pudo duplicar el proyecto");
+                        }
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-[var(--label-2)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--text)]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Duplicar
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(proj)}

@@ -5,7 +5,7 @@ import type { BeatOverlayMeta, EditorProject, EffectKind, TimelineClip } from ".
 export interface LoadedVisualSources {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
-  /** Reversed frame strips keyed by mediaId: array of ImageBitmap / HTMLImageElement ordered from end->start */
+  /** Reversed frame strips keyed by mediaId: array of canvases ordered from end->start */
   reversedFrames: Map<string, { frames: HTMLCanvasElement[]; fps: number; duration: number }>;
 }
 
@@ -29,19 +29,23 @@ function getStickerImage(variant: MascotVariant): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-function effectToFilter(effect: EffectKind): string {
-  switch (effect) {
-    case "bw":
-      return "grayscale(1) contrast(1.12)";
-    case "warm":
-      return "sepia(0.28) saturate(1.18) brightness(1.03)";
-    case "contrast":
-      return "contrast(1.28) saturate(1.12)";
-    case "vintage":
-      return "sepia(0.45) contrast(0.92) brightness(0.96)";
-    default:
-      return "none";
-  }
+function buildClipFilter(clip: TimelineClip): string {
+  const parts: string[] = [];
+  const effect: EffectKind = clip.effect;
+  if (effect === "bw") parts.push("grayscale(1) contrast(1.12)");
+  else if (effect === "warm") parts.push("sepia(0.28) saturate(1.18) brightness(1.03)");
+  else if (effect === "cool") parts.push("hue-rotate(190deg) saturate(0.82) contrast(1.06)");
+  else if (effect === "contrast") parts.push("contrast(1.28) saturate(1.12)");
+  else if (effect === "vintage") parts.push("sepia(0.45) contrast(0.92) brightness(0.96)");
+
+  const br = clip.brightness ?? 100;
+  const ct = clip.contrast ?? 100;
+  const st = clip.saturation ?? 100;
+  if (br !== 100) parts.push(`brightness(${(br / 100).toFixed(2)})`);
+  if (ct !== 100) parts.push(`contrast(${(ct / 100).toFixed(2)})`);
+  if (st !== 100) parts.push(`saturate(${(st / 100).toFixed(2)})`);
+
+  return parts.length > 0 ? parts.join(" ") : "none";
 }
 
 function drawSourceFit(
@@ -51,18 +55,48 @@ function drawSourceFit(
   srcH: number,
   w: number,
   h: number,
-  fitMode: "fill" | "fit"
+  fitMode: "fill" | "fit",
+  extraScale = 1,
+  panXFrac = 0
 ) {
   if (srcW <= 0 || srcH <= 0) return;
-  const scale =
+  const baseScale =
     fitMode === "fill"
       ? Math.max(w / srcW, h / srcH)
       : Math.min(w / srcW, h / srcH);
+  const scale = baseScale * Math.max(1, extraScale);
   const dw = srcW * scale;
   const dh = srcH * scale;
-  const dx = (w - dw) / 2;
+  const maxPan = Math.max(0, (dw - w) / 2);
+  const dx = (w - dw) / 2 + panXFrac * maxPan;
   const dy = (h - dh) / 2;
   ctx.drawImage(src, dx, dy, dw, dh);
+}
+
+function computeClipTransform(clip: TimelineClip, relTime: number): { scale: number; panX: number } {
+  const prog = Math.max(0, Math.min(1, relTime / Math.max(0.01, clip.duration)));
+  let scale = Math.max(1, Math.min(2, clip.scale ?? 1));
+  let panX = 0;
+
+  if (clip.motion === "zoom-in") {
+    scale *= 1 + 0.14 * prog;
+  } else if (clip.motion === "zoom-out") {
+    scale *= 1.14 - 0.14 * prog;
+  } else if (clip.motion === "pan-left") {
+    scale *= 1.14;
+    panX = 0.85 - 1.7 * prog;
+  } else if (clip.motion === "pan-right") {
+    scale *= 1.14;
+    panX = -0.85 + 1.7 * prog;
+  }
+
+  if (clip.transitionIn === "zoom" && relTime < 0.35) {
+    const t = Math.max(0, relTime / 0.35);
+    const ease = 1 - Math.pow(1 - t, 3);
+    scale *= 1.18 - 0.18 * ease;
+  }
+
+  return { scale, panX };
 }
 
 function computeClipOpacity(clip: TimelineClip, relTime: number): number {
@@ -115,18 +149,15 @@ function drawBeatOverlay(
   const glyphSize = Math.round(pillH * 0.52);
 
   ctx.save();
-  // Subtle dark scrim at bottom for legibility without heavy gradients
   ctx.fillStyle = "rgba(0,0,0,0.42)";
   ctx.fillRect(0, bottomY - titleSize * 2.1, w, h - (bottomY - titleSize * 2.1));
 
-  // Beat title
   ctx.fillStyle = "#ffffff";
   ctx.font = `700 ${titleSize}px -apple-system, "SF Pro Display", Inter, sans-serif`;
   ctx.textBaseline = "bottom";
   ctx.textAlign = "left";
   ctx.fillText(meta.title, padX, bottomY - pillH - Math.round(w * 0.024), w - padX * 2);
 
-  // Author + collaborator pills with exact official Instagram glyph, no "COLAB"
   const handles: string[] = [];
   if (meta.authorHandle) handles.push(meta.authorHandle.replace(/^@/, ""));
   for (const col of meta.collaborators || []) {
@@ -167,7 +198,6 @@ function drawBeatOverlay(
     cursorX += pillW + Math.round(w * 0.018);
   }
 
-  // Optional BPM / Key badge top-right
   if (meta.bpm || meta.musicalKey) {
     const info = [meta.bpm ? `${meta.bpm} BPM` : "", meta.musicalKey || ""]
       .filter(Boolean)
@@ -182,6 +212,53 @@ function drawBeatOverlay(
   ctx.restore();
 }
 
+function drawWaveformOverlay(
+  ctx: CanvasRenderingContext2D,
+  project: EditorProject,
+  timeSec: number,
+  w: number,
+  h: number
+) {
+  const audioClip =
+    project.clips.find(
+      (c) => c.track === "audio" && timeSec >= c.start && timeSec <= c.start + c.duration
+    ) ?? project.clips.find((c) => c.track === "audio");
+  if (!audioClip?.mediaId) return;
+  const asset = project.media.find((m) => m.id === audioClip.mediaId);
+  const peaks = asset?.waveform;
+  if (!peaks || peaks.length === 0) return;
+
+  const padX = Math.round(w * 0.06);
+  const barAreaW = w - padX * 2;
+  const maxBarH = Math.round(h * 0.068);
+  const centerY = project.showBeatOverlay && project.beatMeta
+    ? Math.round(h * 0.72)
+    : Math.round(h * 0.86);
+
+  const count = Math.min(72, peaks.length);
+  const step = barAreaW / count;
+  const barW = Math.max(2, step * 0.54);
+  const progress = Math.max(
+    0,
+    Math.min(1, (timeSec - audioClip.start) / Math.max(0.01, audioClip.duration))
+  );
+  const playedBars = progress * count;
+
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const srcIdx = Math.min(peaks.length - 1, Math.floor((i / count) * peaks.length));
+    const amp = Math.max(0.12, peaks[srcIdx] || 0.12);
+    const bh = Math.max(4, amp * maxBarH);
+    const x = padX + i * step + (step - barW) / 2;
+    const y = centerY - bh / 2;
+
+    ctx.fillStyle = i <= playedBars ? "#ffffff" : "rgba(255,255,255,0.28)";
+    drawRoundedRect(ctx, x, y, barW, bh, barW / 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function renderEditorFrame(
   ctx: CanvasRenderingContext2D,
   project: EditorProject,
@@ -191,7 +268,6 @@ export function renderEditorFrame(
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
 
-  // Base black background
   ctx.save();
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, w, h);
@@ -209,9 +285,10 @@ export function renderEditorFrame(
     );
 
   if (visualClip && visualClip.mediaId) {
-    const rel = timeSec - visualClip.start;
+    const rel = Math.max(0, timeSec - visualClip.start);
     const opacity = computeClipOpacity(visualClip, rel);
-    const filter = effectToFilter(visualClip.effect);
+    const filter = buildClipFilter(visualClip);
+    const { scale, panX } = computeClipTransform(visualClip, rel);
 
     let drawEl: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null = null;
     let srcW = 0;
@@ -253,20 +330,24 @@ export function renderEditorFrame(
       ctx.save();
       ctx.globalAlpha = opacity;
 
-      // Blurred background when fitMode === "fit" and bgMode === "blur"
       if (visualClip.fitMode === "fit" && visualClip.bgMode === "blur") {
         ctx.save();
         ctx.filter = "blur(28px) brightness(0.45)";
-        drawSourceFit(ctx, drawEl, srcW, srcH, w, h, "fill");
+        drawSourceFit(ctx, drawEl, srcW, srcH, w, h, "fill", 1.08, 0);
         ctx.restore();
       }
 
       if (filter !== "none") {
         ctx.filter = filter;
       }
-      drawSourceFit(ctx, drawEl, srcW, srcH, w, h, visualClip.fitMode);
+      drawSourceFit(ctx, drawEl, srcW, srcH, w, h, visualClip.fitMode, scale, panX);
       ctx.restore();
     }
+  }
+
+  // Optional real audio waveform overlay
+  if (project.showWaveformOverlay) {
+    drawWaveformOverlay(ctx, project, timeSec, w, h);
   }
 
   // Active text clips

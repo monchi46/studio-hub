@@ -5,8 +5,9 @@ export type MediaKind = "video" | "image" | "audio";
 export type TrackKind = "text" | "video" | "audio";
 export type FitMode = "fill" | "fit";
 export type BgMode = "black" | "blur";
-export type EffectKind = "none" | "bw" | "warm" | "contrast" | "vintage";
-export type TransitionKind = "none" | "fade" | "dip-black";
+export type EffectKind = "none" | "bw" | "warm" | "cool" | "contrast" | "vintage";
+export type TransitionKind = "none" | "fade" | "dip-black" | "zoom";
+export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
 export type TextPos = "top" | "center" | "bottom";
 
@@ -51,6 +52,11 @@ export interface TimelineClip {
   bgMode: BgMode;
   effect: EffectKind;
   transitionIn: TransitionKind;
+  motion?: MotionKind;
+  scale?: number; // 1..2 (default 1)
+  brightness?: number; // 50..150 (default 100)
+  contrast?: number; // 50..150 (default 100)
+  saturation?: number; // 0..200 (default 100)
   // Text-only fields
   text?: string;
   textColor?: "#ffffff" | "#f5c518";
@@ -66,6 +72,7 @@ export interface EditorProject {
   aspectRatio: AspectRatio;
   bpm: number;
   showBeatOverlay: boolean;
+  showWaveformOverlay?: boolean;
   beatMeta: BeatOverlayMeta | null;
   stickerVariant: MascotVariant | null;
   media: MediaAsset[];
@@ -346,4 +353,48 @@ export function changeClipSpeed(clip: TimelineClip, nextSpeed: 0.5 | 1 | 2): Tim
     speed: nextSpeed,
     duration: nextDur,
   };
+}
+
+/** Cierra huecos negros en una pista colocando todos sus clips seguidos desde 0. */
+export function closeTrackGaps(clips: TimelineClip[], track: TrackKind = "video"): TimelineClip[] {
+  const trackClips = clips
+    .filter((c) => c.track === track)
+    .sort((a, b) => a.start - b.start);
+  const posMap = new Map<string, number>();
+  let cursor = 0;
+  for (const c of trackClips) {
+    posMap.set(c.id, cursor);
+    cursor += c.duration;
+  }
+  return clips.map((c) =>
+    posMap.has(c.id) ? { ...c, start: posMap.get(c.id)! } : c
+  );
+}
+
+/** Ajusta todos los clips de vídeo/foto seguidos para que cada uno dure exactamente `barsPerClip` compases del BPM. */
+export function alignVideoClipsToBars(
+  clips: TimelineClip[],
+  bpm: number,
+  barsPerClip: number
+): TimelineClip[] {
+  const barSec = getBarDuration(bpm);
+  const targetDur = Math.max(MIN_CLIP_DUR, barSec * barsPerClip);
+  const videoClips = clips
+    .filter((c) => c.track === "video")
+    .sort((a, b) => a.start - b.start);
+  const updates = new Map<string, { start: number; duration: number }>();
+  let cursor = 0;
+  for (const c of videoClips) {
+    const maxAllowed = Math.max(
+      MIN_CLIP_DUR,
+      (c.sourceDuration - c.trimStart) / (c.speed || 1)
+    );
+    const dur = Math.min(targetDur, maxAllowed);
+    updates.set(c.id, { start: cursor, duration: dur });
+    cursor += dur;
+  }
+  return clips.map((c) => {
+    const u = updates.get(c.id);
+    return u ? { ...c, start: u.start, duration: u.duration } : c;
+  });
 }

@@ -52,7 +52,9 @@ import {
   ASPECT_DIMENSIONS,
   FPS_STEP,
   MIN_CLIP_DUR,
+  alignVideoClipsToBars,
   changeClipSpeed,
+  closeTrackGaps,
   createClipFromMedia,
   createEmptyProject,
   createTextClip,
@@ -71,6 +73,7 @@ import {
   type EffectKind,
   type FitMode,
   type MediaAsset,
+  type MotionKind,
   type TextPos,
   type TextSize,
   type TimelineClip,
@@ -94,6 +97,7 @@ type MobileSheet =
   | "text"
   | "effects"
   | "transitions"
+  | "adjust"
   | "speed"
   | "volume"
   | "format";
@@ -114,6 +118,7 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "none", label: "Ninguno" },
   { id: "bw", label: "Blanco y negro" },
   { id: "warm", label: "Cálido" },
+  { id: "cool", label: "Frío" },
   { id: "contrast", label: "Contraste" },
   { id: "vintage", label: "Vintage" },
 ];
@@ -122,6 +127,15 @@ const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
   { id: "none", label: "Corte" },
   { id: "fade", label: "Fundido" },
   { id: "dip-black", label: "Fundido a negro" },
+  { id: "zoom", label: "Zoom rápido" },
+];
+
+const MOTIONS: Array<{ id: MotionKind; label: string }> = [
+  { id: "none", label: "Quieto" },
+  { id: "zoom-in", label: "Zoom +" },
+  { id: "zoom-out", label: "Zoom −" },
+  { id: "pan-left", label: "Paneo ←" },
+  { id: "pan-right", label: "Paneo →" },
 ];
 
 export function EditorWorkspacePage() {
@@ -150,6 +164,8 @@ export function EditorWorkspacePage() {
   const [pxPerSec, setPxPerSec] = useState(56);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+  const [isScrubbingPlayhead, setIsScrubbingPlayhead] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Playback state
   const [playhead, setPlayhead] = useState(0);
@@ -598,7 +614,7 @@ export function EditorWorkspacePage() {
         src.buffer = buf;
         src.playbackRate.value = clip.speed || 1;
         const gain = ctx.createGain();
-        gain.gain.value = Math.max(0, Math.min(1.5, clip.volume));
+        const targetVol = Math.max(0.0001, Math.min(1.5, clip.volume));
         src.connect(gain);
         gain.connect(ctx.destination);
 
@@ -611,8 +627,26 @@ export function EditorWorkspacePage() {
         const remainTimeline = clip.duration - alreadyIntoClip;
         const playDur = Math.max(0.02, remainTimeline * (clip.speed || 1));
 
+        const whenStart = baseWhen + delayFromNow;
+        const whenEnd = whenStart + remainTimeline;
+        if (clip.fadeIn > 0.01 && alreadyIntoClip < clip.fadeIn) {
+          const frac = alreadyIntoClip / clip.fadeIn;
+          gain.gain.setValueAtTime(Math.max(0.0001, targetVol * frac), whenStart);
+          gain.gain.linearRampToValueAtTime(
+            targetVol,
+            Math.min(whenEnd, whenStart + (clip.fadeIn - alreadyIntoClip))
+          );
+        } else {
+          gain.gain.setValueAtTime(targetVol, whenStart);
+        }
+        if (clip.fadeOut > 0.01 && remainTimeline > 0.02) {
+          const fadeOutStart = Math.max(whenStart, whenEnd - clip.fadeOut);
+          gain.gain.setValueAtTime(targetVol, fadeOutStart);
+          gain.gain.linearRampToValueAtTime(0.0001, whenEnd);
+        }
+
         try {
-          src.start(baseWhen + delayFromNow, offsetInSource, Math.min(buf.duration - offsetInSource, playDur));
+          src.start(whenStart, offsetInSource, Math.min(buf.duration - offsetInSource, playDur));
           activeNodesRef.current.push(src);
         } catch {
           // ignore scheduling edge
@@ -1314,6 +1348,7 @@ export function EditorWorkspacePage() {
     const sc = timelineScrollRef.current;
     if (!sc) return;
     stopPlayback();
+    setIsScrubbingPlayhead(true);
 
     const calcTimeFromClientX = (clientX: number) => {
       const rect = sc.getBoundingClientRect();
@@ -1335,6 +1370,7 @@ export function EditorWorkspacePage() {
     };
 
     const onUp = () => {
+      setIsScrubbingPlayhead(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -1449,33 +1485,54 @@ export function EditorWorkspacePage() {
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 {project.media.map((asset) => (
-                  <button
+                  <div
                     key={asset.id}
-                    type="button"
-                    onClick={() => addMediaToTimeline(asset)}
                     className="group relative flex flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--group)] text-left transition-colors hover:border-[var(--border-hi)]"
                   >
-                    <div className="relative flex h-20 w-full items-center justify-center bg-[#000000]">
-                      {asset.thumbDataUrl ? (
-                        <img
-                          src={asset.thumbDataUrl}
-                          alt={asset.name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <Music className="h-6 w-6 text-[var(--ok)]" />
-                      )}
-                      <span className="absolute right-1.5 bottom-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] text-white">
-                        {formatTimecode(asset.duration, false)}
+                    <button
+                      type="button"
+                      onClick={() => addMediaToTimeline(asset)}
+                      className="flex flex-1 flex-col text-left"
+                    >
+                      <div className="relative flex h-20 w-full items-center justify-center bg-[#000000]">
+                        {asset.thumbDataUrl ? (
+                          <img
+                            src={asset.thumbDataUrl}
+                            alt={asset.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <Music className="h-6 w-6 text-[var(--ok)]" />
+                        )}
+                        <span className="absolute right-1.5 bottom-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] text-white">
+                          {formatTimecode(asset.duration, false)}
+                        </span>
+                        <span className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-white text-black opacity-90">
+                          <Plus className="h-3.5 w-3.5" />
+                        </span>
+                      </div>
+                      <span className="truncate px-2 py-1.5 text-[11.5px] font-medium text-[var(--text)]">
+                        {asset.name}
                       </span>
-                      <span className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-white text-black opacity-90">
-                        <Plus className="h-3.5 w-3.5" />
-                      </span>
-                    </div>
-                    <span className="truncate px-2 py-1.5 text-[11.5px] font-medium text-[var(--text)]">
-                      {asset.name}
-                    </span>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Quitar ${asset.name}`}
+                      title="Quitar archivo"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        commitProject((p) => ({
+                          ...p,
+                          media: p.media.filter((m) => m.id !== asset.id),
+                          clips: p.clips.filter((c) => c.mediaId !== asset.id),
+                        }));
+                        showToast(`Eliminado: ${asset.name}`);
+                      }}
+                      className="absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-[var(--label-2)] transition-colors hover:bg-[#ff453a] hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -1606,9 +1663,9 @@ export function EditorWorkspacePage() {
     );
   };
 
-  // Contextual Inspector (Desktop right panel)
-  const renderInspector = () => {
-    if (!selectedClip) {
+  // Contextual Inspector (Desktop right panel & Mobile sheets)
+  const renderInspector = (forceProject = false) => {
+    if (!selectedClip || forceProject) {
       return (
         <div className="space-y-4">
           <div className="rounded-[14px] border border-[var(--border)] bg-[var(--group)] p-3.5 text-center">
@@ -1667,6 +1724,61 @@ export function EditorWorkspacePage() {
                 />
               </label>
             )}
+            <label className="flex items-center justify-between gap-2 pt-1 text-[12px] text-[var(--label-2)]">
+              <span>Onda del beat en vídeo</span>
+              <input
+                type="checkbox"
+                checked={Boolean(project.showWaveformOverlay)}
+                onChange={(e) =>
+                  commitProject((p) => ({ ...p, showWaveformOverlay: e.target.checked }))
+                }
+                className="h-4 w-4 accent-white"
+              />
+            </label>
+          </div>
+
+          {/* Ritmo / BPM: alinear todos los clips de vídeo/foto al compás */}
+          <div className="space-y-2 rounded-[14px] border border-[var(--border)] bg-[var(--group)] p-3">
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+              Ritmo · {project.bpm} BPM
+            </span>
+            <p className="text-[11.5px] text-[var(--label-2)]">
+              Ajusta todos los vídeos/fotos seguidos al compás del beat:
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { bars: 0.5, label: "½ comp." },
+                  { bars: 1, label: "1 comp." },
+                  { bars: 2, label: "2 comp." },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.bars}
+                  type="button"
+                  onClick={() => {
+                    commitProject((p) => ({
+                      ...p,
+                      clips: alignVideoClipsToBars(p.clips, p.bpm, opt.bars),
+                    }));
+                    showToast(`Clips ajustados a ${opt.label} (${project.bpm} BPM)`);
+                  }}
+                  className="min-h-[34px] rounded-[9px] border border-[var(--border)] bg-[var(--fill)] font-mono text-[11.5px] font-semibold text-[var(--text)] hover:border-[var(--border-hi)]"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                commitProject((p) => ({ ...p, clips: closeTrackGaps(p.clips, "video") }));
+                showToast("Huecos cerrados");
+              }}
+              className="flex min-h-[34px] w-full items-center justify-center rounded-[9px] border border-[var(--border)] bg-[var(--fill)] text-[12px] font-medium text-[var(--label-2)] hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+            >
+              Cerrar huecos en vídeo
+            </button>
           </div>
         </div>
       );
@@ -1948,6 +2060,200 @@ export function EditorWorkspacePage() {
                 </div>
               </div>
             )}
+
+            {/* Duración exacta al compás (BPM) */}
+            <div>
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                Duración al compás ({project.bpm} BPM)
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { bars: 0.5, label: "½" },
+                    { bars: 1, label: "1" },
+                    { bars: 2, label: "2" },
+                    { bars: 4, label: "4" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.bars}
+                    type="button"
+                    onClick={() => {
+                      const target = Math.max(
+                        MIN_CLIP_DUR,
+                        getBarDuration(project.bpm) * opt.bars
+                      );
+                      const maxDur = Math.max(
+                        MIN_CLIP_DUR,
+                        (selectedClip.sourceDuration - selectedClip.trimStart) /
+                          (selectedClip.speed || 1)
+                      );
+                      updateSelectedClip({ duration: Math.min(target, maxDur) });
+                      showToast(`Clip a ${opt.label} compás`);
+                    }}
+                    className="min-h-[34px] rounded-[9px] border border-[var(--border)] bg-[var(--fill)] font-mono text-[11.5px] font-semibold text-[var(--text)] hover:border-[var(--border-hi)]"
+                  >
+                    {opt.label}c
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Movimiento suave (Ken Burns) */}
+            <div>
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                Movimiento
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {MOTIONS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => updateSelectedClip({ motion: m.id })}
+                    className={`min-h-[34px] rounded-[9px] border px-1 text-[11.5px] font-semibold ${
+                      (selectedClip.motion ?? "none") === m.id
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Zoom manual */}
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[11.5px] text-[var(--label-2)]">
+                <span>Zoom</span>
+                <span className="font-mono">{(selectedClip.scale ?? 1).toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={100}
+                max={200}
+                value={Math.round((selectedClip.scale ?? 1) * 100)}
+                onChange={(e) =>
+                  updateSelectedClip({ scale: Number(e.target.value) / 100 }, false)
+                }
+                className="w-full accent-white"
+              />
+            </div>
+
+            {/* Ajustes de color (Brillo, Contraste, Saturación) */}
+            <div className="space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                  Color
+                </span>
+                {((selectedClip.brightness ?? 100) !== 100 ||
+                  (selectedClip.contrast ?? 100) !== 100 ||
+                  (selectedClip.saturation ?? 100) !== 100) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSelectedClip({ brightness: 100, contrast: 100, saturation: 100 })
+                    }
+                    className="text-[11px] text-[var(--label-2)] underline hover:text-white"
+                  >
+                    Restablecer
+                  </button>
+                )}
+              </div>
+              <div>
+                <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                  <span>Brillo</span>
+                  <span className="font-mono">{selectedClip.brightness ?? 100}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={150}
+                  value={selectedClip.brightness ?? 100}
+                  onChange={(e) =>
+                    updateSelectedClip({ brightness: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-white"
+                />
+              </div>
+              <div>
+                <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                  <span>Contraste</span>
+                  <span className="font-mono">{selectedClip.contrast ?? 100}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={150}
+                  value={selectedClip.contrast ?? 100}
+                  onChange={(e) =>
+                    updateSelectedClip({ contrast: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-white"
+                />
+              </div>
+              <div>
+                <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                  <span>Saturación</span>
+                  <span className="font-mono">{selectedClip.saturation ?? 100}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  value={selectedClip.saturation ?? 100}
+                  onChange={(e) =>
+                    updateSelectedClip({ saturation: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-white"
+                />
+              </div>
+            </div>
+
+            {/* Efecto rápido y Transición de entrada (accesible también desde móvil) */}
+            <div>
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                Efecto
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {EFFECTS.map((ef) => (
+                  <button
+                    key={ef.id}
+                    type="button"
+                    onClick={() => updateSelectedClip({ effect: ef.id })}
+                    className={`min-h-[34px] rounded-[9px] border px-1.5 text-[11px] font-semibold ${
+                      selectedClip.effect === ef.id
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                    }`}
+                  >
+                    {ef.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                Transición de entrada
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {TRANSITIONS.map((tr) => (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => updateSelectedClip({ transitionIn: tr.id })}
+                    className={`min-h-[34px] rounded-[9px] border px-2 text-[11.5px] font-semibold ${
+                      selectedClip.transitionIn === tr.id
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                    }`}
+                  >
+                    {tr.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -1955,7 +2261,35 @@ export function EditorWorkspacePage() {
   };
 
   return (
-    <div className="ed-shell">
+    <div
+      className="ed-shell"
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          if (!isDraggingFile) setIsDraggingFile(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        if (e.dataTransfer?.files?.length) {
+          void handleImportFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {isDraggingFile && (
+        <div className="ed-drop-overlay">
+          <div className="flex flex-col items-center gap-3 rounded-[20px] border border-dashed border-white/50 bg-[var(--group)] px-8 py-6 text-center">
+            <Upload className="h-8 w-8 text-white" />
+            <span className="text-[15px] font-bold text-white">
+              Suelta aquí tus vídeos, fotos o audios
+            </span>
+          </div>
+        </div>
+      )}
       {/* Pool oculto en DOM para que Safari iOS decodifique los <video> al pintarlos en canvas */}
       <div
         ref={videoPoolRef}
@@ -2228,7 +2562,12 @@ export function EditorWorkspacePage() {
                 </Button>
               </div>
             ) : (
-              <canvas ref={previewCanvasRef} className="ed-preview-canvas" />
+              <canvas
+                ref={previewCanvasRef}
+                onClick={togglePlay}
+                title="Toca para reproducir o pausar"
+                className="ed-preview-canvas cursor-pointer"
+              />
             )}
 
             {toast && (
@@ -2586,12 +2925,24 @@ export function EditorWorkspacePage() {
               />
             )}
 
+            {/* Líneas sutiles de compás BPM cruzando las pistas */}
+            {rulerBars.map((b) => (
+              <div
+                key={`grid-${b.barNum}`}
+                className="ed-bpm-line"
+                style={{ left: `${mobilePadLeft + headPx + b.sec * pxPerSec}px` }}
+              />
+            ))}
+
             {/* Cursor arrastrable (escritorio y móvil) */}
             <div
               className="ed-playhead"
               style={{ left: `${headPx + playhead * pxPerSec}px` }}
             >
               <div className="ed-playhead-head" />
+              {isScrubbingPlayhead && (
+                <div className="ed-playhead-tip">{formatTimecode(playhead)}</div>
+              )}
               <div
                 className="ed-playhead-hit"
                 role="slider"
@@ -2638,6 +2989,14 @@ export function EditorWorkspacePage() {
               </button>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => setMobileSheet("adjust")}
+                  className="ed-mbar-btn"
+                >
+                  <SlidersHorizontal className="h-[18px] w-[18px]" />
+                  <span>Ajustes</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setMobileSheet("speed")}
@@ -2689,6 +3048,14 @@ export function EditorWorkspacePage() {
             </button>
             <button
               type="button"
+              onClick={() => setMobileSheet("format")}
+              className="ed-mbar-btn"
+            >
+              <SlidersHorizontal className="h-[18px] w-[18px]" />
+              <span>Proyecto</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setMobileSheet("effects")}
               className="ed-mbar-btn"
             >
@@ -2722,11 +3089,12 @@ export function EditorWorkspacePage() {
                 {mobileSheet === "media" && "Medios"}
                 {mobileSheet === "audio" && "Audio y Mis Beats"}
                 {mobileSheet === "text" && "Ajustes de texto"}
+                {mobileSheet === "adjust" && "Ajustes del clip"}
                 {mobileSheet === "effects" && "Efectos"}
                 {mobileSheet === "transitions" && "Transiciones"}
                 {mobileSheet === "speed" && "Velocidad del clip"}
                 {mobileSheet === "volume" && "Volumen y fundidos"}
-                {mobileSheet === "format" && "Formato y BPM"}
+                {mobileSheet === "format" && "Proyecto, Formato y BPM"}
               </h2>
               <button
                 type="button"
@@ -2754,10 +3122,11 @@ export function EditorWorkspacePage() {
                 </div>
               )}
               {(mobileSheet === "text" ||
+                mobileSheet === "adjust" ||
                 mobileSheet === "speed" ||
                 mobileSheet === "volume" ||
                 mobileSheet === "format") &&
-                renderInspector()}
+                renderInspector(mobileSheet === "format")}
               {mobileSheet === "effects" && (
                 <div className="space-y-2">
                   {EFFECTS.map((ef) => (
