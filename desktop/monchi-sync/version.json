@@ -1,10 +1,10 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-25",
   "changes": [
-    "Rediseño completo de la ventana sin barra blanca de Windows, con estética y tipografía idénticas a YT to MP3.",
+    "Nuevo botón «Copiar MP3 / WAV» para copiar el archivo del beat al portapapeles de Windows y pegarlo directo en Discord, WhatsApp o Telegram.",
+    "Rediseño completo estilo YT to MP3 sin barra blanca de Windows, esquinas redondeadas nativas y gatito animado.",
     "Nuevo campo para añadir el @ de Instagram del productor (se guarda directamente en el beat).",
-    "Eliminado el campo de notas y botón simplificado a «Subir».",
-    "Selector de proyecto oscuro propio, esquinas redondeadas nativas en Windows 11 y gatito animado."
+    "Eliminado el campo de notas y botón simplificado a «Subir»."
   ]
 }

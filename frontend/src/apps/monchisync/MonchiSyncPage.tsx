@@ -15,7 +15,7 @@ import { useIsMobile } from "../../core/useIsMobile";
 
 const RELEASES_API = "https://api.github.com/repos/monchi46/studio-hub/releases?per_page=20";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
-const FALLBACK_TAG = "monchi-sync-v1.1.0";
+const FALLBACK_TAG = "monchi-sync-v1.1.1";
 
 interface ReleaseInfo {
   version: string;
@@ -27,16 +27,16 @@ interface ReleaseInfo {
 }
 
 const FALLBACK_RELEASE: ReleaseInfo = {
-  version: "v1.1.0",
+  version: "v1.1.1",
   publishedAt: "",
-  assetName: "MonchiSync-Setup-v1.1.0.exe",
+  assetName: "MonchiSync-Setup-v1.1.1.exe",
   sizeMB: null,
-  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiSync-Setup-v1.1.0.exe`,
+  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiSync-Setup-v1.1.1.exe`,
   notes: [
+    "Botón «Copiar MP3 / WAV» para pegar el archivo del beat directamente en Discord, WhatsApp o Telegram.",
     "Rediseño completo sin barra blanca de Windows, con estética y tipografía idénticas a YT to MP3.",
     "Campo para añadir el @ de Instagram del productor directamente al subir el beat.",
     "Vigilante ultraligero en la bandeja de Windows (~0 % CPU) con pre-despertar de Render.",
-    "Copia del enlace /s/ en un clic y sesión cifrada en el Administrador de Credenciales de Windows.",
   ],
 };
 

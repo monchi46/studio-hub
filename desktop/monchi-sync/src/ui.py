@@ -129,6 +129,66 @@ def _copy_clipboard_win(text: str) -> None:
         pass
 
 
+def _copy_file_to_clipboard_win(file_path: Path) -> bool:
+    """Copia un archivo real al portapapeles de Windows (CF_HDROP) para pegar en Discord, etc."""
+    resolved = str(file_path.resolve())
+    if sys.platform != "win32":
+        return False
+    try:
+        import struct
+
+        CF_HDROP = 15
+        GMEM_MOVEABLE = 0x0002
+        # DROPFILES struct (20 bytes): pFiles=20, pt=(0,0), fNC=0, fWide=1
+        header = struct.pack("<IiiII", 20, 0, 0, 0, 1)
+        body = (resolved + "\0\0").encode("utf-16le")
+        blob = header + body
+
+        k32 = ctypes.windll.kernel32
+        u32 = ctypes.windll.user32
+        k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        u32.SetClipboardData.restype = ctypes.c_void_p
+
+        h_mem = k32.GlobalAlloc(GMEM_MOVEABLE, len(blob))
+        if not h_mem:
+            raise OSError("GlobalAlloc failed")
+        ptr = k32.GlobalLock(h_mem)
+        if not ptr:
+            raise OSError("GlobalLock failed")
+        try:
+            ctypes.memmove(ptr, blob, len(blob))
+        finally:
+            k32.GlobalUnlock(h_mem)
+
+        if not u32.OpenClipboard(None):
+            raise OSError("OpenClipboard failed")
+        try:
+            u32.EmptyClipboard()
+            if not u32.SetClipboardData(CF_HDROP, h_mem):
+                raise OSError("SetClipboardData failed")
+            return True
+        finally:
+            u32.CloseClipboard()
+    except Exception:
+        # Respaldo con PowerShell si el portapapeles estaba ocupado
+        try:
+            escaped = resolved.replace("'", "''")
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", f"Set-Clipboard -LiteralPath '{escaped}'"],
+                check=False,
+                creationflags=0x08000000,
+                timeout=8,
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
+
 class _PopupBridge:
     def __init__(self, detected: DetectedExport, client: MonchiHubClient, width: int) -> None:
         self.detected = detected
@@ -262,6 +322,14 @@ class _PopupBridge:
     def copy_text(self, text: str) -> None:
         _copy_clipboard_win(text)
 
+    def copy_file(self, path_str: str = "") -> bool:
+        p = Path(path_str) if path_str else self.selected_file
+        if not p.is_file():
+            p = self.selected_file
+        if not p.is_file():
+            return False
+        return _copy_file_to_clipboard_win(p)
+
     def resize_height(self, height: int) -> None:
         if not self.window:
             return
@@ -362,7 +430,7 @@ def run_export_popup_window(detected: DetectedExport) -> None:
 
     cfg = load_config()
     client = MonchiHubClient(cfg.get("api_url"))
-    width, height = 432, 396
+    width, height = 452, 396
     sw, sh = _screen_work_area()
     x = max(12, sw - width - 20)
     y = max(12, sh - height - 20)

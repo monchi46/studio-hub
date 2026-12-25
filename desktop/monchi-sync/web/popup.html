@@ -529,7 +529,14 @@
     <div class="footer">
       <button type="button" class="btn btn-ghost" id="ignoreBtn">Ignorar</button>
       <div class="footer-right">
-        <button type="button" class="btn btn-ok hidden" id="copyBtn">Copiar enlace /s/</button>
+        <button type="button" class="btn" id="copyFileBtn" title="Copiar archivo al portapapeles (pegar en Discord, etc.)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2.5"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span id="copyFileLbl">Copiar MP3</span>
+        </button>
+        <button type="button" class="btn btn-ok hidden" id="copyBtn">Copiar /s/</button>
         <button type="button" class="btn btn-primary" id="uploadBtn">Subir</button>
       </div>
     </div>
@@ -559,6 +566,12 @@
       $("statusText").textContent = text;
     }
 
+    function updateCopyFileLabel() {
+      const f = (state.files || []).find((x) => x.path === state.selectedFile);
+      const ext = (f && f.ext) ? f.ext : "beat";
+      $("copyFileLbl").textContent = `Copiar ${ext}`;
+    }
+
     function fitHeight() {
       const a = api();
       if (!a || !a.resize_height) return;
@@ -572,6 +585,7 @@
     function renderFormats() {
       const bar = $("fmtBar");
       const seg = $("fmtSeg");
+      updateCopyFileLabel();
       if (!state.files || state.files.length <= 1) {
         bar.classList.remove("show");
         return;
@@ -705,6 +719,23 @@
         }
       }
     });
+
+    $("copyFileBtn").onclick = async () => {
+      const a = api();
+      if (!a || !a.copy_file) return;
+      const ok = await a.copy_file(state.selectedFile);
+      const btn = $("copyFileBtn");
+      if (ok) {
+        btn.classList.add("btn-ok");
+        $("copyFileLbl").textContent = "¡Copiado!";
+        setTimeout(() => {
+          btn.classList.remove("btn-ok");
+          updateCopyFileLabel();
+        }, 2000);
+      } else {
+        setStatus("No se pudo copiar el archivo al portapapeles.", "err");
+      }
+    };
 
     $("copyBtn").onclick = async () => {
       if (!state.shareUrl) return;
