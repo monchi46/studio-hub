@@ -136,6 +136,7 @@ class MonchiHubClient:
         title: str,
         bpm: int | None = None,
         musical_key: str = "",
+        collaborators_instagram: str = "",
         notes: str = "",
         style_tags: str = "",
     ) -> dict[str, Any]:
@@ -144,6 +145,7 @@ class MonchiHubClient:
             "notes": notes.strip(),
             "style_tags": style_tags.strip(),
             "musical_key": musical_key.strip(),
+            "collaborators_instagram": collaborators_instagram.strip(),
         }
         if bpm is not None and 40 <= bpm <= 260:
             form["bpm"] = str(int(bpm))
@@ -173,3 +175,15 @@ class MonchiHubClient:
                 timeout=180,
                 retries=2,
             )
+
+    def update_track_collaborators(
+        self,
+        track_id: str,
+        collaborators: list[str],
+    ) -> dict[str, Any]:
+        return self._request(
+            "PATCH",
+            f"/api/beats/tracks/{track_id}",
+            json_body={"collaborators_instagram": collaborators},
+            timeout=45,
+        )

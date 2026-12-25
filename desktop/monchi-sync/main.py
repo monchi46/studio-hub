@@ -1,19 +1,23 @@
-"""MonchiSync — Vigilante de bandeja de Windows para subir exports de FL Studio a Mis Beats."""
+"""MonchiSync — Vigilante ultraligero en bandeja de Windows para FL Studio → Mis Beats."""
 from __future__ import annotations
 
+import json
+import multiprocessing
 from pathlib import Path
-import queue
+import subprocess
 import sys
+import tempfile
 import threading
-import tkinter as tk
+import time
 from typing import Any
+import uuid
 
 from PIL import Image, ImageDraw
 import pystray
 
 from src.api_client import MonchiHubClient
-from src.config import get_token, load_config, save_config, set_windows_autostart
-from src.ui import ExportPopup, SettingsWindow, _cat_gif_path
+from src.config import config_path, get_token, load_config, save_config, set_windows_autostart
+from src.ui import _cat_gif_path, run_export_popup_window, run_settings_window
 from src.watcher import DetectedExport, ExportWatcher
 
 
@@ -40,18 +44,31 @@ def _make_tray_icon() -> Image.Image:
     return img
 
 
-class MonchiSyncApp:
+def _spawn_self(*args: str) -> subprocess.Popen[Any]:
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, *args]
+    else:
+        cmd = [sys.executable, str(Path(__file__).resolve()), *args]
+    creationflags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    return subprocess.Popen(cmd, creationflags=creationflags)
+
+
+class MonchiSyncTray:
     def __init__(self, start_in_tray: bool = False) -> None:
         self.start_in_tray = start_in_tray
         self.cfg = load_config()
         self.client = MonchiHubClient(self.cfg.get("api_url"))
-        self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.watcher: ExportWatcher | None = None
         self.tray: pystray.Icon | None = None
+        self._settings_proc: subprocess.Popen[Any] | None = None
+        self._stop_evt = threading.Event()
+        self._cfg_mtime = self._get_cfg_mtime()
 
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.root.title("MonchiSync")
+    def _get_cfg_mtime(self) -> float:
+        try:
+            return config_path().stat().st_mtime
+        except OSError:
+            return 0.0
 
     def _start_watcher(self) -> None:
         if self.watcher is not None:
@@ -63,19 +80,47 @@ class MonchiSyncApp:
         w = ExportWatcher(
             folder,
             on_render_started=lambda _p: self.client.wake_server_async(),
-            on_export_ready=lambda exp: self.events.put(("export", exp)),
+            on_export_ready=self._on_export_ready,
         )
         w.set_paused(bool(self.cfg.get("paused", False)))
         w.start()
         self.watcher = w
 
-    def _on_config_saved(self, new_cfg: dict[str, Any]) -> None:
-        self.cfg = new_cfg
-        self._start_watcher()
+    def _on_export_ready(self, exp: DetectedExport) -> None:
+        payload = {
+            "stem": exp.stem,
+            "folder": str(exp.folder),
+            "files": [str(p) for p in exp.files],
+        }
+        tmp = Path(tempfile.gettempdir()) / f"monchisync_exp_{uuid.uuid4().hex[:10]}.json"
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        _spawn_self("--popup", str(tmp))
+
+    def _watch_config_loop(self) -> None:
+        """Recarga el vigilante si el usuario guarda cambios desde la ventana de configuración."""
+        while not self._stop_evt.is_set():
+            time.sleep(1.2)
+            mt = self._get_cfg_mtime()
+            if mt != self._cfg_mtime:
+                self._cfg_mtime = mt
+                new_cfg = load_config()
+                old_folder = str(self.cfg.get("watch_folder") or "")
+                new_folder = str(new_cfg.get("watch_folder") or "")
+                self.cfg = new_cfg
+                if new_folder != old_folder or self.watcher is None:
+                    self._start_watcher()
+                elif self.watcher:
+                    self.watcher.set_paused(bool(self.cfg.get("paused", False)))
+
+    def _open_settings(self) -> None:
+        if self._settings_proc is not None and self._settings_proc.poll() is None:
+            return
+        self._settings_proc = _spawn_self("--settings")
 
     def _toggle_pause(self) -> None:
         self.cfg["paused"] = not bool(self.cfg.get("paused", False))
         save_config(self.cfg)
+        self._cfg_mtime = self._get_cfg_mtime()
         if self.watcher:
             self.watcher.set_paused(self.cfg["paused"])
 
@@ -83,34 +128,11 @@ class MonchiSyncApp:
         nxt = not bool(self.cfg.get("auto_start", True))
         self.cfg["auto_start"] = nxt
         save_config(self.cfg)
+        self._cfg_mtime = self._get_cfg_mtime()
         set_windows_autostart(nxt)
 
-    def _open_settings(self) -> None:
-        SettingsWindow(
-            self.root,
-            self.client,
-            on_config_saved=self._on_config_saved,
-            on_manual_upload=lambda p: self.events.put(
-                ("export", DetectedExport(stem=p.stem, folder=p.parent, files=[p]))
-            ),
-        )
-
-    def _poll_events(self) -> None:
-        try:
-            while True:
-                kind, payload = self.events.get_nowait()
-                if kind == "export":
-                    ExportPopup(self.root, self.client, payload, on_open_settings=self._open_settings)
-                elif kind == "settings":
-                    self._open_settings()
-                elif kind == "quit":
-                    self._shutdown()
-                    return
-        except queue.Empty:
-            pass
-        self.root.after(150, self._poll_events)
-
-    def _shutdown(self) -> None:
+    def _quit(self) -> None:
+        self._stop_evt.set()
         if self.watcher:
             self.watcher.stop()
         if self.tray:
@@ -118,11 +140,16 @@ class MonchiSyncApp:
                 self.tray.stop()
             except Exception:
                 pass
-        self.root.quit()
 
-    def _run_tray(self) -> None:
+    def run(self) -> None:
+        self._start_watcher()
+        threading.Thread(target=self._watch_config_loop, daemon=True).start()
+
+        if not self.start_in_tray or not get_token() or not Path(str(self.cfg.get("watch_folder") or "")).is_dir():
+            self._open_settings()
+
         menu = pystray.Menu(
-            pystray.MenuItem("Abrir configuración", lambda _i, _m: self.events.put(("settings", None)), default=True),
+            pystray.MenuItem("Abrir configuración", lambda _i, _m: self._open_settings(), default=True),
             pystray.MenuItem(
                 "Pausar vigilancia",
                 lambda _i, _m: self._toggle_pause(),
@@ -134,28 +161,47 @@ class MonchiSyncApp:
                 checked=lambda _m: bool(self.cfg.get("auto_start", True)),
             ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Salir", lambda _i, _m: self.events.put(("quit", None))),
+            pystray.MenuItem("Salir", lambda _i, _m: self._quit()),
         )
         self.tray = pystray.Icon("MonchiSync", _make_tray_icon(), "MonchiSync · FL Studio → MonchiHub", menu)
         self.tray.run()
 
-    def run(self) -> None:
-        self._start_watcher()
-        threading.Thread(target=self._run_tray, daemon=True).start()
 
-        # Si es la primera vez (sin sesión o sin carpeta), abrir configuración directo
-        if not self.start_in_tray or not get_token() or not Path(str(self.cfg.get("watch_folder") or "")).is_dir():
-            self.root.after(200, self._open_settings)
-
-        self.root.after(150, self._poll_events)
-        self.root.mainloop()
+def _run_popup_from_arg(json_path: str) -> None:
+    p = Path(json_path)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    finally:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+    files = [Path(f) for f in data.get("files") or [] if Path(f).is_file()]
+    if not files:
+        return
+    exp = DetectedExport(
+        stem=str(data.get("stem") or files[0].stem),
+        folder=Path(str(data.get("folder") or files[0].parent)),
+        files=files,
+    )
+    run_export_popup_window(exp)
 
 
 def main() -> None:
+    if "--settings" in sys.argv:
+        run_settings_window()
+        return
+    if "--popup" in sys.argv:
+        idx = sys.argv.index("--popup")
+        if idx + 1 < len(sys.argv):
+            _run_popup_from_arg(sys.argv[idx + 1])
+        return
+
     start_in_tray = "--tray" in sys.argv
-    app = MonchiSyncApp(start_in_tray=start_in_tray)
+    app = MonchiSyncTray(start_in_tray=start_in_tray)
     app.run()
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     main()

@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MonchiSync</title>
+  <style>
+    :root {
+      --bg: #0c0c0e;
+      --surface: #141416;
+      --group: #1c1c1e;
+      --group-2: #242426;
+      --fill: #262629;
+      --fill-2: #2c2c2e;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-hi: rgba(255, 255, 255, 0.28);
+      --sep: rgba(255, 255, 255, 0.08);
+      --text: #ffffff;
+      --label-2: rgba(235, 235, 245, 0.64);
+      --label-3: rgba(235, 235, 245, 0.40);
+      --ok: #8fd6a4;
+      --ok-bg: rgba(143, 214, 164, 0.12);
+      --ok-bd: rgba(143, 214, 164, 0.28);
+      --err: #ff8a80;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "SF Pro Text", Inter, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .card {
+      width: 100%;
+      height: 100%;
+      background: var(--surface);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      display: flex;
+      flex-direction: column;
+      padding: 18px 20px 18px;
+      gap: 14px;
+      animation: pop-in 0.24s var(--ease);
+    }
+    @keyframes pop-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    /* Cabecera sin barra de título de Windows (arrastrable) */
+    .hdr {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .hdr-drag {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+      cursor: grab;
+    }
+    .hdr-drag:active { cursor: grabbing; }
+
+    .cat-box {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      background: var(--group);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .cat-box img {
+      width: 34px;
+      height: 34px;
+      image-rendering: pixelated;
+      object-fit: contain;
+    }
+
+    .hdr-txt {
+      flex: 1;
+      min-width: 0;
+    }
+    .hdr-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--text);
+    }
+    .hdr-file {
+      margin-top: 3px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: var(--label-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .close-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--group);
+      border: 1px solid var(--border);
+      color: var(--label-2);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.16s var(--ease), color 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .close-btn:hover {
+      background: var(--fill-2);
+      border-color: var(--border-hi);
+      color: var(--text);
+    }
+    .close-btn svg { width: 14px; height: 14px; }
+
+    /* Selector de formato cuando FL exportó WAV + MP3 */
+    .fmt-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--group);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 6px 8px 6px 12px;
+    }
+    .fmt-bar.show { display: flex; }
+    .fmt-lbl {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--label-2);
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--bg);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--label-2);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.16s var(--ease), color 0.16s var(--ease);
+    }
+    .seg button.active {
+      background: var(--text);
+      color: #000000;
+    }
+
+    /* Campos estilo YT to MP3 */
+    .form {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .field-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .lbl {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--label-2);
+      padding: 0 2px;
+    }
+    .lbl .opt {
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 500;
+      color: var(--label-3);
+      font-size: 11px;
+    }
+
+    .inp-box {
+      display: flex;
+      align-items: center;
+      background: var(--fill);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0 13px;
+      height: 42px;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .inp-box:hover {
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+    .inp-box:focus-within {
+      background: var(--fill-2);
+      border-color: var(--border-hi);
+    }
+    .inp-box input {
+      width: 100%;
+      background: transparent;
+      border: 0;
+      outline: 0;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      user-select: text;
+    }
+    .inp-box input::placeholder { color: var(--label-3); }
+    .inp-box input.mono {
+      font-family: ui-monospace, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 13.5px;
+    }
+    .at-prefix {
+      color: var(--label-3);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-right: 4px;
+      flex-shrink: 0;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: 76px 76px 1fr;
+      gap: 10px;
+    }
+
+    /* Dropdown oscuro propio (sin combobox nativo feo) */
+    .dd { position: relative; }
+    .dd-btn {
+      width: 100%;
+      height: 42px;
+      background: var(--fill);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0 13px;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .dd-btn:hover { border-color: rgba(255, 255, 255, 0.18); }
+    .dd.open .dd-btn {
+      background: var(--fill-2);
+      border-color: var(--border-hi);
+    }
+    .dd-val {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: left;
+    }
+    .dd-chev {
+      width: 15px;
+      height: 15px;
+      color: var(--label-2);
+      flex-shrink: 0;
+      transition: transform 0.18s var(--ease);
+    }
+    .dd.open .dd-chev { transform: rotate(180deg); }
+
+    .dd-menu {
+      display: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: calc(100% + 6px);
+      max-height: 184px;
+      overflow-y: auto;
+      background: #1c1c1f;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 16px;
+      padding: 5px;
+      z-index: 50;
+      scrollbar-width: thin;
+      scrollbar-color: #3a3a3c transparent;
+    }
+    .dd.open .dd-menu { display: block; animation: menu-in 0.16s var(--ease); }
+    @keyframes menu-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: none; }
+    }
+    .dd-item {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--label-2);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 9px 11px;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s, color 0.12s;
+    }
+    .dd-item:hover { background: var(--fill); color: var(--text); }
+    .dd-item.sel { background: var(--fill-2); color: var(--text); font-weight: 600; }
+    .dd-item svg { width: 14px; height: 14px; color: var(--ok); flex-shrink: 0; }
+
+    /* Aviso versión existente */
+    .ver-pill {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-bd);
+      border-radius: 14px;
+      padding: 9px 12px;
+      cursor: pointer;
+    }
+    .ver-pill.show { display: flex; }
+    .ver-pill input {
+      accent-color: var(--ok);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+    .ver-pill span {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ok);
+      line-height: 1.3;
+    }
+
+    /* Estado */
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 20px;
+      font-size: 12.5px;
+      color: var(--label-2);
+      padding: 0 2px;
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--err); }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--label-3);
+      flex-shrink: 0;
+    }
+    .status.ok .dot { background: var(--ok); }
+    .status.err .dot { background: var(--err); }
+    .status.busy .dot {
+      background: var(--text);
+      animation: pulse 1.1s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.35; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+
+    /* Botones inferiores estilo píldora YT to MP3 */
+    .footer {
+      margin-top: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 2px;
+    }
+    .footer-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn {
+      height: 40px;
+      padding: 0 18px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--fill-2);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.16s var(--ease), transform 0.12s var(--ease), border-color 0.16s var(--ease);
+    }
+    .btn:hover { background: #363638; border-color: rgba(255, 255, 255, 0.2); }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+
+    .btn-ghost {
+      background: var(--group);
+      color: var(--label-2);
+    }
+    .btn-ghost:hover { background: var(--fill-2); color: var(--text); }
+
+    .btn-primary {
+      background: var(--text);
+      color: #000000;
+      border-color: transparent;
+      padding: 0 24px;
+      font-weight: 700;
+    }
+    .btn-primary:hover { background: #e5e5ea; border-color: transparent; }
+
+    .btn-ok {
+      background: var(--ok-bg);
+      border-color: var(--ok-bd);
+      color: var(--ok);
+      padding: 0 15px;
+    }
+    .btn-ok:hover { background: rgba(143, 214, 164, 0.2); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="hdr">
+      <div class="hdr-drag pywebview-drag-region">
+        <div class="cat-box" id="catBox">
+          <img id="catImg" alt="Monchi" />
+        </div>
+        <div class="hdr-txt">
+          <div class="hdr-title">Beat exportado</div>
+          <div class="hdr-file" id="fileLabel">Cargando…</div>
+        </div>
+      </div>
+      <button class="close-btn" id="closeBtn" title="Cerrar (Esc)" aria-label="Cerrar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="fmt-bar" id="fmtBar">
+      <span class="fmt-lbl">Formato a subir</span>
+      <div class="seg" id="fmtSeg"></div>
+    </div>
+
+    <div class="form">
+      <div class="field-wrap">
+        <label class="lbl" for="titleInp">Título</label>
+        <div class="inp-box">
+          <input id="titleInp" type="text" placeholder="Nombre del beat" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="field-wrap">
+          <label class="lbl" for="bpmInp">BPM</label>
+          <div class="inp-box">
+            <input id="bpmInp" class="mono" type="text" inputmode="numeric" placeholder="150" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="field-wrap">
+          <label class="lbl" for="keyInp">Key</label>
+          <div class="inp-box">
+            <input id="keyInp" class="mono" type="text" placeholder="D#m" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="field-wrap">
+          <label class="lbl" for="igInp">Productor <span class="opt">opc.</span></label>
+          <div class="inp-box">
+            <span class="at-prefix">@</span>
+            <input id="igInp" type="text" placeholder="instagram" autocomplete="off" />
+          </div>
+        </div>
+      </div>
+
+      <div class="field-wrap">
+        <span class="lbl">Proyecto</span>
+        <div class="dd" id="projDd">
+          <button type="button" class="dd-btn" id="projBtn">
+            <span class="dd-val" id="projVal">Cargando proyectos…</span>
+            <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div class="dd-menu" id="projMenu"></div>
+        </div>
+      </div>
+    </div>
+
+    <label class="ver-pill" id="verPill">
+      <input type="checkbox" id="verCheck" checked />
+      <span id="verText"></span>
+    </label>
+
+    <div class="status busy" id="statusBar">
+      <span class="dot"></span>
+      <span id="statusText">Conectando con MonchiHub…</span>
+    </div>
+
+    <div class="footer">
+      <button type="button" class="btn btn-ghost" id="ignoreBtn">Ignorar</button>
+      <div class="footer-right">
+        <button type="button" class="btn btn-ok hidden" id="copyBtn">Copiar enlace /s/</button>
+        <button type="button" class="btn btn-primary" id="uploadBtn">Subir</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      files: [],
+      selectedFile: "",
+      projects: [],
+      selectedProjectId: "",
+      matchedTrack: null,
+      shareUrl: "",
+      needsLogin: false,
+      done: false,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function api() {
+      return (window.pywebview && window.pywebview.api) || null;
+    }
+
+    function setStatus(text, mode = "") {
+      const bar = $("statusBar");
+      bar.className = "status" + (mode ? " " + mode : "");
+      $("statusText").textContent = text;
+    }
+
+    function fitHeight() {
+      const a = api();
+      if (!a || !a.resize_height) return;
+      requestAnimationFrame(() => {
+        const card = $("card");
+        const h = Math.ceil(card.scrollHeight) + 2;
+        a.resize_height(Math.max(386, Math.min(h, 560)));
+      });
+    }
+
+    function renderFormats() {
+      const bar = $("fmtBar");
+      const seg = $("fmtSeg");
+      if (!state.files || state.files.length <= 1) {
+        bar.classList.remove("show");
+        return;
+      }
+      bar.classList.add("show");
+      seg.innerHTML = "";
+      state.files.forEach((f) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = f.ext;
+        b.className = f.path === state.selectedFile ? "active" : "";
+        b.onclick = async () => {
+          state.selectedFile = f.path;
+          renderFormats();
+          $("fileLabel").textContent = `${f.name} · ${f.mb} MB`;
+          if (api()) await api().select_file(f.path);
+        };
+        seg.appendChild(b);
+      });
+    }
+
+    function renderProjects() {
+      const menu = $("projMenu");
+      menu.innerHTML = "";
+      if (!state.projects.length) {
+        $("projVal").textContent = "+ Crear proyecto «Mis Beats FL»";
+        return;
+      }
+      const cur = state.projects.find((p) => p.id === state.selectedProjectId) || state.projects[0];
+      state.selectedProjectId = cur.id;
+      $("projVal").textContent = cur.title;
+
+      state.projects.forEach((p) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "dd-item" + (p.id === state.selectedProjectId ? " sel" : "");
+        item.innerHTML = `<span>${escapeHtml(p.title)}</span>${
+          p.id === state.selectedProjectId
+            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
+            : ""
+        }`;
+        item.onclick = () => {
+          state.selectedProjectId = p.id;
+          $("projDd").classList.remove("open");
+          renderProjects();
+          checkExistingVersion();
+        };
+        menu.appendChild(item);
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function checkExistingVersion() {
+      if (!api() || !state.selectedProjectId) return;
+      try {
+        const match = await api().check_version(state.selectedProjectId, $("titleInp").value);
+        state.matchedTrack = match || null;
+        if (match) {
+          $("verText").textContent = `Ya existe «${match.title}» → Subir como v${match.next_version}`;
+          $("verCheck").checked = true;
+          $("verPill").classList.add("show");
+        } else {
+          $("verPill").classList.remove("show");
+        }
+        fitHeight();
+      } catch {
+        /* silencioso */
+      }
+    }
+
+    async function boot() {
+      const a = api();
+      if (!a) return;
+      const init = await a.get_init_data();
+      if (init.cat_data_uri) {
+        $("catImg").src = init.cat_data_uri;
+      } else {
+        $("catBox").style.display = "none";
+      }
+      state.files = init.files || [];
+      state.selectedFile = init.selected_file || "";
+      $("fileLabel").textContent = `${init.file_name} · ${init.file_mb} MB`;
+      $("titleInp").value = init.title || "";
+      $("bpmInp").value = init.bpm ? String(init.bpm) : "";
+      $("keyInp").value = init.musical_key || "";
+      renderFormats();
+      fitHeight();
+
+      if (!init.has_token) {
+        state.needsLogin = true;
+        setStatus("Inicia sesión en MonchiSync para subir beats.", "err");
+        $("uploadBtn").textContent = "Iniciar sesión";
+        return;
+      }
+
+      setStatus("Conectando con MonchiHub…", "busy");
+      const res = await a.load_projects();
+      if (res.error) {
+        setStatus(res.error, "err");
+        return;
+      }
+      state.projects = res.projects || [];
+      state.selectedProjectId = res.default_project_id || (state.projects[0]?.id || "");
+      renderProjects();
+      setStatus(
+        state.projects.length ? "Listo para subir." : "Se creará tu primer proyecto al subir.",
+        ""
+      );
+      checkExistingVersion();
+    }
+
+    $("projBtn").onclick = (e) => {
+      e.stopPropagation();
+      if (!state.projects.length) return;
+      $("projDd").classList.toggle("open");
+    };
+    document.addEventListener("click", () => $("projDd").classList.remove("open"));
+
+    $("closeBtn").onclick = () => api() && api().close();
+    $("ignoreBtn").onclick = () => api() && api().close();
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if ($("projDd").classList.contains("open")) {
+          $("projDd").classList.remove("open");
+        } else if (api()) {
+          api().close();
+        }
+      }
+    });
+
+    $("copyBtn").onclick = async () => {
+      if (!state.shareUrl) return;
+      try {
+        await navigator.clipboard.writeText(state.shareUrl);
+      } catch {
+        if (api() && api().copy_text) await api().copy_text(state.shareUrl);
+      }
+      $("copyBtn").textContent = "¡Copiado!";
+    };
+
+    $("uploadBtn").onclick = async () => {
+      const a = api();
+      if (!a) return;
+      if (state.done) {
+        a.close();
+        return;
+      }
+      if (state.needsLogin) {
+        a.open_settings();
+        return;
+      }
+
+      $("uploadBtn").disabled = true;
+      $("uploadBtn").textContent = "Subiendo…";
+      setStatus("Subiendo beat a MonchiHub…", "busy");
+
+      const res = await a.upload({
+        file_path: state.selectedFile,
+        project_id: state.selectedProjectId,
+        title: $("titleInp").value,
+        bpm: $("bpmInp").value,
+        musical_key: $("keyInp").value,
+        producer_ig: $("igInp").value,
+        as_version: Boolean(state.matchedTrack && $("verCheck").checked),
+        matched_track_id: state.matchedTrack ? state.matchedTrack.id : "",
+        matched_track_title: state.matchedTrack ? state.matchedTrack.title : "",
+      });
+
+      if (res.ok) {
+        state.done = true;
+        state.shareUrl = res.share_url || "";
+        setStatus(res.message || "¡Subido!", "ok");
+        $("uploadBtn").disabled = false;
+        $("uploadBtn").textContent = "Cerrar";
+        if (state.shareUrl) $("copyBtn").classList.remove("hidden");
+      } else {
+        setStatus(res.error || "No se pudo subir el beat.", "err");
+        $("uploadBtn").disabled = false;
+        $("uploadBtn").textContent = "Reintentar";
+      }
+    };
+
+    if (window.pywebview) {
+      boot();
+    } else {
+      window.addEventListener("pywebviewready", boot);
+    }
+  </script>
+</body>
+</html>

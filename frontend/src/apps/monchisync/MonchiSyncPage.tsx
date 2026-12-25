@@ -15,7 +15,7 @@ import { useIsMobile } from "../../core/useIsMobile";
 
 const RELEASES_API = "https://api.github.com/repos/monchi46/studio-hub/releases?per_page=20";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
-const FALLBACK_TAG = "monchi-sync-v1.0.0";
+const FALLBACK_TAG = "monchi-sync-v1.1.0";
 
 interface ReleaseInfo {
   version: string;
@@ -27,15 +27,15 @@ interface ReleaseInfo {
 }
 
 const FALLBACK_RELEASE: ReleaseInfo = {
-  version: "v1.0.0",
+  version: "v1.1.0",
   publishedAt: "",
-  assetName: "MonchiSync-Setup-v1.0.0.exe",
+  assetName: "MonchiSync-Setup-v1.1.0.exe",
   sizeMB: null,
-  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiSync-Setup-v1.0.0.exe`,
+  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiSync-Setup-v1.1.0.exe`,
   notes: [
-    "Vigilante ultraligero en la bandeja de Windows (~0 % CPU) con arranque automático.",
-    "Pre-despertar automático del servidor mientras FL Studio renderiza para subir sin esperas.",
-    "Detección de BPM, Key, agrupación WAV + MP3 y subida como nueva versión (v2/v3) si el beat ya existe.",
+    "Rediseño completo sin barra blanca de Windows, con estética y tipografía idénticas a YT to MP3.",
+    "Campo para añadir el @ de Instagram del productor directamente al subir el beat.",
+    "Vigilante ultraligero en la bandeja de Windows (~0 % CPU) con pre-despertar de Render.",
     "Copia del enlace /s/ en un clic y sesión cifrada en el Administrador de Credenciales de Windows.",
   ],
 };

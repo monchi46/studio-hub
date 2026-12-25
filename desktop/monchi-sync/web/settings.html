@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MonchiSync · Configuración</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #141416;
+      --group: #1c1c1e;
+      --fill: #262629;
+      --fill-2: #2c2c2e;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-hi: rgba(255, 255, 255, 0.28);
+      --text: #ffffff;
+      --label-2: rgba(235, 235, 245, 0.64);
+      --label-3: rgba(235, 235, 245, 0.40);
+      --ok: #8fd6a4;
+      --ok-bg: rgba(143, 214, 164, 0.13);
+      --err: #ff8a80;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "SF Pro Text", Inter, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .shell {
+      width: 100%;
+      height: 100%;
+      background: var(--surface);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      display: flex;
+      flex-direction: column;
+      padding: 20px 22px 20px;
+      gap: 14px;
+    }
+
+    .hdr {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .hdr-drag {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      cursor: grab;
+    }
+    .hdr-drag:active { cursor: grabbing; }
+    .cat-box {
+      width: 48px;
+      height: 48px;
+      border-radius: 15px;
+      background: var(--group);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .cat-box img {
+      width: 38px;
+      height: 38px;
+      image-rendering: pixelated;
+      object-fit: contain;
+    }
+    .hdr-title {
+      font-size: 18px;
+      font-weight: 760;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+    }
+    .hdr-sub {
+      font-size: 12.5px;
+      color: var(--label-2);
+      margin-top: 2px;
+    }
+    .close-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--group);
+      border: 1px solid var(--border);
+      color: var(--label-2);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 0.16s var(--ease), color 0.16s var(--ease);
+    }
+    .close-btn:hover { background: var(--fill-2); color: var(--text); }
+    .close-btn svg { width: 14px; height: 14px; }
+
+    .group {
+      background: var(--group);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .g-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .g-lbl {
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--label-2);
+    }
+    .pill-status {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--fill);
+      color: var(--label-2);
+    }
+    .pill-status.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill-status.err { background: rgba(255, 138, 128, 0.14); color: var(--err); }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .inp-box {
+      display: flex;
+      align-items: center;
+      background: var(--fill);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 0 12px;
+      height: 38px;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .inp-box:focus-within {
+      background: var(--fill-2);
+      border-color: var(--border-hi);
+    }
+    .inp-box input {
+      width: 100%;
+      background: transparent;
+      border: 0;
+      outline: 0;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13.5px;
+      user-select: text;
+    }
+    .inp-box input::placeholder { color: var(--label-3); }
+    .inp-box input.mono {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .folder-row {
+      display: flex;
+      gap: 8px;
+    }
+    .folder-row .inp-box { flex: 1; }
+    .hint {
+      font-size: 11.5px;
+      color: var(--label-3);
+      line-height: 1.4;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .check-row input {
+      width: 15px;
+      height: 15px;
+      accent-color: #ffffff;
+      cursor: pointer;
+    }
+
+    .right-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .footer {
+      margin-top: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .btn {
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--fill-2);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.16s var(--ease), transform 0.12s var(--ease);
+    }
+    .btn:hover { background: #363638; }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-sm { height: 34px; padding: 0 14px; font-size: 12.5px; }
+    .btn-primary {
+      background: var(--text);
+      color: #000000;
+      border-color: transparent;
+      font-weight: 700;
+      padding: 0 20px;
+    }
+    .btn-primary:hover { background: #e5e5ea; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="hdr">
+      <div class="hdr-drag pywebview-drag-region">
+        <div class="cat-box"><img id="catImg" alt="Monchi" /></div>
+        <div>
+          <div class="hdr-title">MonchiSync</div>
+          <div class="hdr-sub">Exporta en FL Studio → sube a MonchiHub al instante</div>
+        </div>
+      </div>
+      <button class="close-btn" id="closeBtn" title="Cerrar" aria-label="Cerrar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="group">
+      <div class="g-head">
+        <span class="g-lbl">Cuenta de MonchiHub</span>
+        <span class="pill-status" id="accPill">Sin sesión</span>
+      </div>
+      <div class="row-2">
+        <div class="inp-box"><input id="userInp" type="text" placeholder="Usuario" autocomplete="off" /></div>
+        <div class="inp-box"><input id="passInp" type="password" placeholder="Contraseña" autocomplete="off" /></div>
+      </div>
+      <div class="right-row">
+        <button type="button" class="btn btn-primary btn-sm" id="loginBtn">Conectar cuenta</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="g-head">
+        <span class="g-lbl">Carpeta raíz de beats (FL Studio)</span>
+      </div>
+      <div class="folder-row">
+        <div class="inp-box"><input id="folderInp" class="mono" type="text" placeholder="Ej. D:\Proyectos\Beats" /></div>
+        <button type="button" class="btn" id="pickFolderBtn">Elegir…</button>
+      </div>
+      <div class="hint">
+        Elige la carpeta padre donde guardas tus años/meses/beats. MonchiSync vigila todas las subcarpetas e ignora Backup y Autosave.
+      </div>
+      <label class="check-row">
+        <input type="checkbox" id="autoStartChk" checked />
+        <span>Arrancar automáticamente con Windows (en bandeja)</span>
+      </label>
+    </div>
+
+    <div class="footer">
+      <button type="button" class="btn" id="manualBtn">Subir beat ahora…</button>
+      <button type="button" class="btn btn-primary" id="saveBtn">Guardar y ocultar</button>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const api = () => (window.pywebview && window.pywebview.api) || null;
+
+    function setAccStatus(text, cls = "") {
+      const p = $("accPill");
+      p.textContent = text;
+      p.className = "pill-status" + (cls ? " " + cls : "");
+    }
+
+    async function boot() {
+      const a = api();
+      if (!a) return;
+      const d = await a.get_init_data();
+      if (d.cat_data_uri) $("catImg").src = d.cat_data_uri;
+      $("userInp").value = d.username || "";
+      $("folderInp").value = d.watch_folder || "";
+      $("autoStartChk").checked = Boolean(d.auto_start);
+      if (d.has_token && d.username) {
+        setAccStatus(`Conectado · @${d.username}`, "ok");
+      }
+    }
+
+    $("closeBtn").onclick = () => api() && api().close();
+    $("pickFolderBtn").onclick = async () => {
+      if (!api()) return;
+      const path = await api().pick_folder($("folderInp").value);
+      if (path) $("folderInp").value = path;
+    };
+    $("manualBtn").onclick = async () => {
+      if (!api()) return;
+      await api().pick_manual_file();
+    };
+    $("loginBtn").onclick = async () => {
+      const u = $("userInp").value.trim();
+      const p = $("passInp").value;
+      if (!u || !p) {
+        setAccStatus("Falta usuario o clave", "err");
+        return;
+      }
+      $("loginBtn").disabled = true;
+      $("loginBtn").textContent = "Conectando…";
+      setAccStatus("Validando…", "");
+      const res = await api().login(u, p);
+      $("loginBtn").disabled = false;
+      $("loginBtn").textContent = "Conectar cuenta";
+      if (res.ok) {
+        $("passInp").value = "";
+        setAccStatus(`Conectado · @${res.username}`, "ok");
+      } else {
+        setAccStatus(res.error || "Error al conectar", "err");
+      }
+    };
+    $("saveBtn").onclick = async () => {
+      if (!api()) return;
+      await api().save_settings({
+        watch_folder: $("folderInp").value.trim(),
+        auto_start: $("autoStartChk").checked,
+      });
+    };
+
+    if (window.pywebview) boot();
+    else window.addEventListener("pywebviewready", boot);
+  </script>
+</body>
+</html>
