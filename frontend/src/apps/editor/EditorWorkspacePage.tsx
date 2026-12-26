@@ -130,7 +130,33 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "vintage", label: "Vintage" },
   { id: "datamosh", label: "Datamosh" },
   { id: "tracking", label: "Tracking" },
+  { id: "mirror", label: "Espejo" },
+  { id: "thermal", label: "Térmico" },
+  { id: "kaleidoscope", label: "Caleidoscopio" },
+  { id: "neon-edge", label: "Contorno neón" },
+  { id: "ascii", label: "ASCII" },
+  { id: "liquid", label: "Líquido" },
+  { id: "feedback", label: "Feedback" },
+  { id: "pixel-sort", label: "Pixel sort" },
+  { id: "point-cloud", label: "Nube puntos" },
 ];
+
+const SHADER_EFFECT_UI: Partial<
+  Record<
+    EffectKind,
+    { intensityLabel: string; variantLabel?: string; paramBLabel?: string }
+  >
+> = {
+  mirror: { intensityLabel: "Movimiento eje", variantLabel: "Cruzado (4 lados)", paramBLabel: "Posición del eje" },
+  thermal: { intensityLabel: "Contraste térmico", variantLabel: "Invertir paleta" },
+  kaleidoscope: { intensityLabel: "Velocidad / Zoom", variantLabel: "Pulso al BPM", paramBLabel: "Segmentos" },
+  "neon-edge": { intensityLabel: "Grosor y brillo", variantLabel: "Color original" },
+  ascii: { intensityLabel: "Detalle", variantLabel: "En color" },
+  liquid: { intensityLabel: "Fuerza", variantLabel: "Pulso al BPM", paramBLabel: "Velocidad" },
+  feedback: { intensityLabel: "Estela y zoom", variantLabel: "Giro intenso" },
+  "pixel-sort": { intensityLabel: "Umbral brillo", variantLabel: "Vertical", paramBLabel: "Longitud" },
+  "point-cloud": { intensityLabel: "Densidad", variantLabel: "Blanco y negro" },
+};
 
 const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
   { id: "none", label: "Corte" },
@@ -2420,6 +2446,55 @@ export function EditorWorkspacePage() {
                   >
                     Aplicar ajustes de Tracking
                   </button>
+                </div>
+              )}
+              {SHADER_EFFECT_UI[selectedClip.effect] && (
+                <div className="mt-2.5 space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2.5">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                      <span>{SHADER_EFFECT_UI[selectedClip.effect]!.intensityLabel}</span>
+                      <span className="font-mono">{selectedClip.effectIntensity ?? 60}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={selectedClip.effectIntensity ?? 60}
+                      onChange={(e) =>
+                        updateSelectedClip({ effectIntensity: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+                  {SHADER_EFFECT_UI[selectedClip.effect]!.paramBLabel && (
+                    <div>
+                      <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                        <span>{SHADER_EFFECT_UI[selectedClip.effect]!.paramBLabel}</span>
+                        <span className="font-mono">{selectedClip.effectParamB ?? 50}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={selectedClip.effectParamB ?? 50}
+                        onChange={(e) =>
+                          updateSelectedClip({ effectParamB: Number(e.target.value) }, false)
+                        }
+                        className="w-full accent-white"
+                      />
+                    </div>
+                  )}
+                  {SHADER_EFFECT_UI[selectedClip.effect]!.variantLabel && (
+                    <label className="flex items-center justify-between pt-0.5 text-[11.5px] text-[var(--label-2)]">
+                      <span>{SHADER_EFFECT_UI[selectedClip.effect]!.variantLabel}</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedClip.effectVariant)}
+                        onChange={(e) => updateSelectedClip({ effectVariant: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-white"
+                      />
+                    </label>
+                  )}
                 </div>
               )}
             </div>

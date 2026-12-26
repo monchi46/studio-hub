@@ -5,7 +5,24 @@ export type MediaKind = "video" | "image" | "audio";
 export type TrackKind = "text" | "video" | "audio";
 export type FitMode = "fill" | "fit";
 export type BgMode = "black" | "blur";
-export type EffectKind = "none" | "bw" | "warm" | "cool" | "contrast" | "vintage" | "datamosh" | "tracking";
+export type EffectKind =
+  | "none"
+  | "bw"
+  | "warm"
+  | "cool"
+  | "contrast"
+  | "vintage"
+  | "datamosh"
+  | "tracking"
+  | "mirror"
+  | "thermal"
+  | "kaleidoscope"
+  | "neon-edge"
+  | "ascii"
+  | "liquid"
+  | "feedback"
+  | "pixel-sort"
+  | "point-cloud";
 export type TransitionKind = "none" | "fade" | "dip-black" | "zoom" | "datamosh";
 export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
@@ -62,6 +79,9 @@ export interface TimelineClip {
   trackingMinSize?: number;
   trackingColor?: "#ffffff" | "#ff4f9a" | "#f5c518";
   trackingLines?: boolean;
+  effectIntensity?: number; // 0..100 (default 60)
+  effectVariant?: boolean; // toggle contextual por preset
+  effectParamB?: number; // 0..100 (default 50)
   // Text-only fields
   text?: string;
   textColor?: "#ffffff" | "#f5c518";

@@ -1,6 +1,7 @@
 import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
 import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
+import { applyShaderEffect, isShaderEffect } from "./shaderEffectsEngine";
 import { drawTrackingOverlay, type ClipTrackingData } from "./trackingEngine";
 import type { BeatOverlayMeta, EditorProject, EffectKind, TimelineClip } from "./model";
 
@@ -367,6 +368,16 @@ export function renderEditorFrame(
         if (hasDatamoshNext) {
           captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
         }
+      }
+
+      if (isShaderEffect(visualClip.effect)) {
+        applyShaderEffect(ctx, visualClip.effect, {
+          timeSec,
+          bpm: project.bpm || 140,
+          intensity: visualClip.effectIntensity ?? 60,
+          variant: Boolean(visualClip.effectVariant),
+          paramB: visualClip.effectParamB ?? 50,
+        });
       }
 
       if (visualClip.effect === "tracking" && sources.trackingData) {
