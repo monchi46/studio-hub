@@ -43,6 +43,12 @@ import { MASCOT_COVERS } from "../beats/mascotCovers";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
 import { DatamoshLiveModal } from "./DatamoshLiveModal";
 import {
+  DEFAULT_TRACKING_SETTINGS,
+  precomputeClipTracking,
+  trackingSettingsKey,
+  type TrackingSettings,
+} from "./trackingEngine";
+import {
   buildReversedVideoStrip,
   decodeBlobToAudioBuffer,
   exportEditorProjectToMp4,
@@ -123,6 +129,7 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "contrast", label: "Contraste" },
   { id: "vintage", label: "Vintage" },
   { id: "datamosh", label: "Datamosh" },
+  { id: "tracking", label: "Tracking" },
 ];
 
 const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
@@ -216,6 +223,7 @@ export function EditorWorkspacePage() {
     images: new Map(),
     videos: new Map(),
     reversedFrames: new Map(),
+    trackingData: new Map(),
   });
 
   // Web Audio live playback nodes
@@ -744,9 +752,10 @@ export function EditorWorkspacePage() {
                 }
               : b
           );
-          const { asset, audioBuffer } = await probeMediaFile(file, file.name, "device");
-          await saveMediaBlob(proj.id, asset.id, file);
-          await hydrateMediaBlob(asset, file);
+          const { asset, audioBuffer, normalizedBlob } = await probeMediaFile(file, file.name, "device");
+          const storedBlob = normalizedBlob ?? file;
+          await saveMediaBlob(proj.id, asset.id, storedBlob);
+          await hydrateMediaBlob(asset, storedBlob);
           if (audioBuffer) audioBuffersRef.current.set(asset.id, audioBuffer);
           newAssets.push(asset);
         }
@@ -943,6 +952,86 @@ export function EditorWorkspacePage() {
       showToast("Reversa activada");
     },
     [commitProject, showToast]
+  );
+
+  const ensureTrackingForClip = useCallback(
+    async (clip: TimelineClip, override?: Partial<TrackingSettings>) => {
+      if (!clip.mediaId) return;
+      const asset = projectRef.current?.media.find((m) => m.id === clip.mediaId);
+      const blob = blobsRef.current.get(clip.mediaId);
+      if (!asset || !blob) {
+        showToast("Falta el archivo original para calcular Tracking");
+        return;
+      }
+      if (asset.kind !== "video") {
+        showToast("Tracking necesita un clip de vídeo con movimiento");
+        return;
+      }
+      const cfg: Partial<TrackingSettings> = {
+        sensitivity: override?.sensitivity ?? clip.trackingSensitivity ?? DEFAULT_TRACKING_SETTINGS.sensitivity,
+        maxBoxes: override?.maxBoxes ?? clip.trackingMaxBoxes ?? DEFAULT_TRACKING_SETTINGS.maxBoxes,
+        minSize: override?.minSize ?? clip.trackingMinSize ?? DEFAULT_TRACKING_SETTINGS.minSize,
+      };
+      const wantKey = trackingSettingsKey(cfg);
+      const cached = sourcesRef.current.trackingData?.get(asset.id);
+      if (cached && cached.settingsKey === wantKey) return;
+
+      const ac = new AbortController();
+      setBusyTask({
+        title: "Calculando Tracking",
+        stage: "Detectando movimiento real del vídeo…",
+        progress: 4,
+        showCat: true,
+        abortController: ac,
+      });
+      try {
+        const data = await precomputeClipTracking(
+          blob,
+          asset.id,
+          asset.duration || clip.sourceDuration || 5,
+          cfg,
+          (p) =>
+            setBusyTask((b) =>
+              b ? { ...b, progress: p, stage: `Analizando movimiento (${p}%)…` } : b
+            ),
+          ac.signal
+        );
+        if (!sourcesRef.current.trackingData) sourcesRef.current.trackingData = new Map();
+        sourcesRef.current.trackingData.set(asset.id, data);
+        setBusyTask(null);
+        // Redibujar fotograma actual inmediatamente
+        const canvas = previewCanvasRef.current;
+        const proj = projectRef.current;
+        if (canvas && proj) {
+          const ctx = canvas.getContext("2d");
+          if (ctx) renderEditorFrame(ctx, proj, sourcesRef.current, playheadRef.current);
+        }
+        showToast("Tracking calculado sobre el vídeo");
+      } catch (err) {
+        setBusyTask(null);
+        if ((err as Error)?.name === "AbortError") {
+          showToast("Tracking cancelado");
+        } else {
+          showToast(err instanceof Error ? err.message : "No se pudo calcular Tracking");
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const handleSelectEffect = useCallback(
+    (effect: EffectKind) => {
+      const clip = projectRef.current?.clips.find((c) => c.id === selectedClipId);
+      if (!clip || clip.track !== "video") return;
+      commitProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, effect } : c)),
+      }));
+      if (effect === "tracking") {
+        void ensureTrackingForClip({ ...clip, effect });
+      }
+    },
+    [selectedClipId, commitProject, ensureTrackingForClip]
   );
 
   // Clip actions
@@ -2236,7 +2325,7 @@ export function EditorWorkspacePage() {
                   <button
                     key={ef.id}
                     type="button"
-                    onClick={() => updateSelectedClip({ effect: ef.id })}
+                    onClick={() => handleSelectEffect(ef.id)}
                     className={`min-h-[34px] rounded-[9px] border px-1.5 text-[11px] font-semibold ${
                       selectedClip.effect === ef.id
                         ? "border-white bg-white text-black"
@@ -2247,6 +2336,92 @@ export function EditorWorkspacePage() {
                   </button>
                 ))}
               </div>
+              {selectedClip.effect === "tracking" && (
+                <div className="mt-2.5 space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2.5">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                      <span>Sensibilidad</span>
+                      <span className="font-mono">{selectedClip.trackingSensitivity ?? 52}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={15}
+                      max={90}
+                      value={selectedClip.trackingSensitivity ?? 52}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingSensitivity: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                      <span>Cantidad de cajas</span>
+                      <span className="font-mono">{selectedClip.trackingMaxBoxes ?? 14}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={3}
+                      max={30}
+                      value={selectedClip.trackingMaxBoxes ?? 14}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingMaxBoxes: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                      <span>Tamaño mínimo</span>
+                      <span className="font-mono">{selectedClip.trackingMinSize ?? 3}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={10}
+                      value={selectedClip.trackingMinSize ?? 3}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingMinSize: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      {(["#ffffff", "#ff4f9a", "#f5c518"] as const).map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => updateSelectedClip({ trackingColor: col })}
+                          className={`h-5 w-5 rounded-full border ${
+                            (selectedClip.trackingColor ?? "#ffffff") === col
+                              ? "border-white ring-2 ring-white/50"
+                              : "border-white/25"
+                          }`}
+                          style={{ background: col }}
+                          aria-label={`Color ${col}`}
+                        />
+                      ))}
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--label-2)]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedClip.trackingLines)}
+                        onChange={(e) => updateSelectedClip({ trackingLines: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-white"
+                      />
+                      <span>Conectar</span>
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void ensureTrackingForClip(selectedClip)}
+                    className="w-full rounded-full bg-white py-1.5 text-[11.5px] font-bold text-black hover:bg-[#e5e5ea]"
+                  >
+                    Aplicar ajustes de Tracking
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
@@ -2511,7 +2686,7 @@ export function EditorWorkspacePage() {
                       key={ef.id}
                       type="button"
                       disabled={selectedClip?.track !== "video"}
-                      onClick={() => updateSelectedClip({ effect: ef.id })}
+                      onClick={() => handleSelectEffect(ef.id)}
                       className={`flex min-h-[40px] items-center justify-between rounded-[10px] border px-3 text-[12.5px] font-medium disabled:opacity-40 ${
                         selectedClip?.effect === ef.id
                           ? "border-white bg-white text-black"
@@ -3151,7 +3326,7 @@ export function EditorWorkspacePage() {
                       type="button"
                       disabled={selectedClip?.track !== "video"}
                       onClick={() => {
-                        updateSelectedClip({ effect: ef.id });
+                        handleSelectEffect(ef.id);
                         setMobileSheet(null);
                       }}
                       className={`flex min-h-[44px] w-full items-center justify-between rounded-[12px] border px-3.5 text-[13.5px] font-medium disabled:opacity-40 ${

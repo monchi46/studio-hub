@@ -1,6 +1,7 @@
 import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
 import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
+import { drawTrackingOverlay, type ClipTrackingData } from "./trackingEngine";
 import type { BeatOverlayMeta, EditorProject, EffectKind, TimelineClip } from "./model";
 
 export interface LoadedVisualSources {
@@ -8,6 +9,8 @@ export interface LoadedVisualSources {
   videos: Map<string, HTMLVideoElement>;
   /** Reversed frame strips keyed by mediaId: array of canvases ordered from end->start */
   reversedFrames: Map<string, { frames: HTMLCanvasElement[]; fps: number; duration: number }>;
+  /** Precomputed Blob Tracking frames keyed by mediaId */
+  trackingData?: Map<string, ClipTrackingData>;
 }
 
 let igGlyphImg: HTMLImageElement | null = null;
@@ -59,8 +62,8 @@ function drawSourceFit(
   fitMode: "fill" | "fit",
   extraScale = 1,
   panXFrac = 0
-) {
-  if (srcW <= 0 || srcH <= 0) return;
+): { dx: number; dy: number; dw: number; dh: number } {
+  if (srcW <= 0 || srcH <= 0) return { dx: 0, dy: 0, dw: w, dh: h };
   const baseScale =
     fitMode === "fill"
       ? Math.max(w / srcW, h / srcH)
@@ -72,6 +75,7 @@ function drawSourceFit(
   const dx = (w - dw) / 2 + panXFrac * maxPan;
   const dy = (h - dh) / 2;
   ctx.drawImage(src, dx, dy, dw, dh);
+  return { dx, dy, dw, dh };
 }
 
 function computeClipTransform(clip: TimelineClip, relTime: number): { scale: number; panX: number } {
@@ -341,7 +345,7 @@ export function renderEditorFrame(
       if (filter !== "none") {
         ctx.filter = filter;
       }
-      drawSourceFit(ctx, drawEl, srcW, srcH, w, h, visualClip.fitMode, scale, panX);
+      const drawRect = drawSourceFit(ctx, drawEl, srcW, srcH, w, h, visualClip.fitMode, scale, panX);
       ctx.restore();
 
       const DATAMOSH_TRANS_DUR = 0.95;
@@ -362,6 +366,22 @@ export function renderEditorFrame(
         );
         if (hasDatamoshNext) {
           captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
+        }
+      }
+
+      if (visualClip.effect === "tracking" && sources.trackingData) {
+        const tData = sources.trackingData.get(visualClip.mediaId);
+        if (tData) {
+          const srcPos = visualClip.reversed
+            ? Math.max(0, visualClip.sourceDuration - (visualClip.trimStart + rel * visualClip.speed))
+            : visualClip.trimStart + rel * visualClip.speed;
+          drawTrackingOverlay(ctx, tData, srcPos, drawRect, {
+            sensitivity: visualClip.trackingSensitivity,
+            maxBoxes: visualClip.trackingMaxBoxes,
+            minSize: visualClip.trackingMinSize,
+            color: visualClip.trackingColor,
+            showLines: visualClip.trackingLines,
+          });
         }
       }
     }

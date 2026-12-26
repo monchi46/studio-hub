@@ -5,7 +5,7 @@ export type MediaKind = "video" | "image" | "audio";
 export type TrackKind = "text" | "video" | "audio";
 export type FitMode = "fill" | "fit";
 export type BgMode = "black" | "blur";
-export type EffectKind = "none" | "bw" | "warm" | "cool" | "contrast" | "vintage" | "datamosh";
+export type EffectKind = "none" | "bw" | "warm" | "cool" | "contrast" | "vintage" | "datamosh" | "tracking";
 export type TransitionKind = "none" | "fade" | "dip-black" | "zoom" | "datamosh";
 export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
@@ -57,6 +57,11 @@ export interface TimelineClip {
   brightness?: number; // 50..150 (default 100)
   contrast?: number; // 50..150 (default 100)
   saturation?: number; // 0..200 (default 100)
+  trackingSensitivity?: number;
+  trackingMaxBoxes?: number;
+  trackingMinSize?: number;
+  trackingColor?: "#ffffff" | "#ff4f9a" | "#f5c518";
+  trackingLines?: boolean;
   // Text-only fields
   text?: string;
   textColor?: "#ffffff" | "#f5c518";

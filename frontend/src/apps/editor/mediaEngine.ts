@@ -112,11 +112,34 @@ async function seekVideoEl(vid: HTMLVideoElement, targetSec: number): Promise<vo
   });
 }
 
+export async function normalizeHeicIfNeeded(file: Blob, name: string): Promise<{ blob: Blob; name: string }> {
+  const lower = name.toLowerCase();
+  const mime = (file.type || "").toLowerCase();
+  if (!/\.(heic|heif)$/.test(lower) && !mime.includes("heic") && !mime.includes("heif")) {
+    return { blob: file, name };
+  }
+  try {
+    const mod = await import("heic2any");
+    const heic2any = (mod.default || mod) as (opts: {
+      blob: Blob;
+      toType: string;
+      quality: number;
+    }) => Promise<Blob | Blob[]>;
+    const converted = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.92 });
+    const outBlob = Array.isArray(converted) ? converted[0] : converted;
+    const newName = name.replace(/\.(heic|heif)$/i, ".jpg");
+    return { blob: outBlob, name: newName };
+  } catch {
+    return { blob: file, name };
+  }
+}
+
 export async function probeMediaFile(
-  file: Blob,
-  name: string,
+  rawFile: Blob,
+  rawName: string,
   source: "device" | "beats" | "pinterest" = "device"
-): Promise<{ asset: MediaAsset; audioBuffer?: AudioBuffer | null }> {
+): Promise<{ asset: MediaAsset; audioBuffer?: AudioBuffer | null; normalizedBlob?: Blob }> {
+  const { blob: file, name } = await normalizeHeicIfNeeded(rawFile, rawName);
   const kind = detectMediaKind({ type: file.type, name });
   if (!kind) {
     throw new Error(`Formato no compatible: ${name}`);
@@ -157,6 +180,7 @@ export async function probeMediaFile(
           sizeBytes: file.size,
           source,
         },
+        normalizedBlob: file,
       };
     } finally {
       URL.revokeObjectURL(url);
