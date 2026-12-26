@@ -162,21 +162,51 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   };
 
   const startCamera = async (facing: "user" | "environment" = facingMode) => {
+    const hadStream = Boolean(streamRef.current);
     stopAll();
     setError(null);
     setSourceMode("camera");
     setStatus("Abriendo cámara a máxima calidad…");
     try {
-      // Pedimos la resolución máxima real del sensor (1080p/4K) sin capar
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facing },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-          frameRate: { ideal: 30, max: 60 },
+      // Dar tiempo a Windows/DirectShow a liberar el dispositivo si acabábamos de cerrarlo
+      if (hadStream) {
+        await new Promise((r) => window.setTimeout(r, 150));
+      }
+
+      const attempts: MediaStreamConstraints[] = [
+        {
+          video: {
+            facingMode: { ideal: facing },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
         },
-        audio: false,
-      });
+        {
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        },
+        {
+          video: true,
+          audio: false,
+        },
+      ];
+
+      let stream: MediaStream | null = null;
+      let lastErr: unknown = null;
+      for (const constraints of attempts) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          break;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!stream) throw lastErr ?? new Error("No se pudo acceder a la cámara");
+
       streamRef.current = stream;
       const vid = sourceVideoRef.current;
       if (!vid) return;
@@ -185,10 +215,14 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       await vid.play();
       await startPipelineLoop(vid, facing === "user");
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      const isBusy = /allocate|notreadable|in use|could not start/i.test(msg);
       setError(
-        err instanceof Error
-          ? `No se pudo abrir la cámara (${err.message}). También puedes cargar un vídeo.`
-          : "No se pudo abrir la cámara. Comprueba los permisos del navegador."
+        isBusy
+          ? "La cámara está ocupada por otra app o pestaña (Discord, OBS, Zoom…). Ciérrala y pulsa «Usar cámara» de nuevo, o carga un vídeo."
+          : msg
+            ? `No se pudo abrir la cámara (${msg}). También puedes cargar un vídeo.`
+            : "No se pudo abrir la cámara. Comprueba los permisos del navegador."
       );
       setStatus("Cámara no disponible.");
     }
