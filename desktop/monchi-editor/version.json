@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "date": "2026-12-26",
+  "changes": [
+    "Primera versión de Monchi Editor para Windows (Tauri + Rust + WebView2).",
+    "Incluye todo el editor de MonchiHub con Datamosh en vivo, Tracking real y los 9 presets WebGL tipo TouchDesigner.",
+    "Detección automática universal de GPU para FFmpeg (NVIDIA NVENC, AMD AMF, Intel QuickSync o CPU libx264).",
+    "Exportación rápida a disco con FFmpeg nativo y comprobación automática de actualizaciones vía GitHub Releases."
+  ]
+}

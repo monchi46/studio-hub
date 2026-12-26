@@ -1,0 +1,90 @@
+name: Build Monchi Editor Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - "desktop/monchi-editor/**"
+      - ".github/workflows/build_monchi_editor_windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read app version and changelog
+        id: meta
+        shell: pwsh
+        run: |
+          $meta = Get-Content "desktop/monchi-editor/version.json" -Raw | ConvertFrom-Json
+          echo "version=$($meta.version)" >> $env:GITHUB_OUTPUT
+          $notes = ($meta.changes | ForEach-Object { "- $_" }) -join "`n"
+          $notes | Set-Content -Path "release_notes.md" -Encoding UTF8
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build MonchiHub frontend for desktop
+        working-directory: frontend
+        env:
+          VITE_API_URL: https://studio-hub-ha0n.onrender.com
+          VITE_DESKTOP_EDITOR: "1"
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Python & generate cat icons
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate icons
+        working-directory: desktop/monchi-editor
+        run: |
+          pip install Pillow
+          python prepare_icons.py
+
+      - name: Bundle static FFmpeg for Windows
+        shell: pwsh
+        working-directory: desktop/monchi-editor/src-tauri/bin
+        run: |
+          $zip = "$env:TEMP\ffmpeg-essentials.zip"
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
+          $extract = "$env:TEMP\ffmpeg-extract"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $ff = Get-ChildItem -Path $extract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          Copy-Item $ff.FullName -Destination "ffmpeg.exe" -Force
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build Tauri NSIS Windows installer
+        working-directory: desktop/monchi-editor
+        run: cargo tauri build --bundles nsis
+
+      - name: Rename installer with version
+        shell: pwsh
+        run: |
+          $nsis = Get-ChildItem "desktop/monchi-editor/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $nsis) { throw "No NSIS installer produced" }
+          $out = "desktop/monchi-editor/MonchiEditor-Setup-v${{ steps.meta.outputs.version }}.exe"
+          Copy-Item $nsis.FullName -Destination $out -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: monchi-editor-v${{ steps.meta.outputs.version }}
+          name: Monchi Editor v${{ steps.meta.outputs.version }}
+          body_path: release_notes.md
+          files: desktop/monchi-editor/MonchiEditor-Setup-v${{ steps.meta.outputs.version }}.exe

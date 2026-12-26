@@ -2497,6 +2497,21 @@ export function EditorWorkspacePage() {
                   )}
                 </div>
               )}
+              <button
+                type="button"
+                onClick={() => navigate("/monchi-editor")}
+                className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--fill)] px-3 py-2 text-left transition-colors hover:border-[var(--border-hi)]"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-white">
+                    Profundidad · Pixel persona · Slit-scan
+                  </div>
+                  <div className="text-[10.5px] text-[var(--label-3)]">
+                    En Monchi Editor (app de Windows con GPU)
+                  </div>
+                </div>
+                <Download className="h-3.5 w-3.5 shrink-0 text-[var(--label-2)]" />
+              </button>
             </div>
 
             <div>

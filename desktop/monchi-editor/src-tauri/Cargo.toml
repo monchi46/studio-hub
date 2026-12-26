@@ -1,0 +1,24 @@
+[package]
+name = "monchi-editor"
+version = "1.0.0"
+description = "Monchi Editor — Editor de visuales y efectos tipo TouchDesigner para MonchiHub"
+authors = ["monchi46"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+rfd = "0.15"
+dirs = "5"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
