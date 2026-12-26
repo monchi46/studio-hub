@@ -41,6 +41,7 @@ import type { BeatProject, BeatProjectDetail, BeatTrack } from "../../lib/types"
 import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
+import { DatamoshLiveModal } from "./DatamoshLiveModal";
 import {
   buildReversedVideoStrip,
   decodeBlobToAudioBuffer,
@@ -121,6 +122,7 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "cool", label: "Frío" },
   { id: "contrast", label: "Contraste" },
   { id: "vintage", label: "Vintage" },
+  { id: "datamosh", label: "Datamosh" },
 ];
 
 const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
@@ -128,6 +130,7 @@ const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
   { id: "fade", label: "Fundido" },
   { id: "dip-black", label: "Fundido a negro" },
   { id: "zoom", label: "Zoom rápido" },
+  { id: "datamosh", label: "Datamosh" },
 ];
 
 const MOTIONS: Array<{ id: MotionKind; label: string }> = [
@@ -177,7 +180,8 @@ export function EditorWorkspacePage() {
   const [beatsError, setBeatsError] = useState<string | null>(null);
   const [activeBeatProject, setActiveBeatProject] = useState<BeatProjectDetail | null>(null);
 
-  // Export modal + long task overlay
+  // Export modal + long task overlay + Datamosh live studio
+  const [datamoshOpen, setDatamoshOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportRes, setExportRes] = useState<"1080p" | "720p">("1080p");
   const [exportDone, setExportDone] = useState<{
@@ -1474,6 +1478,18 @@ export function EditorWorkspacePage() {
                 <span>Audio local</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSheet(null);
+                setDatamoshOpen(true);
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[14px] border border-[var(--border)] bg-[var(--fill)] px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:border-[var(--border-hi)] hover:bg-[var(--fill-2)]"
+            >
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span>Datamosh en vivo (cámara o vídeo)</span>
+            </button>
 
             {project.media.length === 0 ? (
               <div className="flex flex-col items-center rounded-[14px] border border-[var(--border)] bg-[var(--group)] px-4 py-6 text-center">
@@ -3300,6 +3316,13 @@ export function EditorWorkspacePage() {
           </div>
         </div>
       )}
+      <DatamoshLiveModal
+        open={datamoshOpen}
+        onClose={() => setDatamoshOpen(false)}
+        onRecordedClip={(file) => {
+          void handleImportFiles([file]);
+        }}
+      />
     </div>
   );
 }

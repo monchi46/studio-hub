@@ -215,6 +215,9 @@ export async function probeMediaFile(
       vid.addEventListener("error", fail, { once: true });
     });
 
+    if (!Number.isFinite(vid.duration) || vid.duration <= 0) {
+      await seekVideoEl(vid, 1e7);
+    }
     const duration = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
     await seekVideoEl(vid, Math.min(0.25, duration * 0.1));
 

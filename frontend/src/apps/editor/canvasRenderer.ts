@@ -1,5 +1,6 @@
 import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
+import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
 import type { BeatOverlayMeta, EditorProject, EffectKind, TimelineClip } from "./model";
 
 export interface LoadedVisualSources {
@@ -342,6 +343,27 @@ export function renderEditorFrame(
       }
       drawSourceFit(ctx, drawEl, srcW, srcH, w, h, visualClip.fitMode, scale, panX);
       ctx.restore();
+
+      const DATAMOSH_TRANS_DUR = 0.95;
+      if (visualClip.transitionIn === "datamosh" && rel < DATAMOSH_TRANS_DUR) {
+        applyTimelineDatamosh(
+          ctx,
+          visualClip.id,
+          timeSec,
+          "transition",
+          Math.max(0, Math.min(1, rel / DATAMOSH_TRANS_DUR))
+        );
+      } else if (visualClip.effect === "datamosh") {
+        applyTimelineDatamosh(ctx, visualClip.id, timeSec, "effect", 0.5);
+      } else {
+        // Guardar fotograma de referencia por si el siguiente clip entra con transición Datamosh
+        const hasDatamoshNext = project.clips.some(
+          (c) => c.track === "video" && c.transitionIn === "datamosh"
+        );
+        if (hasDatamoshNext) {
+          captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
+        }
+      }
     }
   }
 
