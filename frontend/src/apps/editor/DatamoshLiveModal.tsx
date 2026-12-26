@@ -305,29 +305,31 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         if (e.target === e.currentTarget && !recording) onClose();
       }}
     >
-      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-auto sm:max-h-[94dvh] sm:max-w-[540px] sm:rounded-[22px] sm:border sm:border-[var(--border-hi)] sm:bg-[#141416]">
-        {/* Cámara / vídeo a pantalla completa en móvil */}
-        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black sm:min-h-[420px]">
+      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-[90dvh] sm:w-[92vw] sm:max-w-[1120px] sm:rounded-[22px] sm:border sm:border-[var(--border-hi)] sm:bg-[#141416]">
+        {/* Cámara / vídeo: pantalla completa en móvil, lienzo grande en PC */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black">
           <video ref={sourceVideoRef} playsInline muted className="pointer-events-none absolute h-1 w-1 opacity-0" />
-          <canvas
-            ref={canvasRef}
-            className={`${running ? "block" : "hidden"} ${
-              sourceMode === "camera"
-                ? "h-full w-full object-cover sm:max-h-[62dvh] sm:object-contain"
-                : "max-h-full max-w-full object-contain sm:max-h-[62dvh]"
-            }`}
-          />
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+            <canvas
+              ref={canvasRef}
+              className={`${running ? "block" : "hidden"} ${
+                sourceMode === "camera"
+                  ? "h-full w-full object-cover sm:object-contain"
+                  : "h-full w-full object-contain"
+              }`}
+            />
 
-          {!running && (
-            <div className="flex flex-col items-center gap-3 px-6 text-center">
-              <p className="max-w-[280px] text-[13.5px] text-[var(--label-2)]">{status}</p>
-              {error && <p className="max-w-[300px] text-[12px] text-[#ff8a80]">{error}</p>}
-            </div>
-          )}
+            {!running && (
+              <div className="flex flex-col items-center gap-3 px-6 text-center">
+                <p className="max-w-[320px] text-[13.5px] text-[var(--label-2)]">{status}</p>
+                {error && <p className="max-w-[340px] text-[12px] text-[#ff8a80]">{error}</p>}
+              </div>
+            )}
+          </div>
 
-          {/* Barra superior flotante (respeta safe-area en iPhone) */}
+          {/* Barra superior flotante (respeta safe-area en iPhone; arriba en PC) */}
           <div
-            className="absolute inset-x-0 top-0 z-10 flex flex-col gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent px-3.5 pb-4 pt-3 sm:static sm:bg-none sm:border-b sm:border-[var(--border)] sm:bg-[#141416] sm:pb-2.5"
+            className="absolute inset-x-0 top-0 z-10 flex flex-col gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent px-3.5 pb-4 pt-3 sm:order-first sm:static sm:border-b sm:border-[var(--border)] sm:bg-[#141416] sm:bg-none sm:pb-2.5"
             style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}
           >
             <div className="flex items-center justify-between gap-2">

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Clapperboard, Copy, Film, Image as ImageIcon, Plus, Trash2 } from "lucide-react";
+import { Clapperboard, Copy, Download, Film, Image as ImageIcon, Monitor, Plus, Trash2 } from "lucide-react";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
+import { isMonchiEditorDesktop } from "./desktopBridge";
 import {
   AlertBanner,
   Button,
@@ -149,6 +150,41 @@ export function EditorProjectsPage() {
         <div className="mb-4">
           <AlertBanner tone="error">{error}</AlertBanner>
         </div>
+      )}
+
+      {!isMonchiEditorDesktop() && (
+        <section className="mb-6 flex flex-col items-start justify-between gap-4 rounded-[20px] border border-[var(--border)] bg-[var(--group)] p-4 sm:flex-row sm:items-center sm:px-5 sm:py-4">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] border border-[var(--border)] bg-[var(--fill)] text-white">
+              <Monitor className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[14.5px] font-bold text-white">
+                  Monchi Editor para Windows
+                </h2>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-semibold text-white">
+                  Más funciones que el navegador
+                </span>
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--label-2)]">
+                La versión web es ligera para editar rápido desde cualquier sitio. La app de escritorio
+                tiene más funcionalidades y potencia: usa tu GPU (NVIDIA/AMD/Intel), exporta más rápido
+                con FFmpeg nativo y mueve sin límites efectos pesados como Profundidad, Pixel persona o Slit-scan.
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            leftIcon={<Download className="h-4 w-4" />}
+            onClick={() => navigate("/monchi-editor")}
+            className="w-full shrink-0 sm:w-auto"
+          >
+            Descargar para Windows
+          </Button>
+        </section>
       )}
 
       {loading ? (
