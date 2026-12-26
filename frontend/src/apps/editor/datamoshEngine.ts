@@ -54,7 +54,8 @@ export class LiveDatamoshPipeline {
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number, mirrorX = false) {
     this.canvas = canvas;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    // Sin willReadFrequently para mantener el canvas acelerado por GPU (evita lag/delay en cámara)
+    const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
     if (!ctx) throw new Error("No se pudo inicializar el canvas de datamosh");
     this.ctx = ctx;
     // H.264 exige dimensiones pares
@@ -78,10 +79,10 @@ export class LiveDatamoshPipeline {
     const pixels = this.width * this.height;
     const targetBitrate =
       pixels >= 1920 * 1080
-        ? 10_000_000
+        ? 8_000_000
         : pixels >= 1280 * 720
-          ? 7_000_000
-          : 4_500_000;
+          ? 6_000_000
+          : 4_000_000;
 
     // Elegir nivel H.264 Constrained Baseline acorde a la resolución real (4K -> 5.1, 1080p -> 4.0/4.2, 720p -> 3.1)
     const candidates =
@@ -101,6 +102,7 @@ export class LiveDatamoshPipeline {
           bitrate: targetBitrate,
           framerate: 30,
           latencyMode: "realtime",
+          hardwareAcceleration: "prefer-hardware",
         });
         if (sup.supported) {
           chosenCodec = codec;
@@ -136,7 +138,10 @@ export class LiveDatamoshPipeline {
           if (this.destroyed || !this.decoder) return;
           try {
             if (metadata?.decoderConfig && !this.decoderConfigured) {
-              this.decoder.configure(metadata.decoderConfig);
+              this.decoder.configure({
+                ...metadata.decoderConfig,
+                optimizeForLatency: true,
+              });
               this.decoderConfigured = true;
               this.needsKeyFrame = true;
             }
@@ -151,7 +156,7 @@ export class LiveDatamoshPipeline {
 
             // 2. Deslizar (repetir el último P-frame en bucle)
             if (this.controls.gliding && this.lastDeltaChunk) {
-              if (this.decoder.decodeQueueSize < 8) {
+              if (this.decoder.decodeQueueSize < 2) {
                 this.decoder.decode(this.lastDeltaChunk);
               }
               return;
@@ -165,14 +170,15 @@ export class LiveDatamoshPipeline {
             if (this.controls.stretching && chunk.type === "delta") {
               const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                if (this.decoder.decodeQueueSize < 12) {
+                if (this.decoder.decodeQueueSize < 6) {
                   this.decoder.decode(chunk);
                 }
               }
               return;
             }
 
-            if (this.decoder.decodeQueueSize < 10) {
+            // Cola mínima (<= 2) para evitar acumulación de delay en directo
+            if (this.decoder.decodeQueueSize < 2) {
               this.decoder.decode(chunk);
             }
           } catch {
@@ -192,6 +198,7 @@ export class LiveDatamoshPipeline {
         bitrate: targetBitrate,
         framerate: 30,
         latencyMode: "realtime",
+        hardwareAcceleration: "prefer-hardware",
       });
       this.mode = "webcodecs";
       return this.mode;
@@ -247,7 +254,8 @@ export class LiveDatamoshPipeline {
     }
 
     if (!this.encoder || this.encoder.state !== "configured") return;
-    if (this.encoder.encodeQueueSize > 3) return;
+    // Cola cero: si el encoder aún está terminando el frame anterior, saltamos este para 0 delay
+    if (this.encoder.encodeQueueSize > 0) return;
 
     try {
       const ts = Math.round((this.frameCounter++ * 1_000_000) / 30);

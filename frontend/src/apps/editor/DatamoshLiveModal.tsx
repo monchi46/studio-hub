@@ -149,16 +149,28 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         : "Modo compatibilidad activo"
     );
 
-    let lastTick = 0;
-    const loop = (now: number) => {
-      if (!pipelineRef.current) return;
-      if (now - lastTick >= 33) {
-        lastTick = now;
-        pipelineRef.current.feedSource(vid);
-      }
-      rafRef.current = requestAnimationFrame(loop);
+    const vfcVid = vid as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
     };
-    rafRef.current = requestAnimationFrame(loop);
+    if (typeof vfcVid.requestVideoFrameCallback === "function") {
+      const onFrame = () => {
+        if (!pipelineRef.current) return;
+        pipelineRef.current.feedSource(vid);
+        vfcVid.requestVideoFrameCallback?.(onFrame);
+      };
+      vfcVid.requestVideoFrameCallback(onFrame);
+    } else {
+      let lastTick = 0;
+      const loop = (now: number) => {
+        if (!pipelineRef.current) return;
+        if (now - lastTick >= 33) {
+          lastTick = now;
+          pipelineRef.current.feedSource(vid);
+        }
+        rafRef.current = requestAnimationFrame(loop);
+      };
+      rafRef.current = requestAnimationFrame(loop);
+    }
   };
 
   const startCamera = async (facing: "user" | "environment" = facingMode) => {
@@ -213,7 +225,8 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       vid.srcObject = stream;
       vid.muted = true;
       await vid.play();
-      await startPipelineLoop(vid, facing === "user");
+      // Sin espejo forzado (imagen natural de la cámara, sin copia extra que añada latencia)
+      await startPipelineLoop(vid, false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       const isBusy = /allocate|notreadable|in use|could not start/i.test(msg);
