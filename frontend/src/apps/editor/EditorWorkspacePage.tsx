@@ -42,6 +42,7 @@ import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
 import { DatamoshLiveModal } from "./DatamoshLiveModal";
+import { precomputeDepthMaps, precomputePersonMasks } from "./heavyEffectsEngine";
 import {
   DEFAULT_TRACKING_SETTINGS,
   precomputeClipTracking,
@@ -139,6 +140,9 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "feedback", label: "Feedback" },
   { id: "pixel-sort", label: "Pixel sort" },
   { id: "point-cloud", label: "Nube puntos" },
+  { id: "slit-scan", label: "Slit-scan" },
+  { id: "pixel-person", label: "Pixel persona" },
+  { id: "depth", label: "Profundidad" },
 ];
 
 const SHADER_EFFECT_UI: Partial<
@@ -156,6 +160,9 @@ const SHADER_EFFECT_UI: Partial<
   feedback: { intensityLabel: "Estela y zoom", variantLabel: "Giro intenso" },
   "pixel-sort": { intensityLabel: "Umbral brillo", variantLabel: "Vertical", paramBLabel: "Longitud" },
   "point-cloud": { intensityLabel: "Densidad", variantLabel: "Blanco y negro" },
+  "slit-scan": { intensityLabel: "Retardo temporal", variantLabel: "Bandas verticales" },
+  "pixel-person": { intensityLabel: "Tamaño máximo", variantLabel: "Pulso al BPM" },
+  depth: { intensityLabel: "Contraste mapa", variantLabel: "Invertir", paramBLabel: "Brillo cercano" },
 };
 
 const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
@@ -250,6 +257,8 @@ export function EditorWorkspacePage() {
     videos: new Map(),
     reversedFrames: new Map(),
     trackingData: new Map(),
+    personMasks: new Map(),
+    depthMaps: new Map(),
   });
 
   // Web Audio live playback nodes
@@ -1045,19 +1054,122 @@ export function EditorWorkspacePage() {
     [showToast]
   );
 
+  const ensurePersonMasksForClip = useCallback(
+    async (clip: TimelineClip) => {
+      if (!clip.mediaId) return;
+      const asset = projectRef.current?.media.find((m) => m.id === clip.mediaId);
+      const blob = blobsRef.current.get(clip.mediaId);
+      if (!asset || !blob || asset.kind === "audio") return;
+      if (sourcesRef.current.personMasks?.has(asset.id)) return;
+
+      const ac = new AbortController();
+      setBusyTask({
+        title: "Preparando Pixel persona",
+        stage: "Segmentando silueta de la persona…",
+        progress: 4,
+        showCat: true,
+        abortController: ac,
+      });
+      try {
+        const strip = await precomputePersonMasks(
+          blob,
+          asset.kind,
+          asset.id,
+          asset.duration || clip.sourceDuration || 4,
+          (p) =>
+            setBusyTask((b) =>
+              b ? { ...b, progress: p, stage: `Segmentando persona (${p}%)…` } : b
+            ),
+          ac.signal
+        );
+        if (!sourcesRef.current.personMasks) sourcesRef.current.personMasks = new Map();
+        sourcesRef.current.personMasks.set(asset.id, strip);
+        setBusyTask(null);
+        const canvas = previewCanvasRef.current;
+        const proj = projectRef.current;
+        if (canvas && proj) {
+          const ctx = canvas.getContext("2d");
+          if (ctx) renderEditorFrame(ctx, proj, sourcesRef.current, playheadRef.current);
+        }
+        showToast("Pixel persona listo");
+      } catch (err) {
+        setBusyTask(null);
+        if ((err as Error)?.name === "AbortError") showToast("Pixel persona cancelado");
+        else showToast(err instanceof Error ? err.message : "No se pudo segmentar la persona");
+      }
+    },
+    [showToast]
+  );
+
+  const ensureDepthForClip = useCallback(
+    async (clip: TimelineClip) => {
+      if (!clip.mediaId) return;
+      const asset = projectRef.current?.media.find((m) => m.id === clip.mediaId);
+      const blob = blobsRef.current.get(clip.mediaId);
+      if (!asset || !blob || asset.kind === "audio") return;
+      if (sourcesRef.current.depthMaps?.has(asset.id)) return;
+
+      const ac = new AbortController();
+      setBusyTask({
+        title: "Calculando Profundidad",
+        stage: "Cargando modelo de profundidad…",
+        progress: 4,
+        showCat: true,
+        abortController: ac,
+      });
+      try {
+        const strip = await precomputeDepthMaps(
+          blob,
+          asset.kind,
+          asset.id,
+          asset.duration || clip.sourceDuration || 4,
+          (p, st) =>
+            setBusyTask((b) =>
+              b ? { ...b, progress: p, stage: st || `Calculando profundidad (${p}%)…` } : b
+            ),
+          ac.signal
+        );
+        if (!sourcesRef.current.depthMaps) sourcesRef.current.depthMaps = new Map();
+        sourcesRef.current.depthMaps.set(asset.id, strip);
+        setBusyTask(null);
+        const canvas = previewCanvasRef.current;
+        const proj = projectRef.current;
+        if (canvas && proj) {
+          const ctx = canvas.getContext("2d");
+          if (ctx) renderEditorFrame(ctx, proj, sourcesRef.current, playheadRef.current);
+        }
+        showToast(`Profundidad lista (${strip.modelUsed})`);
+      } catch (err) {
+        setBusyTask(null);
+        if ((err as Error)?.name === "AbortError") showToast("Profundidad cancelada");
+        else showToast(err instanceof Error ? err.message : "No se pudo calcular la profundidad");
+      }
+    },
+    [showToast]
+  );
+
   const handleSelectEffect = useCallback(
     (effect: EffectKind) => {
       const clip = projectRef.current?.clips.find((c) => c.id === selectedClipId);
       if (!clip || clip.track !== "video") return;
+      const patch: Partial<TimelineClip> = { effect };
+      if (effect === "pixel-person" && clip.effectVariant === undefined) {
+        patch.effectVariant = true; // pulso al BPM activado por defecto
+      }
       commitProject((prev) => ({
         ...prev,
-        clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, effect } : c)),
+        clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)),
       }));
+      const nextClip = { ...clip, ...patch };
       if (effect === "tracking") {
-        void ensureTrackingForClip({ ...clip, effect });
+        void ensureTrackingForClip(nextClip);
+      } else if (effect === "pixel-person") {
+        void ensurePersonMasksForClip(nextClip);
+      } else if (effect === "depth") {
+        void ensureDepthForClip(nextClip);
       }
     },
-    [selectedClipId, commitProject, ensureTrackingForClip]
+    [selectedClipId, commitProject, ensureTrackingForClip, ensurePersonMasksForClip, ensureDepthForClip]
   );
 
   // Clip actions
@@ -2352,7 +2464,7 @@ export function EditorWorkspacePage() {
                     key={ef.id}
                     type="button"
                     onClick={() => handleSelectEffect(ef.id)}
-                    className={`min-h-[34px] rounded-[9px] border px-1.5 text-[11px] font-semibold ${
+                    className={`min-h-[34px] rounded-[9px] border px-1 text-[10.5px] font-semibold leading-tight ${
                       selectedClip.effect === ef.id
                         ? "border-white bg-white text-black"
                         : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"

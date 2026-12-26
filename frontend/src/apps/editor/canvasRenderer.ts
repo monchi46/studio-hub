@@ -1,6 +1,13 @@
 import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
 import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
+import {
+  applySlitScanEffect,
+  drawDepthOverlay,
+  drawPixelPersonOverlay,
+  type PrecomputedDepthStrip,
+  type PrecomputedMaskStrip,
+} from "./heavyEffectsEngine";
 import { applyShaderEffect, isShaderEffect } from "./shaderEffectsEngine";
 import { drawTrackingOverlay, type ClipTrackingData } from "./trackingEngine";
 import type { BeatOverlayMeta, EditorProject, EffectKind, TimelineClip } from "./model";
@@ -12,6 +19,10 @@ export interface LoadedVisualSources {
   reversedFrames: Map<string, { frames: HTMLCanvasElement[]; fps: number; duration: number }>;
   /** Precomputed Blob Tracking frames keyed by mediaId */
   trackingData?: Map<string, ClipTrackingData>;
+  /** Precomputed Pixel persona segmentation masks keyed by mediaId */
+  personMasks?: Map<string, PrecomputedMaskStrip>;
+  /** Precomputed Depth Anything V2 float32 maps keyed by mediaId */
+  depthMaps?: Map<string, PrecomputedDepthStrip>;
 }
 
 let igGlyphImg: HTMLImageElement | null = null;
@@ -378,6 +389,42 @@ export function renderEditorFrame(
           variant: Boolean(visualClip.effectVariant),
           paramB: visualClip.effectParamB ?? 50,
         });
+      }
+
+      if (visualClip.effect === "slit-scan") {
+        applySlitScanEffect(
+          ctx,
+          timeSec,
+          visualClip.effectIntensity ?? 65,
+          Boolean(visualClip.effectVariant)
+        );
+      }
+
+      if (visualClip.effect === "pixel-person" && sources.personMasks) {
+        const mStrip = sources.personMasks.get(visualClip.mediaId);
+        if (mStrip) {
+          const srcPos = visualClip.reversed
+            ? Math.max(0, visualClip.sourceDuration - (visualClip.trimStart + rel * visualClip.speed))
+            : visualClip.trimStart + rel * visualClip.speed;
+          drawPixelPersonOverlay(ctx, mStrip, srcPos, timeSec, project.bpm || 140, drawRect, {
+            maxIntensity: visualClip.effectIntensity ?? 75,
+            beatPulse: visualClip.effectVariant !== false,
+          });
+        }
+      }
+
+      if (visualClip.effect === "depth" && sources.depthMaps) {
+        const dStrip = sources.depthMaps.get(visualClip.mediaId);
+        if (dStrip) {
+          const srcPos = visualClip.reversed
+            ? Math.max(0, visualClip.sourceDuration - (visualClip.trimStart + rel * visualClip.speed))
+            : visualClip.trimStart + rel * visualClip.speed;
+          drawDepthOverlay(ctx, dStrip, srcPos, drawRect, {
+            contrast: visualClip.effectIntensity ?? 62,
+            nearBoost: visualClip.effectParamB ?? 55,
+            invert: Boolean(visualClip.effectVariant),
+          });
+        }
       }
 
       if (visualClip.effect === "tracking" && sources.trackingData) {

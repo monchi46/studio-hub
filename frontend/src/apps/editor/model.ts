@@ -22,7 +22,10 @@ export type EffectKind =
   | "liquid"
   | "feedback"
   | "pixel-sort"
-  | "point-cloud";
+  | "point-cloud"
+  | "slit-scan"
+  | "pixel-person"
+  | "depth";
 export type TransitionKind = "none" | "fade" | "dip-black" | "zoom" | "datamosh";
 export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
