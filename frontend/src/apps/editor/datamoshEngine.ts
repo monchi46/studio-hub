@@ -102,7 +102,6 @@ export class LiveDatamoshPipeline {
           bitrate: targetBitrate,
           framerate: 30,
           latencyMode: "realtime",
-          hardwareAcceleration: "prefer-hardware",
         });
         if (sup.supported) {
           chosenCodec = codec;
@@ -138,10 +137,7 @@ export class LiveDatamoshPipeline {
           if (this.destroyed || !this.decoder) return;
           try {
             if (metadata?.decoderConfig && !this.decoderConfigured) {
-              this.decoder.configure({
-                ...metadata.decoderConfig,
-                optimizeForLatency: true,
-              });
+              this.decoder.configure(metadata.decoderConfig);
               this.decoderConfigured = true;
               this.needsKeyFrame = true;
             }
@@ -156,7 +152,7 @@ export class LiveDatamoshPipeline {
 
             // 2. Deslizar (repetir el último P-frame en bucle)
             if (this.controls.gliding && this.lastDeltaChunk) {
-              if (this.decoder.decodeQueueSize < 2) {
+              if (this.decoder.decodeQueueSize < 8) {
                 this.decoder.decode(this.lastDeltaChunk);
               }
               return;
@@ -170,15 +166,14 @@ export class LiveDatamoshPipeline {
             if (this.controls.stretching && chunk.type === "delta") {
               const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                if (this.decoder.decodeQueueSize < 6) {
+                if (this.decoder.decodeQueueSize < 12) {
                   this.decoder.decode(chunk);
                 }
               }
               return;
             }
 
-            // Cola mínima (<= 2) para evitar acumulación de delay en directo
-            if (this.decoder.decodeQueueSize < 2) {
+            if (this.decoder.decodeQueueSize < 4) {
               this.decoder.decode(chunk);
             }
           } catch {
@@ -198,7 +193,6 @@ export class LiveDatamoshPipeline {
         bitrate: targetBitrate,
         framerate: 30,
         latencyMode: "realtime",
-        hardwareAcceleration: "prefer-hardware",
       });
       this.mode = "webcodecs";
       return this.mode;
@@ -254,8 +248,7 @@ export class LiveDatamoshPipeline {
     }
 
     if (!this.encoder || this.encoder.state !== "configured") return;
-    // Cola cero: si el encoder aún está terminando el frame anterior, saltamos este para 0 delay
-    if (this.encoder.encodeQueueSize > 0) return;
+    if (this.encoder.encodeQueueSize > 1) return;
 
     try {
       const ts = Math.round((this.frameCounter++ * 1_000_000) / 30);
