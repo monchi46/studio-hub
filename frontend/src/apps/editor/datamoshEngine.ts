@@ -35,6 +35,8 @@ export class LiveDatamoshPipeline {
   private decoderConfigured = false;
   private needsKeyFrame = true;
   private forceNextKeyFrame = true;
+  private allowKeyFrame = true;
+  private hasMoshed = false;
   private lastDeltaChunk: EncodedVideoChunk | null = null;
   private frameCounter = 0;
   private destroyed = false;
@@ -128,6 +130,7 @@ export class LiveDatamoshPipeline {
         error: () => {
           // Si un bitstream corrupto desestabiliza el decodificador, recuperamos con keyframe
           this.needsKeyFrame = true;
+          this.allowKeyFrame = true;
           this.forceNextKeyFrame = true;
         },
       });
@@ -140,10 +143,32 @@ export class LiveDatamoshPipeline {
               this.decoder.configure(metadata.decoderConfig);
               this.decoderConfigured = true;
               this.needsKeyFrame = true;
+              this.allowKeyFrame = true;
             }
             if (!this.decoderConfigured) return;
             if (this.needsKeyFrame && chunk.type !== "key") return;
-            this.needsKeyFrame = false;
+
+            const anyControlActive =
+              this.controls.breaking || this.controls.stretching || this.controls.gliding;
+            if (anyControlActive) {
+              this.hasMoshed = true;
+            }
+
+            if (chunk.type === "key") {
+              if (this.needsKeyFrame || this.allowKeyFrame) {
+                this.needsKeyFrame = false;
+                this.allowKeyFrame = false;
+                if (this.decoder.decodeQueueSize < 4) {
+                  this.decoder.decode(chunk);
+                }
+                return;
+              }
+              // Descartar I-frames automáticos del codificador mientras haya efecto activo
+              // o datamosh acumulado para que la imagen nunca se limpie sola.
+              if (anyControlActive || this.hasMoshed) {
+                return;
+              }
+            }
 
             // 1. Cortar (drop I/P frames para congelar el buffer y arrastrar píxeles al soltar)
             if (this.controls.breaking) {
@@ -166,7 +191,7 @@ export class LiveDatamoshPipeline {
             if (this.controls.stretching && chunk.type === "delta") {
               const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                if (this.decoder.decodeQueueSize < 12) {
+                if (this.decoder.decodeQueueSize < 10) {
                   this.decoder.decode(chunk);
                 }
               }
@@ -178,6 +203,7 @@ export class LiveDatamoshPipeline {
             }
           } catch {
             this.needsKeyFrame = true;
+            this.allowKeyFrame = true;
             this.forceNextKeyFrame = true;
           }
         },
@@ -212,6 +238,8 @@ export class LiveDatamoshPipeline {
   }
 
   public forceKeyframe(): void {
+    this.hasMoshed = false;
+    this.allowKeyFrame = true;
     this.forceNextKeyFrame = true;
     this.lastDeltaChunk = null;
     if (this.fallback) {
