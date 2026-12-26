@@ -19,6 +19,7 @@ const EditorProjectsPage = lazy(() => import("./apps/editor/EditorProjectsPage")
 const EditorWorkspacePage = lazy(() => import("./apps/editor/EditorWorkspacePage"));
 const YtToMp3Page = lazy(() => import("./apps/ytmp3/YtToMp3Page"));
 const MonchiSyncPage = lazy(() => import("./apps/monchisync/MonchiSyncPage"));
+const DigicamPage = lazy(() => import("./apps/digicam/DigicamPage"));
 const MonchiEditorDownloadPage = lazy(() => import("./apps/editor/MonchiEditorDownloadPage"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
 const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
@@ -409,6 +410,7 @@ export function App() {
           <Route path="/yt-to-mp3" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/monchi-sync" element={renderProtected(<MonchiSyncPage />, "monchisync")} />
+          <Route path="/digicam" element={renderProtected(<DigicamPage />, "digicam")} />
           <Route path="/monchi-editor" element={renderProtected(<MonchiEditorDownloadPage />, "editor")} />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
           <Route

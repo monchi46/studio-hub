@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
+  Camera,
   Clapperboard,
   Disc,
   Download,
@@ -165,6 +166,32 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       { h0: "46%", h1: "70%" },
       { h0: "62%", h1: "90%", hi: true },
       { h0: "50%", h1: "78%" },
+    ],
+  },
+  {
+    id: "digicam",
+    title: "Digicam",
+    shortTitle: "Digicam",
+    devTitle: "Digicam",
+    badge: "Foto · Vídeo",
+    badgeTone: "white",
+    description:
+      "Looks de cámara digital de los 2000 para tus fotos y vídeos, con fecha y stickers tuyos.",
+    devDescription:
+      "Shaders WebGL en el navegador, stickers en IndexedDB y exportación limpia sin marca de agua.",
+    to: "/digicam",
+    icon: Camera,
+    mascot: "picaro",
+    vizType: "bars",
+    vizCap: "CCD · VHS · Fecha",
+    bars: [
+      { h0: "46%", h1: "78%" },
+      { h0: "68%", h1: "96%", hi: true },
+      { h0: "54%", h1: "84%" },
+      { h0: "74%", h1: "100%", hi: true },
+      { h0: "50%", h1: "76%" },
+      { h0: "64%", h1: "92%", hi: true },
+      { h0: "56%", h1: "82%" },
     ],
   },
   {
