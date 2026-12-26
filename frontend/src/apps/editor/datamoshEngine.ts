@@ -40,6 +40,9 @@ export class LiveDatamoshPipeline {
   private destroyed = false;
   private usingFallback = false;
   private fallback: FallbackBlockMosher | null = null;
+  private mirrorX = false;
+  private mirrorCanvas: HTMLCanvasElement | null = null;
+  private mirrorCtx: CanvasRenderingContext2D | null = null;
 
   public mode: "webcodecs" | "fallback" = "webcodecs";
   public controls: LiveDatamoshControls = {
@@ -49,7 +52,7 @@ export class LiveDatamoshPipeline {
     stretchFactor: 4,
   };
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number) {
+  constructor(canvas: HTMLCanvasElement, width: number, height: number, mirrorX = false) {
     this.canvas = canvas;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("No se pudo inicializar el canvas de datamosh");
@@ -59,6 +62,7 @@ export class LiveDatamoshPipeline {
     this.height = Math.max(64, height - (height % 2));
     this.canvas.width = this.width;
     this.canvas.height = this.height;
+    this.mirrorX = mirrorX;
   }
 
   async init(): Promise<"webcodecs" | "fallback"> {
@@ -71,7 +75,22 @@ export class LiveDatamoshPipeline {
       return this.mode;
     }
 
-    const candidates = ["avc1.42E01F", "avc1.42001F", "avc1.42E01E"];
+    const pixels = this.width * this.height;
+    const targetBitrate =
+      pixels >= 1920 * 1080
+        ? 10_000_000
+        : pixels >= 1280 * 720
+          ? 7_000_000
+          : 4_500_000;
+
+    // Elegir nivel H.264 Constrained Baseline acorde a la resolución real (4K -> 5.1, 1080p -> 4.0/4.2, 720p -> 3.1)
+    const candidates =
+      pixels > 1920 * 1080
+        ? ["avc1.42E033", "avc1.420033", "avc1.42E02A", "avc1.42E028", "avc1.42E01F"]
+        : pixels > 1280 * 720
+          ? ["avc1.42E028", "avc1.420028", "avc1.42E02A", "avc1.42E01F", "avc1.42001F"]
+          : ["avc1.42E01F", "avc1.42001F", "avc1.42E028"];
+
     let chosenCodec: string | null = null;
     for (const codec of candidates) {
       try {
@@ -79,7 +98,7 @@ export class LiveDatamoshPipeline {
           codec,
           width: this.width,
           height: this.height,
-          bitrate: 1_500_000,
+          bitrate: targetBitrate,
           framerate: 30,
           latencyMode: "realtime",
         });
@@ -170,7 +189,7 @@ export class LiveDatamoshPipeline {
         codec: chosenCodec,
         width: this.width,
         height: this.height,
-        bitrate: 1_500_000,
+        bitrate: targetBitrate,
         framerate: 30,
         latencyMode: "realtime",
       });
@@ -205,8 +224,25 @@ export class LiveDatamoshPipeline {
       return;
     }
 
+    let inputSource: HTMLVideoElement | HTMLCanvasElement = source;
+    if (this.mirrorX) {
+      if (!this.mirrorCanvas) {
+        this.mirrorCanvas = document.createElement("canvas");
+        this.mirrorCanvas.width = this.width;
+        this.mirrorCanvas.height = this.height;
+        this.mirrorCtx = this.mirrorCanvas.getContext("2d");
+      }
+      if (this.mirrorCtx && this.mirrorCanvas) {
+        this.mirrorCtx.save();
+        this.mirrorCtx.setTransform(-1, 0, 0, 1, this.width, 0);
+        this.mirrorCtx.drawImage(source, 0, 0, this.width, this.height);
+        this.mirrorCtx.restore();
+        inputSource = this.mirrorCanvas;
+      }
+    }
+
     if (this.usingFallback && this.fallback) {
-      this.fallback.process(source, this.ctx, this.controls);
+      this.fallback.process(inputSource, this.ctx, this.controls);
       return;
     }
 
@@ -215,7 +251,7 @@ export class LiveDatamoshPipeline {
 
     try {
       const ts = Math.round((this.frameCounter++ * 1_000_000) / 30);
-      const vf = new VideoFrame(source, { timestamp: ts });
+      const vf = new VideoFrame(inputSource, { timestamp: ts });
       const keyFrame = this.forceNextKeyFrame;
       this.forceNextKeyFrame = false;
       this.encoder.encode(vf, { keyFrame });

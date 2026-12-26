@@ -35,10 +35,11 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
 
   const [sourceMode, setSourceMode] = useState<SourceMode>("camera");
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
-  const [status, setStatus] = useState<string>("Pulsa Iniciar cámara o elige un vídeo para hacer datamosh en vivo.");
+  const [status, setStatus] = useState<string>("Pulsa Usar cámara o elige un vídeo para hacer datamosh en vivo.");
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [engineKind, setEngineKind] = useState<"webcodecs" | "fallback" | null>(null);
+  const [resolutionLabel, setResolutionLabel] = useState<string>("");
 
   const [breaking, setBreaking] = useState(false);
   const [stretching, setStretching] = useState(false);
@@ -85,6 +86,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       sourceVideoRef.current.removeAttribute("src");
     }
     setRunning(false);
+    setResolutionLabel("");
     setBreaking(false);
     setStretching(false);
     setGliding(false);
@@ -97,7 +99,6 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     return () => stopAll();
   }, [open]);
 
-  // Sync control toggles to live pipeline
   useEffect(() => {
     if (!pipelineRef.current) return;
     pipelineRef.current.controls.breaking = breaking;
@@ -105,7 +106,6 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     pipelineRef.current.controls.gliding = gliding;
   }, [breaking, stretching, gliding]);
 
-  // Keyboard shortcuts [1] Cortar, [2] Estirar, [3] Deslizar, [4] Limpiar
   useEffect(() => {
     if (!open || !running) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -118,34 +118,35 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         setStretching(false);
         setGliding(false);
         pipelineRef.current?.forceKeyframe();
-      } else if (e.key === "Escape") {
+      } else if (e.key === "Escape" && !recording) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, running, onClose]);
+  }, [open, running, recording, onClose]);
 
-  const startPipelineLoop = async (vid: HTMLVideoElement) => {
+  const startPipelineLoop = async (vid: HTMLVideoElement, mirrorX: boolean) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const vw = vid.videoWidth || 720;
-    const vh = vid.videoHeight || 1280;
-    // Limitamos a 720p máx para ir a 30fps fluidos incluso en móvil
-    const maxDim = 720;
+    const vw = vid.videoWidth || 1080;
+    const vh = vid.videoHeight || 1920;
+    // Mantener la resolución real nativa de la cámara hasta Full HD (1920px lado largo)
+    const maxDim = 1920;
     const scale = Math.min(1, maxDim / Math.max(vw, vh));
     const w = Math.max(128, Math.round(vw * scale));
     const h = Math.max(128, Math.round(vh * scale));
 
-    const pipe = new LiveDatamoshPipeline(canvas, w, h);
+    const pipe = new LiveDatamoshPipeline(canvas, w, h, mirrorX);
     const kind = await pipe.init();
     pipelineRef.current = pipe;
     setEngineKind(kind);
+    setResolutionLabel(`${w - (w % 2)}×${h - (h % 2)}`);
     setRunning(true);
     setStatus(
       kind === "webcodecs"
-        ? "Datamosh H.264 real activo. Usa los botones y graba tu clip."
-        : "Datamosh activo (modo compatibilidad). Usa los botones y graba tu clip."
+        ? "H.264 real activo"
+        : "Modo compatibilidad activo"
     );
 
     let lastTick = 0;
@@ -164,14 +165,15 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     stopAll();
     setError(null);
     setSourceMode("camera");
-    setStatus("Abriendo cámara…");
+    setStatus("Abriendo cámara a máxima calidad…");
     try {
+      // Pedimos la resolución máxima real del sensor (1080p/4K) sin capar
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: facing,
-          width: { ideal: 720 },
-          height: { ideal: 1280 },
-          frameRate: { ideal: 30 },
+          facingMode: { ideal: facing },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 30, max: 60 },
         },
         audio: false,
       });
@@ -181,7 +183,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       vid.srcObject = stream;
       vid.muted = true;
       await vid.play();
-      await startPipelineLoop(vid);
+      await startPipelineLoop(vid, facing === "user");
     } catch (err) {
       setError(
         err instanceof Error
@@ -214,7 +216,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         vid.load();
       });
       await vid.play();
-      await startPipelineLoop(vid);
+      await startPipelineLoop(vid, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo abrir el vídeo.");
     }
@@ -257,6 +259,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     setError(null);
     const stream = canvas.captureStream(30);
     const mimeCandidates = [
+      "video/mp4;codecs=avc1.42E028",
       "video/mp4;codecs=avc1.42E01E",
       "video/mp4",
       "video/webm;codecs=vp9",
@@ -266,7 +269,10 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
 
     chunksRef.current = [];
-    const rec = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 4_500_000 } : undefined);
+    const rec = new MediaRecorder(
+      stream,
+      mimeType ? { mimeType, videoBitsPerSecond: 12_000_000 } : { videoBitsPerSecond: 12_000_000 }
+    );
     rec.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
     };
@@ -294,194 +300,210 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black sm:bg-black/85 sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget && !recording) onClose();
       }}
     >
-      <div className="flex max-h-[94dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-[22px] border border-[var(--border-hi)] bg-[#141416]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-          <div>
-            <h3 className="text-[15px] font-bold tracking-tight text-white">Datamosh en vivo</h3>
-            <p className="text-[11.5px] text-[var(--label-2)]">
-              {engineKind === "webcodecs"
-                ? "Motor H.264 WebCodecs · graba y añádelo al editor"
-                : "Efecto datamosh en directo · graba y añádelo al editor"}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={recording}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--label-2)] hover:text-white disabled:opacity-40"
-            aria-label="Cerrar"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Source selector */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => void startCamera()}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${
-              running && sourceMode === "camera"
-                ? "bg-white text-black"
-                : "border border-[var(--border)] bg-[var(--group)] text-white hover:border-[var(--border-hi)]"
-            }`}
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span>{running && sourceMode === "camera" ? "Cámara activa" : "Usar cámara"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${
-              running && sourceMode === "file"
-                ? "bg-white text-black"
-                : "border border-[var(--border)] bg-[var(--group)] text-white hover:border-[var(--border-hi)]"
-            }`}
-          >
-            <Film className="h-3.5 w-3.5" />
-            <span>Usar vídeo</span>
-          </button>
-          {running && sourceMode === "camera" && (
-            <button
-              type="button"
-              onClick={flipCamera}
-              className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--group)] px-3 text-[12px] font-medium text-[var(--label-2)] hover:text-white"
-              title="Cambiar cámara frontal / trasera"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Girar</span>
-            </button>
-          )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="video/*"
-            className="hidden"
-            onChange={(e) => void handleVideoFile(e)}
-          />
-        </div>
-
-        {/* Live canvas preview */}
-        <div className="relative flex min-h-[260px] flex-1 items-center justify-center overflow-hidden bg-black">
+      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-auto sm:max-h-[94dvh] sm:max-w-[540px] sm:rounded-[22px] sm:border sm:border-[var(--border-hi)] sm:bg-[#141416]">
+        {/* Cámara / vídeo a pantalla completa en móvil */}
+        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black sm:min-h-[420px]">
           <video ref={sourceVideoRef} playsInline muted className="pointer-events-none absolute h-1 w-1 opacity-0" />
           <canvas
             ref={canvasRef}
-            className={`max-h-[50dvh] max-w-full object-contain ${running ? "block" : "hidden"}`}
+            className={`${running ? "block" : "hidden"} ${
+              sourceMode === "camera"
+                ? "h-full w-full object-cover sm:max-h-[62dvh] sm:object-contain"
+                : "max-h-full max-w-full object-contain sm:max-h-[62dvh]"
+            }`}
           />
+
           {!running && (
-            <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
-              <p className="text-[13px] text-[var(--label-2)]">{status}</p>
-              {error && <p className="text-[12px] text-[#ff8a80]">{error}</p>}
+            <div className="flex flex-col items-center gap-3 px-6 text-center">
+              <p className="max-w-[280px] text-[13.5px] text-[var(--label-2)]">{status}</p>
+              {error && <p className="max-w-[300px] text-[12px] text-[#ff8a80]">{error}</p>}
             </div>
           )}
-          {recording && (
-            <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1 font-mono text-[12px] font-semibold text-[#ff453a]">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#ff453a]" />
-              <span>
+
+          {/* Barra superior flotante (respeta safe-area en iPhone) */}
+          <div
+            className="absolute inset-x-0 top-0 z-10 flex flex-col gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent px-3.5 pb-4 pt-3 sm:static sm:bg-none sm:border-b sm:border-[var(--border)] sm:bg-[#141416] sm:pb-2.5"
+            style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-[15px] font-bold tracking-tight text-white">Datamosh en vivo</h3>
+                  {resolutionLabel && (
+                    <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono text-[10.5px] text-white/90">
+                      {resolutionLabel}
+                      {engineKind === "webcodecs" ? " · H.264" : ""}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={recording}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/80 disabled:opacity-40 sm:h-8 sm:w-8 sm:bg-[var(--fill)]"
+                aria-label="Cerrar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void startCamera()}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold backdrop-blur-md transition-colors ${
+                  running && sourceMode === "camera"
+                    ? "bg-white text-black"
+                    : "border border-white/15 bg-black/50 text-white hover:border-white/35"
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>{running && sourceMode === "camera" ? "Cámara" : "Usar cámara"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold backdrop-blur-md transition-colors ${
+                  running && sourceMode === "file"
+                    ? "bg-white text-black"
+                    : "border border-white/15 bg-black/50 text-white hover:border-white/35"
+                }`}
+              >
+                <Film className="h-3.5 w-3.5" />
+                <span>Usar vídeo</span>
+              </button>
+              {running && sourceMode === "camera" && (
+                <button
+                  type="button"
+                  onClick={flipCamera}
+                  className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-black/50 px-3 text-[12px] font-semibold text-white backdrop-blur-md hover:border-white/35"
+                  title="Cambiar cámara frontal / trasera"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Girar</span>
+                </button>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="video/*"
+                className="hidden"
+                onChange={(e) => void handleVideoFile(e)}
+              />
+            </div>
+
+            {recording && (
+              <div className="self-start rounded-full bg-black/75 px-3 py-1 font-mono text-[12px] font-semibold text-[#ff453a] backdrop-blur-md">
+                <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-[#ff453a]" />
                 REC {String(Math.floor(recSeconds / 60)).padStart(2, "0")}:
                 {String(recSeconds % 60).padStart(2, "0")}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Error banner when running */}
-        {running && error && (
-          <div className="bg-[#ff453a]/15 px-4 py-1.5 text-[12px] text-[#ff8a80]">{error}</div>
-        )}
-
-        {/* Controls (exact Supermosh 4 primitives + Record) */}
-        <div className="space-y-3 border-t border-[var(--border)] bg-[#141416] p-3.5">
-          <div className="grid grid-cols-4 gap-2">
-            <button
-              type="button"
-              disabled={!running}
-              onClick={() => setBreaking((v) => !v)}
-              className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[14px] border text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
-                breaking
-                  ? "border-white bg-white text-black"
-                  : "border-[var(--border)] bg-[var(--group)] text-white hover:border-[var(--border-hi)]"
-              }`}
-              title="Retiene el fotograma anterior (atajo 1)"
-            >
-              <Scissors className="h-4 w-4" />
-              <span>Cortar</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!running}
-              onClick={() => setStretching((v) => !v)}
-              className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[14px] border text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
-                stretching
-                  ? "border-white bg-white text-black"
-                  : "border-[var(--border)] bg-[var(--group)] text-white hover:border-[var(--border-hi)]"
-              }`}
-              title="Multiplica el movimiento 4× (atajo 2)"
-            >
-              <MoveHorizontal className="h-4 w-4" />
-              <span>Estirar</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!running}
-              onClick={() => setGliding((v) => !v)}
-              className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[14px] border text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
-                gliding
-                  ? "border-white bg-white text-black"
-                  : "border-[var(--border)] bg-[var(--group)] text-white hover:border-[var(--border-hi)]"
-              }`}
-              title="Repite el último vector de movimiento (atajo 3)"
-            >
-              <Waves className="h-4 w-4" />
-              <span>Deslizar</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!running}
-              onClick={handleClear}
-              className="flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-[14px] border border-[var(--border)] bg-[var(--group)] text-[11.5px] font-semibold text-white transition-colors hover:border-[var(--border-hi)] disabled:opacity-40"
-              title="Restaura un fotograma limpio (atajo 4)"
-            >
-              <Eraser className="h-4 w-4" />
-              <span>Limpiar</span>
-            </button>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <span className="hidden text-[11.5px] text-[var(--label-3)] sm:inline">
-              Atajos: 1 Cortar · 2 Estirar · 3 Deslizar · 4 Limpiar
-            </span>
-            <button
-              type="button"
-              disabled={!running}
-              onClick={toggleRecording}
-              className={`inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 text-[13px] font-bold transition-colors disabled:opacity-40 sm:w-auto ${
-                recording
-                  ? "bg-[#ff453a] text-white"
-                  : "bg-white text-black hover:bg-[#e5e5ea]"
-              }`}
-            >
-              {recording ? (
-                <>
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  <span>Parar y añadir</span>
-                </>
-              ) : (
-                <>
-                  <Circle className="h-3.5 w-3.5 fill-[#ff453a] text-[#ff453a]" />
-                  <span>Grabar clip</span>
-                </>
-              )}
-            </button>
+          {/* Error flotante cuando corre */}
+          {running && error && (
+            <div className="absolute inset-x-4 bottom-[168px] z-10 rounded-[12px] bg-[#ff453a]/85 px-3 py-2 text-center text-[12px] font-medium text-white">
+              {error}
+            </div>
+          )}
+
+          {/* Controles flotantes inferiores (pantalla completa en móvil, dock sólido en PC) */}
+          <div
+            className="absolute inset-x-0 bottom-0 z-10 space-y-2.5 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-3.5 pt-6 sm:static sm:border-t sm:border-[var(--border)] sm:bg-[#141416] sm:bg-none sm:p-3.5"
+            style={{ paddingBottom: "max(14px, env(safe-area-inset-bottom))" }}
+          >
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                disabled={!running}
+                onClick={() => setBreaking((v) => !v)}
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border text-[11.5px] font-semibold backdrop-blur-md transition-colors disabled:opacity-40 ${
+                  breaking
+                    ? "border-white bg-white text-black"
+                    : "border-white/15 bg-black/55 text-white hover:border-white/35 sm:bg-[var(--group)]"
+                }`}
+                title="Retiene el fotograma anterior (atajo 1)"
+              >
+                <Scissors className="h-4 w-4" />
+                <span>Cortar</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!running}
+                onClick={() => setStretching((v) => !v)}
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border text-[11.5px] font-semibold backdrop-blur-md transition-colors disabled:opacity-40 ${
+                  stretching
+                    ? "border-white bg-white text-black"
+                    : "border-white/15 bg-black/55 text-white hover:border-white/35 sm:bg-[var(--group)]"
+                }`}
+                title="Multiplica el movimiento 4× (atajo 2)"
+              >
+                <MoveHorizontal className="h-4 w-4" />
+                <span>Estirar</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!running}
+                onClick={() => setGliding((v) => !v)}
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border text-[11.5px] font-semibold backdrop-blur-md transition-colors disabled:opacity-40 ${
+                  gliding
+                    ? "border-white bg-white text-black"
+                    : "border-white/15 bg-black/55 text-white hover:border-white/35 sm:bg-[var(--group)]"
+                }`}
+                title="Repite el último vector de movimiento (atajo 3)"
+              >
+                <Waves className="h-4 w-4" />
+                <span>Deslizar</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!running}
+                onClick={handleClear}
+                className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border border-white/15 bg-black/55 text-[11.5px] font-semibold text-white backdrop-blur-md transition-colors hover:border-white/35 disabled:opacity-40 sm:bg-[var(--group)]"
+                title="Restaura un fotograma limpio (atajo 4)"
+              >
+                <Eraser className="h-4 w-4" />
+                <span>Limpiar</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="hidden text-[11.5px] text-[var(--label-3)] sm:inline">
+                Atajos: 1 Cortar · 2 Estirar · 3 Deslizar · 4 Limpiar
+              </span>
+              <button
+                type="button"
+                disabled={!running}
+                onClick={toggleRecording}
+                className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 text-[13.5px] font-bold transition-colors disabled:opacity-40 sm:w-auto ${
+                  recording
+                    ? "bg-[#ff453a] text-white"
+                    : "bg-white text-black hover:bg-[#e5e5ea]"
+                }`}
+              >
+                {recording ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    <span>Parar y añadir</span>
+                  </>
+                ) : (
+                  <>
+                    <Circle className="h-3.5 w-3.5 fill-[#ff453a] text-[#ff453a]" />
+                    <span>Grabar clip</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </div>
