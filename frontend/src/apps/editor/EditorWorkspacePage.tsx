@@ -47,6 +47,7 @@ import { MASCOT_COVERS } from "../beats/mascotCovers";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
 import { DatamoshLiveModal } from "./DatamoshLiveModal";
 import {
+  datamoshPacketsNativeDesktop,
   downloadYoutubeMp4Desktop,
   isMonchiEditorDesktop,
   reverseVideoNativeDesktop,
@@ -85,12 +86,14 @@ import {
   splitClipAt,
   type AspectRatio,
   type BgMode,
+  type DatamoshCutMode,
   type DatamoshRegion,
   type DatamoshTimelineMode,
   type EditorProject,
   type EffectKind,
   type FitMode,
-  type GrossClipMode,
+  type GrossClipGateSlot,
+  type GrossClipTimeSlot,
   type MediaAsset,
   type MotionKind,
   type TimelineClip,
@@ -1200,6 +1203,75 @@ export function EditorWorkspacePage() {
       }
     },
     [showToast]
+  );
+
+  const runDesktopPacketDatamosh = useCallback(
+    async (mode: "bloom" | "transfer") => {
+      if (!isMonchiEditorDesktop()) {
+        showToast("El datamosh de paquetes reales requiere la app de Windows Monchi Editor");
+        return;
+      }
+      const proj = projectRef.current;
+      if (!proj) return;
+      const videoClips = proj.clips
+        .filter((c) => c.track === "video" && c.mediaId)
+        .sort((a, b) => a.start - b.start);
+      if (!videoClips.length) {
+        showToast("Añade primero al menos un vídeo a la línea de tiempo");
+        return;
+      }
+      const activeIdx = Math.max(
+        0,
+        videoClips.findIndex(
+          (c) => playheadRef.current >= c.start && playheadRef.current < c.start + c.duration
+        )
+      );
+      const clipA = videoClips[activeIdx] ?? videoClips[0];
+      const clipB = mode === "transfer" ? videoClips[activeIdx + 1] ?? videoClips[1] : undefined;
+      if (mode === "transfer" && !clipB) {
+        showToast("Necesitas al menos 2 clips de vídeo en la línea de tiempo para transferir movimiento");
+        return;
+      }
+      const blobA = clipA.mediaId ? blobsRef.current.get(clipA.mediaId) : undefined;
+      const blobB = clipB?.mediaId ? blobsRef.current.get(clipB.mediaId) : undefined;
+      if (!blobA) {
+        showToast("No se encontró el archivo del clip A");
+        return;
+      }
+      setBusyTask({
+        title: mode === "transfer" ? "Transfiriendo movimiento (FFmpeg)" : "Datamosh de paquetes (FFmpeg)",
+        stage: "Manipulando paquetes MPEG-4 I/P reales…",
+        progress: 35,
+        showCat: true,
+        abortController: new AbortController(),
+      });
+      try {
+        const outBlob = await datamoshPacketsNativeDesktop(blobA, mode, {
+          clipBBlob: blobB ?? null,
+          bloomFrames: 7,
+        });
+        setBusyTask(null);
+        if (!outBlob) {
+          showToast("No se pudo generar el clip de datamosh");
+          return;
+        }
+        const file = new File(
+          [outBlob],
+          mode === "transfer" ? `mosh-transfer-${Date.now()}.mp4` : `mosh-packets-${Date.now()}.mp4`,
+          { type: "video/mp4" }
+        );
+        await handleImportFiles([file]);
+        showToast(
+          mode === "transfer"
+            ? "Clip con movimiento transferido añadido al proyecto"
+            : "Clip de datamosh real añadido al proyecto"
+        );
+      } catch (err) {
+        setBusyTask(null);
+        showToast(err instanceof Error ? err.message : "Error en datamosh de paquetes");
+      }
+    },
+    [handleImportFiles, showToast]
   );
 
   const handleSelectEffect = useCallback(
@@ -2619,22 +2691,23 @@ export function EditorWorkspacePage() {
           {/* Parámetros de Datamosh */}
           {selectedClip.effect === "datamosh" && (
             <details className="ed-acc" open>
-              <summary>Datamosh</summary>
+              <summary>Datamosh (MOSH)</summary>
               <div className="ed-acc-body">
                 <span className="text-[11px] text-[var(--label-2)]">Modo</span>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-2 gap-1">
                   {(
                     [
                       { id: "stretch", label: "Estirar" },
                       { id: "glide", label: "Deslizar" },
                       { id: "break", label: "Congelar" },
+                      { id: "melt", label: "Derretir" },
                     ] as Array<{ id: DatamoshTimelineMode; label: string }>
                   ).map((m) => (
                     <button
                       key={m.id}
                       type="button"
                       onClick={() => updateSelectedClip({ datamoshMode: m.id })}
-                      className={`min-h-[32px] rounded-[8px] border text-[11px] font-semibold ${
+                      className={`min-h-[30px] rounded-[8px] border text-[11px] font-semibold ${
                         (selectedClip.datamoshMode ?? "stretch") === m.id
                           ? "border-[#f5c518] bg-[#f5c518] text-black"
                           : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
@@ -2666,6 +2739,8 @@ export function EditorWorkspacePage() {
                     {(
                       [
                         { id: "full", label: "Todo" },
+                        { id: "subject", label: "Sujeto" },
+                        { id: "background", label: "Fondo" },
                         { id: "top", label: "Arriba" },
                         { id: "bottom", label: "Abajo" },
                         { id: "center", label: "Centro" },
@@ -2676,7 +2751,21 @@ export function EditorWorkspacePage() {
                       <button
                         key={r.id}
                         type="button"
-                        onClick={() => updateSelectedClip({ datamoshRegion: r.id })}
+                        onClick={() => {
+                          updateSelectedClip({ datamoshRegion: r.id });
+                          if (r.id === "subject" || r.id === "background") {
+                            const baseVid =
+                              project.clips.find(
+                                (c) =>
+                                  c.track === "video" &&
+                                  playheadRef.current >= c.start &&
+                                  playheadRef.current < c.start + c.duration
+                              ) ?? project.clips.find((c) => c.track === "video");
+                            if (baseVid && baseVid.mediaId && !sourcesRef.current.personMasks?.has(baseVid.mediaId)) {
+                              void ensurePersonMasksForClip(baseVid);
+                            }
+                          }
+                        }}
                         className={`min-h-[28px] rounded-[7px] border text-[10.5px] font-semibold ${
                           (selectedClip.datamoshRegion ?? "full") === r.id
                             ? "border-[#f5c518] bg-[#f5c518] text-black"
@@ -2687,6 +2776,118 @@ export function EditorWorkspacePage() {
                       </button>
                     ))}
                   </div>
+                </div>
+                <div>
+                  <span className="mb-1 block text-[11px] text-[var(--label-2)]">Cortes de escena (cruzar corte)</span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: "off", label: "Continuo" },
+                        { id: "everyN", label: "Cada N" },
+                        { id: "auto", label: "Auto" },
+                        { id: "manual", label: "Manual" },
+                      ] as Array<{ id: DatamoshCutMode; label: string }>
+                    ).map((cm) => (
+                      <button
+                        key={cm.id}
+                        type="button"
+                        onClick={() => updateSelectedClip({ datamoshCutMode: cm.id })}
+                        className={`min-h-[28px] rounded-[7px] border text-[10px] font-semibold ${
+                          (selectedClip.datamoshCutMode ?? "off") === cm.id
+                            ? "border-[#f5c518] bg-[#f5c518] text-black"
+                            : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {cm.label}
+                      </button>
+                    ))}
+                  </div>
+                  {(selectedClip.datamoshCutMode ?? "off") === "everyN" && (
+                    <div className="mt-1.5">
+                      <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                        <span>Intervalo</span>
+                        <span className="font-mono">{selectedClip.datamoshCutEveryN ?? 24} fr</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={6}
+                        max={90}
+                        value={selectedClip.datamoshCutEveryN ?? 24}
+                        onChange={(e) =>
+                          updateSelectedClip({ datamoshCutEveryN: Number(e.target.value) }, false)
+                        }
+                        className="w-full accent-[#f5c518]"
+                      />
+                    </div>
+                  )}
+                  {(selectedClip.datamoshCutMode ?? "off") === "manual" && (
+                    <div className="mt-1.5 space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = Number(playheadRef.current.toFixed(2));
+                          const prev = selectedClip.datamoshManualCuts ?? [];
+                          if (!prev.some((x) => Math.abs(x - t) < 0.05)) {
+                            updateSelectedClip({
+                              datamoshManualCuts: [...prev, t].sort((a, b) => a - b),
+                            });
+                          }
+                        }}
+                        className="flex min-h-[28px] w-full items-center justify-center gap-1 rounded-[7px] border border-[var(--border)] bg-[var(--fill)] text-[11px] font-semibold text-white hover:border-[#f5c518]"
+                      >
+                        <Scissors className="h-3 w-3" />
+                        <span>Marcar corte aquí ({playhead.toFixed(2)}s)</span>
+                      </button>
+                      {(selectedClip.datamoshManualCuts ?? []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {(selectedClip.datamoshManualCuts ?? []).map((ct) => (
+                            <button
+                              key={ct}
+                              type="button"
+                              onClick={() =>
+                                updateSelectedClip({
+                                  datamoshManualCuts: (selectedClip.datamoshManualCuts ?? []).filter(
+                                    (x) => x !== ct
+                                  ),
+                                })
+                              }
+                              className="rounded-full border border-[var(--border)] bg-[var(--fill)] px-2 py-0.5 font-mono text-[10px] text-[var(--label-2)] hover:border-[#ff453a] hover:text-[#ff453a]"
+                              title="Quitar corte"
+                            >
+                              {ct.toFixed(2)}s ×
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="border-t border-[var(--border)] pt-2">
+                  <span className="mb-1 block text-[10.5px] font-semibold text-[var(--label-2)]">
+                    Paquetes reales (Escritorio Windows)
+                  </span>
+                  {isMonchiEditorDesktop() ? (
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void runDesktopPacketDatamosh("bloom")}
+                        className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                      >
+                        Bloom paquetes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void runDesktopPacketDatamosh("transfer")}
+                        className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                      >
+                        Transferir A → B
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[10.5px] leading-snug text-[var(--label-2)]">
+                      El datamosh de paquetes reales y la transferencia de movimiento entre clips usan FFmpeg nativo en la app de Windows.
+                    </p>
+                  )}
                 </div>
               </div>
             </details>
@@ -3097,62 +3298,312 @@ export function EditorWorkspacePage() {
                   </label>
                 )}
                 {selectedClip.effect === "gross-clip" && (
-                  <div className="pt-1">
-                    <span className="mb-1 block text-[11px] text-[var(--label-2)]">Patrón rítmico (BPM)</span>
-                    <div className="grid grid-cols-2 gap-1">
-                      {(
-                        [
-                          { id: "stutter", label: "Stutter 1/8" },
-                          { id: "halftime", label: "Half-Time" },
-                          { id: "scratch", label: "Scratch" },
-                          { id: "freeze", label: "Congelar" },
-                          { id: "gate", label: "Gate / Flash" },
-                        ] as Array<{ id: GrossClipMode; label: string }>
-                      ).map((gm) => (
-                        <button
-                          key={gm.id}
-                          type="button"
-                          onClick={() => updateSelectedClip({ grossClipMode: gm.id })}
-                          className={`min-h-[28px] rounded-[7px] border text-[10.5px] font-semibold ${
-                            (selectedClip.grossClipMode ?? "stutter") === gm.id
-                              ? "border-[#f5c518] bg-[#f5c518] text-black"
-                              : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                          }`}
-                        >
-                          {gm.label}
-                        </button>
-                      ))}
+                  <div className="space-y-2.5 pt-1">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <span className="mb-0.5 block text-[10.5px] text-[var(--label-2)]">BPM</span>
+                        <input
+                          type="number"
+                          min={50}
+                          max={240}
+                          value={selectedClip.grossBpm ?? project.bpm ?? 140}
+                          onChange={(e) =>
+                            updateSelectedClip({ grossBpm: Math.max(50, Math.min(240, Number(e.target.value) || 140)) })
+                          }
+                          className="w-full rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-2 py-1 font-mono text-[11px] text-white"
+                        />
+                      </div>
+                      <div>
+                        <span className="mb-0.5 block text-[10.5px] text-[var(--label-2)]">Downbeat (s)</span>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            step={0.01}
+                            value={selectedClip.grossDownbeat ?? 0}
+                            onChange={(e) =>
+                              updateSelectedClip({ grossDownbeat: Number(e.target.value) || 0 })
+                            }
+                            className="w-full min-w-0 rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5 py-1 font-mono text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedClip({ grossDownbeat: Number(playheadRef.current.toFixed(2)) })
+                            }
+                            title="Marcar golpe 1 aquí"
+                            className="shrink-0 rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5 text-[10px] font-semibold text-white hover:border-[#f5c518]"
+                          >
+                            1 aquí
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="mb-1 block text-[11px] text-[var(--label-2)]">Slot Tiempo (Time)</span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: "off", label: "Ninguno" },
+                            { id: "halftime", label: "Half-Time" },
+                            { id: "beat1x4", label: "Beat 1 ×4" },
+                            { id: "stutter", label: "Stutter 1/8" },
+                            { id: "tapestop", label: "Tape Stop" },
+                            { id: "tapestart", label: "Tape Start" },
+                            { id: "freeze4", label: "Freeze beat 4" },
+                            { id: "freezedown", label: "Freeze beat 1" },
+                            { id: "shuffle", label: "Glitch Shuffle" },
+                            { id: "scratch", label: "Scratch" },
+                          ] as Array<{ id: GrossClipTimeSlot; label: string }>
+                        ).map((ts) => (
+                          <button
+                            key={ts.id}
+                            type="button"
+                            onClick={() => updateSelectedClip({ grossTimeSlot: ts.id })}
+                            className={`min-h-[26px] rounded-[7px] border text-[10px] font-semibold ${
+                              (selectedClip.grossTimeSlot ?? "stutter") === ts.id
+                                ? "border-[#f5c518] bg-[#f5c518] text-black"
+                                : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                            }`}
+                          >
+                            {ts.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="mt-1.5">
+                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                          <span>Time mix</span>
+                          <span className="font-mono">{selectedClip.grossTimeMix ?? 100}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={selectedClip.grossTimeMix ?? 100}
+                          onChange={(e) =>
+                            updateSelectedClip({ grossTimeMix: Number(e.target.value) }, false)
+                          }
+                          className="w-full accent-[#f5c518]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="mb-1 block text-[11px] text-[var(--label-2)]">Slot Gate (combinable)</span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: "off", label: "Ninguno" },
+                            { id: "eighth", label: "Corcheas 1/8" },
+                            { id: "sixteenth", label: "Semicorcheas" },
+                            { id: "offbeat", label: "Contratiempos" },
+                            { id: "beats13", label: "Beats 1 y 3" },
+                            { id: "tranceA", label: "Trance A" },
+                            { id: "black4", label: "Negro beat 4" },
+                          ] as Array<{ id: GrossClipGateSlot; label: string }>
+                        ).map((gs) => (
+                          <button
+                            key={gs.id}
+                            type="button"
+                            onClick={() => updateSelectedClip({ grossGateSlot: gs.id })}
+                            className={`min-h-[26px] rounded-[7px] border text-[10px] font-semibold ${
+                              (selectedClip.grossGateSlot ?? "off") === gs.id
+                                ? "border-[#f5c518] bg-[#f5c518] text-black"
+                                : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                            }`}
+                          >
+                            {gs.label}
+                          </button>
+                        ))}
+                      </div>
+                      {(selectedClip.grossGateSlot ?? "off") !== "off" && (
+                        <div className="mt-1.5">
+                          <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                            <span>Profundidad Gate</span>
+                            <span className="font-mono">{selectedClip.grossGateDepth ?? 100}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={100}
+                            value={selectedClip.grossGateDepth ?? 100}
+                            onChange={(e) =>
+                              updateSelectedClip({ grossGateDepth: Number(e.target.value) }, false)
+                            }
+                            className="w-full accent-[#f5c518]"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
                 {selectedClip.effect === "flora" && (
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-[var(--label-2)]">Color flora</span>
-                    <div className="flex items-center gap-1.5">
-                      {(["#b8ff7a", "#ffffff", "#ff66c4", "#f5c518"] as const).map((col) => (
-                        <button
-                          key={col}
-                          type="button"
-                          onClick={() => updateSelectedClip({ floraColor: col })}
-                          className={`h-5 w-5 rounded-full border ${
-                            (selectedClip.floraColor ?? "#b8ff7a").toLowerCase() === col
-                              ? "border-white ring-2 ring-[#f5c518]"
-                              : "border-white/25"
-                          }`}
-                          style={{ background: col }}
-                        />
-                      ))}
-                      <label className="flex h-6 cursor-pointer items-center rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5">
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const baseVid =
+                          project.clips.find(
+                            (c) =>
+                              c.track === "video" &&
+                              playheadRef.current >= c.start &&
+                              playheadRef.current < c.start + c.duration
+                          ) ?? project.clips.find((c) => c.track === "video");
+                        if (!baseVid) {
+                          showToast("Añade primero un vídeo o foto al proyecto");
+                          return;
+                        }
+                        void ensureDepthForClip(baseVid);
+                      }}
+                      className="flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--fill)] px-2.5 text-[11px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Analizar escena (profundidad 3D)</span>
+                    </button>
+                    {!isMonchiEditorDesktop() && (
+                      <p className="text-[10px] leading-snug text-[var(--label-2)]">
+                        En la app de Windows la oclusión 3D corre con GPU (DirectML) y exporta a 1080p.
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                          <span>Posición X</span>
+                          <span className="font-mono">{selectedClip.floraAnchorX ?? 50}%</span>
+                        </div>
                         <input
-                          type="color"
-                          value={selectedClip.floraColor || "#b8ff7a"}
+                          type="range"
+                          min={5}
+                          max={95}
+                          value={selectedClip.floraAnchorX ?? 50}
                           onChange={(e) =>
-                            updateSelectedClip({ floraColor: e.target.value }, false)
+                            updateSelectedClip({ floraAnchorX: Number(e.target.value) }, false)
                           }
-                          className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                          className="w-full accent-[#f5c518]"
                         />
-                      </label>
+                      </div>
+                      <div>
+                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                          <span>Suelo Y</span>
+                          <span className="font-mono">{selectedClip.floraAnchorY ?? 84}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={25}
+                          max={98}
+                          value={selectedClip.floraAnchorY ?? 84}
+                          onChange={(e) =>
+                            updateSelectedClip({ floraAnchorY: Number(e.target.value) }, false)
+                          }
+                          className="w-full accent-[#f5c518]"
+                        />
+                      </div>
                     </div>
+                    <div>
+                      <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                        <span>Profundidad Z (oclusión)</span>
+                        <span className="font-mono">{selectedClip.floraDepthZ ?? 52}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={95}
+                        value={selectedClip.floraDepthZ ?? 52}
+                        onChange={(e) =>
+                          updateSelectedClip({ floraDepthZ: Number(e.target.value) }, false)
+                        }
+                        className="w-full accent-[#f5c518]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                          <span>Tamaño</span>
+                          <span className="font-mono">{selectedClip.floraSize ?? 100}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={25}
+                          max={180}
+                          value={selectedClip.floraSize ?? 100}
+                          onChange={(e) =>
+                            updateSelectedClip({ floraSize: Number(e.target.value) }, false)
+                          }
+                          className="w-full accent-[#f5c518]"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                          <span>Crecimiento</span>
+                          <span className="font-mono">{selectedClip.floraGrowthSpeed ?? 60}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={selectedClip.floraGrowthSpeed ?? 60}
+                          onChange={(e) =>
+                            updateSelectedClip({ floraGrowthSpeed: Number(e.target.value) }, false)
+                          }
+                          className="w-full accent-[#f5c518]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                        <span>Densidad nube 3D</span>
+                        <span className="font-mono">{selectedClip.floraDensity ?? 68}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        value={selectedClip.floraDensity ?? 68}
+                        onChange={(e) =>
+                          updateSelectedClip({ floraDensity: Number(e.target.value) }, false)
+                        }
+                        className="w-full accent-[#f5c518]"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[var(--label-2)]">Color flora</span>
+                      <div className="flex items-center gap-1.5">
+                        {(["#b8ff7a", "#ffffff", "#ff66c4", "#f5c518"] as const).map((col) => (
+                          <button
+                            key={col}
+                            type="button"
+                            onClick={() => updateSelectedClip({ floraColor: col })}
+                            className={`h-5 w-5 rounded-full border ${
+                              (selectedClip.floraColor ?? "#b8ff7a").toLowerCase() === col
+                                ? "border-white ring-2 ring-[#f5c518]"
+                                : "border-white/25"
+                            }`}
+                            style={{ background: col }}
+                          />
+                        ))}
+                        <label className="flex h-6 cursor-pointer items-center rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5">
+                          <input
+                            type="color"
+                            value={selectedClip.floraColor || "#b8ff7a"}
+                            onChange={(e) =>
+                              updateSelectedClip({ floraColor: e.target.value }, false)
+                            }
+                            className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                    <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2.5 py-1.5 text-[11px] text-white">
+                      <span>Cajitas tracking 3D</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedClip.floraTrackingBoxes)}
+                        onChange={(e) =>
+                          updateSelectedClip({ floraTrackingBoxes: e.target.checked })
+                        }
+                        className="accent-[#f5c518]"
+                      />
+                    </label>
                   </div>
                 )}
                 {(selectedClip.effect === "depth" || selectedClip.effect === "pixel-person") && (

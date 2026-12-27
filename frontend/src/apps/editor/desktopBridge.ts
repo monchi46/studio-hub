@@ -236,6 +236,29 @@ export async function downloadYoutubeMp4Desktop(
   };
 }
 
+export async function datamoshPacketsNativeDesktop(
+  clipABlob: Blob,
+  mode: "iframe_drop" | "bloom" | "transfer",
+  opts?: { clipBBlob?: Blob | null; bloomFrames?: number }
+): Promise<Blob | null> {
+  const inv = getTauriInvoke();
+  if (!inv) return null;
+  const bufA = await clipABlob.arrayBuffer();
+  const clipABase64 = bytesToBase64(new Uint8Array(bufA));
+  let clipBBase64: string | null = null;
+  if (opts?.clipBBlob) {
+    const bufB = await opts.clipBBlob.arrayBuffer();
+    clipBBase64 = bytesToBase64(new Uint8Array(bufB));
+  }
+  const res = await inv<{ mp4_base64: string; size_bytes: number }>("datamosh_packets_native", {
+    clipABase64,
+    clipBBase64,
+    mode,
+    bloomFrames: opts?.bloomFrames ?? 6,
+  });
+  return base64ToBlob(res.mp4_base64, "video/mp4");
+}
+
 export async function openExternalUrlDesktop(url: string): Promise<void> {
   const inv = getTauriInvoke();
   if (!inv) {

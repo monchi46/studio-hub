@@ -1,7 +1,9 @@
 {
-  "version": "1.3.1",
+  "version": "1.4.0",
   "changes": [
-    "Presets rápidos en Tracking: Rápido · Micro (muchos cuadrados pequeños rápidos), Velocidad media, Suave · Limpio e Invertido · TD",
-    "Arreglados los cuadrados gigantes en todos los modos de Tracking: límite de Tamaño máx. personalizable (8–45%), subdivisión local de blobs grandes y prioridad por energía en vez de tamaño"
+    "Gross Clip completo: BPM y downbeat editables, slots Tiempo y Gate combinables (Half-Time, Beat 1 x4, Tape Stop/Start, Freeze beat 4/1, Glitch Shuffle, Scratch + Corcheas, Semicorcheas, Contratiempos, Beats 1 y 3, Trance A, Negro beat 4) y Time mix",
+    "Controles MOSH completos: modo Derretir, cortes de escena (Cada N / Auto / Manual cruzando el corte), región Sujeto/Fondo y Datamosh real de paquetes FFmpeg (Bloom + Transferencia de movimiento entre clips)",
+    "Flora 3D integrada en escena: árbol procedural 3D con oclusión por mapa de profundidad, sombra de contacto, color/luz y grano casados con el vídeo, y cajitas tracking 3D opcionales",
+    "Arreglados cuadrados pegados en Tracking, profundidad WASM q8 y zoom/orientación de cámara en Datamosh en vivo móvil"
   ]
 }

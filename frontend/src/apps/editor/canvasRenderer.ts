@@ -2,7 +2,6 @@ import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
 import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
 import {
-  applyFloraEffect,
   applyGrossClipEffect,
   applySlitScanEffect,
   drawDepthOverlay,
@@ -10,6 +9,7 @@ import {
   type PrecomputedDepthStrip,
   type PrecomputedMaskStrip,
 } from "./heavyEffectsEngine";
+import { applyFlora3DEffect } from "./flora3dEngine";
 import { applyShaderEffect, isShaderEffect } from "./shaderEffectsEngine";
 import {
   applyTouchDesignerBlobTrack,
@@ -352,6 +352,11 @@ function applyPostEffectFromClip(
 
   if (clip.effect === "datamosh") {
     const region = clip.datamoshRegion ?? "full";
+    const cutOpts = {
+      cutMode: clip.datamoshCutMode ?? "off",
+      cutEveryN: clip.datamoshCutEveryN ?? 24,
+      manualCuts: clip.datamoshManualCuts,
+    };
     if (region === "full") {
       applyTimelineDatamosh(
         ctx,
@@ -360,7 +365,8 @@ function applyPostEffectFromClip(
         "effect",
         0.5,
         clip.datamoshMode ?? "stretch",
-        intensity
+        intensity,
+        cutOpts
       );
     } else {
       const cw = ctx.canvas.width;
@@ -376,45 +382,116 @@ function applyPostEffectFromClip(
         "effect",
         0.5,
         clip.datamoshMode ?? "stretch",
-        intensity
+        intensity,
+        cutOpts
       );
-      const rx = region === "right" ? cw / 2 : region === "center" ? cw * 0.18 : 0;
-      const ry = region === "bottom" ? ch / 2 : region === "center" ? ch * 0.18 : 0;
-      const rw = region === "left" || region === "right" ? cw / 2 : region === "center" ? cw * 0.64 : cw;
-      const rh = region === "top" || region === "bottom" ? ch / 2 : region === "center" ? ch * 0.64 : ch;
       const moshed = document.createElement("canvas");
       moshed.width = cw;
       moshed.height = ch;
       moshed.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
-      ctx.save();
-      ctx.drawImage(origSnap, 0, 0);
-      ctx.beginPath();
-      ctx.rect(rx, ry, rw, rh);
-      ctx.clip();
-      ctx.drawImage(moshed, 0, 0);
-      ctx.restore();
+
+      if ((region === "subject" || region === "background") && sources.personMasks && baseMediaId) {
+        const mStrip = sources.personMasks.get(baseMediaId);
+        const mFrame =
+          mStrip && mStrip.frames.length
+            ? mStrip.frames[
+                Math.min(
+                  mStrip.frames.length - 1,
+                  Math.max(0, Math.round((timeSec / Math.max(0.01, mStrip.duration)) * (mStrip.frames.length - 1)))
+                )
+              ]
+            : null;
+        if (mFrame) {
+          const maskC = document.createElement("canvas");
+          maskC.width = mFrame.width;
+          maskC.height = mFrame.height;
+          const mctx = maskC.getContext("2d")!;
+          const img = mctx.createImageData(mFrame.width, mFrame.height);
+          for (let i = 0; i < mFrame.data.length; i++) {
+            const v = mFrame.data[i];
+            const alpha = region === "subject" ? (v > 110 ? 255 : 0) : v > 110 ? 0 : 255;
+            const j = i * 4;
+            img.data[j] = 255;
+            img.data[j + 1] = 255;
+            img.data[j + 2] = 255;
+            img.data[j + 3] = alpha;
+          }
+          mctx.putImageData(img, 0, 0);
+
+          const maskedMosh = document.createElement("canvas");
+          maskedMosh.width = cw;
+          maskedMosh.height = ch;
+          const mmCtx = maskedMosh.getContext("2d")!;
+          mmCtx.drawImage(moshed, 0, 0);
+          mmCtx.globalCompositeOperation = "destination-in";
+          mmCtx.drawImage(maskC, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+
+          ctx.save();
+          ctx.drawImage(origSnap, 0, 0);
+          ctx.drawImage(maskedMosh, 0, 0);
+          ctx.restore();
+        }
+      } else {
+        const rx = region === "right" ? cw / 2 : region === "center" ? cw * 0.18 : 0;
+        const ry = region === "bottom" ? ch / 2 : region === "center" ? ch * 0.18 : 0;
+        const rw = region === "left" || region === "right" ? cw / 2 : region === "center" ? cw * 0.64 : cw;
+        const rh = region === "top" || region === "bottom" ? ch / 2 : region === "center" ? ch * 0.64 : ch;
+        ctx.save();
+        ctx.drawImage(origSnap, 0, 0);
+        ctx.beginPath();
+        ctx.rect(rx, ry, rw, rh);
+        ctx.clip();
+        ctx.drawImage(moshed, 0, 0);
+        ctx.restore();
+      }
     }
   }
 
   if (clip.effect === "gross-clip") {
-    applyGrossClipEffect(
-      ctx,
-      timeSec,
-      project.bpm || 140,
-      clip.grossClipMode ?? "stutter",
-      intensity
-    );
+    // Compatibilidad con clips viejos que solo tenían grossClipMode
+    let timeSlot = clip.grossTimeSlot;
+    let gateSlot = clip.grossGateSlot;
+    if (!timeSlot && !gateSlot) {
+      const legacy = clip.grossClipMode ?? "stutter";
+      if (legacy === "gate") {
+        timeSlot = "off";
+        gateSlot = "sixteenth";
+      } else if (legacy === "freeze") {
+        timeSlot = "freeze4";
+        gateSlot = "off";
+      } else {
+        timeSlot = legacy;
+        gateSlot = "off";
+      }
+    }
+    applyGrossClipEffect(ctx, timeSec, {
+      bpm: clip.grossBpm || project.bpm || 140,
+      downbeatSec: clip.grossDownbeat ?? 0,
+      timeSlot: timeSlot ?? "stutter",
+      gateSlot: gateSlot ?? "off",
+      timeMix: clip.grossTimeMix ?? intensity,
+      gateDepth: clip.grossGateDepth ?? 100,
+    });
   }
 
   if (clip.effect === "flora") {
-    applyFloraEffect(
-      ctx,
+    const dStrip = baseMediaId ? sources.depthMaps?.get(baseMediaId) : undefined;
+    applyFlora3DEffect(ctx, {
       timeSec,
-      project.bpm || 140,
-      intensity,
-      paramB,
-      clip.floraColor || "#b8ff7a"
-    );
+      clipRelSec: Math.max(0, timeSec - clip.start),
+      bpm: project.bpm || 140,
+      anchorX: clip.floraAnchorX ?? 50,
+      anchorY: clip.floraAnchorY ?? 84,
+      depthZ: clip.floraDepthZ ?? 52,
+      size: clip.floraSize ?? (60 + paramB * 1.2),
+      growthSpeed: clip.floraGrowthSpeed ?? 60,
+      density: clip.floraDensity ?? intensity,
+      color: clip.floraColor || "#b8ff7a",
+      trackingBoxes: Boolean(clip.floraTrackingBoxes),
+      depthStrip: dStrip,
+      srcTimeSec: timeSec,
+      drawRect,
+    });
   }
 
   if (isShaderEffect(clip.effect)) {

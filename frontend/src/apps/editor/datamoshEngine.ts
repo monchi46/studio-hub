@@ -496,6 +496,8 @@ interface TimelineMoshState {
   lastTimeSec: number;
   lastClipId: string;
   hasBuffer: boolean;
+  frameCount: number;
+  cutBoostFrames: number;
 }
 
 const timelineMoshMap = new WeakMap<HTMLCanvasElement, TimelineMoshState>();
@@ -533,6 +535,8 @@ function getOrCreateTimelineState(canvas: HTMLCanvasElement): TimelineMoshState 
     lastTimeSec: -999,
     lastClipId: "",
     hasBuffer: false,
+    frameCount: 0,
+    cutBoostFrames: 0,
   };
   timelineMoshMap.set(canvas, state);
   return state;
@@ -561,12 +565,17 @@ export function captureTimelineReferenceFrame(
   st.lastTimeSec = timeSec;
 }
 
+export interface TimelineDatamoshCutOptions {
+  cutMode?: "off" | "everyN" | "auto" | "manual";
+  cutEveryN?: number;
+  manualCuts?: number[];
+}
+
 /**
- * Aplica Datamosh real por macrobloques 16×16 y vectores de movimiento
+ * Aplica Datamosh real por macrobloques 8×8 con solape y vectores de movimiento
  * sobre el frame recién dibujado en `ctx`.
- * - `mode === "transition"`: funde desde el fotograma retenido del clip anterior
- *   arrastrándolo con el movimiento del nuevo clip durante `progress` (0..1).
- * - `mode === "effect"`: derrite y arrastra el propio clip de forma continua.
+ * Soporta Estirar, Deslizar, Congelar y Derretir (`melt`), más cortes de escena
+ * (Cada N / Auto / Manual) donde el mosh cruza el corte arrastrando el buffer previo.
  */
 export function applyTimelineDatamosh(
   ctx: CanvasRenderingContext2D,
@@ -574,8 +583,9 @@ export function applyTimelineDatamosh(
   timeSec: number,
   mode: "effect" | "transition",
   progress = 0.5,
-  moshStyle: "stretch" | "glide" | "break" = "stretch",
-  intensity = 65
+  moshStyle: "stretch" | "glide" | "break" | "melt" = "stretch",
+  intensity = 65,
+  cutOpts?: TimelineDatamoshCutOptions
 ): void {
   const st = getOrCreateTimelineState(ctx.canvas);
   st.sampleCtx.drawImage(ctx.canvas, 0, 0, st.workW, st.workH);
@@ -597,6 +607,8 @@ export function applyTimelineDatamosh(
 
   if (pausedOrFresh && mode === "effect") {
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
+    st.frameCount = 0;
+    st.cutBoostFrames = 0;
     const cols = Math.ceil(st.workW / block);
     const rows = Math.ceil(st.workH / block);
     const synVec = new Int8Array(cols * rows * 2);
@@ -605,10 +617,16 @@ export function applyTimelineDatamosh(
       for (let bx = 0; bx < cols; bx++) {
         const px = Math.min(st.workW - 2, bx * block + 4);
         const py = Math.min(st.workH - 2, by * block + 4);
+        const lumaHere = curLuma[py * st.workW + px];
         const gx = curLuma[py * st.workW + Math.min(st.workW - 1, px + 3)] - curLuma[py * st.workW + Math.max(0, px - 3)];
         const gy = curLuma[Math.min(st.workH - 1, py + 3) * st.workW + px] - curLuma[Math.max(0, py - 3) * st.workW + px];
         const idx = (by * cols + bx) * 2;
-        if (moshStyle === "glide") {
+        if (moshStyle === "melt") {
+          const drip = Math.round((2 + (lumaHere / 255) * 6) * normInt);
+          const curl = Math.round(Math.sin(bx * 0.45 + timeSec * 2.2) * 2.5 * normInt);
+          synVec[idx] = Math.max(-10, Math.min(10, curl));
+          synVec[idx + 1] = Math.max(-10, Math.min(10, drip));
+        } else if (moshStyle === "glide") {
           synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 18 + 4 * normInt)));
           synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 18 + 2.5 * phase)));
         } else if (moshStyle === "break") {
@@ -620,7 +638,7 @@ export function applyTimelineDatamosh(
         }
       }
     }
-    const passes = moshStyle === "glide" ? 3 : 2;
+    const passes = moshStyle === "glide" || moshStyle === "melt" ? 3 : 2;
     for (let p = 0; p < passes; p++) {
       applyMotionVectorsToCanvas(
         st.bufCanvas,
@@ -655,9 +673,64 @@ export function applyTimelineDatamosh(
     return;
   }
 
+  st.frameCount++;
+
+  // Detectar o disparar corte de escena (el mosh cruza el corte manteniendo bufCanvas)
+  const cutMode = cutOpts?.cutMode ?? "off";
+  let triggeredCut = false;
+  if (mode === "effect" && cutMode !== "off") {
+    if (cutMode === "everyN") {
+      const interval = Math.max(4, Math.round(cutOpts?.cutEveryN ?? 24));
+      if (st.frameCount % interval === 0) triggeredCut = true;
+    } else if (cutMode === "auto" && st.prevLuma) {
+      let diffSum = 0;
+      const step = 4;
+      let samples = 0;
+      for (let i = 0; i < curLuma.length; i += step) {
+        diffSum += Math.abs(curLuma[i] - st.prevLuma[i]);
+        samples++;
+      }
+      const mad = diffSum / Math.max(1, samples);
+      if (mad > 34) triggeredCut = true;
+    } else if (cutMode === "manual" && cutOpts?.manualCuts?.length) {
+      for (const ct of cutOpts.manualCuts) {
+        if (ct > st.lastTimeSec && ct <= timeSec + 0.015) {
+          triggeredCut = true;
+          break;
+        }
+      }
+    }
+  }
+  if (triggeredCut) {
+    // Mantener el buffer previo vivo y potenciar el arrastre durante ~10 frames para cruzar el corte
+    st.cutBoostFrames = 10;
+  } else if (st.cutBoostFrames > 0) {
+    st.cutBoostFrames--;
+  }
+
   const vectors = st.prevLuma
     ? computeMotionVectors(st.prevLuma, curLuma, st.workW, st.workH, block, 8)
     : new Int8Array(Math.ceil(st.workW / block) * Math.ceil(st.workH / block) * 2);
+
+  // Modo Derretir (melt): añade gravedad líquida + deriva orgánica por luminancia a los vectores reales
+  if (mode === "effect" && moshStyle === "melt") {
+    const cols = Math.ceil(st.workW / block);
+    const rows = Math.ceil(st.workH / block);
+    for (let by = 0; by < rows; by++) {
+      for (let bx = 0; bx < cols; bx++) {
+        const idx = (by * cols + bx) * 2;
+        const px = Math.min(st.workW - 1, bx * block + 4);
+        const py = Math.min(st.workH - 1, by * block + 4);
+        const luma = curLuma[py * st.workW + px] / 255;
+        const gravity = Math.round((1.5 + luma * 5.2) * normInt);
+        const wave = Math.round(Math.sin(bx * 0.5 + timeSec * 3.0 + by * 0.15) * 2.2 * normInt);
+        vectors[idx] = Math.max(-10, Math.min(10, vectors[idx] + wave));
+        vectors[idx + 1] = Math.max(-10, Math.min(10, vectors[idx + 1] + gravity));
+      }
+    }
+  }
+
+  const cutBoost = st.cutBoostFrames > 0 ? 1.55 : 1.0;
 
   if (mode === "effect" && moshStyle === "break") {
     applyMotionVectorsToCanvas(
@@ -669,10 +742,11 @@ export function applyTimelineDatamosh(
       block,
       scaleX,
       scaleY,
-      2.0 * normInt
+      2.0 * normInt * cutBoost
     );
-  } else if (mode === "effect" && moshStyle === "glide") {
-    for (let rep = 0; rep < 3; rep++) {
+  } else if (mode === "effect" && (moshStyle === "glide" || moshStyle === "melt")) {
+    const reps = moshStyle === "melt" ? 2 : 3;
+    for (let rep = 0; rep < reps; rep++) {
       applyMotionVectorsToCanvas(
         st.bufCanvas,
         st.bufCtx,
@@ -682,16 +756,16 @@ export function applyTimelineDatamosh(
         block,
         scaleX,
         scaleY,
-        2.2 * normInt
+        (moshStyle === "melt" ? 1.85 : 2.2) * normInt * cutBoost
       );
     }
     st.bufCtx.save();
-    st.bufCtx.globalAlpha = 0.03;
+    st.bufCtx.globalAlpha = st.cutBoostFrames > 0 ? 0.015 : moshStyle === "melt" ? 0.045 : 0.03;
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
     st.bufCtx.restore();
   } else {
     const strength =
-      mode === "transition" ? 2.3 * (1 - progress * 0.55) : 2.3 * normInt;
+      mode === "transition" ? 2.3 * (1 - progress * 0.55) : 2.3 * normInt * cutBoost;
     applyMotionVectorsToCanvas(
       st.bufCanvas,
       st.bufCtx,
@@ -707,7 +781,9 @@ export function applyTimelineDatamosh(
     const blendAlpha =
       mode === "transition"
         ? Math.max(0.04, Math.pow(progress, 2.2) * 0.72)
-        : Math.max(0.02, 0.12 - normInt * 0.04);
+        : st.cutBoostFrames > 0
+          ? 0.015
+          : Math.max(0.02, 0.12 - normInt * 0.04);
 
     st.bufCtx.save();
     st.bufCtx.globalAlpha = blendAlpha;

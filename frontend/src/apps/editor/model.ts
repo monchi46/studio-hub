@@ -37,9 +37,37 @@ export type TrackingInsideMode = "none" | "invert" | "threshold" | "zoom";
 export type TrackingBgMode = "original" | "gray" | "dim";
 export type TrackingLabelMode = "id-xy" | "id" | "none";
 export type TrackingLinkMode = "none" | "nearest" | "two" | "all";
-export type DatamoshTimelineMode = "stretch" | "glide" | "break";
-export type DatamoshRegion = "full" | "top" | "bottom" | "center" | "left" | "right";
+export type DatamoshTimelineMode = "stretch" | "glide" | "break" | "melt";
+export type DatamoshRegion =
+  | "full"
+  | "subject"
+  | "background"
+  | "top"
+  | "bottom"
+  | "center"
+  | "left"
+  | "right";
+export type DatamoshCutMode = "off" | "everyN" | "auto" | "manual";
 export type GrossClipMode = "stutter" | "halftime" | "scratch" | "freeze" | "gate";
+export type GrossClipTimeSlot =
+  | "off"
+  | "halftime"
+  | "stutter"
+  | "beat1x4"
+  | "tapestop"
+  | "tapestart"
+  | "freeze4"
+  | "freezedown"
+  | "shuffle"
+  | "scratch";
+export type GrossClipGateSlot =
+  | "off"
+  | "eighth"
+  | "sixteenth"
+  | "offbeat"
+  | "beats13"
+  | "tranceA"
+  | "black4";
 
 export interface EffectKeyframe {
   /** Tiempo relativo dentro del clip (segundos) */
@@ -120,12 +148,29 @@ export interface TimelineClip {
   trackingMaxSize?: number;
   trackingColor?: string;
   trackingLines?: boolean;
-  // Parámetros Datamosh en línea de tiempo (controles MOSH)
+  // Parámetros Datamosh en línea de tiempo (controles MOSH completos)
   datamoshMode?: DatamoshTimelineMode;
   datamoshRegion?: DatamoshRegion;
-  // Parámetros Corte rítmico (Gross Clip) y Flora
-  grossClipMode?: GrossClipMode;
+  datamoshCutMode?: DatamoshCutMode;
+  datamoshCutEveryN?: number; // frames entre cortes cuando cutMode === "everyN"
+  datamoshManualCuts?: number[]; // tiempos en segundos para cutMode === "manual"
+  // Parámetros Corte rítmico completo (Gross Clip)
+  grossClipMode?: GrossClipMode; // legado compatible
+  grossTimeSlot?: GrossClipTimeSlot;
+  grossGateSlot?: GrossClipGateSlot;
+  grossTimeMix?: number; // 0..100
+  grossGateDepth?: number; // 0..100
+  grossBpm?: number; // si se omite usa project.bpm
+  grossDownbeat?: number; // offset del golpe 1 en segundos
+  // Parámetros Flora 3D integrada en escena
   floraColor?: string;
+  floraAnchorX?: number; // 0..100 (%)
+  floraAnchorY?: number; // 0..100 (%)
+  floraDepthZ?: number; // 0..100 (0=lejos, 100=cerca)
+  floraGrowthSpeed?: number; // 0..100
+  floraSize?: number; // 20..180 (%)
+  floraDensity?: number; // 15..100 (%)
+  floraTrackingBoxes?: boolean;
   // Parámetros genéricos + keyframes de automatización
   effectIntensity?: number; // 0..100 (default 60)
   effectVariant?: boolean; // toggle contextual por preset
@@ -411,6 +456,23 @@ export function createEffectClip(
     effectVariant: false,
     effectKeyframes: [],
     datamoshMode: "stretch",
+    datamoshRegion: "full",
+    datamoshCutMode: "off",
+    datamoshCutEveryN: 24,
+    datamoshManualCuts: [],
+    grossTimeSlot: "stutter",
+    grossGateSlot: "off",
+    grossTimeMix: 100,
+    grossGateDepth: 100,
+    grossDownbeat: 0,
+    floraColor: "#b8ff7a",
+    floraAnchorX: 50,
+    floraAnchorY: 84,
+    floraDepthZ: 52,
+    floraGrowthSpeed: 60,
+    floraSize: 100,
+    floraDensity: 68,
+    floraTrackingBoxes: false,
     trackingMode: "contrast",
     trackingInside: "none",
     trackingBg: "original",

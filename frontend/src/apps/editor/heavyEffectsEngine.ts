@@ -692,12 +692,17 @@ export function drawDepthOverlay(
 // 4. CORTE RÍTMICO TIPO GROSS CLIP (sincronizado al BPM del proyecto)
 // ---------------------------------------------------------------------------
 
+interface GrossClipFrameEntry {
+  canvas: HTMLCanvasElement;
+  timeSec: number;
+}
+
 interface GrossClipState {
   w: number;
   h: number;
   bufW: number;
   bufH: number;
-  frames: HTMLCanvasElement[];
+  frames: GrossClipFrameEntry[];
   maxFrames: number;
   writeIdx: number;
   count: number;
@@ -721,7 +726,7 @@ function getGrossClipState(canvas: HTMLCanvasElement): GrossClipState {
     bufW,
     bufH,
     frames: [],
-    maxFrames: 48,
+    maxFrames: 96,
     writeIdx: 0,
     count: 0,
     lastTimeSec: -999,
@@ -730,12 +735,53 @@ function getGrossClipState(canvas: HTMLCanvasElement): GrossClipState {
   return state;
 }
 
+export interface GrossClipOptions {
+  bpm: number;
+  downbeatSec?: number;
+  timeSlot:
+    | "off"
+    | "halftime"
+    | "stutter"
+    | "beat1x4"
+    | "tapestop"
+    | "tapestart"
+    | "freeze4"
+    | "freezedown"
+    | "shuffle"
+    | "scratch";
+  gateSlot: "off" | "eighth" | "sixteenth" | "offbeat" | "beats13" | "tranceA" | "black4";
+  timeMix?: number; // 0..100
+  gateDepth?: number; // 0..100
+}
+
+const TRANCE_A_16 = [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1];
+const SHUFFLE_8_MAP = [0, 0, 1, 1, 2, 4, 3, 5];
+
+function findFrameClosestToTime(
+  st: GrossClipState,
+  newestIdx: number,
+  targetTimeSec: number
+): HTMLCanvasElement | null {
+  if (st.count <= 1) return null;
+  let bestCanvas: HTMLCanvasElement | null = null;
+  let bestErr = Infinity;
+  for (let offset = 0; offset < st.count; offset++) {
+    const idx = (newestIdx - offset + st.maxFrames) % st.maxFrames;
+    const entry = st.frames[idx];
+    if (!entry) continue;
+    const err = Math.abs(entry.timeSec - targetTimeSec);
+    if (err < bestErr) {
+      bestErr = err;
+      bestCanvas = entry.canvas;
+    }
+  }
+  return bestCanvas;
+}
+
 export function applyGrossClipEffect(
   ctx: CanvasRenderingContext2D,
   timeSec: number,
-  bpm: number,
-  mode: "stutter" | "halftime" | "scratch" | "freeze" | "gate" = "stutter",
-  intensity = 70
+  opts: GrossClipOptions
 ): void {
   const st = getGrossClipState(ctx.canvas);
   const dt = timeSec - st.lastTimeSec;
@@ -744,70 +790,118 @@ export function applyGrossClipEffect(
     st.writeIdx = 0;
   }
 
-  let slot = st.frames[st.writeIdx];
-  if (!slot) {
-    slot = document.createElement("canvas");
-    slot.width = st.bufW;
-    slot.height = st.bufH;
-    st.frames[st.writeIdx] = slot;
+  let entry = st.frames[st.writeIdx];
+  if (!entry) {
+    const c = document.createElement("canvas");
+    c.width = st.bufW;
+    c.height = st.bufH;
+    entry = { canvas: c, timeSec };
+    st.frames[st.writeIdx] = entry;
   }
-  const sctx = slot.getContext("2d")!;
-  sctx.drawImage(ctx.canvas, 0, 0, st.bufW, st.bufH);
+  entry.canvas.getContext("2d")!.drawImage(ctx.canvas, 0, 0, st.bufW, st.bufH);
+  entry.timeSec = timeSec;
   const newestIdx = st.writeIdx;
   st.writeIdx = (st.writeIdx + 1) % st.maxFrames;
   if (st.count < st.maxFrames) st.count++;
   st.lastTimeSec = timeSec;
 
-  const safeBpm = Math.max(50, Math.min(240, bpm || 140));
-  const beats = (timeSec * safeBpm) / 60;
-  const barFrac = beats % 4; // 0..4 dentro del compás
-  const beatFrac = beats % 1; // 0..1 dentro del pulso
-  const mix = Math.max(0.15, Math.min(1, intensity / 100));
+  const safeBpm = Math.max(50, Math.min(240, opts.bpm || 140));
+  const secPerBeat = 60 / safeBpm;
+  const barDur = secPerBeat * 4;
+  const relTime = timeSec - (opts.downbeatSec ?? 0);
+  const beats = relTime / secPerBeat;
+  const barFrac = ((beats % 4) + 4) % 4; // 0..4 dentro del compás
+  const beatIdx = Math.floor(barFrac); // 0..3
+  const beatFrac = barFrac - beatIdx; // 0..1
 
-  if (mode === "gate") {
-    // Corte rítmico tipo Gross Beat Gate (silencio visual / flash al ritmo de semicorcheas)
-    const sub = Math.floor((beats * 4) % 4);
-    const closed = sub === 1 || (mix > 0.6 && sub === 3);
+  // 1. Slot de TIEMPO (con Time Mix 0..100%)
+  const timeMix = Math.max(0, Math.min(1, (opts.timeMix ?? 100) / 100));
+  if (opts.timeSlot !== "off" && timeMix > 0.01 && st.count >= 2) {
+    let delaySec = 0;
+    switch (opts.timeSlot) {
+      case "halftime":
+        delaySec = barFrac * 0.5 * secPerBeat;
+        break;
+      case "stutter":
+        delaySec = (beatFrac % 0.5) * secPerBeat;
+        break;
+      case "beat1x4":
+        // Repite el Beat 1 cuatro veces a lo largo del compás
+        delaySec = beatIdx * secPerBeat;
+        break;
+      case "tapestop": {
+        const u = barFrac / 4;
+        delaySec = u * u * barDur * 0.78;
+        break;
+      }
+      case "tapestart": {
+        const u = barFrac / 4;
+        delaySec = Math.max(0, (1 - Math.pow(u, 0.55)) * barDur * 0.55);
+        break;
+      }
+      case "freeze4":
+        if (beatIdx === 3) delaySec = beatFrac * secPerBeat;
+        break;
+      case "freezedown":
+        if (beatIdx === 0) delaySec = beatFrac * secPerBeat;
+        break;
+      case "shuffle": {
+        const eighthIdx = Math.floor(barFrac * 2) % 8;
+        const mappedEighth = SHUFFLE_8_MAP[eighthIdx] ?? eighthIdx;
+        delaySec = Math.max(0, (eighthIdx - mappedEighth) * 0.5 * secPerBeat);
+        break;
+      }
+      case "scratch":
+        if (beatIdx === 3) {
+          // Vaivén rápido en el 4º tiempo
+          const wave = Math.sin(beatFrac * Math.PI * 3) * 0.5 + 0.5;
+          delaySec = wave * secPerBeat * 0.85;
+        }
+        break;
+    }
+
+    if (delaySec > 0.008) {
+      const targetFrame = findFrameClosestToTime(st, newestIdx, timeSec - delaySec);
+      if (targetFrame) {
+        ctx.save();
+        ctx.globalAlpha = timeMix;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(targetFrame, 0, 0, st.w, st.h);
+        ctx.restore();
+      }
+    }
+  }
+
+  // 2. Slot de GATE (combinable independientemente con el slot de Tiempo)
+  const gateDepth = Math.max(0, Math.min(1, (opts.gateDepth ?? 100) / 100));
+  if (opts.gateSlot !== "off" && gateDepth > 0.01) {
+    const step8 = Math.floor(barFrac * 2) % 8; // 0..7
+    const step16 = Math.floor(barFrac * 4) % 16; // 0..15
+    let closed = false;
+    switch (opts.gateSlot) {
+      case "eighth":
+        closed = step8 % 2 === 1;
+        break;
+      case "sixteenth":
+        closed = step16 % 2 === 1;
+        break;
+      case "offbeat":
+        closed = step8 % 2 === 0;
+        break;
+      case "beats13":
+        closed = beatIdx === 1 || beatIdx === 3;
+        break;
+      case "tranceA":
+        closed = TRANCE_A_16[step16] === 0;
+        break;
+      case "black4":
+        closed = beatIdx === 3;
+        break;
+    }
     if (closed) {
       ctx.save();
-      ctx.fillStyle = `rgba(0,0,0,${(0.75 + mix * 0.25).toFixed(2)})`;
+      ctx.fillStyle = `rgba(0,0,0,${gateDepth.toFixed(3)})`;
       ctx.fillRect(0, 0, st.w, st.h);
-      ctx.restore();
-    }
-    return;
-  }
-
-  if (st.count < 3) return;
-  const maxDelay = Math.min(st.count - 1, Math.max(2, Math.round(st.maxFrames * 0.75 * mix)));
-  let delayFrames = 0;
-
-  if (mode === "stutter") {
-    // Repite un micro-bucle cada medio pulso (1/8) estilo Gross Beat Repeat
-    const loopLen = Math.max(2, Math.min(maxDelay, Math.round(6 + (1 - mix) * 10)));
-    delayFrames = Math.floor((beatFrac * 2) % 1 * loopLen);
-  } else if (mode === "halftime") {
-    // Half-time: retrasa el vídeo a mitad de velocidad dentro de cada compás
-    delayFrames = Math.min(maxDelay, Math.round((barFrac / 4) * maxDelay));
-  } else if (mode === "scratch") {
-    // Scratch / Reversa en el 4º tiempo del compás
-    if (barFrac >= 3) {
-      const revFrac = barFrac - 3; // 0..1
-      delayFrames = Math.min(maxDelay, Math.round(revFrac * maxDelay));
-    }
-  } else if (mode === "freeze") {
-    // Congela el fotograma del golpe fuerte durante medio tiempo
-    if (beatFrac < 0.55 * mix) {
-      delayFrames = Math.min(maxDelay, Math.round(beatFrac * 18));
-    }
-  }
-
-  if (delayFrames > 0) {
-    const readIdx = (newestIdx - delayFrames + st.maxFrames) % st.maxFrames;
-    const f = st.frames[readIdx];
-    if (f) {
-      ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(f, 0, 0, st.w, st.h);
       ctx.restore();
     }
   }

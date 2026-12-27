@@ -1072,6 +1072,263 @@ async fn download_youtube_mp4_native(
     .map_err(|e| format!("Error interno descargando YouTube: {}", e))?
 }
 
+/// Divide un bitstream elemental MPEG-4 Part 2 (.m4v) en cabecera (VOL) y lista de VOPs (00 00 01 B6).
+fn split_mpeg4_vops(data: &[u8]) -> (Vec<u8>, Vec<(u8, Vec<u8>)>) {
+    let mut positions: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i + 4 < data.len() {
+        if data[i] == 0x00 && data[i + 1] == 0x00 && data[i + 2] == 0x01 && data[i + 3] == 0xB6 {
+            positions.push(i);
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    if positions.is_empty() {
+        return (data.to_vec(), Vec::new());
+    }
+    let header = data[..positions[0]].to_vec();
+    let mut vops = Vec::with_capacity(positions.len());
+    for idx in 0..positions.len() {
+        let start = positions[idx];
+        let end = if idx + 1 < positions.len() {
+            positions[idx + 1]
+        } else {
+            data.len()
+        };
+        let vop_type = if start + 4 < end {
+            (data[start + 4] >> 6) & 0x03 // 0 = I-VOP, 1 = P-VOP
+        } else {
+            1
+        };
+        vops.push((vop_type, data[start..end].to_vec()));
+    }
+    (header, vops)
+}
+
+#[derive(Serialize)]
+struct DatamoshPacketsResult {
+    mp4_base64: String,
+    size_bytes: u64,
+}
+
+/// Datamosh real a nivel de paquetes (bitstream MPEG-4 I-VOP drop / P-VOP bloom / transferencia de movimiento entre dos clips).
+#[tauri::command]
+async fn datamosh_packets_native(
+    app: tauri::AppHandle,
+    clip_a_base64: String,
+    clip_b_base64: Option<String>,
+    mode: String,
+    bloom_frames: Option<u32>,
+) -> Result<DatamoshPacketsResult, String> {
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no encontrado en la instalación de Monchi Editor.".to_string())?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes_a = base64::engine::general_purpose::STANDARD
+            .decode(clip_a_base64.trim())
+            .map_err(|e| format!("Base64 inválido en clip A: {}", e))?;
+
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let job_dir = std::env::temp_dir().join(format!("monchi_mosh_pkt_{}", ts));
+        fs::create_dir_all(&job_dir).map_err(|e| format!("No se pudo crear dir temporal: {}", e))?;
+
+        let in_a = job_dir.join("clip_a.mp4");
+        let m4v_a = job_dir.join("clip_a.m4v");
+        let mosh_m4v = job_dir.join("moshed.m4v");
+        let out_mp4 = job_dir.join("moshed.mp4");
+        fs::write(&in_a, &bytes_a).map_err(|e| format!("Error guardando clip A: {}", e))?;
+
+        // Codificar clip A a bitstream elemental MPEG-4 sin B-frames para manipulación real de VOPs
+        let status_a = spawn_hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-i",
+                &in_a.to_string_lossy(),
+                "-an",
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-r",
+                "30",
+                "-c:v",
+                "mpeg4",
+                "-bf",
+                "0",
+                "-g",
+                "24",
+                "-q:v",
+                "4",
+                "-f",
+                "m4v",
+                &m4v_a.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| format!("Error ejecutando FFmpeg en clip A: {}", e))?;
+
+        if !status_a.status.success() {
+            let _ = fs::remove_dir_all(&job_dir);
+            return Err(format!(
+                "FFmpeg falló al preparar clip A: {}",
+                String::from_utf8_lossy(&status_a.stderr)
+            ));
+        }
+
+        let raw_a = fs::read(&m4v_a).map_err(|e| format!("No se pudo leer m4v A: {}", e))?;
+        let (header_a, vops_a) = split_mpeg4_vops(&raw_a);
+        if vops_a.is_empty() {
+            let _ = fs::remove_dir_all(&job_dir);
+            return Err("No se encontraron paquetes VOP en el vídeo.".to_string());
+        }
+
+        let mut out_stream: Vec<u8> = Vec::with_capacity(raw_a.len() * 2);
+        out_stream.extend_from_slice(&header_a);
+
+        if let Some(b64_b) = clip_b_base64.filter(|s| !s.trim().is_empty()) {
+            // Transferencia de movimiento entre Clip A (imagen) y Clip B (vectores P-frame)
+            let bytes_b = base64::engine::general_purpose::STANDARD
+                .decode(b64_b.trim())
+                .map_err(|e| format!("Base64 inválido en clip B: {}", e))?;
+            let in_b = job_dir.join("clip_b.mp4");
+            let m4v_b = job_dir.join("clip_b.m4v");
+            fs::write(&in_b, &bytes_b).map_err(|e| format!("Error guardando clip B: {}", e))?;
+
+            // Igualar resolución de clip B a clip A usando scale2ref
+            let status_b = spawn_hidden_cmd(&ffmpeg)
+                .args([
+                    "-y",
+                    "-i",
+                    &in_b.to_string_lossy(),
+                    "-i",
+                    &in_a.to_string_lossy(),
+                    "-filter_complex",
+                    "[0:v][1:v]scale2ref=trunc(iw/2)*2:trunc(ih/2)*2[b][a]",
+                    "-map",
+                    "[b]",
+                    "-an",
+                    "-r",
+                    "30",
+                    "-c:v",
+                    "mpeg4",
+                    "-bf",
+                    "0",
+                    "-g",
+                    "9999",
+                    "-q:v",
+                    "4",
+                    "-f",
+                    "m4v",
+                    &m4v_b.to_string_lossy(),
+                ])
+                .output()
+                .map_err(|e| format!("Error ejecutando FFmpeg en clip B: {}", e))?;
+
+            if !status_b.status.success() {
+                let _ = fs::remove_dir_all(&job_dir);
+                return Err(format!(
+                    "FFmpeg falló al preparar clip B: {}",
+                    String::from_utf8_lossy(&status_b.stderr)
+                ));
+            }
+
+            let raw_b = fs::read(&m4v_b).map_err(|e| format!("No se pudo leer m4v B: {}", e))?;
+            let (_header_b, vops_b) = split_mpeg4_vops(&raw_b);
+
+            // Conservar inicio de clip A (hasta ~18 frames) y luego aplicar solo P-frames de clip B
+            let keep_a = vops_a.len().min(18);
+            for (idx, (vtype, bytes)) in vops_a.iter().take(keep_a).enumerate() {
+                if idx == 0 || *vtype != 0 {
+                    out_stream.extend_from_slice(bytes);
+                }
+            }
+            for (vtype, bytes) in &vops_b {
+                if *vtype != 0 {
+                    out_stream.extend_from_slice(bytes);
+                }
+            }
+        } else {
+            // Datamosh real de paquetes en un solo clip (I-frame drop + bloom P-frames)
+            let repeats = bloom_frames.unwrap_or(6).clamp(1, 20) as usize;
+            let bloom_idx = (vops_a.len() / 3).max(2);
+            for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
+                if idx == 0 {
+                    out_stream.extend_from_slice(bytes);
+                    continue;
+                }
+                if *vtype == 0 {
+                    // Descartar todos los I-frames posteriores al primero
+                    continue;
+                }
+                out_stream.extend_from_slice(bytes);
+                if mode == "bloom" && idx >= bloom_idx && idx < bloom_idx + 4 {
+                    for _ in 0..repeats {
+                        out_stream.extend_from_slice(bytes);
+                    }
+                }
+            }
+        }
+
+        fs::write(&mosh_m4v, &out_stream)
+            .map_err(|e| format!("No se pudo escribir bitstream moshed: {}", e))?;
+
+        // Re-codificar el bitstream moshed a MP4 H.264 compatible con iPhone y timeline, conservando audio de clip A
+        let remux = spawn_hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-r",
+                "30",
+                "-i",
+                &mosh_m4v.to_string_lossy(),
+                "-i",
+                &in_a.to_string_lossy(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "20",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                &out_mp4.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| format!("Error re-codificando MP4 moshed: {}", e))?;
+
+        if !remux.status.success() {
+            let _ = fs::remove_dir_all(&job_dir);
+            return Err(format!(
+                "FFmpeg falló al exportar MP4 moshed: {}",
+                String::from_utf8_lossy(&remux.stderr)
+            ));
+        }
+
+        let out_bytes = fs::read(&out_mp4)
+            .map_err(|e| format!("No se pudo leer MP4 moshed: {}", e))?;
+        let size_bytes = out_bytes.len() as u64;
+        let _ = fs::remove_dir_all(&job_dir);
+
+        Ok(DatamoshPacketsResult {
+            mp4_base64: base64::engine::general_purpose::STANDARD.encode(&out_bytes),
+            size_bytes,
+        })
+    })
+    .await
+    .map_err(|e| format!("Error interno en datamosh de paquetes: {}", e))?
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -1081,6 +1338,7 @@ fn main() {
             reverse_video_native,
             compute_depth_native,
             download_youtube_mp4_native,
+            datamosh_packets_native,
             list_cameras_native,
             list_system_fonts,
             start_live_datamosh_native,
