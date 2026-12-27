@@ -405,13 +405,14 @@ class FallbackBlockMosher {
   private bufCanvas: HTMLCanvasElement;
   private bufCtx: CanvasRenderingContext2D;
   private prevLuma: Uint8Array | null = null;
-  private lastVectors: Int8Array | null = null;
+  private lastNonZeroVectors: Int8Array | null = null;
   private initialized = false;
+  private hasMoshed = false;
 
   constructor(w: number, h: number) {
     this.w = w;
     this.h = h;
-    this.workW = Math.min(320, w);
+    this.workW = Math.min(240, w);
     this.workH = Math.max(64, Math.round((h / Math.max(1, w)) * this.workW));
     this.sampleCanvas = document.createElement("canvas");
     this.sampleCanvas.width = this.workW;
@@ -426,8 +427,9 @@ class FallbackBlockMosher {
 
   reset(): void {
     this.initialized = false;
+    this.hasMoshed = false;
     this.prevLuma = null;
-    this.lastVectors = null;
+    this.lastNonZeroVectors = null;
   }
 
   process(
@@ -437,7 +439,8 @@ class FallbackBlockMosher {
   ): void {
     this.sampleCtx.drawImage(source, 0, 0, this.workW, this.workH);
     const imgData = this.sampleCtx.getImageData(0, 0, this.workW, this.workH).data;
-    const luma = extractLuma(imgData, this.workW, this.workH);
+    // Suavizar grano ISO de la cámara del móvil antes de estimar movimiento (evita falsos positivos en el fondo)
+    const luma = blurLuma3x3(extractLuma(imgData, this.workW, this.workH), this.workW, this.workH);
 
     if (!this.initialized) {
       this.bufCtx.drawImage(source, 0, 0, this.w, this.h);
@@ -448,33 +451,66 @@ class FallbackBlockMosher {
     }
 
     if (controls.breaking) {
+      this.hasMoshed = true;
       this.prevLuma = luma;
       outCtx.drawImage(this.bufCanvas, 0, 0);
       return;
     }
 
-    const block = 16;
-    const vectors =
-      controls.gliding && this.lastVectors
-        ? this.lastVectors
-        : computeMotionVectors(this.prevLuma!, luma, this.workW, this.workH, block, 8);
-    this.lastVectors = vectors;
-    this.prevLuma = luma;
+    const anyControl = controls.stretching || controls.gliding;
+    if (anyControl) {
+      this.hasMoshed = true;
+    }
 
-    const anyMosh = controls.stretching || controls.gliding;
-    if (!anyMosh) {
-      // Sin mosh activo: mezcla suave hacia el fotograma limpio
-      this.bufCtx.globalAlpha = 0.35;
+    // Si todavía no se ha activado ningún mosh (o tras pulsar Limpiar), mostrar cámara nítida al 100%
+    if (!this.hasMoshed) {
       this.bufCtx.drawImage(source, 0, 0, this.w, this.h);
-      this.bufCtx.globalAlpha = 1;
       outCtx.drawImage(this.bufCanvas, 0, 0);
+      this.prevLuma = luma;
       return;
     }
 
+    const block = 8;
+    let vectors: Int8Array;
+    if (controls.gliding && this.lastNonZeroVectors) {
+      vectors = this.lastNonZeroVectors;
+    } else {
+      vectors = computeMotionVectors(this.prevLuma!, luma, this.workW, this.workH, block, 8, true);
+      // Guardar solo si tiene movimiento real (evita congelar Deslizar con un frame quieto)
+      let activeBlocks = 0;
+      for (let i = 0; i < vectors.length; i += 2) {
+        if (vectors[i] !== 0 || vectors[i + 1] !== 0) activeBlocks++;
+      }
+      if (activeBlocks >= 4) {
+        this.lastNonZeroVectors = vectors;
+      }
+    }
+    this.prevLuma = luma;
+
     const scaleX = this.w / this.workW;
     const scaleY = this.h / this.workH;
-    const mult = controls.stretching ? controls.stretchFactor * 0.75 : 1.15;
-    applyMotionVectorsToCanvas(this.bufCanvas, this.bufCtx, vectors, this.workW, this.workH, block, scaleX, scaleY, mult);
+    const mult = controls.stretching
+      ? Math.max(1.5, controls.stretchFactor * 0.6)
+      : controls.gliding
+        ? 1.45
+        : 1.25;
+
+    const passes = controls.stretching ? 2 : 1;
+    for (let p = 0; p < passes; p++) {
+      applyMotionVectorsToCanvas(
+        this.bufCanvas,
+        this.bufCtx,
+        vectors,
+        this.workW,
+        this.workH,
+        block,
+        scaleX,
+        scaleY,
+        mult
+      );
+    }
+
+    // Tras soltar Cortar/Estirar/Deslizar, mantener el efecto vivo (NO auto-limpiar): solo se limpia con Limpiar
     outCtx.drawImage(this.bufCanvas, 0, 0);
   }
 }
@@ -766,18 +802,36 @@ function extractLuma(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array 
   return out;
 }
 
+/** Filtro 3×3 ligero en cruz que elimina grano ISO y parpadeo de exposición en cámaras de móvil */
+function blurLuma3x3(src: Uint8Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(src.length);
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const i = row + x;
+      out[i] = (src[i] * 4 + src[i - 1] + src[i + 1] + src[i - w] + src[i + w]) >> 3;
+    }
+  }
+  return out;
+}
+
 function computeMotionVectors(
   prev: Uint8Array,
   curr: Uint8Array,
   w: number,
   h: number,
   block: number,
-  radius: number
+  radius: number,
+  mobileCamera = false
 ): Int8Array {
   const cols = Math.ceil(w / block);
   const rows = Math.ceil(h / block);
   const raw = new Float32Array(cols * rows * 2);
   const step = 2;
+  // En cámara de móvil exigimos umbral más alto para ignorar grano ISO y micro-temblor del fondo
+  const staticZeroThresh = mobileCamera ? 195 : 135;
+  const improveRatio = mobileCamera ? 0.62 : 0.72;
+  const improveMargin = mobileCamera ? 55 : 36;
 
   for (let by = 0; by < rows; by++) {
     const y0 = by * block;
@@ -794,7 +848,7 @@ function computeMotionVectors(
           zeroSad += Math.abs(curr[row + px] - prev[row + px]);
         }
       }
-      if (zeroSad < 135) continue;
+      if (zeroSad < staticZeroThresh) continue;
 
       let bestDx = 0;
       let bestDy = 0;
@@ -824,7 +878,7 @@ function computeMotionVectors(
       }
 
       // Solo aceptar movimiento real si mejora claramente respecto a estar quieto
-      if (bestSad < zeroSad * 0.72 - 36) {
+      if (bestSad < zeroSad * improveRatio - improveMargin) {
         const idx = (by * cols + bx) * 2;
         raw[idx] = bestDx;
         raw[idx + 1] = bestDy;
