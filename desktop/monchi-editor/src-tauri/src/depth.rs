@@ -125,7 +125,7 @@ fn load_or_get_session(model_path: &Path) -> Result<String, String> {
     {
         if let Ok(builder) = Session::builder(&env) {
             if let Ok(builder) = builder.with_optimization_level(GraphOptimizationLevel::Level3) {
-                if let Ok(builder) =
+                if let Ok(mut builder) =
                     builder.with_execution_providers([ort::ep::DirectML::default().build()])
                 {
                     if let Ok(session) = builder.commit_from_file(model_path) {
