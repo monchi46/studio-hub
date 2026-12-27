@@ -187,14 +187,18 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     let targetW = vw;
     let targetH = vh;
     if (isCamera && !isDesktop) {
-      // Orientar el lienzo según la orientación real del móvil (evita buffer iOS apaisado en vertical)
+      // Respetar la proporción nativa del sensor (normalmente 4:3 / 3:4 en iPhone)
+      // orientada al teléfono para NO hacer zoom/recorte extra sobre la cámara
       const isPortrait = window.innerHeight >= window.innerWidth;
+      const longSide = Math.max(vw, vh);
+      const shortSide = Math.min(vw, vh);
+      const ratio = shortSide / Math.max(1, longSide); // ~0.75 en 4:3, ~0.56 en 16:9
       if (isPortrait) {
-        targetW = 540;
-        targetH = 960;
+        targetH = Math.min(maxDim, longSide);
+        targetW = Math.max(128, Math.round(targetH * ratio));
       } else {
-        targetW = 960;
-        targetH = 540;
+        targetW = Math.min(maxDim, longSide);
+        targetH = Math.max(128, Math.round(targetW * ratio));
       }
     } else {
       const scale = Math.min(1, maxDim / Math.max(vw, vh));
@@ -341,8 +345,9 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       }
 
       const isPortrait = !isDesktop && window.innerHeight >= window.innerWidth;
-      const idealW = isDesktop ? 1920 : isPortrait ? 720 : 960;
-      const idealH = isDesktop ? 1080 : isPortrait ? 1280 : 540;
+      // Pedir 3:4 / 4:3 en móvil (sensor completo del iPhone sin recorte digital ni zoom)
+      const idealW = isDesktop ? 1920 : isPortrait ? 960 : 1280;
+      const idealH = isDesktop ? 1080 : isPortrait ? 1280 : 960;
 
       const attempts: MediaStreamConstraints[] = [
         {
@@ -555,18 +560,14 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
             <canvas
               ref={canvasRef}
-              className={`${running ? "block" : "hidden"} ${
-                sourceMode === "camera"
-                  ? "h-full w-full object-cover sm:object-contain"
-                  : "h-full w-full object-contain"
-              }`}
+              className={`${running ? "block" : "hidden"} h-full w-full object-contain`}
             />
             {/* Supermosh ghost overlay: al mantener Cortar (Break), muestra la cámara al 50% con el mismo espejo para encuadrar el salto */}
             <video
               ref={sourceVideoRef}
               playsInline
               muted
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-150 sm:object-contain"
+              className="pointer-events-none absolute inset-0 h-full w-full object-contain transition-opacity duration-150"
               style={{
                 opacity: running && engineKind !== "native1080" && breaking ? 0.5 : 0,
                 transform:
