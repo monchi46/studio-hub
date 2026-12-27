@@ -468,7 +468,7 @@ function applyPostEffectFromClip(
       }
     }
     applyGrossClipEffect(ctx, timeSec, {
-      bpm: clip.grossBpm || project.bpm || 140,
+      bpm: project.bpm || 140,
       downbeatSec: clip.grossDownbeat ?? 0,
       timeSlot: timeSlot ?? "stutter",
       gateSlot: gateSlot ?? "off",

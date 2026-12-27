@@ -89,6 +89,7 @@ import {
   snapTime,
   splitClipAt,
   type AspectRatio,
+  type BeatOverlayMeta,
   type BgMode,
   type DatamoshCutMode,
   type DatamoshRegion,
@@ -221,6 +222,35 @@ const MOTIONS: Array<{ id: MotionKind; label: string }> = [
   { id: "pan-right", label: "Paneo →" },
 ];
 
+interface ExtraVisualBeatItem {
+  id: string;
+  title: string;
+  bpm: number;
+  source: "beats" | "device";
+  streamUrl?: string;
+  file?: File;
+  beatMeta?: BeatOverlayMeta;
+}
+
+interface ExportBatchResultItem {
+  url: string;
+  filename: string;
+  sizeMb: string;
+  title: string;
+  bpm: number;
+  audioSummary: string;
+  engine: string;
+}
+
+function guessBpmFromFilename(name: string, fallback: number): number {
+  const m = name.match(/(?:^|[\s_\-.(\[])(\d{2,3})(?:\s*bpm)?(?:$|[\s_\-.)\]])/i);
+  if (m) {
+    const n = Number(m[1]);
+    if (n >= 55 && n <= 230) return Math.round(n);
+  }
+  return fallback;
+}
+
 export function EditorWorkspacePage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -276,6 +306,9 @@ export function EditorWorkspacePage() {
     audioSummary: string;
     engine: string;
   } | null>(null);
+  const [exportVisualsMode, setExportVisualsMode] = useState(false);
+  const [extraVisualBeats, setExtraVisualBeats] = useState<ExtraVisualBeatItem[]>([]);
+  const [exportBatchDone, setExportBatchDone] = useState<ExportBatchResultItem[]>([]);
   const [exportError, setExportError] = useState<string | null>(null);
   const [busyTask, setBusyTask] = useState<BusyTask | null>(null);
 
@@ -286,6 +319,7 @@ export function EditorWorkspacePage() {
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const visualBeatInputRef = useRef<HTMLInputElement | null>(null);
 
   const projectRef = useRef<EditorProject | null>(null);
   projectRef.current = project;
@@ -941,11 +975,82 @@ export function EditorWorkspacePage() {
     }
   }, [beatProjects.length, beatsLoading]);
 
+  const updateProjectBpm = useCallback(
+    (raw: number) => {
+      const safe = Math.max(50, Math.min(240, Math.round(raw) || 140));
+      commitProject(
+        (p) => ({
+          ...p,
+          bpm: safe,
+          beatMeta: p.beatMeta ? { ...p.beatMeta, bpm: safe } : p.beatMeta,
+        }),
+        false
+      );
+    },
+    [commitProject]
+  );
+
+  const handleToggleVisualBeatTrack = useCallback(
+    (track: BeatTrack) => {
+      const url = track.active_version?.stream_url;
+      if (!url) {
+        showToast("Este beat no tiene audio disponible");
+        return;
+      }
+      const key = `beat_${track.id}`;
+      setExtraVisualBeats((prev) => {
+        if (prev.some((b) => b.id === key)) {
+          return prev.filter((b) => b.id !== key);
+        }
+        return [
+          ...prev,
+          {
+            id: key,
+            title: track.title,
+            bpm: track.bpm ? Math.round(track.bpm) : projectRef.current?.bpm ?? 140,
+            source: "beats",
+            streamUrl: url,
+            beatMeta: {
+              title: track.title,
+              authorHandle: "808monchi",
+              collaborators: track.collaborators_instagram || [],
+              bpm: track.bpm,
+              musicalKey: track.musical_key,
+            },
+          },
+        ];
+      });
+    },
+    [showToast]
+  );
+
+  const handleAddVisualBeatFiles = useCallback((files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const fallbackBpm = projectRef.current?.bpm ?? 140;
+    const items: ExtraVisualBeatItem[] = [];
+    for (const file of Array.from(files)) {
+      const title = file.name.replace(/\.[^.]+$/, "");
+      items.push({
+        id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title,
+        bpm: guessBpmFromFilename(title, fallbackBpm),
+        source: "device",
+        file,
+      });
+    }
+    setExtraVisualBeats((prev) => [...prev, ...items]);
+  }, []);
+
   useEffect(() => {
-    if (mediaSourceTab === "beats" || railTab === "audio" || mobileSheet === "audio") {
+    if (
+      mediaSourceTab === "beats" ||
+      railTab === "audio" ||
+      mobileSheet === "audio" ||
+      (exportModalOpen && exportVisualsMode)
+    ) {
       void loadBeatsList();
     }
-  }, [mediaSourceTab, railTab, mobileSheet, loadBeatsList]);
+  }, [mediaSourceTab, railTab, mobileSheet, exportModalOpen, exportVisualsMode, loadBeatsList]);
 
   async function handleOpenBeatProject(bp: BeatProject) {
     setBeatsLoading(true);
@@ -1713,26 +1818,54 @@ export function EditorWorkspacePage() {
     totalDuration,
   ]);
 
-  // Export MP4 handler
+  // Export MP4 handler (proyecto actual + lote opcional "¿Son visuales?" para otros beats)
   async function handleStartExport() {
     const proj = projectRef.current;
     if (!proj) return;
     stopPlayback();
     setExportError(null);
     if (exportDone?.url) URL.revokeObjectURL(exportDone.url);
+    for (const prevItem of exportBatchDone) {
+      URL.revokeObjectURL(prevItem.url);
+    }
     setExportDone(null);
+    setExportBatchDone([]);
 
+    const extraQueue = exportVisualsMode ? extraVisualBeats : [];
+    const totalJobs = 1 + extraQueue.length;
     const ac = new AbortController();
+
+    const triggerDownload = (url: string, filename: string) => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
+
+    const makeSafeFile = (rawTitle: string, aspect: AspectRatio) => {
+      const safeName =
+        (rawTitle || "monchihub_video")
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]+/gi, "_")
+          .replace(/^_+|_+$/g, "") || "monchihub_video";
+      return `${safeName}_${aspect.replace(":", "x")}.mp4`;
+    };
+
     setBusyTask({
-      title: "Exportando MP4",
+      title: totalJobs > 1 ? `Exportando visuales (1/${totalJobs})` : "Exportando MP4",
       stage: "Preparando vídeo y audio…",
       progress: 2,
       showCat: true,
       abortController: ac,
     });
 
+    const completed: ExportBatchResultItem[] = [];
+
     try {
-      const res = await exportEditorProjectToMp4({
+      // 1. Exportar el proyecto actual
+      const firstRes = await exportEditorProjectToMp4({
         project: proj,
         sources: sourcesRef.current,
         audioBuffers: audioBuffersRef.current,
@@ -1740,36 +1873,162 @@ export function EditorWorkspacePage() {
         resolution: exportRes,
         fps: 30,
         onProgress: (pct, stage) => {
-          setBusyTask((b) => (b ? { ...b, progress: pct, stage } : b));
+          const overall = totalJobs > 1 ? Math.round(pct / totalJobs) : pct;
+          setBusyTask((b) =>
+            b
+              ? {
+                  ...b,
+                  title:
+                    totalJobs > 1
+                      ? `Visual 1/${totalJobs} · ${proj.title || "Actual"} (${proj.bpm} BPM)`
+                      : "Exportando MP4",
+                  progress: overall,
+                  stage,
+                }
+              : b
+          );
         },
         signal: ac.signal,
       });
 
-      const url = URL.createObjectURL(res.blob);
-      const safeName =
-        (proj.title || "monchihub_video")
-          .toLowerCase()
-          .replace(/[^a-z0-9-_]+/gi, "_")
-          .replace(/^_+|_+$/g, "") || "monchihub_video";
-      const filename = `${safeName}_${proj.aspectRatio.replace(":", "x")}.mp4`;
-
-      setExportDone({
-        url,
-        filename,
-        sizeMb: (res.blob.size / (1024 * 1024)).toFixed(2),
-        audioSummary: `${res.audioReport.sampleRate ?? 48000} Hz · ${
-          res.audioReport.channels ?? 2
+      const firstUrl = URL.createObjectURL(firstRes.blob);
+      const firstFilename = makeSafeFile(proj.title || "monchihub_video", proj.aspectRatio);
+      const firstItem: ExportBatchResultItem = {
+        url: firstUrl,
+        filename: firstFilename,
+        sizeMb: (firstRes.blob.size / (1024 * 1024)).toFixed(2),
+        title: proj.title || "Proyecto actual",
+        bpm: proj.bpm,
+        audioSummary: `${firstRes.audioReport.sampleRate ?? 48000} Hz · ${
+          firstRes.audioReport.channels ?? 2
         } canales AAC verificados`,
-        engine: res.engine,
-      });
+        engine: firstRes.engine,
+      };
+      completed.push(firstItem);
+      setExportDone(firstItem);
+      setExportBatchDone([...completed]);
+      triggerDownload(firstUrl, firstFilename);
 
-      // Trigger automatic download
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      // 2. Exportar el mismo visual adaptado al audio y BPM de cada beat extra
+      if (extraQueue.length > 0) {
+        const nonAudioClips = proj.clips.filter((c) => c.track !== "audio");
+        const firstExistingAudio = proj.clips.find((c) => c.track === "audio");
+        const visualDuration = nonAudioClips.reduce(
+          (maxEnd, c) => Math.max(maxEnd, c.start + c.duration),
+          0
+        );
+        const audioLane = firstExistingAudio?.lane ?? getNextFreeLane(nonAudioClips);
+
+        for (let i = 0; i < extraQueue.length; i++) {
+          if (ac.signal.aborted) {
+            throw new DOMException("Exportación cancelada", "AbortError");
+          }
+          const beat = extraQueue[i];
+          const jobNum = i + 2;
+          const jobBasePct = Math.round(((jobNum - 1) / totalJobs) * 100);
+
+          setBusyTask((b) =>
+            b
+              ? {
+                  ...b,
+                  title: `Visual ${jobNum}/${totalJobs} · ${beat.title} (${beat.bpm} BPM)`,
+                  stage: `Cargando audio de «${beat.title}»…`,
+                  progress: Math.max(2, jobBasePct),
+                }
+              : b
+          );
+
+          let blob: Blob;
+          if (beat.file) {
+            blob = beat.file;
+          } else if (beat.streamUrl) {
+            const resp = await fetch(beat.streamUrl, { signal: ac.signal });
+            if (!resp.ok) throw new Error(`No se pudo descargar «${beat.title}» (HTTP ${resp.status})`);
+            blob = await resp.blob();
+          } else {
+            throw new Error(`El beat «${beat.title}» no tiene audio disponible`);
+          }
+
+          const probed = await probeMediaFile(blob, `${beat.title}.mp3`, beat.source);
+          if (!probed.audioBuffer) {
+            throw new Error(`No se pudo decodificar el audio de «${beat.title}»`);
+          }
+
+          const batchBlobs = new Map(blobsRef.current);
+          batchBlobs.set(probed.asset.id, blob);
+          const batchAudioBuffers = new Map(audioBuffersRef.current);
+          batchAudioBuffers.set(probed.asset.id, probed.audioBuffer);
+
+          const beatClip = createClipFromMedia(probed.asset, 0, 0, audioLane);
+          if (visualDuration > 0.25) {
+            beatClip.duration = Math.min(probed.asset.duration, visualDuration);
+          }
+          if (firstExistingAudio) {
+            beatClip.volume = firstExistingAudio.volume;
+            beatClip.fadeIn = firstExistingAudio.fadeIn;
+            beatClip.fadeOut = firstExistingAudio.fadeOut;
+          }
+
+          const beatBpm = Math.max(50, Math.min(240, Math.round(beat.bpm) || proj.bpm || 140));
+          const clonedProject: EditorProject = {
+            ...proj,
+            title: beat.title,
+            bpm: beatBpm,
+            beatMeta: beat.beatMeta
+              ? { ...beat.beatMeta, bpm: beatBpm }
+              : proj.beatMeta
+                ? { ...proj.beatMeta, title: beat.title, bpm: beatBpm }
+                : null,
+            media: [...proj.media, probed.asset],
+            clips: [
+              ...nonAudioClips.map((c) =>
+                c.grossBpm !== undefined ? { ...c, grossBpm: undefined } : c
+              ),
+              beatClip,
+            ],
+          };
+
+          const beatRes = await exportEditorProjectToMp4({
+            project: clonedProject,
+            sources: sourcesRef.current,
+            audioBuffers: batchAudioBuffers,
+            mediaBlobs: batchBlobs,
+            resolution: exportRes,
+            fps: 30,
+            onProgress: (pct, stage) => {
+              const overall = Math.round(((jobNum - 1 + pct / 100) / totalJobs) * 100);
+              setBusyTask((b) =>
+                b
+                  ? {
+                      ...b,
+                      title: `Visual ${jobNum}/${totalJobs} · ${beat.title} (${beatBpm} BPM)`,
+                      progress: overall,
+                      stage,
+                    }
+                  : b
+              );
+            },
+            signal: ac.signal,
+          });
+
+          const beatUrl = URL.createObjectURL(beatRes.blob);
+          const beatFilename = makeSafeFile(beat.title, proj.aspectRatio);
+          const beatDoneItem: ExportBatchResultItem = {
+            url: beatUrl,
+            filename: beatFilename,
+            sizeMb: (beatRes.blob.size / (1024 * 1024)).toFixed(2),
+            title: beat.title,
+            bpm: beatBpm,
+            audioSummary: `${beatRes.audioReport.sampleRate ?? 48000} Hz · ${
+              beatRes.audioReport.channels ?? 2
+            } canales AAC verificados`,
+            engine: beatRes.engine,
+          };
+          completed.push(beatDoneItem);
+          setExportBatchDone([...completed]);
+          triggerDownload(beatUrl, beatFilename);
+        }
+      }
     } catch (err) {
       if ((err as Error)?.name === "AbortError") {
         showToast("Exportación cancelada");
@@ -2341,18 +2600,13 @@ export function EditorWorkspacePage() {
               ))}
             </div>
             <label className="flex items-center justify-between gap-2 text-[12px] text-[var(--label-2)]">
-              <span>BPM rejilla</span>
+              <span>BPM general</span>
               <input
                 type="number"
                 min={50}
                 max={240}
                 value={project.bpm}
-                onChange={(e) =>
-                  commitProject(
-                    (p) => ({ ...p, bpm: Math.max(50, Math.min(240, Number(e.target.value) || 140)) }),
-                    false
-                  )
-                }
+                onChange={(e) => updateProjectBpm(Number(e.target.value))}
                 className="w-20 rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 py-1 text-right font-mono text-[12px] text-[var(--text)]"
               />
             </label>
@@ -3318,15 +3572,13 @@ export function EditorWorkspacePage() {
                   <div className="space-y-2.5 pt-1">
                     <div className="grid grid-cols-2 gap-1.5">
                       <div>
-                        <span className="mb-0.5 block text-[10.5px] text-[var(--label-2)]">BPM</span>
+                        <span className="mb-0.5 block text-[10.5px] text-[var(--label-2)]">BPM general</span>
                         <input
                           type="number"
                           min={50}
                           max={240}
-                          value={selectedClip.grossBpm ?? project.bpm ?? 140}
-                          onChange={(e) =>
-                            updateSelectedClip({ grossBpm: Math.max(50, Math.min(240, Number(e.target.value) || 140)) })
-                          }
+                          value={project.bpm}
+                          onChange={(e) => updateProjectBpm(Number(e.target.value))}
                           className="w-full rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-2 py-1 font-mono text-[11px] text-white"
                         />
                       </div>
@@ -4492,10 +4744,25 @@ export function EditorWorkspacePage() {
               </button>
             </div>
 
-            <div className="hidden items-center gap-1.5 sm:flex">
-              <span className="rounded-full border border-[var(--border)] bg-[var(--group)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--label-2)]">
-                {project.aspectRatio} · {project.bpm} BPM
+            <div className="flex items-center gap-1.5">
+              <span className="hidden rounded-full border border-[var(--border)] bg-[var(--group)] px-2 py-0.5 font-mono text-[11px] text-[var(--label-2)] sm:inline-flex">
+                {project.aspectRatio}
               </span>
+              <label
+                title="BPM general del proyecto (afecta a todos los efectos y la rejilla)"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--group)] px-2 py-0.5 font-mono text-[11px] text-[var(--label-2)] focus-within:border-[#f5c518]"
+              >
+                <input
+                  type="number"
+                  min={50}
+                  max={240}
+                  aria-label="BPM general del proyecto"
+                  value={project.bpm}
+                  onChange={(e) => updateProjectBpm(Number(e.target.value))}
+                  className="w-10 bg-transparent text-right font-mono text-[11px] font-semibold text-white outline-none"
+                />
+                <span>BPM</span>
+              </label>
             </div>
           </div>
         </section>
@@ -5242,28 +5509,240 @@ export function EditorWorkspacePage() {
           </div>
 
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-3 font-mono text-[12px] text-[var(--label-2)]">
-            Formato: {project.aspectRatio} · Duración: {formatTimecode(totalDuration)} · 30 FPS · H.264 + AAC
+            Formato: {project.aspectRatio} · {project.bpm} BPM · Duración: {formatTimecode(totalDuration)} · 30 FPS · H.264 + AAC
+          </div>
+
+          {/* ¿Son visuales? Generar el mismo visual para varios beats adaptando su BPM */}
+          <div className="space-y-3 rounded-[14px] border border-[var(--border)] bg-[var(--group)] p-3.5">
+            <label className="flex cursor-pointer items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-white">
+                  <Sparkles className="h-3.5 w-3.5 text-[#f5c518]" />
+                  ¿Son visuales? Generar el mismo visual para otros beats
+                </div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--label-2)]">
+                  Usa este mismo vídeo y efectos para otros beats, cambiando el audio y adaptando el BPM de todos los efectos a cada beat.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={exportVisualsMode}
+                onChange={(e) => setExportVisualsMode(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#f5c518]"
+              />
+            </label>
+
+            {exportVisualsMode && (
+              <div className="space-y-3 border-t border-[var(--border)] pt-3">
+                <input
+                  ref={visualBeatInputRef}
+                  type="file"
+                  accept="audio/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    handleAddVisualBeatFiles(e.target.files);
+                    e.currentTarget.value = "";
+                  }}
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                    Añadir otros beats
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => visualBeatInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--fill)] px-3 py-1 text-[11.5px] font-medium text-white hover:bg-[#2e2e2e]"
+                  >
+                    <Upload className="h-3 w-3" />
+                    Añadir MP3 / WAV
+                  </button>
+                </div>
+
+                {/* Selector rápido desde Mis Beats */}
+                <div className="space-y-1.5 rounded-[10px] border border-[var(--border)] bg-[#161616] p-2">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--label-2)]">
+                      <Music className="h-3 w-3" />
+                      {activeBeatProject ? activeBeatProject.title : "Mis beats en MonchiHub"}
+                    </span>
+                    {activeBeatProject && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveBeatProject(null)}
+                        className="text-[11px] text-[var(--label-2)] hover:text-white"
+                      >
+                        ← Carpetas
+                      </button>
+                    )}
+                  </div>
+
+                  {beatsLoading ? (
+                    <p className="py-2 text-center text-[11.5px] text-[var(--label-2)]">
+                      Cargando beats…
+                    </p>
+                  ) : beatsError ? (
+                    <p className="py-1.5 text-[11.5px] text-[#ff453a]">{beatsError}</p>
+                  ) : !activeBeatProject ? (
+                    <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                      {beatProjects.length === 0 ? (
+                        <p className="py-1.5 text-[11.5px] text-[var(--label-3)]">
+                          No hay carpetas de beats o usa «Añadir MP3 / WAV».
+                        </p>
+                      ) : (
+                        beatProjects.map((bp) => (
+                          <button
+                            key={bp.id}
+                            type="button"
+                            onClick={() => void handleOpenBeatProject(bp)}
+                            className="flex w-full items-center justify-between rounded-[8px] px-2.5 py-1.5 text-left text-[12px] text-[var(--text)] hover:bg-[var(--fill)]"
+                          >
+                            <span className="truncate">{bp.title}</span>
+                            <span className="font-mono text-[10.5px] text-[var(--label-3)]">
+                              Abrir →
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                      {(activeBeatProject.tracks || []).map((tr) => {
+                        const selected = extraVisualBeats.some((b) => b.id === `beat_${tr.id}`);
+                        return (
+                          <button
+                            key={tr.id}
+                            type="button"
+                            onClick={() => handleToggleVisualBeatTrack(tr)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] ${
+                              selected
+                                ? "bg-[#f5c518]/15 text-white ring-1 ring-[#f5c518]/50"
+                                : "text-[var(--text)] hover:bg-[var(--fill)]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {selected ? (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-[#f5c518]" />
+                              ) : (
+                                <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--label-3)]" />
+                              )}
+                              <span className="truncate">{tr.title}</span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[10.5px] text-[var(--label-2)]">
+                              {tr.bpm ? `${Math.round(tr.bpm)} BPM` : "Sin BPM"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Cola de beats extra seleccionados con BPM editable */}
+                {extraVisualBeats.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold text-[var(--label-2)]">
+                      Beats en cola ({extraVisualBeats.length}) · BPM editable por beat
+                    </span>
+                    <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
+                      {extraVisualBeats.map((b) => (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between gap-2 rounded-[9px] border border-[var(--border)] bg-[var(--fill)] px-2.5 py-1.5"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-[12px] text-white">
+                            {b.title}
+                          </span>
+                          <label className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-[var(--label-2)]">
+                            <input
+                              type="number"
+                              min={50}
+                              max={240}
+                              value={b.bpm}
+                              onChange={(e) => {
+                                const val = Math.max(50, Math.min(240, Number(e.target.value) || 140));
+                                setExtraVisualBeats((prev) =>
+                                  prev.map((it) => (it.id === b.id ? { ...it, bpm: val } : it))
+                                );
+                              }}
+                              className="w-14 rounded-[6px] border border-[var(--border)] bg-[#161616] px-1.5 py-0.5 text-right font-mono text-[11px] text-white"
+                            />
+                            <span>BPM</span>
+                          </label>
+                          <button
+                            type="button"
+                            aria-label={`Quitar ${b.title}`}
+                            onClick={() =>
+                              setExtraVisualBeats((prev) => prev.filter((it) => it.id !== b.id))
+                            }
+                            className="rounded-full p-1 text-[var(--label-2)] hover:bg-white/10 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-[var(--label-3)]">
+                      Se exportará primero el actual ({project.bpm} BPM) y luego 1 MP4 por cada beat de la cola.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {exportError && <AlertBanner tone="error">{exportError}</AlertBanner>}
 
-          {exportDone && (
+          {exportBatchDone.length > 0 && (
             <div className="space-y-2 rounded-[14px] border border-[var(--ok)]/40 bg-[rgba(143,214,164,0.10)] p-3.5">
               <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--ok)]">
                 <Film className="h-4 w-4" />
-                MP4 listo ({exportDone.sizeMb} MB)
+                {exportBatchDone.length === 1
+                  ? `MP4 listo (${exportBatchDone[0].sizeMb} MB)`
+                  : `${exportBatchDone.length} visuales MP4 listos`}
               </div>
-              <p className="font-mono text-[11px] text-[var(--label-2)]">
-                {exportDone.audioSummary} · Motor: {exportDone.engine}
-              </p>
-              <a
-                href={exportDone.url}
-                download={exportDone.filename}
-                className="inline-flex min-h-[38px] items-center gap-2 rounded-full bg-white px-4 text-[12.5px] font-bold text-black"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Descargar de nuevo
-              </a>
+              {exportBatchDone.length === 1 ? (
+                <>
+                  <p className="font-mono text-[11px] text-[var(--label-2)]">
+                    {exportBatchDone[0].audioSummary} · Motor: {exportBatchDone[0].engine}
+                  </p>
+                  <a
+                    href={exportBatchDone[0].url}
+                    download={exportBatchDone[0].filename}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-full bg-white px-4 text-[12.5px] font-bold text-black"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Descargar de nuevo
+                  </a>
+                </>
+              ) : (
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pt-1">
+                  {exportBatchDone.map((item) => (
+                    <div
+                      key={item.url}
+                      className="flex items-center justify-between gap-2 rounded-[9px] bg-black/30 px-2.5 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[12px] font-medium text-white">
+                          {item.title}
+                        </div>
+                        <div className="font-mono text-[10.5px] text-[var(--label-2)]">
+                          {item.bpm} BPM · {item.sizeMb} MB
+                        </div>
+                      </div>
+                      <a
+                        href={item.url}
+                        download={item.filename}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11.5px] font-bold text-black"
+                      >
+                        <Download className="h-3 w-3" />
+                        Descargar
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -5283,7 +5762,9 @@ export function EditorWorkspacePage() {
               leftIcon={<Download className="h-4 w-4" />}
               onClick={() => void handleStartExport()}
             >
-              Exportar MP4
+              {exportVisualsMode && extraVisualBeats.length > 0
+                ? `Exportar ${1 + extraVisualBeats.length} visuales`
+                : "Exportar MP4"}
             </Button>
           </div>
         </div>

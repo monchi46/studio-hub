@@ -1,7 +1,7 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "changes": [
-    "Arreglado el bug real que impedía que el efecto Datamosh en la línea de tiempo se aplicara (el vídeo base reseteaba el buffer de Datamosh en cada fotograma antes de que corriera el efecto)",
-    "Profundidad 3D mucho más rápida (~2.3× en vídeo a 392×392 + ruta DirectML.dll en PATH) y cubriendo el 100% de la duración del vídeo con FPS adaptativo (sin corte a los 16s)"
+    "BPM general del proyecto editable desde la barra de transporte: todos los efectos reactivos al tempo (Gross Clip, Caleidoscopio, Líquido, Pixel persona) y la rejilla obedecen el mismo BPM global",
+    "Opción «¿Son visuales? Generar el mismo visual para otros beats» al exportar MP4: reutiliza el mismo vídeo y efectos para varios beats (de Mis beats o MP3/WAV locales), adaptando audio y BPM automáticamente a cada uno"
   ]
 }
