@@ -65,6 +65,32 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
 
+  // Control de zoom por pellizco (0.5× gran angular si la cámara lo expone, 1× sensor nativo normal, hasta 5×)
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [digitalZoomScale, setDigitalZoomScale] = useState<number>(1);
+  const [zoomCaps, setZoomCaps] = useState<{
+    min: number;
+    max: number;
+    hwMin: number;
+    hwMax: number;
+    hwSupported: boolean;
+    ultraWideDeviceId: string | null;
+    mainDeviceId: string | null;
+  }>({
+    min: 1,
+    max: 4,
+    hwMin: 1,
+    hwMax: 1,
+    hwSupported: false,
+    ultraWideDeviceId: null,
+    mainDeviceId: null,
+  });
+  const usingUltraWideRef = useRef(false);
+  const zoomLevelRef = useRef(1);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
+  const lastHwZoomTsRef = useRef<number>(0);
+
   const stopAll = () => {
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
@@ -326,7 +352,11 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     }
   };
 
-  const startCamera = async (facing: "user" | "environment" = facingMode) => {
+  const startCamera = async (
+    facing: "user" | "environment" = facingMode,
+    overrideDeviceId?: string,
+    targetInitialZoom?: number
+  ) => {
     const hadStream = Boolean(streamRef.current);
     stopAll();
     setError(null);
@@ -345,29 +375,47 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       }
 
       const isPortrait = !isDesktop && window.innerHeight >= window.innerWidth;
-      // Pedir 3:4 / 4:3 en móvil (sensor completo del iPhone sin recorte digital ni zoom)
-      const idealW = isDesktop ? 1920 : isPortrait ? 960 : 1280;
-      const idealH = isDesktop ? 1080 : isPortrait ? 1280 : 960;
-
-      const attempts: MediaStreamConstraints[] = [
-        {
-          video: {
-            facingMode: { ideal: facing },
-            width: { ideal: idealW },
-            height: { ideal: idealH },
-          },
-          audio: false,
-        },
-        {
-          video: {
-            facingMode: { ideal: facing },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        },
-        { video: true, audio: false },
-      ];
+      // En móvil pedir proporción nativa 3:4 / 4:3 (o deviceId exacto para 0.5×) sin forzar recorte 9:16
+      const attempts: MediaStreamConstraints[] = overrideDeviceId
+        ? [
+            {
+              video: {
+                deviceId: { exact: overrideDeviceId },
+                width: { ideal: isPortrait ? 960 : 1280 },
+                height: { ideal: isPortrait ? 1280 : 960 },
+              },
+              audio: false,
+            },
+            { video: { deviceId: { exact: overrideDeviceId } }, audio: false },
+          ]
+        : isDesktop
+          ? [
+              {
+                video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+                audio: false,
+              },
+              { video: true, audio: false },
+            ]
+          : [
+              // Primero sin forzar resolución recortada para que iOS/Android abra el campo de visión nativo normal (1×)
+              {
+                video: {
+                  facingMode: { ideal: facing },
+                  aspectRatio: { ideal: isPortrait ? 3 / 4 : 4 / 3 },
+                },
+                audio: false,
+              },
+              {
+                video: {
+                  facingMode: { ideal: facing },
+                  width: { ideal: isPortrait ? 960 : 1280 },
+                  height: { ideal: isPortrait ? 1280 : 960 },
+                },
+                audio: false,
+              },
+              { video: { facingMode: { ideal: facing } }, audio: false },
+              { video: true, audio: false },
+            ];
 
       let stream: MediaStream | null = null;
       let lastErr: unknown = null;
@@ -382,6 +430,87 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       if (!stream) throw lastErr ?? new Error("No se pudo acceder a la cámara");
 
       streamRef.current = stream;
+
+      // Detectar rango de zoom hardware y lente 0.5× (Ultra Wide) si el dispositivo la expone
+      const track = stream.getVideoTracks()[0];
+      const rawCaps = (track?.getCapabilities?.() ?? {}) as {
+        zoom?: { min?: number; max?: number; step?: number };
+      };
+      const hwZoomCap = rawCaps.zoom;
+      const hwSupported =
+        typeof hwZoomCap?.min === "number" &&
+        typeof hwZoomCap?.max === "number" &&
+        hwZoomCap.max > hwZoomCap.min;
+      const hwMin = hwSupported ? hwZoomCap!.min! : 1;
+      const hwMax = hwSupported ? hwZoomCap!.max! : 1;
+
+      let ultraWideDeviceId: string | null = null;
+      let mainDeviceId: string | null = track?.getSettings?.()?.deviceId ?? null;
+      if (!isDesktop && navigator.mediaDevices?.enumerateDevices) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter((d) => d.kind === "videoinput");
+          const wantFront = facing === "user";
+          for (const d of videoInputs) {
+            const lbl = (d.label || "").toLowerCase();
+            const isFrontLbl = /front|frontal|user|facetime|true\s*depth/.test(lbl);
+            const isBackLbl = /back|rear|trasera|environment/.test(lbl);
+            if (wantFront && isBackLbl) continue;
+            if (!wantFront && isFrontLbl) continue;
+            if (/ultra\s*wide|0\.5|gran\s*angular/.test(lbl)) {
+              ultraWideDeviceId = d.deviceId;
+            } else if (!overrideDeviceId && !mainDeviceId && !/telephoto|macro/.test(lbl)) {
+              mainDeviceId = d.deviceId;
+            }
+          }
+          if (overrideDeviceId && overrideDeviceId === ultraWideDeviceId) {
+            // Conservar mainDeviceId previo para volver a 1×
+            mainDeviceId = zoomCaps.mainDeviceId;
+          }
+        } catch {
+          /* ignore enumerateDevices error */
+        }
+      }
+
+      const isNowUltraWide = Boolean(overrideDeviceId && overrideDeviceId === ultraWideDeviceId);
+      usingUltraWideRef.current = isNowUltraWide;
+
+      const minZoom = isNowUltraWide
+        ? 0.5
+        : hwSupported && hwMin < 1
+          ? Math.max(0.5, Number(hwMin.toFixed(2)))
+          : ultraWideDeviceId
+            ? 0.5
+            : 1;
+      const maxZoom = Math.min(6, Math.max(4, hwMax));
+
+      setZoomCaps({
+        min: minZoom,
+        max: maxZoom,
+        hwMin,
+        hwMax,
+        hwSupported,
+        ultraWideDeviceId,
+        mainDeviceId,
+      });
+
+      // Al abrir cámara, forzar siempre el campo de visión más abierto normal (1× o 0.5× si se pidió)
+      const initZoom = targetInitialZoom ?? (isNowUltraWide ? 0.5 : Math.min(1, hwMax));
+      zoomLevelRef.current = initZoom;
+      setZoomLevel(initZoom);
+      setDigitalZoomScale(1);
+
+      if (hwSupported && track?.applyConstraints) {
+        const hwVal = Math.max(hwMin, Math.min(hwMax, isNowUltraWide ? hwMin : initZoom));
+        try {
+          await track.applyConstraints({
+            advanced: [{ zoom: hwVal } as MediaTrackConstraintSet],
+          });
+        } catch {
+          /* ignore */
+        }
+      }
+
       const vid = sourceVideoRef.current;
       if (!vid) return;
       vid.srcObject = stream;
@@ -389,6 +518,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       await vid.play();
       const selfieMirror = !isDesktop && facing === "user";
       await startPipelineLoop(vid, selfieMirror, true);
+      pipelineRef.current?.setDigitalZoom(1);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       const isBusy = /allocate|notreadable|in use|could not start/i.test(msg);
@@ -400,6 +530,52 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
             : "No se pudo abrir la cámara. Comprueba los permisos del navegador."
       );
       setStatus("Cámara no disponible.");
+    }
+  };
+
+  const applyCameraZoom = (nextZoomRaw: number) => {
+    const clamped = Math.max(zoomCaps.min, Math.min(zoomCaps.max, nextZoomRaw));
+    const rounded = Math.round(clamped * 20) / 20;
+    zoomLevelRef.current = rounded;
+    setZoomLevel(rounded);
+
+    // Si el usuario baja por debajo de 0.9× y existe lente Ultra Wide separada (sin hwMin < 1), cambiar a lente 0.5×
+    if (
+      rounded < 0.9 &&
+      zoomCaps.ultraWideDeviceId &&
+      !usingUltraWideRef.current &&
+      (!zoomCaps.hwSupported || zoomCaps.hwMin >= 1)
+    ) {
+      void startCamera(facingMode, zoomCaps.ultraWideDeviceId, 0.5);
+      return;
+    }
+    // Si vuelve a >= 0.95× desde la lente Ultra Wide separada, volver a la cámara normal 1×
+    if (rounded >= 0.95 && usingUltraWideRef.current && zoomCaps.mainDeviceId) {
+      void startCamera(facingMode, zoomCaps.mainDeviceId, rounded);
+      return;
+    }
+
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (zoomCaps.hwSupported && track?.applyConstraints) {
+      const targetHw = usingUltraWideRef.current
+        ? Math.max(zoomCaps.hwMin, Math.min(zoomCaps.hwMax, rounded * 2))
+        : Math.max(zoomCaps.hwMin, Math.min(zoomCaps.hwMax, rounded));
+      const now = performance.now();
+      if (now - lastHwZoomTsRef.current >= 45) {
+        lastHwZoomTsRef.current = now;
+        void track
+          .applyConstraints({ advanced: [{ zoom: targetHw } as MediaTrackConstraintSet] })
+          .catch(() => undefined);
+      }
+      // Si el usuario pellizca más allá del máximo hardware, completar con zoom digital suave
+      const extraDigital = rounded > zoomCaps.hwMax ? rounded / Math.max(1, zoomCaps.hwMax) : 1;
+      setDigitalZoomScale(extraDigital);
+      pipelineRef.current?.setDigitalZoom(extraDigital);
+    } else {
+      // Sin zoom hardware en esta cámara: 1× = sensor completo normal, >1× = zoom digital suave
+      const dig = usingUltraWideRef.current ? Math.max(1, rounded * 2) : Math.max(1, rounded);
+      setDigitalZoomScale(dig);
+      pipelineRef.current?.setDigitalZoom(dig);
     }
   };
 
@@ -557,12 +733,42 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     >
       <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-[94dvh] sm:w-[96vw] sm:max-w-[1440px] sm:rounded-[18px] sm:border sm:border-white/15 sm:bg-[#141414]">
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black">
-          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+          <div
+            className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden bg-black"
+            onTouchStart={(e) => {
+              if (!running || sourceMode !== "camera" || isDesktop || e.touches.length !== 2) return;
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              pinchStartDistRef.current = Math.hypot(dx, dy);
+              pinchStartZoomRef.current = zoomLevelRef.current;
+            }}
+            onTouchMove={(e) => {
+              if (
+                !running ||
+                sourceMode !== "camera" ||
+                isDesktop ||
+                e.touches.length !== 2 ||
+                pinchStartDistRef.current === null
+              ) {
+                return;
+              }
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.hypot(dx, dy);
+              const ratio = dist / Math.max(10, pinchStartDistRef.current);
+              applyCameraZoom(pinchStartZoomRef.current * ratio);
+            }}
+            onTouchEnd={(e) => {
+              if (e.touches.length < 2) {
+                pinchStartDistRef.current = null;
+              }
+            }}
+          >
             <canvas
               ref={canvasRef}
               className={`${running ? "block" : "hidden"} h-full w-full object-contain`}
             />
-            {/* Supermosh ghost overlay: al mantener Cortar (Break), muestra la cámara al 50% con el mismo espejo para encuadrar el salto */}
+            {/* Supermosh ghost overlay: al mantener Cortar (Break), muestra la cámara al 50% con el mismo espejo y zoom para encuadrar el salto */}
             <video
               ref={sourceVideoRef}
               playsInline
@@ -570,12 +776,54 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
               className="pointer-events-none absolute inset-0 h-full w-full object-contain transition-opacity duration-150"
               style={{
                 opacity: running && engineKind !== "native1080" && breaking ? 0.5 : 0,
-                transform:
-                  !isDesktop && sourceMode === "camera" && facingMode === "user"
-                    ? "scaleX(-1)"
-                    : undefined,
+                transform: `${
+                  !isDesktop && sourceMode === "camera" && facingMode === "user" ? "scaleX(-1) " : ""
+                }${digitalZoomScale > 1 ? `scale(${digitalZoomScale})` : ""}`.trim() || undefined,
               }}
             />
+
+            {/* Selector rápido de zoom (0.5× / 1× / 2×) + indicador en vivo al pellizcar en móvil */}
+            {running && sourceMode === "camera" && !isDesktop && (
+              <div className="pointer-events-auto absolute bottom-[152px] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/60 px-2 py-1 backdrop-blur-sm sm:bottom-4">
+                {zoomCaps.min <= 0.6 && (
+                  <button
+                    type="button"
+                    onClick={() => applyCameraZoom(0.5)}
+                    className={`flex h-7 min-w-[34px] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold transition-colors ${
+                      zoomLevel < 0.85
+                        ? "bg-[#f5c518] text-black"
+                        : "text-white/80 hover:text-white"
+                    }`}
+                  >
+                    0.5×
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => applyCameraZoom(1)}
+                  className={`flex h-7 min-w-[34px] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold transition-colors ${
+                    zoomLevel >= 0.85 && zoomLevel < 1.6
+                      ? "bg-[#f5c518] text-black"
+                      : "text-white/80 hover:text-white"
+                  }`}
+                >
+                  {zoomLevel >= 0.85 && zoomLevel < 1.6 && Math.abs(zoomLevel - 1) >= 0.08
+                    ? `${zoomLevel.toFixed(1)}×`
+                    : "1×"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyCameraZoom(2)}
+                  className={`flex h-7 min-w-[34px] items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-bold transition-colors ${
+                    zoomLevel >= 1.6
+                      ? "bg-[#f5c518] text-black"
+                      : "text-white/80 hover:text-white"
+                  }`}
+                >
+                  {zoomLevel >= 1.6 ? `${zoomLevel.toFixed(1)}×` : "2×"}
+                </button>
+              </div>
+            )}
 
             {!running && (
               <div className="flex flex-col items-center gap-3 px-6 text-center">

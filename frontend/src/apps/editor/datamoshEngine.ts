@@ -57,6 +57,11 @@ export class LiveDatamoshPipeline {
     gliding: false,
     stretchFactor: 4,
   };
+  private digitalZoom = 1;
+
+  public setDigitalZoom(z: number): void {
+    this.digitalZoom = Math.max(1, Math.min(5, Number.isFinite(z) ? z : 1));
+  }
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number, mirrorX = false) {
     this.canvas = canvas;
@@ -321,7 +326,7 @@ export class LiveDatamoshPipeline {
     const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
     if (!srcW || !srcH) return;
 
-    const scale = Math.max(this.width / srcW, this.height / srcH);
+    const scale = Math.max(this.width / srcW, this.height / srcH) * this.digitalZoom;
     const dw = srcW * scale;
     const dh = srcH * scale;
     const dx = (this.width - dw) / 2;
