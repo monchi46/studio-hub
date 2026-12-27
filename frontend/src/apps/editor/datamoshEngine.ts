@@ -141,7 +141,14 @@ export class LiveDatamoshPipeline {
   }
 
   async init(): Promise<"webcodecs" | "fallback"> {
+    // En iOS/Safari, VideoToolbox solo expone H.264 y sigue inyectando residuales de autoexposición
+    // sobre fotogramas congelados aunque te quedes quieto; usar directo el motor de flujo óptico con puerta de quietud.
+    const isIOS =
+      typeof navigator !== "undefined" &&
+      (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
     if (
+      isIOS ||
       typeof VideoEncoder === "undefined" ||
       typeof VideoDecoder === "undefined" ||
       typeof VideoFrame === "undefined"
@@ -476,18 +483,34 @@ class FallbackBlockMosher {
     }
 
     const block = 8;
+    const totalBlocks = Math.ceil(this.workW / block) * Math.ceil(this.workH / block);
     let vectors: Int8Array;
     if (controls.gliding && this.lastNonZeroVectors) {
       vectors = this.lastNonZeroVectors;
     } else {
       vectors = computeMotionVectors(this.prevLuma!, luma, this.workW, this.workH, block, 8, true);
-      // Guardar solo si tiene movimiento real (evita congelar Deslizar con un frame quieto)
-      let activeBlocks = 0;
+      // Puerta de quietud + anti-temblor de mano: anular vectores pequeños (≤ 1.8 px) y contar movimiento real
+      let strongBlocks = 0;
       for (let i = 0; i < vectors.length; i += 2) {
-        if (vectors[i] !== 0 || vectors[i + 1] !== 0) activeBlocks++;
+        const vx = vectors[i];
+        const vy = vectors[i + 1];
+        const mag = Math.hypot(vx, vy);
+        if (mag < 2.0) {
+          vectors[i] = 0;
+          vectors[i + 1] = 0;
+        } else {
+          strongBlocks++;
+        }
       }
-      if (activeBlocks >= 4) {
+
+      const minRealBlocks = Math.max(5, Math.floor(totalBlocks * 0.03));
+      if (strongBlocks >= minRealBlocks) {
         this.lastNonZeroVectors = vectors;
+      } else if (!controls.gliding) {
+        // Estás quieto: NO tocar bufCanvas en absoluto (cero distorsión y cero emborronado)
+        this.prevLuma = luma;
+        outCtx.drawImage(this.bufCanvas, 0, 0);
+        return;
       }
     }
     this.prevLuma = luma;
@@ -1001,11 +1024,9 @@ function applyMotionVectorsToCanvas(
       const vy = (vy0 + (vy1 - vy0) * fy) * vecScaleY;
 
       const di = (rowOff + x) * 4;
-      if (Math.abs(vx) < 0.08 && Math.abs(vy) < 0.08) {
-        dst[di] = src[di];
-        dst[di + 1] = src[di + 1];
-        dst[di + 2] = src[di + 2];
-        dst[di + 3] = 255;
+      if (Math.abs(vx) < 0.45 && Math.abs(vy) < 0.45) {
+        // Dejar transparente para NO tocar ni emborronar las zonas quietas del lienzo original
+        dst[di + 3] = 0;
         continue;
       }
 
