@@ -173,22 +173,40 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, running, recording, onClose, engineKind]);
 
-  const startPipelineLoop = async (vid: HTMLVideoElement, mirrorX: boolean) => {
+  const startPipelineLoop = async (
+    vid: HTMLVideoElement,
+    mirrorX: boolean,
+    isCamera = false
+  ) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const vw = vid.videoWidth || 1080;
     const vh = vid.videoHeight || 1920;
-    // En navegador priorizar que el efecto funcione fluido (720p/1080p)
     const maxDim = isDesktop ? 1920 : 960;
-    const scale = Math.min(1, maxDim / Math.max(vw, vh));
-    const w = Math.max(128, Math.round(vw * scale));
-    const h = Math.max(128, Math.round(vh * scale));
 
-    const pipe = new LiveDatamoshPipeline(canvas, w, h, mirrorX);
+    let targetW = vw;
+    let targetH = vh;
+    if (isCamera && !isDesktop) {
+      // Orientar el lienzo según la orientación real del móvil (evita buffer iOS apaisado en vertical)
+      const isPortrait = window.innerHeight >= window.innerWidth;
+      if (isPortrait) {
+        targetW = 540;
+        targetH = 960;
+      } else {
+        targetW = 960;
+        targetH = 540;
+      }
+    } else {
+      const scale = Math.min(1, maxDim / Math.max(vw, vh));
+      targetW = Math.max(128, Math.round(vw * scale));
+      targetH = Math.max(128, Math.round(vh * scale));
+    }
+
+    const pipe = new LiveDatamoshPipeline(canvas, targetW, targetH, mirrorX);
     const kind = await pipe.init();
     pipelineRef.current = pipe;
     setEngineKind(kind);
-    setResolutionLabel(`${w - (w % 2)}×${h - (h % 2)}`);
+    setResolutionLabel(`${targetW - (targetW % 2)}×${targetH - (targetH % 2)}`);
     setRunning(true);
     setStatus(kind === "webcodecs" ? "H.264 real activo" : "Modo compatibilidad activo");
 
@@ -322,17 +340,22 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         await new Promise((r) => window.setTimeout(r, 150));
       }
 
+      const isPortrait = !isDesktop && window.innerHeight >= window.innerWidth;
+      const idealW = isDesktop ? 1920 : isPortrait ? 720 : 960;
+      const idealH = isDesktop ? 1080 : isPortrait ? 1280 : 540;
+
       const attempts: MediaStreamConstraints[] = [
         {
           video: {
             facingMode: { ideal: facing },
-            width: { ideal: isDesktop ? 1920 : 960 },
-            height: { ideal: isDesktop ? 1080 : 720 },
+            width: { ideal: idealW },
+            height: { ideal: idealH },
           },
           audio: false,
         },
         {
           video: {
+            facingMode: { ideal: facing },
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
@@ -359,7 +382,8 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       vid.srcObject = stream;
       vid.muted = true;
       await vid.play();
-      await startPipelineLoop(vid, false);
+      const selfieMirror = !isDesktop && facing === "user";
+      await startPipelineLoop(vid, selfieMirror, true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       const isBusy = /allocate|notreadable|in use|could not start/i.test(msg);
@@ -373,6 +397,34 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       setStatus("Cámara no disponible.");
     }
   };
+
+  // Recrear el pipeline al girar el móvil para que la orientación y el cover siempre coincidan
+  useEffect(() => {
+    if (!open || !running || sourceMode !== "camera" || isDesktop || engineKind === "native1080") {
+      return;
+    }
+    let timer: number | null = null;
+    const onOrient = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const vid = sourceVideoRef.current;
+        if (!vid || !streamRef.current) return;
+        if (pipelineRef.current) {
+          pipelineRef.current.destroy();
+          pipelineRef.current = null;
+        }
+        const selfieMirror = !isDesktop && facingMode === "user";
+        void startPipelineLoop(vid, selfieMirror, true);
+      }, 220);
+    };
+    window.addEventListener("orientationchange", onOrient);
+    window.addEventListener("resize", onOrient);
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      window.removeEventListener("orientationchange", onOrient);
+      window.removeEventListener("resize", onOrient);
+    };
+  }, [open, running, sourceMode, isDesktop, engineKind, facingMode]);
 
   const handleVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -396,7 +448,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         vid.load();
       });
       await vid.play();
-      await startPipelineLoop(vid, false);
+      await startPipelineLoop(vid, false, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo abrir el vídeo.");
     }
@@ -509,7 +561,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
                   : "h-full w-full object-contain"
               }`}
             />
-            {/* Supermosh ghost overlay: al mantener Cortar (Break), muestra la cámara al 50% para encuadrar el salto */}
+            {/* Supermosh ghost overlay: al mantener Cortar (Break), muestra la cámara al 50% con el mismo espejo para encuadrar el salto */}
             <video
               ref={sourceVideoRef}
               playsInline
@@ -517,6 +569,10 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
               className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-150 sm:object-contain"
               style={{
                 opacity: running && engineKind !== "native1080" && breaking ? 0.5 : 0,
+                transform:
+                  !isDesktop && sourceMode === "camera" && facingMode === "user"
+                    ? "scaleX(-1)"
+                    : undefined,
               }}
             />
 

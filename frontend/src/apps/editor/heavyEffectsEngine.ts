@@ -413,8 +413,13 @@ export interface PrecomputedDepthStrip {
 let cachedDepthPipe: any = null;
 let cachedDepthModelName = "";
 
-async function getDepthEstimator(onModelProgress?: (pct: number) => void) {
-  if (cachedDepthPipe) return { pipe: cachedDepthPipe, model: cachedDepthModelName };
+async function getDepthEstimator(
+  onModelProgress?: (pct: number) => void,
+  forceWasm = false
+) {
+  if (cachedDepthPipe && (!forceWasm || cachedDepthModelName.includes("WASM"))) {
+    return { pipe: cachedDepthPipe, model: cachedDepthModelName };
+  }
 
   const { pipeline, env } = await import("@huggingface/transformers");
   env.allowLocalModels = false;
@@ -426,27 +431,29 @@ async function getDepthEstimator(onModelProgress?: (pct: number) => void) {
     }
   };
 
-  try {
-    const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } };
-    if (nav.gpu && (await nav.gpu.requestAdapter())) {
-      cachedDepthPipe = await pipeline("depth-estimation", modelId, {
-        device: "webgpu",
-        dtype: "fp16",
-        progress_callback: progressCb,
-      });
-      cachedDepthModelName = "Depth V2 Small (WebGPU)";
-      return { pipe: cachedDepthPipe, model: cachedDepthModelName };
+  if (!forceWasm) {
+    try {
+      const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } };
+      if (nav.gpu && (await nav.gpu.requestAdapter())) {
+        cachedDepthPipe = await pipeline("depth-estimation", modelId, {
+          device: "webgpu",
+          dtype: "q8",
+          progress_callback: progressCb,
+        });
+        cachedDepthModelName = "Depth V2 Small (WebGPU q8)";
+        return { pipe: cachedDepthPipe, model: cachedDepthModelName };
+      }
+    } catch {
+      /* fallback automático a WASM q8 si WebGPU falla */
     }
-  } catch {
-    /* fallback automático a WASM si WebGPU falla */
   }
 
   cachedDepthPipe = await pipeline("depth-estimation", modelId, {
     device: "wasm",
-    dtype: "fp32",
+    dtype: "q8",
     progress_callback: progressCb,
   });
-  cachedDepthModelName = "Depth V2 Small (WASM)";
+  cachedDepthModelName = "Depth V2 Small (WASM q8)";
   return { pipe: cachedDepthPipe, model: cachedDepthModelName };
 }
 
@@ -502,14 +509,36 @@ export async function precomputeDepthMaps(
   }
 
   onProgress?.(2, "Cargando Depth Anything V2 (solo la primera vez)…");
-  const { pipe, model } = await getDepthEstimator((mp) =>
-    onProgress?.(Math.min(35, Math.round(mp * 0.35)), `Descargando ${model || "modelo"} (${mp}%)…`)
+  let { pipe, model } = await getDepthEstimator((mp) =>
+    onProgress?.(
+      Math.min(35, Math.round(mp * 0.35)),
+      `Descargando Depth V2 Small (${mp}%)…`
+    )
   );
   const { RawImage } = await import("@huggingface/transformers");
 
   const runOnCanvas = async (c: HTMLCanvasElement) => {
-    const rawImg = await RawImage.fromCanvas(c);
-    const out = await pipe(rawImg);
+    const cctx = c.getContext("2d", { willReadFrequently: true })!;
+    const rgba = cctx.getImageData(0, 0, c.width, c.height);
+    const rawImg = new RawImage(rgba.data, c.width, c.height, 4);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let out: any;
+    try {
+      out = await pipe(rawImg);
+    } catch {
+      // Si WebGPU falla al inferir, reintentar automáticamente en WASM q8
+      if (!model.includes("WASM")) {
+        cachedDepthPipe = null;
+        const fallbackRes = await getDepthEstimator(undefined, true);
+        pipe = fallbackRes.pipe;
+        model = fallbackRes.model;
+        out = await pipe(rawImg);
+      } else {
+        throw new Error("No se pudo ejecutar la inferencia de profundidad");
+      }
+    }
+
     const tensor = out.predicted_depth;
     if (tensor && tensor.data && tensor.dims) {
       const h = tensor.dims[tensor.dims.length - 2];
@@ -558,8 +587,8 @@ export async function precomputeDepthMaps(
       });
 
       const c = document.createElement("canvas");
-      c.width = 518;
-      c.height = 518;
+      c.width = 392;
+      c.height = 392;
       const cctx = c.getContext("2d")!;
 
       const fps = 8;
@@ -570,7 +599,7 @@ export async function precomputeDepthMaps(
         if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
         const tSec = Math.min(duration, (i / Math.max(1, total - 1)) * duration);
         await seekVideo(vid, tSec);
-        cctx.drawImage(vid, 0, 0, 518, 518);
+        cctx.drawImage(vid, 0, 0, c.width, c.height);
         frames.push(await runOnCanvas(c));
         onProgress?.(
           35 + Math.round(((i + 1) / total) * 65),

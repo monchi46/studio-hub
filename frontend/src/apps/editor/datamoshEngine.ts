@@ -32,19 +32,23 @@ export class LiveDatamoshPipeline {
   private height: number;
   private encoder: VideoEncoder | null = null;
   private decoder: VideoDecoder | null = null;
+  private savedDecoderConfig: VideoDecoderConfig | null = null;
   private decoderConfigured = false;
   private needsKeyFrame = true;
   private forceNextKeyFrame = true;
   private allowKeyFrame = true;
   private hasMoshed = false;
-  private lastDeltaChunk: EncodedVideoChunk | null = null;
+  private recentDeltas: Uint8Array<ArrayBuffer>[] = [];
+  private lockedGlideBytes: Uint8Array<ArrayBuffer> | null = null;
+  private nextDecodeTs = 0;
+  private decoderErrorCount = 0;
   private frameCounter = 0;
   private destroyed = false;
   private usingFallback = false;
   private fallback: FallbackBlockMosher | null = null;
   private mirrorX = false;
-  private mirrorCanvas: HTMLCanvasElement | null = null;
-  private mirrorCtx: CanvasRenderingContext2D | null = null;
+  private orientedCanvas: HTMLCanvasElement;
+  private orientedCtx: CanvasRenderingContext2D;
 
   public mode: "webcodecs" | "fallback" = "webcodecs";
   public controls: LiveDatamoshControls = {
@@ -56,7 +60,6 @@ export class LiveDatamoshPipeline {
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number, mirrorX = false) {
     this.canvas = canvas;
-    // Sin willReadFrequently para mantener el canvas acelerado por GPU (evita lag/delay en cámara)
     const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
     if (!ctx) throw new Error("No se pudo inicializar el canvas de datamosh");
     this.ctx = ctx;
@@ -66,6 +69,70 @@ export class LiveDatamoshPipeline {
     this.canvas.width = this.width;
     this.canvas.height = this.height;
     this.mirrorX = mirrorX;
+
+    // Canvas intermedio SIEMPRE activo para orientar y recortar con cover centrado (evita giro/estirado iOS)
+    this.orientedCanvas = document.createElement("canvas");
+    this.orientedCanvas.width = this.width;
+    this.orientedCanvas.height = this.height;
+    this.orientedCtx = this.orientedCanvas.getContext("2d", { alpha: false })!;
+  }
+
+  private createDecoder(): VideoDecoder {
+    return new VideoDecoder({
+      output: (frame) => {
+        if (!this.destroyed) {
+          this.ctx.drawImage(frame, 0, 0, this.width, this.height);
+        }
+        frame.close();
+      },
+      error: () => {
+        if (this.destroyed) return;
+        this.decoderErrorCount++;
+        // Si el decoder software falla repetidamente al repetir/cortar P-frames, pasar a warp canvas sin verde ni congelación
+        if (this.decoderErrorCount >= 3) {
+          this.enableFallback();
+          return;
+        }
+        // Recrear el decoder con la configuración guardada y forzar keyframe limpio para nunca quedar cerrado/congelado
+        this.recreateDecoder();
+      },
+    });
+  }
+
+  private recreateDecoder(): void {
+    try {
+      if (this.decoder && this.decoder.state !== "closed") {
+        this.decoder.close();
+      }
+    } catch {
+      /* ignore */
+    }
+    this.decoder = this.createDecoder();
+    if (this.savedDecoderConfig) {
+      try {
+        this.decoder.configure(this.savedDecoderConfig);
+        this.decoderConfigured = true;
+      } catch {
+        this.decoderConfigured = false;
+      }
+    } else {
+      this.decoderConfigured = false;
+    }
+    this.needsKeyFrame = true;
+    this.allowKeyFrame = true;
+    this.forceNextKeyFrame = true;
+    this.lockedGlideBytes = null;
+  }
+
+  private decodeDeltaBytes(bytes: Uint8Array<ArrayBuffer>): void {
+    if (!this.decoder || this.decoder.state !== "configured" || this.destroyed) return;
+    this.nextDecodeTs += 33_333;
+    const cloned = new EncodedVideoChunk({
+      type: "delta",
+      timestamp: this.nextDecodeTs,
+      data: bytes,
+    });
+    this.decoder.decode(cloned);
   }
 
   async init(): Promise<"webcodecs" | "fallback"> {
@@ -79,12 +146,6 @@ export class LiveDatamoshPipeline {
     }
 
     const pixels = this.width * this.height;
-    // Bitrate bajo tipo Supermosh Live: menos datos = encoder/decoder sin cola.
-    // A 1080p y 6-8 Mbps el pipeline acumulaba frames y se notaba el delay.
-    const targetBitrate =
-      pixels >= 1280 * 720 ? 3_000_000 : pixels >= 854 * 480 ? 2_000_000 : 1_200_000;
-
-    // Elegir nivel H.264 Constrained Baseline acorde a la resolución real (4K -> 5.1, 1080p -> 4.0/4.2, 720p -> 3.1)
     const candidates =
       pixels > 1920 * 1080
         ? ["avc1.42E033", "avc1.420033", "avc1.42E02A", "avc1.42E028", "avc1.42E01F"]
@@ -95,13 +156,11 @@ export class LiveDatamoshPipeline {
     let chosenCodec: string | null = null;
     for (const codec of candidates) {
       try {
+        // Solo códec y tamaño (sin bitrate/framerate/latencyMode forzados)
         const sup = await VideoEncoder.isConfigSupported({
           codec,
           width: this.width,
           height: this.height,
-          bitrate: targetBitrate,
-          framerate: 30,
-          latencyMode: "realtime",
         });
         if (sup.supported) {
           chosenCodec = codec;
@@ -118,32 +177,21 @@ export class LiveDatamoshPipeline {
     }
 
     try {
-      this.decoder = new VideoDecoder({
-        output: (frame) => {
-          if (!this.destroyed) {
-            this.ctx.drawImage(frame, 0, 0, this.width, this.height);
-          }
-          frame.close();
-        },
-        error: () => {
-          // Si un bitstream corrupto desestabiliza el decodificador, recuperamos con keyframe
-          this.needsKeyFrame = true;
-          this.allowKeyFrame = true;
-          this.forceNextKeyFrame = true;
-        },
-      });
+      this.decoder = this.createDecoder();
 
       this.encoder = new VideoEncoder({
         output: (chunk, metadata) => {
           if (this.destroyed || !this.decoder) return;
           try {
+            // Configurar el decoder UNA SOLA VEZ (reconfigurarlo con cada metadata reseteaba y congelaba la imagen)
             if (metadata?.decoderConfig && !this.decoderConfigured) {
+              this.savedDecoderConfig = metadata.decoderConfig;
               this.decoder.configure(metadata.decoderConfig);
               this.decoderConfigured = true;
               this.needsKeyFrame = true;
               this.allowKeyFrame = true;
             }
-            if (!this.decoderConfigured) return;
+            if (!this.decoderConfigured || this.decoder.state !== "configured") return;
             if (this.needsKeyFrame && chunk.type !== "key") return;
 
             const anyControlActive =
@@ -156,55 +204,69 @@ export class LiveDatamoshPipeline {
               if (this.needsKeyFrame || this.allowKeyFrame) {
                 this.needsKeyFrame = false;
                 this.allowKeyFrame = false;
-                if (this.decoder.decodeQueueSize < 2) {
-                  this.decoder.decode(chunk);
-                }
+                this.lockedGlideBytes = null;
+                this.recentDeltas = [];
+                this.nextDecodeTs = Math.max(this.nextDecodeTs + 33_333, chunk.timestamp);
+                this.decoder.decode(chunk);
                 return;
               }
-              // Descartar I-frames automáticos del codificador mientras haya efecto activo
-              // o datamosh acumulado para que la imagen nunca se limpie sola.
+              // Con mosh activo o acumulado, descartar I-frames automáticos para no limpiar la imagen
               if (anyControlActive || this.hasMoshed) {
                 return;
               }
             }
 
-            // 1. Cortar (drop I/P frames para congelar el buffer y arrastrar píxeles al soltar)
+            // 1. Cortar (Break): descartar chunks para retener el fotograma anterior
             if (this.controls.breaking) {
               return;
             }
 
-            // 2. Deslizar (repetir el último P-frame en bucle)
-            if (this.controls.gliding && this.lastDeltaChunk) {
-              if (this.decoder.decodeQueueSize < 2) {
-                this.decoder.decode(this.lastDeltaChunk);
+            const rawBytes = new Uint8Array(new ArrayBuffer(chunk.byteLength));
+            chunk.copyTo(rawBytes);
+
+            // 2. Deslizar (Glide): repetir el delta con más movimiento reciente con timestamps monótonos
+            if (this.controls.gliding) {
+              if (!this.lockedGlideBytes) {
+                let best = rawBytes;
+                for (const d of this.recentDeltas) {
+                  if (d.byteLength > best.byteLength) best = d;
+                }
+                this.lockedGlideBytes = best;
               }
+              this.decodeDeltaBytes(this.lockedGlideBytes);
               return;
+            } else {
+              this.lockedGlideBytes = null;
             }
 
             if (chunk.type === "delta") {
-              this.lastDeltaChunk = chunk;
+              if (this.recentDeltas.length >= 8) this.recentDeltas.shift();
+              this.recentDeltas.push(rawBytes);
             }
 
-            // 3. Estirar (aplicar el mismo P-frame N veces seguidas)
+            // 3. Estirar (Stretch): decodificar el mismo P-frame N veces con timestamps monótonos
             if (this.controls.stretching && chunk.type === "delta") {
               const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                if (this.decoder.decodeQueueSize < 3) {
-                  this.decoder.decode(chunk);
-                }
+                this.decodeDeltaBytes(rawBytes);
               }
               return;
             }
 
-            // Soltar latencia: si el decoder lleva >2 frames de retraso,
-            // descartar deltas hasta ponerse al día (nunca acumular cola).
-            if (this.decoder.decodeQueueSize < 2) {
+            // Nunca descartar P-frames por decodeQueueSize: romper la cadena P produce bloques rotos y plano verde
+            if (chunk.type === "delta") {
+              this.decodeDeltaBytes(rawBytes);
+            } else {
+              this.nextDecodeTs = Math.max(this.nextDecodeTs + 33_333, chunk.timestamp);
               this.decoder.decode(chunk);
             }
           } catch {
-            this.needsKeyFrame = true;
-            this.allowKeyFrame = true;
-            this.forceNextKeyFrame = true;
+            this.decoderErrorCount++;
+            if (this.decoderErrorCount >= 3) {
+              this.enableFallback();
+            } else {
+              this.recreateDecoder();
+            }
           }
         },
         error: () => {
@@ -216,9 +278,6 @@ export class LiveDatamoshPipeline {
         codec: chosenCodec,
         width: this.width,
         height: this.height,
-        bitrate: targetBitrate,
-        framerate: 30,
-        latencyMode: "realtime",
       });
       this.mode = "webcodecs";
       return this.mode;
@@ -249,10 +308,34 @@ export class LiveDatamoshPipeline {
     this.hasMoshed = false;
     this.allowKeyFrame = true;
     this.forceNextKeyFrame = true;
-    this.lastDeltaChunk = null;
+    this.lockedGlideBytes = null;
+    this.recentDeltas = [];
     if (this.fallback) {
       this.fallback.reset();
     }
+  }
+
+  /** Copia siempre el origen al canvas orientado con recorte cover centrado (nunca estira ni gira en iOS) */
+  private drawOrientedCover(source: HTMLVideoElement | HTMLCanvasElement): void {
+    const srcW = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
+    const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
+    if (!srcW || !srcH) return;
+
+    const scale = Math.max(this.width / srcW, this.height / srcH);
+    const dw = srcW * scale;
+    const dh = srcH * scale;
+    const dx = (this.width - dw) / 2;
+    const dy = (this.height - dh) / 2;
+
+    const octx = this.orientedCtx;
+    octx.save();
+    if (this.mirrorX) {
+      octx.setTransform(-1, 0, 0, 1, this.width, 0);
+    } else {
+      octx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    octx.drawImage(source, dx, dy, dw, dh);
+    octx.restore();
   }
 
   public feedSource(source: HTMLVideoElement | HTMLCanvasElement): void {
@@ -261,37 +344,21 @@ export class LiveDatamoshPipeline {
       return;
     }
 
-    let inputSource: HTMLVideoElement | HTMLCanvasElement = source;
-    if (this.mirrorX) {
-      if (!this.mirrorCanvas) {
-        this.mirrorCanvas = document.createElement("canvas");
-        this.mirrorCanvas.width = this.width;
-        this.mirrorCanvas.height = this.height;
-        this.mirrorCtx = this.mirrorCanvas.getContext("2d");
-      }
-      if (this.mirrorCtx && this.mirrorCanvas) {
-        this.mirrorCtx.save();
-        this.mirrorCtx.setTransform(-1, 0, 0, 1, this.width, 0);
-        this.mirrorCtx.drawImage(source, 0, 0, this.width, this.height);
-        this.mirrorCtx.restore();
-        inputSource = this.mirrorCanvas;
-      }
-    }
+    // Siempre pasar por drawImage orientado + cover antes de codificar o warpear
+    this.drawOrientedCover(source);
 
     if (this.usingFallback && this.fallback) {
-      this.fallback.process(inputSource, this.ctx, this.controls);
+      this.fallback.process(this.orientedCanvas, this.ctx, this.controls);
       return;
     }
 
     if (!this.encoder || this.encoder.state !== "configured") return;
-    // Último frame gana: si el encoder aún trabaja, este frame se descarta.
-    // Encolar frames de cámara solo añade delay, nunca calidad.
     if (this.encoder.encodeQueueSize > 0) return;
 
     try {
       this.frameCounter++;
       const ts = Math.round(performance.now() * 1000);
-      const vf = new VideoFrame(inputSource, { timestamp: ts });
+      const vf = new VideoFrame(this.orientedCanvas, { timestamp: ts });
       const keyFrame = this.forceNextKeyFrame;
       this.forceNextKeyFrame = false;
       this.encoder.encode(vf, { keyFrame });
@@ -522,14 +589,13 @@ export function applyTimelineDatamosh(
   const jumped = dt < -0.05 || dt > 0.6;
   const pausedOrFresh = !st.hasBuffer || jumped || Math.abs(dt) < 0.001 || st.lastClipId !== clipId;
 
-  const block = 16;
+  // Bloques de 8 px con solape para que no se vean costuras cuadradas
+  const block = 8;
   const scaleX = st.w / st.workW;
   const scaleY = st.h / st.workH;
   const normInt = Math.max(0.25, Math.min(2.4, intensity / 45));
 
   if (pausedOrFresh && mode === "effect") {
-    // En pausa / scrubbing: generar vectores reales desde el gradiente de luminancia del fotograma
-    // para que el Datamosh se vea al instante en la preview sin esperar reproducción
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
     const cols = Math.ceil(st.workW / block);
     const rows = Math.ceil(st.workH / block);
@@ -537,24 +603,24 @@ export function applyTimelineDatamosh(
     const phase = Math.sin(timeSec * 3.1) * 0.5 + 0.5;
     for (let by = 0; by < rows; by++) {
       for (let bx = 0; bx < cols; bx++) {
-        const px = Math.min(st.workW - 2, bx * block + 8);
-        const py = Math.min(st.workH - 2, by * block + 8);
-        const gx = curLuma[py * st.workW + Math.min(st.workW - 1, px + 4)] - curLuma[py * st.workW + Math.max(0, px - 4)];
-        const gy = curLuma[Math.min(st.workH - 1, py + 4) * st.workW + px] - curLuma[Math.max(0, py - 4) * st.workW + px];
+        const px = Math.min(st.workW - 2, bx * block + 4);
+        const py = Math.min(st.workH - 2, by * block + 4);
+        const gx = curLuma[py * st.workW + Math.min(st.workW - 1, px + 3)] - curLuma[py * st.workW + Math.max(0, px - 3)];
+        const gy = curLuma[Math.min(st.workH - 1, py + 3) * st.workW + px] - curLuma[Math.max(0, py - 3) * st.workW + px];
         const idx = (by * cols + bx) * 2;
         if (moshStyle === "glide") {
-          synVec[idx] = Math.max(-12, Math.min(12, Math.round((gx / 16) + 5 * normInt)));
-          synVec[idx + 1] = Math.max(-12, Math.min(12, Math.round((gy / 16) + 3 * phase)));
+          synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 18 + 4 * normInt)));
+          synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 18 + 2.5 * phase)));
         } else if (moshStyle === "break") {
-          synVec[idx] = Math.max(-12, Math.min(12, Math.round(gx / 10)));
-          synVec[idx + 1] = Math.max(-12, Math.min(12, Math.round(gy / 10)));
+          synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 12)));
+          synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 12)));
         } else {
-          synVec[idx] = Math.max(-12, Math.min(12, Math.round(gx / 12 + (by % 2 === 0 ? 4 : -2))));
-          synVec[idx + 1] = Math.max(-12, Math.min(12, Math.round(gy / 12 + 4 * normInt)));
+          synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 14 + (by % 2 === 0 ? 3 : -1))));
+          synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 14 + 3 * normInt)));
         }
       }
     }
-    const passes = moshStyle === "glide" ? 4 : 3;
+    const passes = moshStyle === "glide" ? 3 : 2;
     for (let p = 0; p < passes; p++) {
       applyMotionVectorsToCanvas(
         st.bufCanvas,
@@ -565,7 +631,7 @@ export function applyTimelineDatamosh(
         block,
         scaleX,
         scaleY,
-        1.9 * normInt
+        1.7 * normInt
       );
     }
     ctx.save();
@@ -603,7 +669,7 @@ export function applyTimelineDatamosh(
       block,
       scaleX,
       scaleY,
-      2.2 * normInt
+      2.0 * normInt
     );
   } else if (mode === "effect" && moshStyle === "glide") {
     for (let rep = 0; rep < 3; rep++) {
@@ -616,7 +682,7 @@ export function applyTimelineDatamosh(
         block,
         scaleX,
         scaleY,
-        2.5 * normInt
+        2.2 * normInt
       );
     }
     st.bufCtx.save();
@@ -625,7 +691,7 @@ export function applyTimelineDatamosh(
     st.bufCtx.restore();
   } else {
     const strength =
-      mode === "transition" ? 2.6 * (1 - progress * 0.55) : 2.6 * normInt;
+      mode === "transition" ? 2.3 * (1 - progress * 0.55) : 2.3 * normInt;
     applyMotionVectorsToCanvas(
       st.bufCanvas,
       st.bufCtx,
@@ -661,7 +727,7 @@ export function applyTimelineDatamosh(
 }
 
 // ---------------------------------------------------------------------------
-// Utilidades de luminancia y block-matching 16×16
+// Utilidades de luminancia y block-matching 8×8 con solape
 // ---------------------------------------------------------------------------
 
 function extractLuma(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
@@ -683,7 +749,7 @@ function computeMotionVectors(
   const cols = Math.ceil(w / block);
   const rows = Math.ceil(h / block);
   const out = new Int8Array(cols * rows * 2);
-  const step = 4; // búsqueda rápida en pasos de 4px (mantiene 30fps incluso en móvil)
+  const step = 2;
 
   for (let by = 0; by < rows; by++) {
     const y0 = by * block;
@@ -700,10 +766,10 @@ function computeMotionVectors(
           const sx = x0 + dx;
           if (sx < 0 || sx + block > w) continue;
           let sad = 0;
-          for (let py = 0; py < block; py += 4) {
+          for (let py = 0; py < block; py += 2) {
             const rowC = (y0 + py) * w + x0;
             const rowP = (sy + py) * w + sx;
-            for (let px = 0; px < block; px += 4) {
+            for (let px = 0; px < block; px += 2) {
               sad += Math.abs(curr[rowC + px] - prev[rowP + px]);
             }
           }
@@ -716,8 +782,7 @@ function computeMotionVectors(
       }
 
       const idx = (by * cols + bx) * 2;
-      // Si casi no hubo cambio, vector nulo para mantener zonas quietas
-      if (bestSad < 95) {
+      if (bestSad < 70) {
         out[idx] = 0;
         out[idx + 1] = 0;
       } else {
@@ -761,19 +826,27 @@ function applyMotionVectorsToCanvas(
   const rows = Math.ceil(workH / block);
   const bw = Math.ceil(block * scaleX);
   const bh = Math.ceil(block * scaleY);
+  // Solape de ~25% para eliminar costuras de rejilla cuadrada
+  const padX = Math.max(2, Math.round(bw * 0.25));
+  const padY = Math.max(2, Math.round(bh * 0.25));
+  const drawW = bw + padX * 2;
+  const drawH = bh + padY * 2;
 
+  bufCtx.save();
+  bufCtx.globalAlpha = 0.82;
   for (let by = 0; by < rows; by++) {
-    const dyBase = Math.floor(by * block * scaleY);
+    const dyBase = Math.floor(by * block * scaleY) - padY;
     for (let bx = 0; bx < cols; bx++) {
       const idx = (by * cols + bx) * 2;
       const vx = vectors[idx];
       const vy = vectors[idx + 1];
       if (vx === 0 && vy === 0) continue;
 
-      const dxBase = Math.floor(bx * block * scaleX);
-      const sx = Math.max(0, Math.min(w - bw, Math.round(dxBase + vx * scaleX * strength)));
-      const sy = Math.max(0, Math.min(h - bh, Math.round(dyBase + vy * scaleY * strength)));
-      bufCtx.drawImage(snap, sx, sy, bw, bh, dxBase, dyBase, bw, bh);
+      const dxBase = Math.floor(bx * block * scaleX) - padX;
+      const sx = Math.max(0, Math.min(w - drawW, Math.round(dxBase + vx * scaleX * strength)));
+      const sy = Math.max(0, Math.min(h - drawH, Math.round(dyBase + vy * scaleY * strength)));
+      bufCtx.drawImage(snap, sx, sy, drawW, drawH, dxBase, dyBase, drawW, drawH);
     }
   }
+  bufCtx.restore();
 }
