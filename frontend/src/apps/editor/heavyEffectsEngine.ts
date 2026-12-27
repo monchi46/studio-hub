@@ -1174,19 +1174,48 @@ export function drawPersonMaskOverlay(
     pmMaskCanvas.height = frame.height;
   }
 
-  // 1. Construir máscara de silueta ajustable con `tightness` (y opción Invertir)
+  // 1. Construir máscara estricta tipo rotoscopia: umbral alto + erosión morfológica 3×3 para quitar halo exterior
   const tight = Math.max(0, Math.min(100, opts.tightness));
-  const threshold = Math.round(52 + (tight / 100) * 145);
+  const fw = frame.width;
+  const fh = frame.height;
+  const threshold = Math.round(118 + (tight / 100) * 118); // 118..236 (en 78 por defecto = 210 ≈ 82% confianza)
+
+  let bin = new Uint8Array(fw * fh);
+  for (let i = 0; i < bin.length; i++) {
+    bin[i] = frame.data[i] >= threshold ? 1 : 0;
+  }
+
+  // Erosión 3×3 en cruz para recortar el halo exterior y dejar silueta pegada tipo rotoscopia
+  const erodePasses = tight >= 82 ? 2 : tight >= 45 ? 1 : 0;
+  for (let pass = 0; pass < erodePasses; pass++) {
+    const next = new Uint8Array(fw * fh);
+    for (let y = 1; y < fh - 1; y++) {
+      const row = y * fw;
+      for (let x = 1; x < fw - 1; x++) {
+        const i = row + x;
+        if (bin[i] && bin[i - 1] && bin[i + 1] && bin[i - fw] && bin[i + fw]) {
+          next[i] = 1;
+        }
+      }
+    }
+    bin = next;
+  }
+
   const mctx = pmMaskCanvas.getContext("2d")!;
-  const mImg = mctx.createImageData(frame.width, frame.height);
-  for (let i = 0; i < frame.data.length; i++) {
-    const inside = frame.data[i] >= threshold;
-    const active = opts.invert ? !inside : inside;
+  const mImg = mctx.createImageData(fw, fh);
+  for (let i = 0; i < bin.length; i++) {
+    // Rampa anti-aliasing muy estrecha sobre el borde erosionado para acabado limpio de rotoscopia
+    let alpha = 0;
+    if (bin[i]) {
+      const over = frame.data[i] - threshold;
+      alpha = Math.max(180, Math.min(255, 180 + over * 4));
+    }
+    const finalAlpha = opts.invert ? 255 - alpha : alpha;
     const j = i * 4;
     mImg.data[j] = 255;
     mImg.data[j + 1] = 255;
     mImg.data[j + 2] = 255;
-    mImg.data[j + 3] = active ? 255 : 0;
+    mImg.data[j + 3] = finalAlpha;
   }
   mctx.putImageData(mImg, 0, 0);
 

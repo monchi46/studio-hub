@@ -1330,7 +1330,10 @@ export function EditorWorkspacePage() {
       const lane = laneOverride ?? getNextFreeLane(proj.clips);
       const fxClip = createEffectClip(effect, label, startPos, dur, lane);
       if (effect === "pixel-person") fxClip.effectVariant = true;
-      if (effect === "person-mask") fxClip.effectIntensity = 100;
+      if (effect === "person-mask") {
+        fxClip.effectIntensity = 100;
+        fxClip.effectParamB = 78;
+      }
       commitProject((prev) => ({ ...prev, clips: [...prev.clips, fxClip] }));
       setSelectedClipId(fxClip.id);
       setRightPanelOpen(true);
