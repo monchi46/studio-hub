@@ -38,15 +38,13 @@ export class LiveDatamoshPipeline {
   private forceNextKeyFrame = true;
   private allowKeyFrame = true;
   private hasMoshed = false;
-  private recentDeltas: Uint8Array<ArrayBuffer>[] = [];
-  private lockedGlideBytes: Uint8Array<ArrayBuffer> | null = null;
-  private nextDecodeTs = 0;
-  private decoderErrorCount = 0;
+  private lastChunk: EncodedVideoChunk | null = null;
   private frameCounter = 0;
   private destroyed = false;
   private usingFallback = false;
   private fallback: FallbackBlockMosher | null = null;
   private mirrorX = false;
+  private digitalZoom = 1;
   private orientedCanvas: HTMLCanvasElement;
   private orientedCtx: CanvasRenderingContext2D;
 
@@ -57,7 +55,6 @@ export class LiveDatamoshPipeline {
     gliding: false,
     stretchFactor: 4,
   };
-  private digitalZoom = 1;
 
   public setDigitalZoom(z: number): void {
     this.digitalZoom = Math.max(1, Math.min(5, Number.isFinite(z) ? z : 1));
@@ -68,14 +65,23 @@ export class LiveDatamoshPipeline {
     const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
     if (!ctx) throw new Error("No se pudo inicializar el canvas de datamosh");
     this.ctx = ctx;
-    // H.264 exige dimensiones pares
-    this.width = Math.max(64, width - (width % 2));
-    this.height = Math.max(64, height - (height % 2));
+
+    // Asegurar dimensiones pares y dentro del nivel 3.1 de H.264 Constrained Baseline (`avc1.42E01F`, máx. 921.600 px)
+    let w = Math.max(64, width - (width % 2));
+    let h = Math.max(64, height - (height % 2));
+    const maxPixels = 1280 * 720;
+    if (w * h > maxPixels) {
+      const s = Math.sqrt(maxPixels / (w * h));
+      w = Math.max(64, Math.floor((w * s) / 2) * 2);
+      h = Math.max(64, Math.floor((h * s) / 2) * 2);
+    }
+    this.width = w;
+    this.height = h;
     this.canvas.width = this.width;
     this.canvas.height = this.height;
     this.mirrorX = mirrorX;
 
-    // Canvas intermedio SIEMPRE activo para orientar y recortar con cover centrado (evita giro/estirado iOS)
+    // Copia orientada a canvas antes de crear VideoFrame (exactamente como Supermosh Live para iOS)
     this.orientedCanvas = document.createElement("canvas");
     this.orientedCanvas.width = this.width;
     this.orientedCanvas.height = this.height;
@@ -90,16 +96,13 @@ export class LiveDatamoshPipeline {
         }
         frame.close();
       },
-      error: () => {
+      error: (err) => {
+        console.warn("[LiveDatamosh] decoder error:", err);
         if (this.destroyed) return;
-        this.decoderErrorCount++;
-        // Si el decoder software falla repetidamente al repetir/cortar P-frames, pasar a warp canvas sin verde ni congelación
-        if (this.decoderErrorCount >= 3) {
-          this.enableFallback();
-          return;
+        // Si el decoder se cerró por un error interno, recrearlo limpiamente sin caer a un efecto falso
+        if (!this.decoder || this.decoder.state === "closed") {
+          this.recreateDecoder();
         }
-        // Recrear el decoder con la configuración guardada y forzar keyframe limpio para nunca quedar cerrado/congelado
-        this.recreateDecoder();
       },
     });
   }
@@ -126,29 +129,11 @@ export class LiveDatamoshPipeline {
     this.needsKeyFrame = true;
     this.allowKeyFrame = true;
     this.forceNextKeyFrame = true;
-    this.lockedGlideBytes = null;
-  }
-
-  private decodeDeltaBytes(bytes: Uint8Array<ArrayBuffer>): void {
-    if (!this.decoder || this.decoder.state !== "configured" || this.destroyed) return;
-    this.nextDecodeTs += 33_333;
-    const cloned = new EncodedVideoChunk({
-      type: "delta",
-      timestamp: this.nextDecodeTs,
-      data: bytes,
-    });
-    this.decoder.decode(cloned);
+    this.lastChunk = null;
   }
 
   async init(): Promise<"webcodecs" | "fallback"> {
-    // En iOS/Safari, VideoToolbox solo expone H.264 y sigue inyectando residuales de autoexposición
-    // sobre fotogramas congelados aunque te quedes quieto; usar directo el motor de flujo óptico con puerta de quietud.
-    const isIOS =
-      typeof navigator !== "undefined" &&
-      (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
     if (
-      isIOS ||
       typeof VideoEncoder === "undefined" ||
       typeof VideoDecoder === "undefined" ||
       typeof VideoFrame === "undefined"
@@ -157,18 +142,11 @@ export class LiveDatamoshPipeline {
       return this.mode;
     }
 
-    const pixels = this.width * this.height;
-    const candidates =
-      pixels > 1920 * 1080
-        ? ["avc1.42E033", "avc1.420033", "avc1.42E02A", "avc1.42E028", "avc1.42E01F"]
-        : pixels > 1280 * 720
-          ? ["avc1.42E028", "avc1.420028", "avc1.42E02A", "avc1.42E01F", "avc1.42001F"]
-          : ["avc1.42E01F", "avc1.42001F", "avc1.42E028"];
-
+    // Mismo códec exacto que Supermosh Live: H.264 Constrained Baseline (`avc1.42E01F`)
+    const candidates = ["avc1.42E01F", "avc1.42001F", "avc1.42E028", "avc1.420028"];
     let chosenCodec: string | null = null;
     for (const codec of candidates) {
       try {
-        // Solo códec y tamaño (sin bitrate/framerate/latencyMode forzados)
         const sup = await VideoEncoder.isConfigSupported({
           codec,
           width: this.width,
@@ -179,7 +157,7 @@ export class LiveDatamoshPipeline {
           break;
         }
       } catch {
-        // probar siguiente perfil
+        /* probar siguiente perfil */
       }
     }
 
@@ -195,7 +173,6 @@ export class LiveDatamoshPipeline {
         output: (chunk, metadata) => {
           if (this.destroyed || !this.decoder) return;
           try {
-            // Configurar el decoder UNA SOLA VEZ (reconfigurarlo con cada metadata reseteaba y congelaba la imagen)
             if (metadata?.decoderConfig && !this.decoderConfigured) {
               this.savedDecoderConfig = metadata.decoderConfig;
               this.decoder.configure(metadata.decoderConfig);
@@ -206,9 +183,9 @@ export class LiveDatamoshPipeline {
             if (!this.decoderConfigured || this.decoder.state !== "configured") return;
             if (this.needsKeyFrame && chunk.type !== "key") return;
 
-            const anyControlActive =
+            const anyActive =
               this.controls.breaking || this.controls.stretching || this.controls.gliding;
-            if (anyControlActive) {
+            if (anyActive) {
               this.hasMoshed = true;
             }
 
@@ -216,76 +193,51 @@ export class LiveDatamoshPipeline {
               if (this.needsKeyFrame || this.allowKeyFrame) {
                 this.needsKeyFrame = false;
                 this.allowKeyFrame = false;
-                this.lockedGlideBytes = null;
-                this.recentDeltas = [];
-                this.nextDecodeTs = Math.max(this.nextDecodeTs + 33_333, chunk.timestamp);
+                this.lastChunk = null;
                 this.decoder.decode(chunk);
                 return;
               }
-              // Con mosh activo o acumulado, descartar I-frames automáticos para no limpiar la imagen
-              if (anyControlActive || this.hasMoshed) {
+              // Con mosh activo o acumulado, ignorar I-frames automáticos para no limpiar solo
+              if (anyActive || this.hasMoshed) {
                 return;
               }
             }
 
+            // Arquitectura directa de Supermosh Live (pasando el chunk real sin alterarlo):
             // 1. Cortar (Break): descartar chunks para retener el fotograma anterior
-            if (this.controls.breaking) {
+            if (this.controls.breaking) return;
+
+            // 2. Deslizar (Glide): repetir el último chunk real indefinidamente
+            if (this.controls.gliding && this.lastChunk) {
+              this.decoder.decode(this.lastChunk);
               return;
             }
 
-            const rawBytes = new Uint8Array(new ArrayBuffer(chunk.byteLength));
-            chunk.copyTo(rawBytes);
+            this.lastChunk = chunk;
 
-            // 2. Deslizar (Glide): repetir el delta con más movimiento reciente con timestamps monótonos
-            if (this.controls.gliding) {
-              if (!this.lockedGlideBytes) {
-                let best = rawBytes;
-                for (const d of this.recentDeltas) {
-                  if (d.byteLength > best.byteLength) best = d;
-                }
-                this.lockedGlideBytes = best;
-              }
-              this.decodeDeltaBytes(this.lockedGlideBytes);
-              return;
-            } else {
-              this.lockedGlideBytes = null;
-            }
-
-            if (chunk.type === "delta") {
-              if (this.recentDeltas.length >= 8) this.recentDeltas.shift();
-              this.recentDeltas.push(rawBytes);
-            }
-
-            // 3. Estirar (Stretch): decodificar el mismo P-frame N veces con timestamps monótonos
-            if (this.controls.stretching && chunk.type === "delta") {
+            // 3. Estirar (Stretch): decodificar el mismo chunk N veces seguidas
+            if (this.controls.stretching) {
               const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                this.decodeDeltaBytes(rawBytes);
+                this.decoder.decode(chunk);
               }
               return;
             }
 
-            // Nunca descartar P-frames por decodeQueueSize: romper la cadena P produce bloques rotos y plano verde
-            if (chunk.type === "delta") {
-              this.decodeDeltaBytes(rawBytes);
-            } else {
-              this.nextDecodeTs = Math.max(this.nextDecodeTs + 33_333, chunk.timestamp);
-              this.decoder.decode(chunk);
-            }
-          } catch {
-            this.decoderErrorCount++;
-            if (this.decoderErrorCount >= 3) {
-              this.enableFallback();
-            } else {
+            this.decoder.decode(chunk);
+          } catch (err) {
+            console.warn("[LiveDatamosh] decode chunk error:", err);
+            if (!this.decoder || this.decoder.state === "closed") {
               this.recreateDecoder();
             }
           }
         },
-        error: () => {
-          this.enableFallback();
+        error: (err) => {
+          console.warn("[LiveDatamosh] encoder error:", err);
         },
       });
 
+      // Configurar exactamente como Supermosh Live: solo codec, width y height
       this.encoder.configure({
         codec: chosenCodec,
         width: this.width,
@@ -320,14 +272,13 @@ export class LiveDatamoshPipeline {
     this.hasMoshed = false;
     this.allowKeyFrame = true;
     this.forceNextKeyFrame = true;
-    this.lockedGlideBytes = null;
-    this.recentDeltas = [];
+    this.lastChunk = null;
     if (this.fallback) {
       this.fallback.reset();
     }
   }
 
-  /** Copia siempre el origen al canvas orientado con recorte cover centrado (nunca estira ni gira en iOS) */
+  /** Copia siempre el origen al canvas orientado con recorte cover centrado + espejo frontal + zoom digital */
   private drawOrientedCover(source: HTMLVideoElement | HTMLCanvasElement): void {
     const srcW = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
     const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
@@ -356,7 +307,6 @@ export class LiveDatamoshPipeline {
       return;
     }
 
-    // Siempre pasar por drawImage orientado + cover antes de codificar o warpear
     this.drawOrientedCover(source);
 
     if (this.usingFallback && this.fallback) {
@@ -365,18 +315,19 @@ export class LiveDatamoshPipeline {
     }
 
     if (!this.encoder || this.encoder.state !== "configured") return;
-    if (this.encoder.encodeQueueSize > 0) return;
+    if (this.encoder.encodeQueueSize > 2) return;
 
     try {
       this.frameCounter++;
-      const ts = Math.round(performance.now() * 1000);
-      const vf = new VideoFrame(this.orientedCanvas, { timestamp: ts });
+      const vf = new VideoFrame(this.orientedCanvas, {
+        timestamp: performance.now() * 1000,
+      });
       const keyFrame = this.forceNextKeyFrame;
       this.forceNextKeyFrame = false;
       this.encoder.encode(vf, { keyFrame });
       vf.close();
     } catch {
-      this.enableFallback();
+      /* ignorar frame puntual */
     }
   }
 
