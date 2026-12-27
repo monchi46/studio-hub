@@ -49,10 +49,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_tauri_origins = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]
+_cors_origins = list(dict.fromkeys([*(settings.cors_origin_list or []), *_tauri_origins])) if settings.cors_origin_list else ["*"]
+
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list or ["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

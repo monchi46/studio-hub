@@ -528,3 +528,431 @@ export function drawTrackingOverlay(
 
   ctx.restore();
 }
+
+// ============================================================================
+// Motor TouchDesigner Blob Track TOP en vivo (funciona en pista de Efectos
+// sobre cualquier vídeo o foto, con 4 modos de detección, interior Invert/Zoom/
+// Threshold, fondo Gray/Dim, enlaces a vecinos más cercanos y etiquetas ID+XY)
+// ============================================================================
+
+export interface TouchDesignerTrackingOptions {
+  detectMode?: "movement" | "contrast" | "bright" | "dark";
+  insideMode?: "none" | "invert" | "threshold" | "zoom";
+  bgMode?: "original" | "gray" | "dim";
+  labelMode?: "id-xy" | "id" | "none";
+  linkMode?: "none" | "nearest" | "two" | "all";
+  sensitivity?: number; // 10..95
+  maxBoxes?: number; // 2..32
+  minSize?: number; // 1..15 (% ancho)
+  lineWidth?: number; // 1..4
+  smoothing?: number; // 0..90
+  color?: string;
+}
+
+interface LiveTdState {
+  w: number;
+  h: number;
+  sampleCanvas: HTMLCanvasElement;
+  sampleCtx: CanvasRenderingContext2D;
+  bgLuma: Float32Array;
+  hasBg: boolean;
+  tracks: ActiveTrack[];
+  nextId: number;
+  lastTimeSec: number;
+  lastKey: string;
+}
+
+const liveTdStates = new WeakMap<HTMLCanvasElement, LiveTdState>();
+
+function getLiveTdState(canvas: HTMLCanvasElement): LiveTdState {
+  const workW = 192;
+  const workH = Math.max(64, Math.round((canvas.height / Math.max(1, canvas.width)) * workW));
+  let st = liveTdStates.get(canvas);
+  if (!st || st.w !== workW || st.h !== workH) {
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = workW;
+    sampleCanvas.height = workH;
+    const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true })!;
+    st = {
+      w: workW,
+      h: workH,
+      sampleCanvas,
+      sampleCtx,
+      bgLuma: new Float32Array(workW * workH),
+      hasBg: false,
+      tracks: [],
+      nextId: 1,
+      lastTimeSec: -999,
+      lastKey: "",
+    };
+    liveTdStates.set(canvas, st);
+  }
+  return st;
+}
+
+export function applyTouchDesignerBlobTrack(
+  ctx: CanvasRenderingContext2D,
+  clipKey: string,
+  timeSec: number,
+  opts: TouchDesignerTrackingOptions = {}
+): void {
+  const cw = ctx.canvas.width;
+  const ch = ctx.canvas.height;
+  if (cw < 16 || ch < 16) return;
+
+  const detectMode = opts.detectMode ?? "contrast";
+  const insideMode = opts.insideMode ?? "none";
+  const bgMode = opts.bgMode ?? "original";
+  const labelMode = opts.labelMode ?? "id-xy";
+  const linkMode = opts.linkMode ?? "nearest";
+  const sensitivity = Math.max(10, Math.min(95, opts.sensitivity ?? 58));
+  const maxBoxes = Math.max(2, Math.min(32, Math.round(opts.maxBoxes ?? 12)));
+  const minSizePct = Math.max(1, Math.min(18, opts.minSize ?? 3));
+  const lineWidth = Math.max(1, Math.min(4, opts.lineWidth ?? 1.5));
+  const smoothing = Math.max(0, Math.min(92, opts.smoothing ?? 55));
+  const color = opts.color ?? "#ffffff";
+
+  const st = getLiveTdState(ctx.canvas);
+  const { w, h } = st;
+  st.sampleCtx.drawImage(ctx.canvas, 0, 0, w, h);
+  const rgba = st.sampleCtx.getImageData(0, 0, w, h).data;
+
+  const n = w * h;
+  const luma = new Float32Array(n);
+  let meanLuma = 0;
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const lv = rgba[j] * 0.299 + rgba[j + 1] * 0.587 + rgba[j + 2] * 0.114;
+    luma[i] = lv;
+    meanLuma += lv;
+  }
+  meanLuma /= Math.max(1, n);
+
+  const jumped = Math.abs(timeSec - st.lastTimeSec) > 0.7 || st.lastKey !== clipKey;
+  if (!st.hasBg || jumped) {
+    st.bgLuma.set(luma);
+    st.hasBg = true;
+    if (jumped) {
+      st.tracks = [];
+      st.nextId = 1;
+    }
+  }
+
+  // 1. Construir máscara binaria según el modo TouchDesigner
+  const mask = new Uint8Array(n);
+  const scoreMap = new Float32Array(n);
+  const thresh = Math.max(8, 110 - sensitivity * 1.05);
+
+  if (detectMode === "movement") {
+    for (let i = 0; i < n; i++) {
+      const diff = Math.abs(luma[i] - st.bgLuma[i]);
+      scoreMap[i] = diff;
+      if (diff > thresh * 0.55) mask[i] = 1;
+      // Fondo adaptativo (más lento donde hay movimiento, rápido donde está quieto)
+      const adapt = diff > thresh * 0.55 ? 0.04 : 0.22;
+      st.bgLuma[i] += (luma[i] - st.bgLuma[i]) * adapt;
+    }
+  } else if (detectMode === "bright") {
+    const cut = Math.max(25, 245 - sensitivity * 2.1);
+    for (let i = 0; i < n; i++) {
+      scoreMap[i] = luma[i];
+      if (luma[i] >= cut) mask[i] = 1;
+    }
+  } else if (detectMode === "dark") {
+    const cut = Math.min(230, 15 + sensitivity * 2.0);
+    for (let i = 0; i < n; i++) {
+      scoreMap[i] = 255 - luma[i];
+      if (luma[i] <= cut) mask[i] = 1;
+    }
+  } else {
+    // "contrast" (Stand Out): destaca objetos que contrastan con el entorno local y bordes
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        const gx = Math.abs(luma[idx + 1] - luma[idx - 1]);
+        const gy = Math.abs(luma[idx + w] - luma[idx - w]);
+        const dev = Math.abs(luma[idx] - meanLuma) * 0.72 + (gx + gy) * 0.65;
+        scoreMap[idx] = dev;
+        if (dev > thresh * 0.78) mask[idx] = 1;
+      }
+    }
+  }
+
+  // 2. Componentes conexas (BFS rápido) -> cajas candidatas
+  const visited = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  const rawBoxes: RawBox[] = [];
+  const minW = Math.max(3, Math.round((minSizePct / 100) * w));
+  const minH = Math.max(3, Math.round((minSizePct / 100) * h));
+  const maxArea = n * 0.65;
+
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      const startIdx = y * w + x;
+      if (!mask[startIdx] || visited[startIdx]) continue;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = startIdx;
+      visited[startIdx] = 1;
+
+      let minX = x;
+      let maxX = x;
+      let minY = y;
+      let maxY = y;
+      let area = 0;
+      let energySum = 0;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        area++;
+        energySum += scoreMap[cur];
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        const nbs = [
+          cx > 0 ? cur - 1 : -1,
+          cx + 1 < w ? cur + 1 : -1,
+          cy > 0 ? cur - w : -1,
+          cy + 1 < h ? cur + w : -1,
+        ];
+        for (const nb of nbs) {
+          if (nb >= 0 && mask[nb] && !visited[nb]) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+      }
+
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      if (bw < minW || bh < minH || area < 10 || area > maxArea) continue;
+
+      rawBoxes.push({
+        x: minX / w,
+        y: minY / h,
+        w: bw / w,
+        h: bh / h,
+        cx: (minX + bw * 0.5) / w,
+        cy: (minY + bh * 0.5) / h,
+        energy: Math.min(0.999, Math.max(0.01, energySum / Math.max(1, area * 255))),
+      });
+    }
+  }
+
+  rawBoxes.sort((a, b) => b.w * b.h - a.w * a.h);
+  const topRaw = rawBoxes.slice(0, maxBoxes);
+
+  // 3. Asociación con suavizado (glide) y persistencia (coasting)
+  const lerp = Math.max(0.08, 1 - smoothing / 100);
+  for (const tr of st.tracks) tr.matched = false;
+
+  for (const rb of topRaw) {
+    let best: ActiveTrack | null = null;
+    let bestDist = 0.22;
+    for (const tr of st.tracks) {
+      if (tr.matched) continue;
+      const d = Math.hypot(tr.x + tr.w * 0.5 - rb.cx, tr.y + tr.h * 0.5 - rb.cy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = tr;
+      }
+    }
+    if (best) {
+      best.matched = true;
+      best.missed = 0;
+      best.x += (rb.x - best.x) * lerp;
+      best.y += (rb.y - best.y) * lerp;
+      best.w += (rb.w - best.w) * lerp;
+      best.h += (rb.h - best.h) * lerp;
+      best.score = rb.energy;
+      best.alpha = Math.min(1, best.alpha + 0.28);
+    } else if (st.tracks.length < maxBoxes * 2) {
+      st.tracks.push({
+        id: st.nextId++,
+        x: rb.x,
+        y: rb.y,
+        w: rb.w,
+        h: rb.h,
+        score: rb.energy,
+        alpha: 0.45,
+        missed: 0,
+        matched: true,
+      });
+    }
+  }
+
+  st.tracks = st.tracks.filter((tr) => {
+    if (!tr.matched) {
+      tr.missed++;
+      tr.alpha = Math.max(0, tr.alpha - 0.16);
+    }
+    return tr.missed < 8 && tr.alpha > 0.04;
+  });
+
+  const visible = st.tracks.slice(0, maxBoxes);
+  st.lastTimeSec = timeSec;
+  st.lastKey = clipKey;
+
+  // Guardar copia limpia del frame original para efectos Inside (Invert / Zoom / Threshold)
+  let origCopy: HTMLCanvasElement | null = null;
+  if (insideMode !== "none" && visible.length > 0) {
+    origCopy = document.createElement("canvas");
+    origCopy.width = cw;
+    origCopy.height = ch;
+    origCopy.getContext("2d")?.drawImage(ctx.canvas, 0, 0);
+  }
+
+  // 4. Fondo opcional (Picture: Gray / Dimmed)
+  if (bgMode === "gray") {
+    ctx.save();
+    ctx.filter = "grayscale(1) contrast(1.08)";
+    ctx.drawImage(ctx.canvas, 0, 0);
+    ctx.restore();
+  } else if (bgMode === "dim") {
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,0.48)";
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.restore();
+  }
+
+  if (visible.length === 0) return;
+
+  // 5. Interior de cada caja (Inside: Invert / Threshold / Zoom Blob Effect)
+  if (origCopy && insideMode !== "none") {
+    for (const b of visible) {
+      const bx = Math.round(b.x * cw);
+      const by = Math.round(b.y * ch);
+      const bw = Math.max(6, Math.round(b.w * cw));
+      const bh = Math.max(6, Math.round(b.h * ch));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bx, by, bw, bh);
+      ctx.clip();
+      if (insideMode === "invert") {
+        ctx.filter = "invert(1) contrast(1.08)";
+        ctx.drawImage(origCopy, 0, 0);
+      } else if (insideMode === "threshold") {
+        ctx.filter = "grayscale(1) contrast(4.5) brightness(1.05)";
+        ctx.drawImage(origCopy, 0, 0);
+      } else if (insideMode === "zoom") {
+        const z = 1.65;
+        const cx = bx + bw * 0.5;
+        const cy = by + bh * 0.5;
+        ctx.drawImage(
+          origCopy,
+          cx - (bw * 0.5) / z,
+          cy - (bh * 0.5) / z,
+          bw / z,
+          bh / z,
+          bx,
+          by,
+          bw,
+          bh
+        );
+      }
+      ctx.restore();
+    }
+  }
+
+  // 6. Líneas de conexión entre blobs (Nearest / Two Nearest / All)
+  const strokePx = Math.max(1, (lineWidth * cw) / 720);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+
+  if (linkMode !== "none" && visible.length > 1) {
+    ctx.lineWidth = Math.max(1, strokePx * 0.72);
+    const drawn = new Set<string>();
+    for (let i = 0; i < visible.length; i++) {
+      const a = visible[i];
+      const ax = (a.x + a.w * 0.5) * cw;
+      const ay = (a.y + a.h * 0.5) * ch;
+
+      if (linkMode === "all") {
+        for (let j = i + 1; j < visible.length; j++) {
+          const b = visible[j];
+          const bx = (b.x + b.w * 0.5) * cw;
+          const by = (b.y + b.h * 0.5) * ch;
+          if (Math.hypot(bx - ax, by - ay) < Math.min(cw, ch) * 0.45) {
+            ctx.globalAlpha = Math.min(a.alpha, b.alpha) * 0.55;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(bx, by);
+            ctx.stroke();
+          }
+        }
+      } else {
+        const k = linkMode === "two" ? 2 : 1;
+        const dists: Array<{ j: number; d: number }> = [];
+        for (let j = 0; j < visible.length; j++) {
+          if (i === j) continue;
+          const b = visible[j];
+          const d = Math.hypot((b.x + b.w * 0.5) * cw - ax, (b.y + b.h * 0.5) * ch - ay);
+          dists.push({ j, d });
+        }
+        dists.sort((u, v) => u.d - v.d);
+        for (const item of dists.slice(0, k)) {
+          const key = i < item.j ? `${i}-${item.j}` : `${item.j}-${i}`;
+          if (drawn.has(key)) continue;
+          drawn.add(key);
+          const b = visible[item.j];
+          ctx.globalAlpha = Math.min(a.alpha, b.alpha) * 0.65;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo((b.x + b.w * 0.5) * cw, (b.y + b.h * 0.5) * ch);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  // 7. Cajas finas + etiquetas ID / coordenadas estilo TouchDesigner
+  const fontSize = Math.max(10, Math.round(cw * 0.0155));
+  ctx.lineWidth = strokePx;
+  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.textAlign = "left";
+
+  for (const b of visible) {
+    const bx = b.x * cw;
+    const by = b.y * ch;
+    const bw = b.w * cw;
+    const bh = b.h * ch;
+    const cxNorm = (b.x + b.w * 0.5).toFixed(2);
+    const cyNorm = (b.y + b.h * 0.5).toFixed(2);
+
+    ctx.globalAlpha = b.alpha * 0.95;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    // Pequeña cruz en el centroide
+    const midX = bx + bw * 0.5;
+    const midY = by + bh * 0.5;
+    const cross = Math.max(3, fontSize * 0.3);
+    ctx.beginPath();
+    ctx.moveTo(midX - cross, midY);
+    ctx.lineTo(midX + cross, midY);
+    ctx.moveTo(midX, midY - cross);
+    ctx.lineTo(midX, midY + cross);
+    ctx.stroke();
+
+    if (labelMode !== "none") {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.85)";
+      ctx.shadowBlur = 3;
+      ctx.textBaseline = "bottom";
+      ctx.fillText(`#${String(b.id).padStart(2, "0")}`, bx, Math.max(fontSize + 2, by - 3));
+      if (labelMode === "id-xy") {
+        ctx.textBaseline = "top";
+        ctx.globalAlpha = b.alpha * 0.78;
+        ctx.fillText(`${cxNorm}, ${cyNorm}`, bx, Math.min(ch - fontSize - 2, by + bh + 3));
+      }
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+

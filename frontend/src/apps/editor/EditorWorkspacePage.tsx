@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Diamond,
   Download,
   Film,
   FolderPlus,
@@ -19,6 +20,8 @@ import {
   Magnet,
   MousePointer2,
   Music,
+  PanelLeft,
+  PanelRight,
   Pause,
   Play,
   Plus,
@@ -34,6 +37,7 @@ import {
   Undo2,
   Upload,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { fetchBeatProjectDetail, fetchBeatProjects } from "../../lib/api";
@@ -42,13 +46,9 @@ import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
 import { DatamoshLiveModal } from "./DatamoshLiveModal";
+import { isMonchiEditorDesktop, reverseVideoNativeDesktop } from "./desktopBridge";
+import { EffectPreviewThumb, getEffectDescription } from "./EffectPreviewCard";
 import { precomputeDepthMaps, precomputePersonMasks } from "./heavyEffectsEngine";
-import {
-  DEFAULT_TRACKING_SETTINGS,
-  precomputeClipTracking,
-  trackingSettingsKey,
-  type TrackingSettings,
-} from "./trackingEngine";
 import {
   buildReversedVideoStrip,
   decodeBlobToAudioBuffer,
@@ -64,9 +64,11 @@ import {
   changeClipSpeed,
   closeTrackGaps,
   createClipFromMedia,
+  createEffectClip,
   createEmptyProject,
   createTextClip,
   duplicateClip,
+  evalEffectKeyframes,
   formatTimecode,
   getBarDuration,
   getCutPoints,
@@ -77,6 +79,7 @@ import {
   splitClipAt,
   type AspectRatio,
   type BgMode,
+  type DatamoshTimelineMode,
   type EditorProject,
   type EffectKind,
   type FitMode,
@@ -85,6 +88,11 @@ import {
   type TextPos,
   type TextSize,
   type TimelineClip,
+  type TrackingBgMode,
+  type TrackingDetectMode,
+  type TrackingInsideMode,
+  type TrackingLabelMode,
+  type TrackingLinkMode,
   type TransitionKind,
 } from "./model";
 import {
@@ -199,6 +207,9 @@ export function EditorWorkspacePage() {
   const [isMobileView, setIsMobileView] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth <= 900 : false
   );
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [videoTrackCount, setVideoTrackCount] = useState(2);
   const [railTab, setRailTab] = useState<RailTab>("media");
   const [mediaSourceTab, setMediaSourceTab] = useState<MediaSourceTab>("device");
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
@@ -223,7 +234,7 @@ export function EditorWorkspacePage() {
   // Export modal + long task overlay + Datamosh live studio
   const [datamoshOpen, setDatamoshOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
-  const [exportRes, setExportRes] = useState<"1080p" | "720p">("1080p");
+  const [exportRes, setExportRes] = useState<"720p" | "1080p" | "4k">("1080p");
   const [exportDone, setExportDone] = useState<{
     url: string;
     filename: string;
@@ -234,8 +245,9 @@ export function EditorWorkspacePage() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [busyTask, setBusyTask] = useState<BusyTask | null>(null);
 
-  // Refs for media sources, canvas, timeline scroll, and Web Audio playback
+  // Refs for media sources, canvas, timeline scroll, playhead DOM, and Web Audio playback
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playheadElRef = useRef<HTMLDivElement | null>(null);
   const videoPoolRef = useRef<HTMLDivElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -468,67 +480,68 @@ export function EditorWorkspacePage() {
     [project, selectedClipId]
   );
 
-  // Sync active <video> element(s) for smooth playback or scrubbing
+  // Sync ALL active <video> elements (multi-track V1, V2, V3...) for smooth playback or scrubbing
   const syncActiveVideo = useCallback((t: number, playing: boolean) => {
     const proj = projectRef.current;
     if (!proj) return;
-    const activeVidClip = proj.clips.find(
-      (c) => c.track === "video" && t >= c.start && t < c.start + c.duration
+    const activeVidClips = proj.clips.filter(
+      (c) => c.track === "video" && !c.reversed && t >= c.start && t < c.start + c.duration
     );
-    const activeMediaId =
-      activeVidClip && !activeVidClip.reversed ? activeVidClip.mediaId : undefined;
+    const activeMediaIds = new Set(
+      activeVidClips.map((c) => c.mediaId).filter((id): id is string => Boolean(id))
+    );
 
     for (const [mid, vid] of sourcesRef.current.videos.entries()) {
-      if (mid !== activeMediaId) {
+      if (!activeMediaIds.has(mid)) {
         if (!vid.paused) vid.pause();
         vid.muted = true;
       }
     }
 
-    if (activeVidClip && activeMediaId) {
-      const vid = sourcesRef.current.videos.get(activeMediaId);
-      if (vid) {
-        const srcTime = Math.max(
-          0,
-          Math.min(
-            Math.max(0, (vid.duration || 0) - 0.02),
-            activeVidClip.trimStart + (t - activeVidClip.start) * (activeVidClip.speed || 1)
-          )
-        );
+    for (const activeVidClip of activeVidClips) {
+      if (!activeVidClip.mediaId) continue;
+      const vid = sourcesRef.current.videos.get(activeVidClip.mediaId);
+      if (!vid) continue;
 
-        if (playing) {
-          const targetRate = activeVidClip.speed || 1;
-          if (Math.abs(vid.playbackRate - targetRate) > 0.01) {
-            vid.playbackRate = targetRate;
-          }
-          // Si Web Audio no decodificó el audio de este vídeo, usar el audio nativo del <video>
-          const hasWebAudio = audioBuffersRef.current.has(activeMediaId);
-          vid.muted = hasWebAudio || activeVidClip.volume <= 0.01;
-          vid.volume = Math.max(0, Math.min(1, activeVidClip.volume));
+      const srcTime = Math.max(
+        0,
+        Math.min(
+          Math.max(0, (vid.duration || 0) - 0.02),
+          activeVidClip.trimStart + (t - activeVidClip.start) * (activeVidClip.speed || 1)
+        )
+      );
 
-          if (Math.abs(vid.currentTime - srcTime) > 0.32) {
-            try {
-              vid.currentTime = srcTime;
-            } catch {
-              // ignore
-            }
+      if (playing) {
+        const targetRate = activeVidClip.speed || 1;
+        if (Math.abs(vid.playbackRate - targetRate) > 0.01) {
+          vid.playbackRate = targetRate;
+        }
+        const hasWebAudio = audioBuffersRef.current.has(activeVidClip.mediaId);
+        vid.muted = hasWebAudio || Boolean(activeVidClip.muted) || activeVidClip.volume <= 0.01;
+        vid.volume = Math.max(0, Math.min(1, activeVidClip.volume));
+
+        if (Math.abs(vid.currentTime - srcTime) > 0.35 && !vid.seeking) {
+          try {
+            vid.currentTime = srcTime;
+          } catch {
+            // ignore
           }
-          if (vid.paused) {
-            void vid.play().catch(() => {
-              // Si Safari bloquea audio nativo sin mute, reintentar en mute para que al menos el vídeo reproduzca
-              vid.muted = true;
-              void vid.play().catch(() => undefined);
-            });
-          }
-        } else {
-          if (!vid.paused) vid.pause();
-          vid.muted = true;
-          if (Math.abs(vid.currentTime - srcTime) > 0.04) {
-            try {
-              vid.currentTime = srcTime;
-            } catch {
-              // ignore
-            }
+        }
+        if (vid.paused) {
+          void vid.play().catch(() => {
+            vid.muted = true;
+            void vid.play().catch(() => undefined);
+          });
+        }
+      } else {
+        if (!vid.paused) vid.pause();
+        vid.muted = true;
+        // Evitar cancelar seeks en curso durante scrubbing rápido para que los frames decodifiquen de verdad
+        if (Math.abs(vid.currentTime - srcTime) > 0.04 && !vid.seeking) {
+          try {
+            vid.currentTime = srcTime;
+          } catch {
+            // ignore
           }
         }
       }
@@ -542,7 +555,6 @@ export function EditorWorkspacePage() {
       const proj = projectRef.current;
       if (!canvas || !proj) return;
       const dims = ASPECT_DIMENSIONS[proj.aspectRatio];
-      // Preview canvas at half-res (540p) for ultra-smooth 60fps on iPhone
       const pw = Math.round(dims.w / 2);
       const ph = Math.round(dims.h / 2);
       if (canvas.width !== pw || canvas.height !== ph) {
@@ -609,7 +621,7 @@ export function EditorWorkspacePage() {
     [isMobileView, pxPerSec]
   );
 
-  // Start real playback (canvas + active <video> + synced Web Audio clips)
+  // Start real playback (canvas + active <video> + synced Web Audio clips + 60fps DOM playhead)
   const startPlayback = useCallback(() => {
     const proj = projectRef.current;
     if (!proj) return;
@@ -624,12 +636,10 @@ export function EditorWorkspacePage() {
     setPlayhead(startAt);
     playheadRef.current = startAt;
 
-    // Iniciar vídeo activo dentro del gesto directo del usuario (obligatorio en iOS Safari)
     isPlayingRef.current = true;
     setIsPlaying(true);
     syncActiveVideo(startAt, true);
 
-    // Schedule Web Audio clips
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -642,7 +652,14 @@ export function EditorWorkspacePage() {
       const baseWhen = ctx.currentTime + 0.03;
 
       for (const clip of proj.clips) {
-        if (clip.track === "text" || !clip.mediaId || clip.volume <= 0.001) continue;
+        if (
+          clip.track === "text" ||
+          clip.track === "effect" ||
+          !clip.mediaId ||
+          clip.muted ||
+          clip.volume <= 0.001
+        )
+          continue;
         const clipEnd = clip.start + clip.duration;
         if (clipEnd <= startAt) continue;
 
@@ -675,22 +692,7 @@ export function EditorWorkspacePage() {
         const playDur = Math.max(0.02, remainTimeline * (clip.speed || 1));
 
         const whenStart = baseWhen + delayFromNow;
-        const whenEnd = whenStart + remainTimeline;
-        if (clip.fadeIn > 0.01 && alreadyIntoClip < clip.fadeIn) {
-          const frac = alreadyIntoClip / clip.fadeIn;
-          gain.gain.setValueAtTime(Math.max(0.0001, targetVol * frac), whenStart);
-          gain.gain.linearRampToValueAtTime(
-            targetVol,
-            Math.min(whenEnd, whenStart + (clip.fadeIn - alreadyIntoClip))
-          );
-        } else {
-          gain.gain.setValueAtTime(targetVol, whenStart);
-        }
-        if (clip.fadeOut > 0.01 && remainTimeline > 0.02) {
-          const fadeOutStart = Math.max(whenStart, whenEnd - clip.fadeOut);
-          gain.gain.setValueAtTime(targetVol, fadeOutStart);
-          gain.gain.linearRampToValueAtTime(0.0001, whenEnd);
-        }
+        gain.gain.setValueAtTime(targetVol, whenStart);
 
         try {
           src.start(whenStart, offsetInSource, Math.min(buf.duration - offsetInSource, playDur));
@@ -703,27 +705,41 @@ export function EditorWorkspacePage() {
 
     playStartWallRef.current = performance.now();
     playStartSecRef.current = startAt;
+    let lastReactSync = 0;
 
     const tick = (now: number) => {
       if (!isPlayingRef.current) return;
       const elapsed = (now - playStartWallRef.current) / 1000;
       const t = playStartSecRef.current + elapsed;
+      const headOffset = isMobileView ? MOBILE_HEAD_PX : DESKTOP_HEAD_PX;
+
       if (t >= dur) {
-        setPlayhead(dur);
         playheadRef.current = dur;
+        if (playheadElRef.current) {
+          playheadElRef.current.style.left = `${headOffset + dur * pxPerSec}px`;
+        }
+        setPlayhead(dur);
         stopPlayback();
         paintPreviewAt(dur);
         syncMobileScrollToTime(dur);
         return;
       }
-      setPlayhead(t);
+
       playheadRef.current = t;
+      // Mover el deslizador directo en el DOM a 60fps sin ahogar a React
+      if (playheadElRef.current) {
+        playheadElRef.current.style.left = `${headOffset + t * pxPerSec}px`;
+      }
+      if (now - lastReactSync >= 66) {
+        lastReactSync = now;
+        setPlayhead(t);
+      }
       paintPreviewAt(t);
       syncMobileScrollToTime(t);
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-  }, [paintPreviewAt, showToast, stopPlayback, syncActiveVideo, syncMobileScrollToTime]);
+  }, [isMobileView, paintPreviewAt, pxPerSec, showToast, stopPlayback, syncActiveVideo, syncMobileScrollToTime]);
 
   const togglePlay = useCallback(() => {
     if (isPlayingRef.current) stopPlayback();
@@ -924,10 +940,10 @@ export function EditorWorkspacePage() {
     }
   }
 
-  // Toggle Reverse on a clip (builds real reversed video strip & audio buffer in background)
+  // Toggle Reverse on a clip (FFmpeg nativo en escritorio, o tira de fotogramas DOM-mounted en web)
   const handleToggleReverse = useCallback(
     async (clip: TimelineClip) => {
-      if (clip.track === "text" || !clip.mediaId) return;
+      if (clip.track === "text" || clip.track === "effect" || !clip.mediaId) return;
       const nextRev = !clip.reversed;
       if (!nextRev) {
         commitProject((prev) => ({
@@ -938,41 +954,84 @@ export function EditorWorkspacePage() {
         return;
       }
 
-      const asset = projectRef.current?.media.find((m) => m.id === clip.mediaId);
+      const proj = projectRef.current;
+      const asset = proj?.media.find((m) => m.id === clip.mediaId);
       const blob = blobsRef.current.get(clip.mediaId);
-      if (!asset || !blob) {
+      if (!proj || !asset || !blob) {
         showToast("Falta el archivo original para calcular la reversa");
         return;
       }
 
-      if (asset.kind === "video" && !sourcesRef.current.reversedFrames.has(asset.id)) {
-        const ac = new AbortController();
-        setBusyTask({
-          title: "Preparando reversa",
-          stage: "Invirtiendo fotogramas del clip…",
-          progress: 5,
-          showCat: true,
-          abortController: ac,
-        });
-        try {
-          const strip = await buildReversedVideoStrip(blob, {
-            onProgress: (p) =>
-              setBusyTask((b) =>
-                b ? { ...b, progress: p, stage: `Invirtiendo fotogramas (${p}%)…` } : b
-              ),
-            signal: ac.signal,
+      if (asset.kind === "video") {
+        // En la app de escritorio Windows, invertir con FFmpeg nativo (60fps real, audio invertido)
+        if (isMonchiEditorDesktop()) {
+          const ac = new AbortController();
+          setBusyTask({
+            title: "Invirtiendo vídeo (FFmpeg)",
+            stage: "Generando clip en reversa a máxima calidad…",
+            progress: 35,
+            showCat: true,
+            abortController: ac,
           });
-          sourcesRef.current.reversedFrames.set(asset.id, strip);
-        } catch (err) {
-          setBusyTask(null);
-          if ((err as Error)?.name === "AbortError") {
-            showToast("Reversa cancelada");
-          } else {
-            showToast(err instanceof Error ? err.message : "No se pudo invertir el vídeo");
+          try {
+            const revBlob = await reverseVideoNativeDesktop(blob);
+            if (revBlob && !ac.signal.aborted) {
+              const { asset: revAsset, audioBuffer } = await probeMediaFile(
+                revBlob,
+                `${asset.name.replace(/\.[^.]+$/, "")}_rev.mp4`,
+                "device"
+              );
+              await saveMediaBlob(proj.id, revAsset.id, revBlob);
+              await hydrateMediaBlob(revAsset, revBlob);
+              if (audioBuffer) audioBuffersRef.current.set(revAsset.id, audioBuffer);
+              commitProject((prev) => ({
+                ...prev,
+                media: [...prev.media, revAsset],
+                clips: prev.clips.map((c) =>
+                  c.id === clip.id
+                    ? { ...c, mediaId: revAsset.id, reversed: false, label: `${c.label} (REV)` }
+                    : c
+                ),
+              }));
+              setBusyTask(null);
+              showToast("Vídeo invertido con FFmpeg");
+              return;
+            }
+          } catch {
+            // Si FFmpeg falla por cualquier motivo, cae automáticamente al motor de frames
           }
-          return;
+          setBusyTask(null);
         }
-        setBusyTask(null);
+
+        if (!sourcesRef.current.reversedFrames.has(asset.id)) {
+          const ac = new AbortController();
+          setBusyTask({
+            title: "Preparando reversa",
+            stage: "Invirtiendo fotogramas del clip…",
+            progress: 5,
+            showCat: true,
+            abortController: ac,
+          });
+          try {
+            const strip = await buildReversedVideoStrip(blob, {
+              onProgress: (p) =>
+                setBusyTask((b) =>
+                  b ? { ...b, progress: p, stage: `Invirtiendo fotogramas (${p}%)…` } : b
+                ),
+              signal: ac.signal,
+            });
+            sourcesRef.current.reversedFrames.set(asset.id, strip);
+          } catch (err) {
+            setBusyTask(null);
+            if ((err as Error)?.name === "AbortError") {
+              showToast("Reversa cancelada");
+            } else {
+              showToast(err instanceof Error ? err.message : "No se pudo invertir el vídeo");
+            }
+            return;
+          }
+          setBusyTask(null);
+        }
       }
 
       const baseAudio = audioBuffersRef.current.get(asset.id);
@@ -986,72 +1045,7 @@ export function EditorWorkspacePage() {
       }));
       showToast("Reversa activada");
     },
-    [commitProject, showToast]
-  );
-
-  const ensureTrackingForClip = useCallback(
-    async (clip: TimelineClip, override?: Partial<TrackingSettings>) => {
-      if (!clip.mediaId) return;
-      const asset = projectRef.current?.media.find((m) => m.id === clip.mediaId);
-      const blob = blobsRef.current.get(clip.mediaId);
-      if (!asset || !blob) {
-        showToast("Falta el archivo original para calcular Tracking");
-        return;
-      }
-      if (asset.kind !== "video") {
-        showToast("Tracking necesita un clip de vídeo con movimiento");
-        return;
-      }
-      const cfg: Partial<TrackingSettings> = {
-        sensitivity: override?.sensitivity ?? clip.trackingSensitivity ?? DEFAULT_TRACKING_SETTINGS.sensitivity,
-        maxBoxes: override?.maxBoxes ?? clip.trackingMaxBoxes ?? DEFAULT_TRACKING_SETTINGS.maxBoxes,
-        minSize: override?.minSize ?? clip.trackingMinSize ?? DEFAULT_TRACKING_SETTINGS.minSize,
-      };
-      const wantKey = trackingSettingsKey(cfg);
-      const cached = sourcesRef.current.trackingData?.get(asset.id);
-      if (cached && cached.settingsKey === wantKey) return;
-
-      const ac = new AbortController();
-      setBusyTask({
-        title: "Calculando Tracking",
-        stage: "Detectando movimiento real del vídeo…",
-        progress: 4,
-        showCat: true,
-        abortController: ac,
-      });
-      try {
-        const data = await precomputeClipTracking(
-          blob,
-          asset.id,
-          asset.duration || clip.sourceDuration || 5,
-          cfg,
-          (p) =>
-            setBusyTask((b) =>
-              b ? { ...b, progress: p, stage: `Analizando movimiento (${p}%)…` } : b
-            ),
-          ac.signal
-        );
-        if (!sourcesRef.current.trackingData) sourcesRef.current.trackingData = new Map();
-        sourcesRef.current.trackingData.set(asset.id, data);
-        setBusyTask(null);
-        // Redibujar fotograma actual inmediatamente
-        const canvas = previewCanvasRef.current;
-        const proj = projectRef.current;
-        if (canvas && proj) {
-          const ctx = canvas.getContext("2d");
-          if (ctx) renderEditorFrame(ctx, proj, sourcesRef.current, playheadRef.current);
-        }
-        showToast("Tracking calculado sobre el vídeo");
-      } catch (err) {
-        setBusyTask(null);
-        if ((err as Error)?.name === "AbortError") {
-          showToast("Tracking cancelado");
-        } else {
-          showToast(err instanceof Error ? err.message : "No se pudo calcular Tracking");
-        }
-      }
-    },
-    [showToast]
+    [commitProject, hydrateMediaBlob, showToast]
   );
 
   const ensurePersonMasksForClip = useCallback(
@@ -1149,28 +1143,167 @@ export function EditorWorkspacePage() {
   );
 
   const handleSelectEffect = useCallback(
-    (effect: EffectKind) => {
-      const clip = projectRef.current?.clips.find((c) => c.id === selectedClipId);
-      if (!clip || clip.track !== "video") return;
-      const patch: Partial<TimelineClip> = { effect };
-      if (effect === "pixel-person" && clip.effectVariant === undefined) {
-        patch.effectVariant = true; // pulso al BPM activado por defecto
+    (effect: EffectKind, forceAddTrack = false) => {
+      const proj = projectRef.current;
+      if (!proj) return;
+      const meta = EFFECTS.find((e) => e.id === effect);
+      const label = meta?.label ?? effect;
+      const sel = proj.clips.find((c) => c.id === selectedClipId);
+
+      // Si hay un bloque de la pista de Efectos seleccionado (y no forzamos nuevo), cambiarle el tipo
+      if (!forceAddTrack && sel && sel.track === "effect") {
+        if (effect === "none") {
+          commitProject((prev) => ({
+            ...prev,
+            clips: prev.clips.filter((c) => c.id !== sel.id),
+          }));
+          setSelectedClipId(null);
+          showToast("Bloque de efecto eliminado");
+          return;
+        }
+        commitProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) => (c.id === sel.id ? { ...c, effect, label } : c)),
+        }));
+        showToast(`Efecto cambiado a ${label}`);
+        return;
       }
-      commitProject((prev) => ({
-        ...prev,
-        clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)),
-      }));
-      const nextClip = { ...clip, ...patch };
-      if (effect === "tracking") {
-        void ensureTrackingForClip(nextClip);
-      } else if (effect === "pixel-person") {
-        void ensurePersonMasksForClip(nextClip);
-      } else if (effect === "depth") {
-        void ensureDepthForClip(nextClip);
+
+      if (effect === "none") {
+        if (sel && sel.track === "video") {
+          commitProject((prev) => ({
+            ...prev,
+            clips: prev.clips.map((c) => (c.id === sel.id ? { ...c, effect: "none" } : c)),
+          }));
+        }
+        return;
+      }
+
+      // Estilo CapCut: añadir un bloque movible y recortable en la pista de Efectos en el cursor
+      const dur = Math.min(4, Math.max(1.5, getProjectDuration(proj.clips) - playheadRef.current || 3.5));
+      const fxClip = createEffectClip(effect, label, playheadRef.current, dur);
+      if (effect === "pixel-person") fxClip.effectVariant = true;
+      commitProject((prev) => ({ ...prev, clips: [...prev.clips, fxClip] }));
+      setSelectedClipId(fxClip.id);
+      setRightPanelOpen(true);
+      showToast(`Efecto «${label}» añadido a la pista de Efectos`);
+
+      // Precalcular máscaras/profundidad sobre el vídeo activo si es necesario
+      const baseVid = proj.clips.find(
+        (c) =>
+          c.track === "video" &&
+          playheadRef.current >= c.start &&
+          playheadRef.current < c.start + c.duration
+      );
+      if (baseVid) {
+        if (effect === "pixel-person") void ensurePersonMasksForClip(baseVid);
+        else if (effect === "depth") void ensureDepthForClip(baseVid);
       }
     },
-    [selectedClipId, commitProject, ensureTrackingForClip, ensurePersonMasksForClip, ensureDepthForClip]
+    [selectedClipId, commitProject, ensurePersonMasksForClip, ensureDepthForClip, showToast]
   );
+
+  const handleAddEffectKeyframe = useCallback(() => {
+    const proj = projectRef.current;
+    if (!proj || !selectedClipId) return;
+    const clip = proj.clips.find((c) => c.id === selectedClipId);
+    if (!clip || (clip.track !== "effect" && clip.effect === "none")) return;
+    const rel = Math.max(0, Math.min(clip.duration, playheadRef.current - clip.start));
+    const cur = evalEffectKeyframes(clip, rel);
+    const existing = clip.effectKeyframes ?? [];
+    const filtered = existing.filter((k) => Math.abs(k.time - rel) > 0.08);
+    const nextKfs = [
+      ...filtered,
+      {
+        time: Number(rel.toFixed(2)),
+        intensity: clip.effectIntensity ?? cur.intensity,
+        paramB: clip.effectParamB ?? cur.paramB,
+      },
+    ].sort((a, b) => a.time - b.time);
+    commitProject((prev) => ({
+      ...prev,
+      clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, effectKeyframes: nextKfs } : c)),
+    }));
+    showToast(`Keyframe guardado en ${rel.toFixed(1)}s`);
+  }, [commitProject, selectedClipId, showToast]);
+
+  const startPreviewTransformDrag = (
+    e: ReactPointerEvent,
+    clip: TimelineClip,
+    mode: "move" | "scale"
+  ) => {
+    e.stopPropagation();
+    const canvas = previewCanvasRef.current;
+    const proj = projectRef.current;
+    if (!canvas || !proj) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+
+    const targetEl = e.currentTarget as HTMLElement;
+    try {
+      targetEl.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = clip.posX ?? 0;
+    const origY = clip.posY ?? 0;
+    const origScale = clip.scale ?? 1;
+    const snapBefore = proj;
+    let moved = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+
+      if (mode === "move") {
+        let nx = Math.max(-1, Math.min(1, origX + dx / rect.width));
+        let ny = Math.max(-1, Math.min(1, origY + dy / rect.height));
+        if (Math.abs(nx) < 0.025) nx = 0;
+        if (Math.abs(ny) < 0.025) ny = 0;
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                clips: prev.clips.map((c) =>
+                  c.id === clip.id ? { ...c, posX: nx, posY: ny } : c
+                ),
+              }
+            : prev
+        );
+      } else {
+        const delta = (dx + dy) / Math.max(120, rect.width);
+        const nextScale = Math.max(0.15, Math.min(3, origScale + delta * 1.6));
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                clips: prev.clips.map((c) =>
+                  c.id === clip.id ? { ...c, scale: Number(nextScale.toFixed(2)) } : c
+                ),
+              }
+            : prev
+        );
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (moved) {
+        setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapBefore]);
+        setRedoStack([]);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
 
   // Clip actions
   const handleSplitAtPlayhead = useCallback(() => {
@@ -1576,10 +1709,18 @@ export function EditorWorkspacePage() {
 
   const startPlayheadDrag = (e: ReactPointerEvent, jumpToClick: boolean) => {
     e.stopPropagation();
+    e.preventDefault();
     const sc = timelineScrollRef.current;
     if (!sc) return;
     stopPlayback();
     setIsScrubbingPlayhead(true);
+
+    const targetEl = e.currentTarget as HTMLElement;
+    try {
+      targetEl.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
 
     const calcTimeFromClientX = (clientX: number) => {
       const rect = sc.getBoundingClientRect();
@@ -1588,20 +1729,27 @@ export function EditorWorkspacePage() {
       return Math.max(0, Math.min(maxT > 0 ? maxT : timelineEndSec, x / pxPerSec));
     };
 
+    const applyScrubTime = (t: number) => {
+      playheadRef.current = t;
+      if (playheadElRef.current) {
+        playheadElRef.current.style.left = `${headPx + t * pxPerSec}px`;
+      }
+      setPlayhead(t);
+      paintPreviewAt(t);
+    };
+
     if (jumpToClick) {
-      const t0 = calcTimeFromClientX(e.clientX);
-      setPlayhead(t0);
-      playheadRef.current = t0;
+      applyScrubTime(calcTimeFromClientX(e.clientX));
     }
 
     const onMove = (ev: PointerEvent) => {
-      const t = calcTimeFromClientX(ev.clientX);
-      setPlayhead(t);
-      playheadRef.current = t;
+      applyScrubTime(calcTimeFromClientX(ev.clientX));
     };
 
     const onUp = () => {
       setIsScrubbingPlayhead(false);
+      // Forzar seek exacto al soltar para mostrar el fotograma final nítido
+      paintPreviewAt(playheadRef.current);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -2132,9 +2280,420 @@ export function EditorWorkspacePage() {
       );
     }
 
-    // Video / Image / Audio Clip Inspector
+    // Effect Track Block Inspector (CapCut-style automatizable + TouchDesigner params)
+    if (selectedClip.track === "effect") {
+      const kfs = selectedClip.effectKeyframes ?? [];
+      const shUi = SHADER_EFFECT_UI[selectedClip.effect];
+      return (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 truncate text-[13px] font-bold text-[#f5c518]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              {selectedClip.label}
+            </span>
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              className="text-[11.5px] font-semibold text-[#ff453a] hover:underline"
+            >
+              Quitar
+            </button>
+          </div>
+
+          {/* Automatización por Keyframes */}
+          <details className="ed-acc" open>
+            <summary>Automatización (Keyframes)</summary>
+            <div className="ed-acc-body">
+              <button
+                type="button"
+                onClick={handleAddEffectKeyframe}
+                className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-full bg-[#f5c518] px-3 text-[11.5px] font-bold text-black hover:bg-[#ffd542]"
+              >
+                <Diamond className="h-3.5 w-3.5" />
+                <span>Guardar keyframe en el cursor</span>
+              </button>
+              {kfs.length === 0 ? (
+                <p className="text-[11px] text-[var(--label-3)]">
+                  Mueve el cursor dentro del bloque, cambia la intensidad y pulsa guardar para automatizar el efecto.
+                </p>
+              ) : (
+                <div className="space-y-1">
+                  {kfs.map((kf, idx) => (
+                    <div
+                      key={`${kf.time}-${idx}`}
+                      className="flex items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 py-1 text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = selectedClip.start + kf.time;
+                          setPlayhead(target);
+                          playheadRef.current = target;
+                          paintPreviewAt(target);
+                        }}
+                        className="font-mono text-[#f5c518] hover:underline"
+                      >
+                        {kf.time.toFixed(1)}s · {kf.intensity}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelectedClip({
+                            effectKeyframes: kfs.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="text-[var(--label-3)] hover:text-[#ff453a]"
+                        aria-label="Borrar keyframe"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </details>
+
+          {/* Parámetros de Datamosh */}
+          {selectedClip.effect === "datamosh" && (
+            <details className="ed-acc" open>
+              <summary>Datamosh</summary>
+              <div className="ed-acc-body">
+                <span className="text-[11px] text-[var(--label-2)]">Modo</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: "stretch", label: "Estirar" },
+                      { id: "glide", label: "Deslizar" },
+                      { id: "break", label: "Congelar" },
+                    ] as Array<{ id: DatamoshTimelineMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => updateSelectedClip({ datamoshMode: m.id })}
+                      className={`min-h-[32px] rounded-[8px] border text-[11px] font-semibold ${
+                        (selectedClip.datamoshMode ?? "stretch") === m.id
+                          ? "border-[#f5c518] bg-[#f5c518] text-black"
+                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>Fuerza</span>
+                    <span className="font-mono">{selectedClip.effectIntensity ?? 65}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={selectedClip.effectIntensity ?? 65}
+                    onChange={(e) =>
+                      updateSelectedClip({ effectIntensity: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-[#f5c518]"
+                  />
+                </div>
+              </div>
+            </details>
+          )}
+
+          {/* Parámetros completos de Tracking (TouchDesigner Blob Track TOP) */}
+          {selectedClip.effect === "tracking" && (
+            <details className="ed-acc" open>
+              <summary>Tracking (TouchDesigner)</summary>
+              <div className="ed-acc-body">
+                <div>
+                  <span className="mb-1 block text-[11px] text-[var(--label-2)]">Detectar por</span>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: "contrast", label: "Contraste" },
+                        { id: "movement", label: "Movimiento" },
+                        { id: "bright", label: "Zonas claras" },
+                        { id: "dark", label: "Zonas oscuras" },
+                      ] as Array<{ id: TrackingDetectMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => updateSelectedClip({ trackingMode: m.id })}
+                        className={`min-h-[30px] rounded-[8px] border text-[11px] font-semibold ${
+                          (selectedClip.trackingMode ?? "contrast") === m.id
+                            ? "border-[#f5c518] bg-[#f5c518] text-black"
+                            : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="mb-1 block text-[11px] text-[var(--label-2)]">Interior de cajas</span>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: "none", label: "Normal" },
+                        { id: "invert", label: "Invertido" },
+                        { id: "threshold", label: "Umbral B/N" },
+                        { id: "zoom", label: "Zoom Blob" },
+                      ] as Array<{ id: TrackingInsideMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => updateSelectedClip({ trackingInside: m.id })}
+                        className={`min-h-[30px] rounded-[8px] border text-[11px] font-semibold ${
+                          (selectedClip.trackingInside ?? "none") === m.id
+                            ? "border-[#f5c518] bg-[#f5c518] text-black"
+                            : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <span className="mb-1 block text-[10.5px] text-[var(--label-2)]">Fondo</span>
+                    <select
+                      value={selectedClip.trackingBg ?? "original"}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingBg: e.target.value as TrackingBgMode })
+                      }
+                      className="h-8 w-full rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[11px] text-white"
+                    >
+                      <option value="original">Original</option>
+                      <option value="gray">Blanco y negro</option>
+                      <option value="dim">Atenuado</option>
+                    </select>
+                  </div>
+                  <div>
+                    <span className="mb-1 block text-[10.5px] text-[var(--label-2)]">Etiquetas</span>
+                    <select
+                      value={selectedClip.trackingLabelMode ?? "id-xy"}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingLabelMode: e.target.value as TrackingLabelMode })
+                      }
+                      className="h-8 w-full rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[11px] text-white"
+                    >
+                      <option value="id-xy">ID + X/Y</option>
+                      <option value="id">Solo ID</option>
+                      <option value="none">Ocultar</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <span className="mb-1 block text-[10.5px] text-[var(--label-2)]">Líneas conectoras</span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: "none", label: "No" },
+                        { id: "nearest", label: "1 vec." },
+                        { id: "two", label: "2 vec." },
+                        { id: "all", label: "Red" },
+                      ] as Array<{ id: TrackingLinkMode; label: string }>
+                    ).map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => updateSelectedClip({ trackingLinks: l.id })}
+                        className={`min-h-[28px] rounded-[7px] border text-[10.5px] font-semibold ${
+                          (selectedClip.trackingLinks ?? "nearest") === l.id
+                            ? "border-[#f5c518] bg-[#f5c518] text-black"
+                            : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {l.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>Sensibilidad</span>
+                    <span className="font-mono">{selectedClip.trackingSensitivity ?? 58}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={95}
+                    value={selectedClip.trackingSensitivity ?? 58}
+                    onChange={(e) =>
+                      updateSelectedClip(
+                        {
+                          trackingSensitivity: Number(e.target.value),
+                          effectIntensity: Number(e.target.value),
+                        },
+                        false
+                      )
+                    }
+                    className="w-full accent-[#f5c518]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Cajas máx.</span>
+                      <span className="font-mono">{selectedClip.trackingMaxBoxes ?? 12}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={30}
+                      value={selectedClip.trackingMaxBoxes ?? 12}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingMaxBoxes: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-[#f5c518]"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Tamaño mín.</span>
+                      <span className="font-mono">{selectedClip.trackingMinSize ?? 3}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={15}
+                      value={selectedClip.trackingMinSize ?? 3}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingMinSize: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-[#f5c518]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Suavizado</span>
+                      <span className="font-mono">{selectedClip.trackingSmoothing ?? 55}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={90}
+                      value={selectedClip.trackingSmoothing ?? 55}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingSmoothing: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-[#f5c518]"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Grosor</span>
+                      <span className="font-mono">{(selectedClip.trackingLineWidth ?? 1.5).toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={40}
+                      value={Math.round((selectedClip.trackingLineWidth ?? 1.5) * 10)}
+                      onChange={(e) =>
+                        updateSelectedClip({ trackingLineWidth: Number(e.target.value) / 10 }, false)
+                      }
+                      className="w-full accent-[#f5c518]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[11px] text-[var(--label-2)]">Color</span>
+                  <div className="flex items-center gap-1.5">
+                    {(["#ffffff", "#f5c518", "#ff4f9a", "#00f0ff"] as const).map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => updateSelectedClip({ trackingColor: col })}
+                        className={`h-5 w-5 rounded-full border ${
+                          (selectedClip.trackingColor ?? "#ffffff") === col
+                            ? "border-white ring-2 ring-[#f5c518]"
+                            : "border-white/25"
+                        }`}
+                        style={{ background: col }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </details>
+          )}
+
+          {/* Parámetros personalizables para todos los demás efectos */}
+          {selectedClip.effect !== "tracking" && selectedClip.effect !== "datamosh" && (
+            <details className="ed-acc" open>
+              <summary>Parámetros del efecto</summary>
+              <div className="ed-acc-body">
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>{shUi?.intensityLabel ?? "Intensidad"}</span>
+                    <span className="font-mono">{selectedClip.effectIntensity ?? 65}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={selectedClip.effectIntensity ?? 65}
+                    onChange={(e) =>
+                      updateSelectedClip({ effectIntensity: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-[#f5c518]"
+                  />
+                </div>
+                {shUi?.paramBLabel && (
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                      <span>{shUi.paramBLabel}</span>
+                      <span className="font-mono">{selectedClip.effectParamB ?? 50}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={selectedClip.effectParamB ?? 50}
+                      onChange={(e) =>
+                        updateSelectedClip({ effectParamB: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-[#f5c518]"
+                    />
+                  </div>
+                )}
+                {shUi?.variantLabel && (
+                  <label className="flex items-center justify-between pt-0.5 text-[11.5px] text-[var(--label-2)]">
+                    <span>{shUi.variantLabel}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedClip.effectVariant)}
+                      onChange={(e) => updateSelectedClip({ effectVariant: e.target.checked })}
+                      className="h-3.5 w-3.5 accent-[#f5c518]"
+                    />
+                  </label>
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      );
+    }
+
+    // Video / Image / Audio Clip Inspector (con menús desplegables, botón Silenciar y SIN Fundido in/out)
     return (
-      <div className="space-y-3.5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-[13px] font-semibold text-[var(--text)]">
             {selectedClip.label}
@@ -2144,509 +2703,361 @@ export function EditorWorkspacePage() {
           </span>
         </div>
 
-        {/* Velocidad */}
-        <div>
-          <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-            Velocidad
-          </span>
-          <div className="grid grid-cols-3 gap-1.5">
-            {([0.5, 1, 2] as const).map((sp) => (
+        {/* Velocidad, Reversa y Silenciar */}
+        <details className="ed-acc" open>
+          <summary>Audio y velocidad</summary>
+          <div className="ed-acc-body">
+            <div className="grid grid-cols-3 gap-1.5">
+              {([0.5, 1, 2] as const).map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() =>
+                    commitProject((prev) => ({
+                      ...prev,
+                      clips: prev.clips.map((c) =>
+                        c.id === selectedClip.id ? changeClipSpeed(c, sp) : c
+                      ),
+                    }))
+                  }
+                  className={`min-h-[32px] rounded-[9px] border font-mono text-[11.5px] font-semibold ${
+                    selectedClip.speed === sp
+                      ? "border-[#f5c518] bg-[#f5c518] text-black"
+                      : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                  }`}
+                >
+                  {sp}×
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
               <button
-                key={sp}
                 type="button"
-                onClick={() =>
-                  commitProject((prev) => ({
-                    ...prev,
-                    clips: prev.clips.map((c) =>
-                      c.id === selectedClip.id ? changeClipSpeed(c, sp) : c
-                    ),
-                  }))
-                }
-                className={`min-h-[36px] rounded-[10px] border font-mono text-[12px] font-semibold ${
-                  selectedClip.speed === sp
-                    ? "border-white bg-white text-black"
-                    : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                onClick={() => void handleToggleReverse(selectedClip)}
+                className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-[10px] border px-2 text-[11.5px] font-semibold transition-colors ${
+                  selectedClip.reversed
+                    ? "border-[#f5c518] bg-[#f5c518] text-black"
+                    : "border-[var(--border)] bg-[var(--fill)] text-[var(--text)] hover:border-[var(--border-hi)]"
                 }`}
               >
-                {sp}×
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reversa</span>
               </button>
-            ))}
-          </div>
-        </div>
 
-        {/* Reversa */}
-        <button
-          type="button"
-          onClick={() => void handleToggleReverse(selectedClip)}
-          className={`flex min-h-[40px] w-full items-center justify-between rounded-[12px] border px-3 text-[12.5px] font-semibold transition-colors ${
-            selectedClip.reversed
-              ? "border-white bg-white text-black"
-              : "border-[var(--border)] bg-[var(--group)] text-[var(--text)] hover:border-[var(--border-hi)]"
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            <RotateCcw className="h-4 w-4" />
-            Reversa
-          </span>
-          <span className="font-mono text-[11px]">{selectedClip.reversed ? "ACTIVA" : "OFF"}</span>
-        </button>
-
-        {/* Volumen */}
-        <div>
-          <div className="mb-1 flex items-center justify-between text-[11.5px] text-[var(--label-2)]">
-            <span>Volumen</span>
-            <span className="font-mono">{Math.round(selectedClip.volume * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={150}
-            value={Math.round(selectedClip.volume * 100)}
-            onChange={(e) =>
-              updateSelectedClip({ volume: Number(e.target.value) / 100 }, false)
-            }
-            className="w-full accent-white"
-          />
-        </div>
-
-        {/* Fundidos */}
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <div className="mb-1 flex justify-between text-[11px] text-[var(--label-2)]">
-              <span>Fundido in</span>
-              <span className="font-mono">{selectedClip.fadeIn.toFixed(1)}s</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={20}
-              value={Math.round(selectedClip.fadeIn * 10)}
-              onChange={(e) =>
-                updateSelectedClip({ fadeIn: Number(e.target.value) / 10 }, false)
-              }
-              className="w-full accent-white"
-            />
-          </div>
-          <div>
-            <div className="mb-1 flex justify-between text-[11px] text-[var(--label-2)]">
-              <span>Fundido out</span>
-              <span className="font-mono">{selectedClip.fadeOut.toFixed(1)}s</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={20}
-              value={Math.round(selectedClip.fadeOut * 10)}
-              onChange={(e) =>
-                updateSelectedClip({ fadeOut: Number(e.target.value) / 10 }, false)
-              }
-              className="w-full accent-white"
-            />
-          </div>
-        </div>
-
-        {/* Rellenar / Ajustar + Fondo (solo pista vídeo/foto) */}
-        {selectedClip.track === "video" && (
-          <>
-            <div>
-              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                Encuadre
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    { id: "fill", label: "Rellenar" },
-                    { id: "fit", label: "Ajustar" },
-                  ] as Array<{ id: FitMode; label: string }>
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => updateSelectedClip({ fitMode: m.id })}
-                    className={`min-h-[34px] rounded-[9px] border text-[12px] font-semibold ${
-                      selectedClip.fitMode === m.id
-                        ? "border-white bg-white text-black"
-                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {selectedClip.fitMode === "fit" && (
-              <div>
-                <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                  Fondo
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { id: "black", label: "Negro" },
-                      { id: "blur", label: "Desenfocado" },
-                    ] as Array<{ id: BgMode; label: string }>
-                  ).map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => updateSelectedClip({ bgMode: b.id })}
-                      className={`min-h-[34px] rounded-[9px] border text-[12px] font-semibold ${
-                        selectedClip.bgMode === b.id
-                          ? "border-white bg-white text-black"
-                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                      }`}
-                    >
-                      {b.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Duración exacta al compás (BPM) */}
-            <div>
-              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                Duración al compás ({project.bpm} BPM)
-              </span>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(
-                  [
-                    { bars: 0.5, label: "½" },
-                    { bars: 1, label: "1" },
-                    { bars: 2, label: "2" },
-                    { bars: 4, label: "4" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.bars}
-                    type="button"
-                    onClick={() => {
-                      const target = Math.max(
-                        MIN_CLIP_DUR,
-                        getBarDuration(project.bpm) * opt.bars
-                      );
-                      const maxDur = Math.max(
-                        MIN_CLIP_DUR,
-                        (selectedClip.sourceDuration - selectedClip.trimStart) /
-                          (selectedClip.speed || 1)
-                      );
-                      updateSelectedClip({ duration: Math.min(target, maxDur) });
-                      showToast(`Clip a ${opt.label} compás`);
-                    }}
-                    className="min-h-[34px] rounded-[9px] border border-[var(--border)] bg-[var(--fill)] font-mono text-[11.5px] font-semibold text-[var(--text)] hover:border-[var(--border-hi)]"
-                  >
-                    {opt.label}c
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Movimiento suave (Ken Burns) */}
-            <div>
-              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                Movimiento
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {MOTIONS.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => updateSelectedClip({ motion: m.id })}
-                    className={`min-h-[34px] rounded-[9px] border px-1 text-[11.5px] font-semibold ${
-                      (selectedClip.motion ?? "none") === m.id
-                        ? "border-white bg-white text-black"
-                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Zoom manual */}
-            <div>
-              <div className="mb-1 flex items-center justify-between text-[11.5px] text-[var(--label-2)]">
-                <span>Zoom</span>
-                <span className="font-mono">{(selectedClip.scale ?? 1).toFixed(2)}×</span>
-              </div>
-              <input
-                type="range"
-                min={100}
-                max={200}
-                value={Math.round((selectedClip.scale ?? 1) * 100)}
-                onChange={(e) =>
-                  updateSelectedClip({ scale: Number(e.target.value) / 100 }, false)
-                }
-                className="w-full accent-white"
-              />
-            </div>
-
-            {/* Ajustes de color (Brillo, Contraste, Saturación) */}
-            <div className="space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                  Color
-                </span>
-                {((selectedClip.brightness ?? 100) !== 100 ||
-                  (selectedClip.contrast ?? 100) !== 100 ||
-                  (selectedClip.saturation ?? 100) !== 100) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateSelectedClip({ brightness: 100, contrast: 100, saturation: 100 })
-                    }
-                    className="text-[11px] text-[var(--label-2)] underline hover:text-white"
-                  >
-                    Restablecer
-                  </button>
+              <button
+                type="button"
+                onClick={() => updateSelectedClip({ muted: !selectedClip.muted })}
+                className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-[10px] border px-2 text-[11.5px] font-semibold transition-colors ${
+                  selectedClip.muted
+                    ? "border-[#ff453a] bg-[#ff453a]/20 text-[#ff7b72]"
+                    : "border-[var(--border)] bg-[var(--fill)] text-[var(--text)] hover:border-[var(--border-hi)]"
+                }`}
+              >
+                {selectedClip.muted ? (
+                  <VolumeX className="h-3.5 w-3.5" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" />
                 )}
-              </div>
+                <span>{selectedClip.muted ? "Silenciado" : "Silenciar"}</span>
+              </button>
+            </div>
+
+            {!selectedClip.muted && (
               <div>
-                <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                  <span>Brillo</span>
-                  <span className="font-mono">{selectedClip.brightness ?? 100}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={50}
-                  max={150}
-                  value={selectedClip.brightness ?? 100}
-                  onChange={(e) =>
-                    updateSelectedClip({ brightness: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-white"
-                />
-              </div>
-              <div>
-                <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                  <span>Contraste</span>
-                  <span className="font-mono">{selectedClip.contrast ?? 100}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={50}
-                  max={150}
-                  value={selectedClip.contrast ?? 100}
-                  onChange={(e) =>
-                    updateSelectedClip({ contrast: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-white"
-                />
-              </div>
-              <div>
-                <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                  <span>Saturación</span>
-                  <span className="font-mono">{selectedClip.saturation ?? 100}%</span>
+                <div className="mb-0.5 flex items-center justify-between text-[11px] text-[var(--label-2)]">
+                  <span>Volumen</span>
+                  <span className="font-mono">{Math.round(selectedClip.volume * 100)}%</span>
                 </div>
                 <input
                   type="range"
                   min={0}
-                  max={200}
-                  value={selectedClip.saturation ?? 100}
+                  max={150}
+                  value={Math.round(selectedClip.volume * 100)}
                   onChange={(e) =>
-                    updateSelectedClip({ saturation: Number(e.target.value) }, false)
+                    updateSelectedClip({ volume: Number(e.target.value) / 100 }, false)
                   }
-                  className="w-full accent-white"
+                  className="w-full accent-[#f5c518]"
                 />
               </div>
-            </div>
+            )}
+          </div>
+        </details>
 
-            {/* Efecto rápido y Transición de entrada (accesible también desde móvil) */}
-            <div>
-              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                Efecto
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {EFFECTS.map((ef) => (
-                  <button
-                    key={ef.id}
-                    type="button"
-                    onClick={() => handleSelectEffect(ef.id)}
-                    className={`min-h-[34px] rounded-[9px] border px-1 text-[10.5px] font-semibold leading-tight ${
-                      selectedClip.effect === ef.id
-                        ? "border-white bg-white text-black"
-                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                    }`}
-                  >
-                    {ef.label}
-                  </button>
-                ))}
-              </div>
-              {selectedClip.effect === "tracking" && (
-                <div className="mt-2.5 space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2.5">
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                      <span>Sensibilidad</span>
-                      <span className="font-mono">{selectedClip.trackingSensitivity ?? 52}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={15}
-                      max={90}
-                      value={selectedClip.trackingSensitivity ?? 52}
-                      onChange={(e) =>
-                        updateSelectedClip({ trackingSensitivity: Number(e.target.value) }, false)
-                      }
-                      className="w-full accent-white"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                      <span>Cantidad de cajas</span>
-                      <span className="font-mono">{selectedClip.trackingMaxBoxes ?? 14}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={3}
-                      max={30}
-                      value={selectedClip.trackingMaxBoxes ?? 14}
-                      onChange={(e) =>
-                        updateSelectedClip({ trackingMaxBoxes: Number(e.target.value) }, false)
-                      }
-                      className="w-full accent-white"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                      <span>Tamaño mínimo</span>
-                      <span className="font-mono">{selectedClip.trackingMinSize ?? 3}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={10}
-                      value={selectedClip.trackingMinSize ?? 3}
-                      onChange={(e) =>
-                        updateSelectedClip({ trackingMinSize: Number(e.target.value) }, false)
-                      }
-                      className="w-full accent-white"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <div className="flex items-center gap-1.5">
-                      {(["#ffffff", "#ff4f9a", "#f5c518"] as const).map((col) => (
+        {/* Capa multipista, Encuadre y Transformación en reproductor (solo vídeo/foto) */}
+        {selectedClip.track === "video" && (
+          <>
+            <details className="ed-acc" open>
+              <summary>Capa y tamaño</summary>
+              <div className="ed-acc-body">
+                <div>
+                  <span className="mb-1 block text-[10.5px] text-[var(--label-2)]">
+                    Pista de vídeo (superposición)
+                  </span>
+                  <div className="flex gap-1">
+                    {Array.from({ length: Math.max(videoTrackCount, (selectedClip.trackIndex ?? 0) + 1) }).map(
+                      (_, idx) => (
                         <button
-                          key={col}
+                          key={idx}
                           type="button"
-                          onClick={() => updateSelectedClip({ trackingColor: col })}
-                          className={`h-5 w-5 rounded-full border ${
-                            (selectedClip.trackingColor ?? "#ffffff") === col
-                              ? "border-white ring-2 ring-white/50"
-                              : "border-white/25"
+                          onClick={() =>
+                            updateSelectedClip({
+                              trackIndex: idx,
+                              ...(idx > 0 && (selectedClip.scale ?? 1) === 1
+                                ? { scale: 0.55, fitMode: "fit" }
+                                : {}),
+                            })
+                          }
+                          className={`min-h-[30px] flex-1 rounded-[8px] border font-mono text-[11px] font-bold ${
+                            (selectedClip.trackIndex ?? 0) === idx
+                              ? "border-[#f5c518] bg-[#f5c518] text-black"
+                              : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
                           }`}
-                          style={{ background: col }}
-                          aria-label={`Color ${col}`}
-                        />
-                      ))}
-                    </div>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--label-2)]">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selectedClip.trackingLines)}
-                        onChange={(e) => updateSelectedClip({ trackingLines: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-white"
-                      />
-                      <span>Conectar</span>
-                    </label>
+                        >
+                          V{idx + 1}
+                        </button>
+                      )
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void ensureTrackingForClip(selectedClip)}
-                    className="w-full rounded-full bg-white py-1.5 text-[11.5px] font-bold text-black hover:bg-[#e5e5ea]"
-                  >
-                    Aplicar ajustes de Tracking
-                  </button>
                 </div>
-              )}
-              {SHADER_EFFECT_UI[selectedClip.effect] && (
-                <div className="mt-2.5 space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2.5">
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "fill", label: "Rellenar" },
+                      { id: "fit", label: "Ajustar" },
+                    ] as Array<{ id: FitMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => updateSelectedClip({ fitMode: m.id })}
+                      className={`min-h-[30px] rounded-[8px] border text-[11px] font-semibold ${
+                        selectedClip.fitMode === m.id
+                          ? "border-white bg-white text-black"
+                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                {selectedClip.fitMode === "fit" && (selectedClip.trackIndex ?? 0) === 0 && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: "black", label: "Fondo negro" },
+                        { id: "blur", label: "Desenfocado" },
+                      ] as Array<{ id: BgMode; label: string }>
+                    ).map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => updateSelectedClip({ bgMode: b.id })}
+                        className={`min-h-[28px] rounded-[8px] border text-[10.5px] font-semibold ${
+                          selectedClip.bgMode === b.id
+                            ? "border-white bg-white text-black"
+                            : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>Escala (o arrastra en vídeo)</span>
+                    <span className="font-mono">{Math.round((selectedClip.scale ?? 1) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={250}
+                    value={Math.round((selectedClip.scale ?? 1) * 100)}
+                    onChange={(e) =>
+                      updateSelectedClip({ scale: Number(e.target.value) / 100 }, false)
+                    }
+                    className="w-full accent-[#f5c518]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                      <span>{SHADER_EFFECT_UI[selectedClip.effect]!.intensityLabel}</span>
-                      <span className="font-mono">{selectedClip.effectIntensity ?? 60}%</span>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Rotación</span>
+                      <span className="font-mono">{Math.round(selectedClip.rotation ?? 0)}°</span>
                     </div>
                     <input
                       type="range"
-                      min={0}
-                      max={100}
-                      value={selectedClip.effectIntensity ?? 60}
+                      min={-180}
+                      max={180}
+                      value={Math.round(selectedClip.rotation ?? 0)}
                       onChange={(e) =>
-                        updateSelectedClip({ effectIntensity: Number(e.target.value) }, false)
+                        updateSelectedClip({ rotation: Number(e.target.value) }, false)
                       }
-                      className="w-full accent-white"
+                      className="w-full accent-[#f5c518]"
                     />
                   </div>
-                  {SHADER_EFFECT_UI[selectedClip.effect]!.paramBLabel && (
-                    <div>
-                      <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
-                        <span>{SHADER_EFFECT_UI[selectedClip.effect]!.paramBLabel}</span>
-                        <span className="font-mono">{selectedClip.effectParamB ?? 50}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={selectedClip.effectParamB ?? 50}
-                        onChange={(e) =>
-                          updateSelectedClip({ effectParamB: Number(e.target.value) }, false)
-                        }
-                        className="w-full accent-white"
-                      />
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Opacidad</span>
+                      <span className="font-mono">{Math.round((selectedClip.opacity ?? 1) * 100)}%</span>
                     </div>
-                  )}
-                  {SHADER_EFFECT_UI[selectedClip.effect]!.variantLabel && (
-                    <label className="flex items-center justify-between pt-0.5 text-[11.5px] text-[var(--label-2)]">
-                      <span>{SHADER_EFFECT_UI[selectedClip.effect]!.variantLabel}</span>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selectedClip.effectVariant)}
-                        onChange={(e) => updateSelectedClip({ effectVariant: e.target.checked })}
-                        className="h-3.5 w-3.5 accent-white"
-                      />
-                    </label>
-                  )}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => navigate("/monchi-editor")}
-                className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-[11px] border border-[var(--border)] bg-[var(--fill)] px-3 py-2 text-left transition-colors hover:border-[var(--border-hi)]"
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-white">
-                    Profundidad · Pixel persona · Slit-scan
-                  </div>
-                  <div className="text-[10.5px] text-[var(--label-3)]">
-                    En Monchi Editor (app de Windows con GPU)
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={Math.round((selectedClip.opacity ?? 1) * 100)}
+                      onChange={(e) =>
+                        updateSelectedClip({ opacity: Number(e.target.value) / 100 }, false)
+                      }
+                      className="w-full accent-[#f5c518]"
+                    />
                   </div>
                 </div>
-                <Download className="h-3.5 w-3.5 shrink-0 text-[var(--label-2)]" />
-              </button>
-            </div>
 
-            <div>
-              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-                Transición de entrada
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {TRANSITIONS.map((tr) => (
+                {((selectedClip.posX ?? 0) !== 0 ||
+                  (selectedClip.posY ?? 0) !== 0 ||
+                  (selectedClip.scale ?? 1) !== 1 ||
+                  (selectedClip.rotation ?? 0) !== 0) && (
                   <button
-                    key={tr.id}
                     type="button"
-                    onClick={() => updateSelectedClip({ transitionIn: tr.id })}
-                    className={`min-h-[34px] rounded-[9px] border px-2 text-[11.5px] font-semibold ${
-                      selectedClip.transitionIn === tr.id
-                        ? "border-white bg-white text-black"
-                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                    }`}
+                    onClick={() =>
+                      updateSelectedClip({ posX: 0, posY: 0, scale: 1, rotation: 0, opacity: 1 })
+                    }
+                    className="text-left text-[11px] text-[#f5c518] hover:underline"
                   >
-                    {tr.label}
+                    Centrar y restablecer tamaño
                   </button>
-                ))}
+                )}
               </div>
-            </div>
+            </details>
+
+            <details className="ed-acc">
+              <summary>Color y movimiento</summary>
+              <div className="ed-acc-body">
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>Brillo</span>
+                    <span className="font-mono">{selectedClip.brightness ?? 100}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={50}
+                    max={150}
+                    value={selectedClip.brightness ?? 100}
+                    onChange={(e) =>
+                      updateSelectedClip({ brightness: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-white"
+                  />
+                </div>
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>Contraste</span>
+                    <span className="font-mono">{selectedClip.contrast ?? 100}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={50}
+                    max={150}
+                    value={selectedClip.contrast ?? 100}
+                    onChange={(e) =>
+                      updateSelectedClip({ contrast: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-white"
+                  />
+                </div>
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                    <span>Saturación</span>
+                    <span className="font-mono">{selectedClip.saturation ?? 100}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={200}
+                    value={selectedClip.saturation ?? 100}
+                    onChange={(e) =>
+                      updateSelectedClip({ saturation: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-white"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-1 pt-1">
+                  {MOTIONS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => updateSelectedClip({ motion: m.id })}
+                      className={`min-h-[28px] rounded-[8px] border px-1 text-[10.5px] font-semibold ${
+                        (selectedClip.motion ?? "none") === m.id
+                          ? "border-white bg-white text-black"
+                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </details>
+
+            <details className="ed-acc">
+              <summary>Transición y BPM ({project.bpm})</summary>
+              <div className="ed-acc-body">
+                <div className="grid grid-cols-2 gap-1">
+                  {TRANSITIONS.map((tr) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() => updateSelectedClip({ transitionIn: tr.id })}
+                      className={`min-h-[30px] rounded-[8px] border px-2 text-[11px] font-semibold ${
+                        selectedClip.transitionIn === tr.id
+                          ? "border-white bg-white text-black"
+                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {tr.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-4 gap-1 pt-1">
+                  {(
+                    [
+                      { bars: 0.5, label: "½" },
+                      { bars: 1, label: "1" },
+                      { bars: 2, label: "2" },
+                      { bars: 4, label: "4" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.bars}
+                      type="button"
+                      onClick={() => {
+                        const target = Math.max(
+                          MIN_CLIP_DUR,
+                          getBarDuration(project.bpm) * opt.bars
+                        );
+                        const maxDur = Math.max(
+                          MIN_CLIP_DUR,
+                          (selectedClip.sourceDuration - selectedClip.trimStart) /
+                            (selectedClip.speed || 1)
+                        );
+                        updateSelectedClip({ duration: Math.min(target, maxDur) });
+                        showToast(`Clip a ${opt.label} compás`);
+                      }}
+                      className="min-h-[28px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] font-mono text-[11px] font-semibold text-[var(--text)] hover:border-[var(--border-hi)]"
+                    >
+                      {opt.label}c
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </details>
           </>
         )}
       </div>
@@ -2746,12 +3157,30 @@ export function EditorWorkspacePage() {
             }
             className="ed-title-input"
           />
-          <span className="hidden font-mono text-[11px] text-[var(--label-3)] md:inline">
+          <span className="hidden font-mono text-[11px] text-[var(--label-3)] lg:inline">
             {saveState === "saving" ? "Guardando…" : "Guardado"}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {/* Selector de resolución / formato recomendado (escritorio) */}
+          <select
+            aria-label="Formato y resolución"
+            value={project.aspectRatio}
+            onChange={(e) => {
+              const next = e.target.value as AspectRatio;
+              commitProject((p) => ({ ...p, aspectRatio: next }));
+              showToast(`Formato: ${ASPECT_DIMENSIONS[next].label}`);
+            }}
+            className="ed-desktop-only h-8 rounded-full border border-[var(--border)] bg-[var(--group)] px-2.5 text-[11.5px] font-semibold text-white outline-none hover:border-[var(--border-hi)]"
+          >
+            {(Object.keys(ASPECT_DIMENSIONS) as AspectRatio[]).map((ar) => (
+              <option key={ar} value={ar} className="bg-[#1a1a1a] text-white">
+                {ASPECT_DIMENSIONS[ar].label} ({ASPECT_DIMENSIONS[ar].w}×{ASPECT_DIMENSIONS[ar].h})
+              </option>
+            ))}
+          </select>
+
           <button
             type="button"
             onClick={() => setMobileSheet("format")}
@@ -2760,6 +3189,27 @@ export function EditorWorkspacePage() {
           >
             {project.aspectRatio}
           </button>
+
+          {/* Botones desplegables para ocultar/mostrar paneles y despejar la pantalla */}
+          <button
+            type="button"
+            onClick={() => setLeftPanelOpen((v) => !v)}
+            title={leftPanelOpen ? "Ocultar panel izquierdo" : "Mostrar panel izquierdo"}
+            aria-label="Alternar panel izquierdo"
+            className={`ed-icon-btn ed-desktop-only !px-2 ${leftPanelOpen ? "active" : ""}`}
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setRightPanelOpen((v) => !v)}
+            title={rightPanelOpen ? "Ocultar inspector derecho" : "Mostrar inspector derecho"}
+            aria-label="Alternar inspector derecho"
+            className={`ed-icon-btn ed-desktop-only !px-2 ${rightPanelOpen ? "active" : ""}`}
+          >
+            <PanelRight className="h-4 w-4" />
+          </button>
+
           <button
             type="button"
             disabled={undoStack.length === 0}
@@ -2803,8 +3253,12 @@ export function EditorWorkspacePage() {
         </div>
       )}
 
-      {/* ÁREA PRINCIPAL (Escritorio: 4 columnas; Móvil: Preview arriba) */}
-      <div className="ed-main">
+      {/* ÁREA PRINCIPAL (Escritorio: paneles plegables; Móvil: Preview arriba) */}
+      <div
+        className={`ed-main ${!leftPanelOpen ? "hide-left" : ""} ${
+          !rightPanelOpen ? "hide-right" : ""
+        }`}
+      >
         {/* Rail izquierdo (Escritorio) */}
         <aside className="ed-rail" aria-label="Herramientas">
           {(
@@ -2821,8 +3275,15 @@ export function EditorWorkspacePage() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setRailTab(item.id)}
-                className={`ed-rail-btn ${railTab === item.id ? "active" : ""}`}
+                onClick={() => {
+                  if (railTab === item.id && leftPanelOpen) {
+                    setLeftPanelOpen(false);
+                  } else {
+                    setRailTab(item.id);
+                    setLeftPanelOpen(true);
+                  }
+                }}
+                className={`ed-rail-btn ${railTab === item.id && leftPanelOpen ? "active" : ""}`}
               >
                 <Icon className="h-4 w-4" />
                 <span>{item.label}</span>
@@ -2831,7 +3292,7 @@ export function EditorWorkspacePage() {
           })}
         </aside>
 
-        {/* Panel lateral izquierdo (Escritorio) */}
+        {/* Panel lateral izquierdo (Escritorio, desplegable) */}
         <aside className="ed-side">
           <div className="ed-side-scroll">
             {railTab === "media" && renderMediaPanel()}
@@ -2877,28 +3338,37 @@ export function EditorWorkspacePage() {
             )}
             {railTab === "effects" && (
               <div className="space-y-2">
-                <p className="text-[11.5px] text-[var(--label-2)]">
-                  {selectedClip?.track === "video"
-                    ? `Efecto para «${selectedClip.label}»`
-                    : "Selecciona un clip de vídeo o foto para aplicar un efecto."}
+                <p className="text-[11px] text-[var(--label-2)]">
+                  Pulsa un efecto para añadirlo como bloque en la pista de <strong className="text-[#f5c518]">Efectos</strong> (puedes moverlo, recortarlo y automatizarlo con keyframes).
                 </p>
                 <div className="grid grid-cols-1 gap-1.5">
-                  {EFFECTS.map((ef) => (
-                    <button
-                      key={ef.id}
-                      type="button"
-                      disabled={selectedClip?.track !== "video"}
-                      onClick={() => handleSelectEffect(ef.id)}
-                      className={`flex min-h-[40px] items-center justify-between rounded-[10px] border px-3 text-[12.5px] font-medium disabled:opacity-40 ${
-                        selectedClip?.effect === ef.id
-                          ? "border-white bg-white text-black"
-                          : "border-[var(--border)] bg-[var(--group)] text-[var(--text)]"
-                      }`}
-                    >
-                      <span>{ef.label}</span>
-                      {selectedClip?.effect === ef.id && <Check className="h-4 w-4" />}
-                    </button>
-                  ))}
+                  {EFFECTS.filter((ef) => ef.id !== "none").map((ef) => {
+                    const isSelectedFx =
+                      selectedClip?.track === "effect" && selectedClip.effect === ef.id;
+                    return (
+                      <button
+                        key={ef.id}
+                        type="button"
+                        onClick={() => handleSelectEffect(ef.id, true)}
+                        className={`flex items-center gap-2.5 rounded-[11px] border p-1.5 text-left transition-colors ${
+                          isSelectedFx
+                            ? "border-[#f5c518] bg-[#f5c518]/15 text-white"
+                            : "border-[var(--border)] bg-[var(--group)] text-[var(--text)] hover:border-[var(--border-hi)]"
+                        }`}
+                      >
+                        <EffectPreviewThumb effect={ef.id} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12px] font-semibold leading-tight">
+                            {ef.label}
+                          </div>
+                          <div className="truncate text-[10.5px] text-[var(--label-3)]">
+                            {getEffectDescription(ef.id)}
+                          </div>
+                        </div>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-[#f5c518]" />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -2932,7 +3402,7 @@ export function EditorWorkspacePage() {
           </div>
         </aside>
 
-        {/* CENTRO: Vista previa + Transporte */}
+        {/* CENTRO: Vista previa + Transformación interactiva + Transporte */}
         <section className="ed-stage">
           <div className="ed-canvas-wrap">
             {project.clips.length === 0 ? (
@@ -2955,12 +3425,41 @@ export function EditorWorkspacePage() {
                 </Button>
               </div>
             ) : (
-              <canvas
-                ref={previewCanvasRef}
-                onClick={togglePlay}
-                title="Toca para reproducir o pausar"
-                className="ed-preview-canvas cursor-pointer"
-              />
+              <div className="relative flex max-h-full max-w-full items-center justify-center">
+                <canvas
+                  ref={previewCanvasRef}
+                  onClick={togglePlay}
+                  title="Toca para reproducir o pausar"
+                  className="ed-preview-canvas cursor-pointer"
+                />
+                {/* Marco interactivo para mover y redimensionar el clip de vídeo seleccionado directamente sobre el reproductor */}
+                {!isPlaying &&
+                  selectedClip?.track === "video" &&
+                  playhead >= selectedClip.start &&
+                  playhead <= selectedClip.start + selectedClip.duration && (
+                    <div
+                      onPointerDown={(e) => startPreviewTransformDrag(e, selectedClip, "move")}
+                      title="Arrastra para mover · Esquina amarilla para cambiar tamaño"
+                      className="absolute cursor-move rounded-[6px] border-2 border-[#f5c518]/85 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
+                      style={{
+                        width: `${Math.min(100, Math.max(18, (selectedClip.scale ?? 1) * 100))}%`,
+                        height: `${Math.min(100, Math.max(18, (selectedClip.scale ?? 1) * 100))}%`,
+                        left: `${50 + (selectedClip.posX ?? 0) * 100}%`,
+                        top: `${50 + (selectedClip.posY ?? 0) * 100}%`,
+                        transform: "translate(-50%, -50%)",
+                      }}
+                    >
+                      <span className="pointer-events-none absolute top-1 left-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#f5c518]">
+                        V{(selectedClip.trackIndex ?? 0) + 1} · {Math.round((selectedClip.scale ?? 1) * 100)}%
+                      </span>
+                      <div
+                        onPointerDown={(e) => startPreviewTransformDrag(e, selectedClip, "scale")}
+                        title="Arrastra para redimensionar"
+                        className="absolute -right-2 -bottom-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-black bg-[#f5c518]"
+                      />
+                    </div>
+                  )}
+              </div>
             )}
 
             {toast && (
@@ -3106,6 +3605,19 @@ export function EditorWorkspacePage() {
               <Magnet className="h-3.5 w-3.5" />
               <span className="hidden md:inline">Imán</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setVideoTrackCount((n) => Math.min(4, n + 1));
+                showToast("Nueva capa de vídeo añadida");
+              }}
+              title="Añadir nueva capa de vídeo (superposición)"
+              className="ed-icon-btn !min-h-[32px] !px-2.5 text-[12px]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Capa</span>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -3171,7 +3683,7 @@ export function EditorWorkspacePage() {
             </div>
 
             {/* Pista 1: Texto */}
-            <div className="ed-track-row">
+            <div className="ed-track-row compact">
               <div className="ed-track-head">Texto</div>
               {project.clips
                 .filter((c) => c.track === "text")
@@ -3191,7 +3703,7 @@ export function EditorWorkspacePage() {
                       className="ed-trim-handle left"
                       onPointerDown={(e) => startClipDrag(e, clip, "trim-l")}
                     />
-                    <span className="truncate px-5 text-[11.5px] font-medium">
+                    <span className="truncate px-5 text-[11px] font-medium">
                       {clip.text || clip.label}
                     </span>
                     <div
@@ -3202,61 +3714,150 @@ export function EditorWorkspacePage() {
                 ))}
             </div>
 
-            {/* Pista 2: Vídeo / Fotos */}
-            <div className="ed-track-row">
-              <div className="ed-track-head">Vídeo</div>
+            {/* Pista 2: Efectos automatizables (estilo CapCut, con diamantes de keyframes) */}
+            <div className="ed-track-row compact">
+              <div className="ed-track-head text-[#f5c518]">Efectos</div>
               {project.clips
-                .filter((c) => c.track === "video")
-                .map((clip) => {
-                  const asset = project.media.find((m) => m.id === clip.mediaId);
-                  return (
+                .filter((c) => c.track === "effect")
+                .map((clip) => (
+                  <div
+                    key={clip.id}
+                    onPointerDown={(e) => startClipDrag(e, clip, "move")}
+                    style={{
+                      left: `${mobilePadLeft + headPx + clip.start * pxPerSec}px`,
+                      width: `${Math.max(30, clip.duration * pxPerSec)}px`,
+                    }}
+                    className={`ed-clip track-effect ${
+                      selectedClipId === clip.id ? "selected" : ""
+                    } ${tool === "blade" ? "blade-cursor" : ""}`}
+                  >
                     <div
-                      key={clip.id}
-                      onPointerDown={(e) => startClipDrag(e, clip, "move")}
-                      style={{
-                        left: `${mobilePadLeft + headPx + clip.start * pxPerSec}px`,
-                        width: `${Math.max(26, clip.duration * pxPerSec)}px`,
-                      }}
-                      className={`ed-clip ${selectedClipId === clip.id ? "selected" : ""} ${
-                        tool === "blade" ? "blade-cursor" : ""
-                      }`}
-                    >
-                      {asset?.thumbDataUrl && (
-                        <img
-                          src={asset.thumbDataUrl}
-                          alt=""
-                          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40"
-                        />
-                      )}
-                      <div
-                        className="ed-trim-handle left"
-                        onPointerDown={(e) => startClipDrag(e, clip, "trim-l")}
+                      className="ed-trim-handle left"
+                      onPointerDown={(e) => startClipDrag(e, clip, "trim-l")}
+                    />
+                    {(clip.effectKeyframes ?? []).map((kf, idx) => (
+                      <span
+                        key={idx}
+                        className="ed-kf-diamond"
+                        style={{
+                          left: `${Math.max(6, Math.min(94, (kf.time / Math.max(0.05, clip.duration)) * 100))}%`,
+                        }}
                       />
-                      <div className="relative z-[2] flex min-w-0 items-center gap-1.5 px-5">
-                        <span className="truncate text-[11.5px] font-semibold">
-                          {clip.label}
-                        </span>
-                        {clip.reversed && (
-                          <span className="shrink-0 rounded bg-white/90 px-1 font-mono text-[9px] font-bold text-black">
-                            REV
-                          </span>
-                        )}
-                        {clip.speed !== 1 && (
-                          <span className="shrink-0 rounded bg-black/75 px-1 font-mono text-[9px] text-white">
-                            {clip.speed}×
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="ed-trim-handle right"
-                        onPointerDown={(e) => startClipDrag(e, clip, "trim-r")}
-                      />
+                    ))}
+                    <div className="relative z-[2] flex min-w-0 items-center gap-1 px-4">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span className="truncate text-[11px] font-bold">{clip.label}</span>
                     </div>
-                  );
-                })}
+                    <div
+                      className="ed-trim-handle right"
+                      onPointerDown={(e) => startClipDrag(e, clip, "trim-r")}
+                    />
+                  </div>
+                ))}
             </div>
 
-            {/* Pista 3: Audio con onda real */}
+            {/* Pistas de Vídeo Multipista (V2/V3 superposición arriba -> V1 base abajo) */}
+            {Array.from(
+              {
+                length: Math.max(
+                  videoTrackCount,
+                  ...project.clips
+                    .filter((c) => c.track === "video")
+                    .map((c) => (c.trackIndex ?? 0) + 1)
+                ),
+              },
+              (_, i) => i
+            )
+              .reverse()
+              .map((layerIdx) => (
+                <div key={`vtrack-${layerIdx}`} className="ed-track-row">
+                  <div className="ed-track-head">
+                    {layerIdx === 0 ? "V1" : `V${layerIdx + 1}`}
+                  </div>
+                  {project.clips
+                    .filter((c) => c.track === "video" && (c.trackIndex ?? 0) === layerIdx)
+                    .map((clip) => {
+                      const asset = project.media.find((m) => m.id === clip.mediaId);
+                      const strip =
+                        asset?.filmstrip && asset.filmstrip.length > 0
+                          ? asset.filmstrip
+                          : asset?.thumbDataUrl
+                            ? [asset.thumbDataUrl]
+                            : [];
+                      return (
+                        <div
+                          key={clip.id}
+                          onPointerDown={(e) => startClipDrag(e, clip, "move")}
+                          style={{
+                            left: `${mobilePadLeft + headPx + clip.start * pxPerSec}px`,
+                            width: `${Math.max(30, clip.duration * pxPerSec)}px`,
+                          }}
+                          className={`ed-clip ${selectedClipId === clip.id ? "selected" : ""} ${
+                            tool === "blade" ? "blade-cursor" : ""
+                          }`}
+                        >
+                          {strip.length > 0 && (
+                            <div className="ed-filmstrip">
+                              {strip.map((src, sIdx) => (
+                                <img key={sIdx} src={src} alt="" draggable={false} />
+                              ))}
+                            </div>
+                          )}
+                          <div
+                            className="ed-trim-handle left"
+                            onPointerDown={(e) => startClipDrag(e, clip, "trim-l")}
+                          />
+                          <div className="relative z-[2] flex min-w-0 items-center gap-1.5 rounded bg-black/55 px-2 py-0.5 ml-3">
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                commitProject((prev) => ({
+                                  ...prev,
+                                  clips: prev.clips.map((c) =>
+                                    c.id === clip.id ? { ...c, muted: !c.muted } : c
+                                  ),
+                                }));
+                              }}
+                              title={clip.muted ? "Activar audio del vídeo" : "Silenciar vídeo"}
+                              className={`shrink-0 rounded p-0.5 transition-colors ${
+                                clip.muted
+                                  ? "bg-[#ff453a]/80 text-white"
+                                  : "text-white/80 hover:text-white"
+                              }`}
+                            >
+                              {clip.muted ? (
+                                <VolumeX className="h-3 w-3" />
+                              ) : (
+                                <Volume2 className="h-3 w-3" />
+                              )}
+                            </button>
+                            <span className="truncate text-[11px] font-semibold text-white">
+                              {clip.label}
+                            </span>
+                            {clip.reversed && (
+                              <span className="shrink-0 rounded bg-[#f5c518] px-1 font-mono text-[8.5px] font-bold text-black">
+                                REV
+                              </span>
+                            )}
+                            {clip.speed !== 1 && (
+                              <span className="shrink-0 rounded bg-black/80 px-1 font-mono text-[8.5px] text-white">
+                                {clip.speed}×
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className="ed-trim-handle right"
+                            onPointerDown={(e) => startClipDrag(e, clip, "trim-r")}
+                          />
+                        </div>
+                      );
+                    })}
+                </div>
+              ))}
+
+            {/* Pista Audio con onda real */}
             <div className="ed-track-row">
               <div className="ed-track-head">Audio</div>
               {project.clips
@@ -3327,8 +3928,9 @@ export function EditorWorkspacePage() {
               />
             ))}
 
-            {/* Cursor arrastrable (escritorio y móvil) */}
+            {/* Cursor arrastrable 60fps (escritorio y móvil) */}
             <div
+              ref={playheadElRef}
               className="ed-playhead"
               style={{ left: `${headPx + playhead * pxPerSec}px` }}
             >
@@ -3586,11 +4188,12 @@ export function EditorWorkspacePage() {
         subtitle="Se codifica en tu dispositivo con audio AAC validado, sin necesitar el servidor."
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {(
               [
-                { id: "1080p", label: "1080p", desc: "Máxima nitidez" },
-                { id: "720p", label: "720p", desc: "Más rápido en móvil" },
+                { id: "720p", label: "720p", desc: "Rápido móvil" },
+                { id: "1080p", label: "1080p", desc: "Recomendado" },
+                { id: "4k", label: "4K", desc: "Máxima nitidez" },
               ] as const
             ).map((r) => (
               <button
@@ -3599,12 +4202,12 @@ export function EditorWorkspacePage() {
                 onClick={() => setExportRes(r.id)}
                 className={`flex flex-col items-start rounded-[12px] border p-3 text-left ${
                   exportRes === r.id
-                    ? "border-white bg-white text-black"
+                    ? "border-[#f5c518] bg-[#f5c518] text-black"
                     : "border-[var(--border)] bg-[var(--fill)] text-[var(--text)]"
                 }`}
               >
                 <span className="font-mono text-[14px] font-bold">{r.label}</span>
-                <span className="text-[11.5px] opacity-75">{r.desc}</span>
+                <span className="text-[11px] opacity-75">{r.desc}</span>
               </button>
             ))}
           </div>

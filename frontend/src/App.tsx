@@ -11,6 +11,8 @@ import type { BackendStatus, User } from "./lib/types";
 import { HubSelector } from "./pages/HubSelector";
 import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { WelcomePage } from "./pages/WelcomePage";
+import { DesktopEditorBar } from "./apps/editor/DesktopEditorBar";
+import { isMonchiEditorDesktop } from "./apps/editor/desktopBridge";
 
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
@@ -260,6 +262,44 @@ export function App() {
 
   const isDemoSession = user?.id === "demo-producer";
   const isAdmin = user?.role === "admin";
+  const isDesktopStandalone = isMonchiEditorDesktop();
+
+  if (isDesktopStandalone) {
+    return (
+      <ThemeProvider>
+        <BrowserRouter>
+          <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#1a1a1a] text-white">
+            <DesktopEditorBar
+              user={user}
+              backendStatus={backendStatus}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onLogout={handleLogout}
+            />
+            <div className="relative min-h-0 flex-1 overflow-y-auto">
+              <RouteErrorBoundary>
+                <Suspense fallback={<RouteSkeleton />}>
+                  <Routes>
+                    <Route path="/editor" element={<EditorProjectsPage />} />
+                    <Route path="/editor/:projectId" element={<EditorWorkspacePage />} />
+                    <Route path="*" element={<Navigate to="/editor" replace />} />
+                  </Routes>
+                </Suspense>
+              </RouteErrorBoundary>
+            </div>
+            <AuthModal
+              open={authModalOpen}
+              onClose={() => setAuthModalOpen(false)}
+              backendStatus={backendStatus}
+              onSuccess={(u) => {
+                handleAuthSuccess(u);
+                setAuthModalOpen(false);
+              }}
+            />
+          </div>
+        </BrowserRouter>
+      </ThemeProvider>
+    );
+  }
 
   const withShell = (node: ReactNode, hubMode = false) => (
     <ShellLayout

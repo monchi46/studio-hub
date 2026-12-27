@@ -9,8 +9,18 @@ import {
   type PrecomputedMaskStrip,
 } from "./heavyEffectsEngine";
 import { applyShaderEffect, isShaderEffect } from "./shaderEffectsEngine";
-import { drawTrackingOverlay, type ClipTrackingData } from "./trackingEngine";
-import type { BeatOverlayMeta, EditorProject, EffectKind, TimelineClip } from "./model";
+import {
+  applyTouchDesignerBlobTrack,
+  drawTrackingOverlay,
+  type ClipTrackingData,
+} from "./trackingEngine";
+import {
+  evalEffectKeyframes,
+  type BeatOverlayMeta,
+  type EditorProject,
+  type EffectKind,
+  type TimelineClip,
+} from "./model";
 
 export interface LoadedVisualSources {
   images: Map<string, HTMLImageElement>;
@@ -23,6 +33,26 @@ export interface LoadedVisualSources {
   personMasks?: Map<string, PrecomputedMaskStrip>;
   /** Precomputed Depth Anything V2 float32 maps keyed by mediaId */
   depthMaps?: Map<string, PrecomputedDepthStrip>;
+}
+
+/** Caché del último fotograma válido por mediaId para que el scrubbing NUNCA parpadee a negro */
+const lastValidFrameCache = new Map<string, HTMLCanvasElement>();
+
+function cacheVideoFrame(mediaId: string, vid: HTMLVideoElement): HTMLCanvasElement {
+  let c = lastValidFrameCache.get(mediaId);
+  const w = Math.min(960, vid.videoWidth || 640);
+  const h = Math.max(1, Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * w));
+  if (!c) {
+    c = document.createElement("canvas");
+    lastValidFrameCache.set(mediaId, c);
+  }
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  const cctx = c.getContext("2d");
+  if (cctx) cctx.drawImage(vid, 0, 0, w, h);
+  return c;
 }
 
 let igGlyphImg: HTMLImageElement | null = null;
@@ -45,14 +75,20 @@ function getStickerImage(variant: MascotVariant): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
+function buildColorEffectFilter(effect: EffectKind, intensity = 100): string {
+  const f = Math.max(0, Math.min(1.5, intensity / 100));
+  if (effect === "bw") return `grayscale(${Math.min(1, f).toFixed(2)}) contrast(${(1 + 0.12 * f).toFixed(2)})`;
+  if (effect === "warm") return `sepia(${(0.28 * f).toFixed(2)}) saturate(${(1 + 0.18 * f).toFixed(2)}) brightness(${(1 + 0.03 * f).toFixed(2)})`;
+  if (effect === "cool") return `hue-rotate(${Math.round(190 * f)}deg) saturate(${(1 - 0.18 * f).toFixed(2)}) contrast(${(1 + 0.06 * f).toFixed(2)})`;
+  if (effect === "contrast") return `contrast(${(1 + 0.32 * f).toFixed(2)}) saturate(${(1 + 0.14 * f).toFixed(2)})`;
+  if (effect === "vintage") return `sepia(${(0.48 * f).toFixed(2)}) contrast(${(1 - 0.08 * f).toFixed(2)}) brightness(${(1 - 0.04 * f).toFixed(2)})`;
+  return "none";
+}
+
 function buildClipFilter(clip: TimelineClip): string {
   const parts: string[] = [];
-  const effect: EffectKind = clip.effect;
-  if (effect === "bw") parts.push("grayscale(1) contrast(1.12)");
-  else if (effect === "warm") parts.push("sepia(0.28) saturate(1.18) brightness(1.03)");
-  else if (effect === "cool") parts.push("hue-rotate(190deg) saturate(0.82) contrast(1.06)");
-  else if (effect === "contrast") parts.push("contrast(1.28) saturate(1.12)");
-  else if (effect === "vintage") parts.push("sepia(0.45) contrast(0.92) brightness(0.96)");
+  const cf = buildColorEffectFilter(clip.effect, clip.effectIntensity ?? 100);
+  if (cf !== "none") parts.push(cf);
 
   const br = clip.brightness ?? 100;
   const ct = clip.contrast ?? 100;
@@ -73,26 +109,40 @@ function drawSourceFit(
   h: number,
   fitMode: "fill" | "fit",
   extraScale = 1,
-  panXFrac = 0
+  panXFrac = 0,
+  offsetXNorm = 0,
+  offsetYNorm = 0,
+  rotationDeg = 0
 ): { dx: number; dy: number; dw: number; dh: number } {
   if (srcW <= 0 || srcH <= 0) return { dx: 0, dy: 0, dw: w, dh: h };
   const baseScale =
     fitMode === "fill"
       ? Math.max(w / srcW, h / srcH)
       : Math.min(w / srcW, h / srcH);
-  const scale = baseScale * Math.max(1, extraScale);
+  const scale = baseScale * Math.max(0.12, extraScale);
   const dw = srcW * scale;
   const dh = srcH * scale;
   const maxPan = Math.max(0, (dw - w) / 2);
-  const dx = (w - dw) / 2 + panXFrac * maxPan;
-  const dy = (h - dh) / 2;
-  ctx.drawImage(src, dx, dy, dw, dh);
+  const cx = w / 2 + offsetXNorm * w + panXFrac * maxPan;
+  const cy = h / 2 + offsetYNorm * h;
+  const dx = cx - dw / 2;
+  const dy = cy - dh / 2;
+
+  if (Math.abs(rotationDeg) > 0.1) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((rotationDeg * Math.PI) / 180);
+    ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+  } else {
+    ctx.drawImage(src, dx, dy, dw, dh);
+  }
   return { dx, dy, dw, dh };
 }
 
 function computeClipTransform(clip: TimelineClip, relTime: number): { scale: number; panX: number } {
   const prog = Math.max(0, Math.min(1, relTime / Math.max(0.01, clip.duration)));
-  let scale = Math.max(1, Math.min(2, clip.scale ?? 1));
+  let scale = Math.max(0.15, Math.min(3, clip.scale ?? 1));
   let panX = 0;
 
   if (clip.motion === "zoom-in") {
@@ -117,7 +167,7 @@ function computeClipTransform(clip: TimelineClip, relTime: number): { scale: num
 }
 
 function computeClipOpacity(clip: TimelineClip, relTime: number): number {
-  let alpha = 1;
+  let alpha = clip.opacity ?? 1;
   if (clip.fadeIn > 0 && relTime < clip.fadeIn) {
     alpha = Math.min(alpha, Math.max(0, relTime / clip.fadeIn));
   }
@@ -248,9 +298,8 @@ function drawWaveformOverlay(
   const padX = Math.round(w * 0.06);
   const barAreaW = w - padX * 2;
   const maxBarH = Math.round(h * 0.068);
-  const centerY = project.showBeatOverlay && project.beatMeta
-    ? Math.round(h * 0.72)
-    : Math.round(h * 0.86);
+  const centerY =
+    project.showBeatOverlay && project.beatMeta ? Math.round(h * 0.72) : Math.round(h * 0.86);
 
   const count = Math.min(72, peaks.length);
   const step = barAreaW / count;
@@ -276,6 +325,104 @@ function drawWaveformOverlay(
   ctx.restore();
 }
 
+function applyPostEffectFromClip(
+  ctx: CanvasRenderingContext2D,
+  clip: TimelineClip,
+  project: EditorProject,
+  sources: LoadedVisualSources,
+  timeSec: number,
+  rel: number,
+  drawRect: { dx: number; dy: number; dw: number; dh: number },
+  baseMediaId?: string
+): void {
+  const { intensity, paramB } = evalEffectKeyframes(clip, rel);
+
+  // Filtros de color cuando viene de un bloque de la pista de Efectos
+  if (clip.track === "effect") {
+    const colorF = buildColorEffectFilter(clip.effect, intensity);
+    if (colorF !== "none") {
+      ctx.save();
+      ctx.filter = colorF;
+      ctx.drawImage(ctx.canvas, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  if (clip.effect === "datamosh") {
+    applyTimelineDatamosh(
+      ctx,
+      clip.id,
+      timeSec,
+      "effect",
+      0.5,
+      clip.datamoshMode ?? "stretch",
+      intensity
+    );
+  }
+
+  if (isShaderEffect(clip.effect)) {
+    applyShaderEffect(ctx, clip.effect, {
+      timeSec,
+      bpm: project.bpm || 140,
+      intensity,
+      variant: Boolean(clip.effectVariant),
+      paramB,
+    });
+  }
+
+  if (clip.effect === "slit-scan") {
+    applySlitScanEffect(ctx, timeSec, intensity, Boolean(clip.effectVariant));
+  }
+
+  if (clip.effect === "pixel-person" && sources.personMasks && baseMediaId) {
+    const mStrip = sources.personMasks.get(baseMediaId);
+    if (mStrip) {
+      drawPixelPersonOverlay(ctx, mStrip, timeSec, timeSec, project.bpm || 140, drawRect, {
+        maxIntensity: intensity,
+        beatPulse: clip.effectVariant !== false,
+      });
+    }
+  }
+
+  if (clip.effect === "depth" && sources.depthMaps && baseMediaId) {
+    const dStrip = sources.depthMaps.get(baseMediaId);
+    if (dStrip) {
+      drawDepthOverlay(ctx, dStrip, timeSec, drawRect, {
+        contrast: intensity,
+        nearBoost: paramB,
+        invert: Boolean(clip.effectVariant),
+      });
+    }
+  }
+
+  if (clip.effect === "tracking") {
+    const precomp = baseMediaId ? sources.trackingData?.get(baseMediaId) : undefined;
+    if (precomp && !clip.trackingMode && !clip.trackingInside) {
+      drawTrackingOverlay(ctx, precomp, timeSec, drawRect, {
+        sensitivity: clip.trackingSensitivity,
+        maxBoxes: clip.trackingMaxBoxes,
+        minSize: clip.trackingMinSize,
+        color: clip.trackingColor === "#00f0ff" ? "#ffffff" : clip.trackingColor,
+        showLines: clip.trackingLines,
+      });
+    } else {
+      applyTouchDesignerBlobTrack(ctx, clip.id, timeSec, {
+        detectMode: clip.trackingMode ?? "contrast",
+        insideMode: clip.trackingInside ?? "none",
+        bgMode: clip.trackingBg ?? "original",
+        labelMode: clip.trackingLabelMode ?? "id-xy",
+        linkMode: clip.trackingLinks ?? (clip.trackingLines ? "nearest" : "none"),
+        lineWidth: clip.trackingLineWidth ?? 1.5,
+        smoothing: clip.trackingSmoothing ?? 55,
+        sensitivity: clip.trackingSensitivity ?? intensity,
+        maxBoxes: clip.trackingMaxBoxes ?? 12,
+        minSize: clip.trackingMinSize ?? 3,
+        color: clip.trackingColor ?? "#ffffff",
+      });
+    }
+  }
+}
+
 export function renderEditorFrame(
   ctx: CanvasRenderingContext2D,
   project: EditorProject,
@@ -289,19 +436,29 @@ export function renderEditorFrame(
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, w, h);
 
-  // Active video/image clip at timeSec (incluye borde final para no parpadear a negro al acabar)
-  const visualClip =
-    project.clips.find(
+  // Todas las capas de vídeo/foto activas en `timeSec`, ordenadas de V1 (0) hacia arriba (V2, V3...)
+  let activeVisualClips = project.clips
+    .filter(
       (c) => c.track === "video" && timeSec >= c.start && timeSec < c.start + c.duration
-    ) ??
-    project.clips.find(
-      (c) =>
-        c.track === "video" &&
-        timeSec >= c.start &&
-        Math.abs(timeSec - (c.start + c.duration)) <= 0.06
-    );
+    )
+    .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0));
 
-  if (visualClip && visualClip.mediaId) {
+  if (activeVisualClips.length === 0) {
+    activeVisualClips = project.clips
+      .filter(
+        (c) =>
+          c.track === "video" &&
+          timeSec >= c.start &&
+          Math.abs(timeSec - (c.start + c.duration)) <= 0.06
+      )
+      .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0));
+  }
+
+  let primaryDrawRect = { dx: 0, dy: 0, dw: w, dh: h };
+  let primaryMediaId: string | undefined;
+
+  for (const visualClip of activeVisualClips) {
+    if (!visualClip.mediaId) continue;
     const rel = Math.max(0, timeSec - visualClip.start);
     const opacity = computeClipOpacity(visualClip, rel);
     const filter = buildClipFilter(visualClip);
@@ -339,6 +496,15 @@ export function renderEditorFrame(
           drawEl = vid;
           srcW = vid.videoWidth;
           srcH = vid.videoHeight;
+          cacheVideoFrame(visualClip.mediaId, vid);
+        } else {
+          // Durante un seek rápido (scrubbing), usar último fotograma válido para NUNCA parpadear a negro
+          const cached = lastValidFrameCache.get(visualClip.mediaId);
+          if (cached && cached.width > 0) {
+            drawEl = cached;
+            srcW = cached.width;
+            srcH = cached.height;
+          }
         }
       }
     }
@@ -347,7 +513,8 @@ export function renderEditorFrame(
       ctx.save();
       ctx.globalAlpha = opacity;
 
-      if (visualClip.fitMode === "fit" && visualClip.bgMode === "blur") {
+      const isBaseLayer = (visualClip.trackIndex ?? 0) === 0;
+      if (isBaseLayer && visualClip.fitMode === "fit" && visualClip.bgMode === "blur") {
         ctx.save();
         ctx.filter = "blur(28px) brightness(0.45)";
         drawSourceFit(ctx, drawEl, srcW, srcH, w, h, "fill", 1.08, 0);
@@ -357,8 +524,26 @@ export function renderEditorFrame(
       if (filter !== "none") {
         ctx.filter = filter;
       }
-      const drawRect = drawSourceFit(ctx, drawEl, srcW, srcH, w, h, visualClip.fitMode, scale, panX);
+      const drawRect = drawSourceFit(
+        ctx,
+        drawEl,
+        srcW,
+        srcH,
+        w,
+        h,
+        visualClip.fitMode,
+        scale,
+        panX,
+        visualClip.posX ?? 0,
+        visualClip.posY ?? 0,
+        visualClip.rotation ?? 0
+      );
       ctx.restore();
+
+      if (isBaseLayer || !primaryMediaId) {
+        primaryDrawRect = drawRect;
+        primaryMediaId = visualClip.mediaId;
+      }
 
       const DATAMOSH_TRANS_DUR = 0.95;
       if (visualClip.transitionIn === "datamosh" && rel < DATAMOSH_TRANS_DUR) {
@@ -369,80 +554,46 @@ export function renderEditorFrame(
           "transition",
           Math.max(0, Math.min(1, rel / DATAMOSH_TRANS_DUR))
         );
-      } else if (visualClip.effect === "datamosh") {
-        applyTimelineDatamosh(ctx, visualClip.id, timeSec, "effect", 0.5);
+      } else if (visualClip.effect !== "none") {
+        applyPostEffectFromClip(
+          ctx,
+          visualClip,
+          project,
+          sources,
+          timeSec,
+          rel,
+          drawRect,
+          visualClip.mediaId
+        );
       } else {
-        // Guardar fotograma de referencia por si el siguiente clip entra con transición Datamosh
         const hasDatamoshNext = project.clips.some(
-          (c) => c.track === "video" && c.transitionIn === "datamosh"
+          (c) =>
+            (c.track === "video" && c.transitionIn === "datamosh") ||
+            (c.track === "effect" && c.effect === "datamosh")
         );
         if (hasDatamoshNext) {
           captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
         }
       }
-
-      if (isShaderEffect(visualClip.effect)) {
-        applyShaderEffect(ctx, visualClip.effect, {
-          timeSec,
-          bpm: project.bpm || 140,
-          intensity: visualClip.effectIntensity ?? 60,
-          variant: Boolean(visualClip.effectVariant),
-          paramB: visualClip.effectParamB ?? 50,
-        });
-      }
-
-      if (visualClip.effect === "slit-scan") {
-        applySlitScanEffect(
-          ctx,
-          timeSec,
-          visualClip.effectIntensity ?? 65,
-          Boolean(visualClip.effectVariant)
-        );
-      }
-
-      if (visualClip.effect === "pixel-person" && sources.personMasks) {
-        const mStrip = sources.personMasks.get(visualClip.mediaId);
-        if (mStrip) {
-          const srcPos = visualClip.reversed
-            ? Math.max(0, visualClip.sourceDuration - (visualClip.trimStart + rel * visualClip.speed))
-            : visualClip.trimStart + rel * visualClip.speed;
-          drawPixelPersonOverlay(ctx, mStrip, srcPos, timeSec, project.bpm || 140, drawRect, {
-            maxIntensity: visualClip.effectIntensity ?? 75,
-            beatPulse: visualClip.effectVariant !== false,
-          });
-        }
-      }
-
-      if (visualClip.effect === "depth" && sources.depthMaps) {
-        const dStrip = sources.depthMaps.get(visualClip.mediaId);
-        if (dStrip) {
-          const srcPos = visualClip.reversed
-            ? Math.max(0, visualClip.sourceDuration - (visualClip.trimStart + rel * visualClip.speed))
-            : visualClip.trimStart + rel * visualClip.speed;
-          drawDepthOverlay(ctx, dStrip, srcPos, drawRect, {
-            contrast: visualClip.effectIntensity ?? 62,
-            nearBoost: visualClip.effectParamB ?? 55,
-            invert: Boolean(visualClip.effectVariant),
-          });
-        }
-      }
-
-      if (visualClip.effect === "tracking" && sources.trackingData) {
-        const tData = sources.trackingData.get(visualClip.mediaId);
-        if (tData) {
-          const srcPos = visualClip.reversed
-            ? Math.max(0, visualClip.sourceDuration - (visualClip.trimStart + rel * visualClip.speed))
-            : visualClip.trimStart + rel * visualClip.speed;
-          drawTrackingOverlay(ctx, tData, srcPos, drawRect, {
-            sensitivity: visualClip.trackingSensitivity,
-            maxBoxes: visualClip.trackingMaxBoxes,
-            minSize: visualClip.trackingMinSize,
-            color: visualClip.trackingColor,
-            showLines: visualClip.trackingLines,
-          });
-        }
-      }
     }
+  }
+
+  // Pista de Efectos (bloques automatizables estilo CapCut con keyframes)
+  const activeEffectClips = project.clips.filter(
+    (c) => c.track === "effect" && c.effect !== "none" && timeSec >= c.start && timeSec < c.start + c.duration
+  );
+  for (const fxClip of activeEffectClips) {
+    const rel = Math.max(0, timeSec - fxClip.start);
+    applyPostEffectFromClip(
+      ctx,
+      fxClip,
+      project,
+      sources,
+      timeSec,
+      rel,
+      primaryDrawRect,
+      primaryMediaId
+    );
   }
 
   // Optional real audio waveform overlay

@@ -124,13 +124,31 @@
   cursor: not-allowed;
 }
 
-/* Área principal escritorio: Rail + Panel + Preview + Inspector */
+/* Área principal escritorio: Rail + Panel + Preview + Inspector (plegables) */
 .ed-main {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 74px 290px 1fr 270px;
+  grid-template-columns: 70px 286px 1fr 276px;
   overflow: hidden;
+}
+.ed-main.hide-left {
+  grid-template-columns: 70px 0px 1fr 276px;
+}
+.ed-main.hide-left .ed-side {
+  border-right: 0;
+  pointer-events: none;
+}
+.ed-main.hide-right {
+  grid-template-columns: 70px 286px 1fr 0px;
+}
+.ed-main.hide-right .ed-inspector {
+  border-left: 0;
+  padding: 0;
+  pointer-events: none;
+}
+.ed-main.hide-left.hide-right {
+  grid-template-columns: 70px 0px 1fr 0px;
 }
 
 /* Rail izquierdo escritorio */
@@ -238,8 +256,8 @@
 
 /* Línea de tiempo inferior */
 .ed-timeline-wrap {
-  height: 256px;
-  min-height: 210px;
+  height: 288px;
+  min-height: 220px;
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -269,15 +287,15 @@
   min-height: 0;
   position: relative;
   overflow-x: auto;
-  overflow-y: hidden;
+  overflow-y: auto;
   background: var(--bg);
-  touch-action: pan-x;
+  touch-action: pan-x pan-y;
   -webkit-overflow-scrolling: touch;
 }
 
 .ed-tl-canvas {
   position: relative;
-  height: 100%;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -285,7 +303,9 @@
 .ed-ruler {
   height: 26px;
   min-height: 26px;
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 8;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   cursor: pointer;
@@ -293,11 +313,16 @@
 
 .ed-track-row {
   position: relative;
-  flex: 1;
-  min-height: 44px;
+  flex: 0 0 auto;
+  height: 50px;
+  min-height: 46px;
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--separator);
+}
+.ed-track-row.compact {
+  height: 38px;
+  min-height: 36px;
 }
 .ed-track-head {
   position: sticky;
@@ -311,7 +336,7 @@
   justify-content: center;
   background: var(--surface);
   border-right: 1px solid var(--border);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--label-3);
   text-transform: uppercase;
@@ -322,9 +347,9 @@
 /* Clips */
 .ed-clip {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
-  border-radius: 10px;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 9px;
   border: 1px solid var(--border-hi);
   background: var(--group-2);
   color: var(--text);
@@ -338,7 +363,7 @@
   cursor: grabbing;
 }
 .ed-clip.selected {
-  border: 2px solid #ffffff;
+  border: 2px solid #f5c518;
   z-index: 4;
 }
 .ed-clip.track-audio {
@@ -346,14 +371,86 @@
   border-color: rgba(143, 214, 164, 0.35);
 }
 .ed-clip.track-audio.selected {
-  border-color: #ffffff;
+  border-color: #f5c518;
 }
 .ed-clip.track-text {
   background: #232329;
   border-color: rgba(255, 255, 255, 0.24);
 }
+.ed-clip.track-effect {
+  background: rgba(245, 197, 24, 0.16);
+  border-color: rgba(245, 197, 24, 0.55);
+  color: #ffe580;
+}
+.ed-clip.track-effect.selected {
+  border-color: #f5c518;
+  background: rgba(245, 197, 24, 0.28);
+}
 .ed-clip.blade-cursor {
   cursor: crosshair;
+}
+.ed-filmstrip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.68;
+}
+.ed-filmstrip img {
+  flex: 1 0 0;
+  height: 100%;
+  min-width: 28px;
+  object-fit: cover;
+}
+.ed-kf-diamond {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  background: #f5c518;
+  border: 1px solid #000;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+  z-index: 3;
+}
+.ed-acc {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--group);
+  overflow: hidden;
+}
+.ed-acc > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 9px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--label-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.ed-acc > summary::-webkit-details-marker {
+  display: none;
+}
+.ed-acc > summary::after {
+  content: "▾";
+  font-size: 11px;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+.ed-acc:not([open]) > summary::after {
+  transform: rotate(-90deg);
+}
+.ed-acc-body {
+  padding: 0 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .ed-trim-handle {

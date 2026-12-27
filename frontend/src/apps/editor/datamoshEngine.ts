@@ -506,7 +506,9 @@ export function applyTimelineDatamosh(
   clipId: string,
   timeSec: number,
   mode: "effect" | "transition",
-  progress = 0.5
+  progress = 0.5,
+  moshStyle: "stretch" | "glide" | "break" = "stretch",
+  intensity = 65
 ): void {
   const st = getOrCreateTimelineState(ctx.canvas);
   st.sampleCtx.drawImage(ctx.canvas, 0, 0, st.workW, st.workH);
@@ -536,21 +538,65 @@ export function applyTimelineDatamosh(
 
   const scaleX = st.w / st.workW;
   const scaleY = st.h / st.workH;
-  const strength = mode === "transition" ? 2.4 * (1 - progress * 0.55) : 2.1;
+  const normInt = Math.max(0.2, Math.min(2.2, intensity / 50));
 
-  // Desplazar macrobloques del buffer retenido según los vectores de movimiento del nuevo frame
-  applyMotionVectorsToCanvas(st.bufCanvas, st.bufCtx, vectors, st.workW, st.workH, block, scaleX, scaleY, strength);
+  if (mode === "effect" && moshStyle === "break") {
+    // Congelar el buffer anterior y arrastrar solo sus macrobloques con el movimiento actual
+    applyMotionVectorsToCanvas(
+      st.bufCanvas,
+      st.bufCtx,
+      vectors,
+      st.workW,
+      st.workH,
+      block,
+      scaleX,
+      scaleY,
+      1.6 * normInt
+    );
+  } else if (mode === "effect" && moshStyle === "glide") {
+    // Deslizar: repetir los vectores con fuerza alta y mezcla mínima
+    for (let rep = 0; rep < 2; rep++) {
+      applyMotionVectorsToCanvas(
+        st.bufCanvas,
+        st.bufCtx,
+        vectors,
+        st.workW,
+        st.workH,
+        block,
+        scaleX,
+        scaleY,
+        2.2 * normInt
+      );
+    }
+    st.bufCtx.save();
+    st.bufCtx.globalAlpha = 0.04;
+    st.bufCtx.drawImage(ctx.canvas, 0, 0);
+    st.bufCtx.restore();
+  } else {
+    const strength =
+      mode === "transition" ? 2.4 * (1 - progress * 0.55) : 2.1 * normInt;
+    applyMotionVectorsToCanvas(
+      st.bufCanvas,
+      st.bufCtx,
+      vectors,
+      st.workW,
+      st.workH,
+      block,
+      scaleX,
+      scaleY,
+      strength
+    );
 
-  // En transición, ir revelando progresivamente el clip nuevo en macrobloques con más movimiento
-  const blendAlpha =
-    mode === "transition"
-      ? Math.max(0.04, Math.pow(progress, 2.2) * 0.72)
-      : 0.14;
+    const blendAlpha =
+      mode === "transition"
+        ? Math.max(0.04, Math.pow(progress, 2.2) * 0.72)
+        : Math.max(0.03, 0.2 - normInt * 0.06);
 
-  st.bufCtx.save();
-  st.bufCtx.globalAlpha = blendAlpha;
-  st.bufCtx.drawImage(ctx.canvas, 0, 0);
-  st.bufCtx.restore();
+    st.bufCtx.save();
+    st.bufCtx.globalAlpha = blendAlpha;
+    st.bufCtx.drawImage(ctx.canvas, 0, 0);
+    st.bufCtx.restore();
+  }
 
   ctx.save();
   ctx.globalAlpha = 1;

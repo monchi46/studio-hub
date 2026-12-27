@@ -1,10 +1,11 @@
 {
-  "version": "1.1.0",
-  "date": "2026-12-26",
+  "version": "1.2.0",
   "changes": [
-    "Nuevos efectos pesados de Fase 4: Profundidad (Depth Anything V2 Float32 sin blur de silueta), Pixel persona (segmentación MediaPipe + mosaico RGBA con pulso al BPM) y Slit-scan.",
-    "Incluye Datamosh en vivo H.264, Tracking real por movimiento y los 9 presets WebGL tipo TouchDesigner.",
-    "Detección automática universal de GPU para FFmpeg (NVIDIA NVENC, AMD AMF, Intel QuickSync o CPU libx264).",
-    "Exportación rápida a disco con FFmpeg nativo y soporte automático de fotos HEIC."
+    "App de escritorio 100% independiente tipo CapCut (sin menús de MonchiHub) con conexión a tu cuenta arreglada (CORS) y botón Actualizar integrado",
+    "Datamosh en vivo nativo 1080p sin delay en Windows (H.264 Baseline y MPEG-4 clásico) + sin auto-limpieza + vista previa grande + pausa automática al cortar",
+    "Rediseño de la interfaz con paneles desplegables, menús plegables, selector de resoluciones recomendadas (Historia 9:16, Post IG 4:5, Cuadrado 1:1, YouTube 16:9, 4K) y sin Fundido in/out",
+    "Deslizador reescrito a 60fps sin parpadeos en negro al moverlo, tira de fotogramas real en cada vídeo, botón de silenciar y Reversa arreglada con FFmpeg",
+    "Multipista de vídeo (V1, V2, V3...) con edición y redimensionado directo sobre el reproductor",
+    "Pista de Efectos estilo CapCut (bloques por tramos + automatización por keyframes), previews visuales en cada efecto y rediseño de Tracking estilo TouchDesigner (4 modos de detección, Invertir/Zoom Blob, líneas y etiquetas ID+XY)"
   ]
 }

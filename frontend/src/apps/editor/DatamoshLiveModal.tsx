@@ -12,6 +12,14 @@ import {
   X,
 } from "lucide-react";
 import { LiveDatamoshPipeline } from "./datamoshEngine";
+import {
+  cleanLiveDatamoshDesktop,
+  isMonchiEditorDesktop,
+  listCamerasDesktop,
+  setLiveDatamoshControlsDesktop,
+  startLiveDatamoshDesktop,
+  stopLiveDatamoshDesktop,
+} from "./desktopBridge";
 
 interface DatamoshLiveModalProps {
   open: boolean;
@@ -20,12 +28,15 @@ interface DatamoshLiveModalProps {
 }
 
 type SourceMode = "camera" | "file";
+type EngineKind = "native1080" | "webcodecs" | "fallback" | null;
 
 export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiveModalProps) {
+  const isDesktop = isMonchiEditorDesktop();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pipelineRef = useRef<LiveDatamoshPipeline | null>(null);
+  const nativeWsRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const rafRef = useRef<number>(0);
@@ -35,10 +46,16 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
 
   const [sourceMode, setSourceMode] = useState<SourceMode>("camera");
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
-  const [status, setStatus] = useState<string>("Pulsa Usar cámara o elige un vídeo para hacer datamosh en vivo.");
+  const [desktopCams, setDesktopCams] = useState<string[]>([]);
+  const [selectedCam, setSelectedCam] = useState<string>("");
+  const [nativeCodec, setNativeCodec] = useState<"h264" | "mpeg4">("h264");
+
+  const [status, setStatus] = useState<string>(
+    "Pulsa Usar cámara o elige un vídeo para hacer datamosh en vivo."
+  );
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
-  const [engineKind, setEngineKind] = useState<"webcodecs" | "fallback" | null>(null);
+  const [engineKind, setEngineKind] = useState<EngineKind>(null);
   const [resolutionLabel, setResolutionLabel] = useState<string>("");
 
   const [breaking, setBreaking] = useState(false);
@@ -68,6 +85,18 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     setRecording(false);
     setRecSeconds(0);
 
+    if (nativeWsRef.current) {
+      try {
+        nativeWsRef.current.close();
+      } catch {
+        /* ignore */
+      }
+      nativeWsRef.current = null;
+    }
+    if (isDesktop) {
+      void stopLiveDatamoshDesktop();
+    }
+
     if (pipelineRef.current) {
       pipelineRef.current.destroy();
       pipelineRef.current = null;
@@ -86,6 +115,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       sourceVideoRef.current.removeAttribute("src");
     }
     setRunning(false);
+    setEngineKind(null);
     setResolutionLabel("");
     setBreaking(false);
     setStretching(false);
@@ -93,47 +123,63 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   };
 
   useEffect(() => {
+    if (open && isDesktop) {
+      void listCamerasDesktop().then((cams) => {
+        setDesktopCams(cams);
+        if (cams.length > 0 && !selectedCam) setSelectedCam(cams[0]);
+      });
+    }
     if (!open) {
       stopAll();
     }
     return () => stopAll();
-  }, [open]);
+  }, [open, isDesktop]);
 
+  // Sincronizar controles con pipeline WebCodecs o nativo Rust + pausar grabación en Break (como Supermosh)
   useEffect(() => {
-    if (!pipelineRef.current) return;
-    pipelineRef.current.controls.breaking = breaking;
-    pipelineRef.current.controls.stretching = stretching;
-    pipelineRef.current.controls.gliding = gliding;
-  }, [breaking, stretching, gliding]);
+    if (pipelineRef.current) {
+      pipelineRef.current.controls.breaking = breaking;
+      pipelineRef.current.controls.stretching = stretching;
+      pipelineRef.current.controls.gliding = gliding;
+    }
+    if (engineKind === "native1080") {
+      void setLiveDatamoshControlsDesktop({ breaking, stretching, gliding, stretchFactor: 4 });
+    }
+    const rec = recorderRef.current;
+    if (rec) {
+      try {
+        if (breaking && rec.state === "recording") rec.pause();
+        else if (!breaking && rec.state === "paused") rec.resume();
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [breaking, stretching, gliding, engineKind]);
 
   useEffect(() => {
     if (!open || !running) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === "1") setBreaking((v) => !v);
-      else if (e.key === "2") setStretching((v) => !v);
-      else if (e.key === "3") setGliding((v) => !v);
-      else if (e.key === "4") {
-        setBreaking(false);
-        setStretching(false);
-        setGliding(false);
-        pipelineRef.current?.forceKeyframe();
+      if (e.key === "1" || e.key.toLowerCase() === "b") setBreaking((v) => !v);
+      else if (e.key === "2" || e.key.toLowerCase() === "s") setStretching((v) => !v);
+      else if (e.key === "3" || e.key.toLowerCase() === "g") setGliding((v) => !v);
+      else if (e.key === "4" || e.key.toLowerCase() === "c") {
+        handleClear();
       } else if (e.key === "Escape" && !recording) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, running, recording, onClose]);
+  }, [open, running, recording, onClose, engineKind]);
 
   const startPipelineLoop = async (vid: HTMLVideoElement, mirrorX: boolean) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const vw = vid.videoWidth || 1080;
     const vh = vid.videoHeight || 1920;
-    // Fluido ante todo, como Supermosh Live: lado largo máximo 960.
-    // A 1080p el encoder/decoder acumula cola y se nota el delay en directo.
-    const maxDim = 960;
+    // En navegador priorizar que el efecto funcione fluido (720p/1080p)
+    const maxDim = isDesktop ? 1920 : 960;
     const scale = Math.min(1, maxDim / Math.max(vw, vh));
     const w = Math.max(128, Math.round(vw * scale));
     const h = Math.max(128, Math.round(vh * scale));
@@ -144,21 +190,86 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     setEngineKind(kind);
     setResolutionLabel(`${w - (w % 2)}×${h - (h % 2)}`);
     setRunning(true);
-    setStatus(
-      kind === "webcodecs"
-        ? "H.264 real activo"
-        : "Modo compatibilidad activo"
-    );
+    setStatus(kind === "webcodecs" ? "H.264 real activo" : "Modo compatibilidad activo");
 
-    // Bucle a ritmo de pantalla (rAF), como Supermosh: se alimenta cada
-    // refresco y el pipeline descarta si el encoder va ocupado. Limitar a
-    // 30 fps con requestVideoFrameCallback añadía un frame de espera.
-    const loop = () => {
-      if (!pipelineRef.current) return;
-      pipelineRef.current.feedSource(vid);
-      rafRef.current = requestAnimationFrame(loop);
+    const vfcVid = vid as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
     };
-    rafRef.current = requestAnimationFrame(loop);
+    if (typeof vfcVid.requestVideoFrameCallback === "function") {
+      const onFrame = () => {
+        if (!pipelineRef.current) return;
+        pipelineRef.current.feedSource(vid);
+        vfcVid.requestVideoFrameCallback?.(onFrame);
+      };
+      vfcVid.requestVideoFrameCallback(onFrame);
+    } else {
+      let lastTick = 0;
+      const loop = (now: number) => {
+        if (!pipelineRef.current) return;
+        if (now - lastTick >= 33) {
+          lastTick = now;
+          pipelineRef.current.feedSource(vid);
+        }
+        rafRef.current = requestAnimationFrame(loop);
+      };
+      rafRef.current = requestAnimationFrame(loop);
+    }
+  };
+
+  /** Opción A en escritorio: Motor nativo 1080p sin delay vía Rust + FFmpeg zerolatency */
+  const startNativeDesktopCamera = async (
+    camName = selectedCam,
+    codec: "h264" | "mpeg4" = nativeCodec
+  ): Promise<boolean> => {
+    const canvas = canvasRef.current;
+    if (!canvas) return false;
+    try {
+      setStatus("Iniciando motor nativo 1080p sin delay…");
+      const session = await startLiveDatamoshDesktop(camName || undefined, codec);
+      if (!session) return false;
+
+      canvas.width = session.width;
+      canvas.height = session.height;
+      const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+      if (!ctx) return false;
+
+      const ws = new WebSocket(session.ws_url);
+      ws.binaryType = "blob";
+      nativeWsRef.current = ws;
+
+      let busy = false;
+      ws.onmessage = (ev) => {
+        if (busy || !(ev.data instanceof Blob)) return;
+        busy = true;
+        void createImageBitmap(ev.data)
+          .then((bmp) => {
+            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+              canvas.width = bmp.width;
+              canvas.height = bmp.height;
+            }
+            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+            bmp.close();
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            busy = false;
+          });
+      };
+
+      ws.onerror = () => {
+        setError("Se perdió la conexión con el motor nativo de cámara.");
+      };
+
+      setEngineKind("native1080");
+      setResolutionLabel(
+        `${session.width}×${session.height} · ${codec === "mpeg4" ? "MPEG-4 Nativo" : "H.264 0-Delay"}`
+      );
+      setRunning(true);
+      setStatus(`Motor nativo activo (${session.camera})`);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const startCamera = async (facing: "user" | "environment" = facingMode) => {
@@ -166,9 +277,15 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     stopAll();
     setError(null);
     setSourceMode("camera");
-    setStatus("Abriendo cámara a máxima calidad…");
+
+    // En la app de escritorio Windows, intentar primero el motor nativo 1080p sin delay (Opción A)
+    if (isDesktop) {
+      const okNative = await startNativeDesktopCamera(selectedCam, nativeCodec);
+      if (okNative) return;
+    }
+
+    setStatus("Abriendo cámara…");
     try {
-      // Dar tiempo a Windows/DirectShow a liberar el dispositivo si acabábamos de cerrarlo
       if (hadStream) {
         await new Promise((r) => window.setTimeout(r, 150));
       }
@@ -177,9 +294,8 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         {
           video: {
             facingMode: { ideal: facing },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 60 },
+            width: { ideal: isDesktop ? 1920 : 960 },
+            height: { ideal: isDesktop ? 1080 : 720 },
           },
           audio: false,
         },
@@ -190,10 +306,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
           },
           audio: false,
         },
-        {
-          video: true,
-          audio: false,
-        },
+        { video: true, audio: false },
       ];
 
       let stream: MediaStream | null = null;
@@ -214,7 +327,6 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       vid.srcObject = stream;
       vid.muted = true;
       await vid.play();
-      // Sin espejo forzado (imagen natural de la cámara, sin copia extra que añada latencia)
       await startPipelineLoop(vid, false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
@@ -270,7 +382,11 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     setBreaking(false);
     setStretching(false);
     setGliding(false);
-    pipelineRef.current?.forceKeyframe();
+    if (engineKind === "native1080") {
+      void cleanLiveDatamoshDesktop();
+    } else {
+      pipelineRef.current?.forceKeyframe();
+    }
   };
 
   const toggleRecording = () => {
@@ -307,7 +423,9 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     chunksRef.current = [];
     const rec = new MediaRecorder(
       stream,
-      mimeType ? { mimeType, videoBitsPerSecond: 12_000_000 } : { videoBitsPerSecond: 12_000_000 }
+      mimeType
+        ? { mimeType, videoBitsPerSecond: 14_000_000 }
+        : { videoBitsPerSecond: 14_000_000 }
     );
     rec.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -324,6 +442,13 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       }
     };
     rec.start(200);
+    if (breaking) {
+      try {
+        rec.pause();
+      } catch {
+        /* ignore */
+      }
+    }
     recorderRef.current = rec;
     setRecording(true);
     setRecSeconds(0);
@@ -336,23 +461,14 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black sm:bg-black/85 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black sm:bg-black/88 sm:p-3"
       onClick={(e) => {
         if (e.target === e.currentTarget && !recording) onClose();
       }}
     >
-      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-[90dvh] sm:w-[92vw] sm:max-w-[1120px] sm:rounded-[22px] sm:border sm:border-[var(--border-hi)] sm:bg-[#141416]">
-        {/* Cámara / vídeo: pantalla completa en móvil, lienzo grande en PC */}
+      <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-[94dvh] sm:w-[96vw] sm:max-w-[1440px] sm:rounded-[18px] sm:border sm:border-white/15 sm:bg-[#141414]">
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black">
-          <video
-            ref={sourceVideoRef}
-            playsInline
-            muted
-            className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-150 sm:object-contain ${
-              breaking ? "z-[5] opacity-50" : "opacity-0"
-            }`}
-          />
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
             <canvas
               ref={canvasRef}
               className={`${running ? "block" : "hidden"} ${
@@ -361,79 +477,136 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
                   : "h-full w-full object-contain"
               }`}
             />
+            {/* Supermosh ghost overlay: al mantener Cortar (Break), muestra la cámara al 50% para encuadrar el salto */}
+            <video
+              ref={sourceVideoRef}
+              playsInline
+              muted
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-150 sm:object-contain"
+              style={{
+                opacity: running && engineKind !== "native1080" && breaking ? 0.5 : 0,
+              }}
+            />
 
             {!running && (
               <div className="flex flex-col items-center gap-3 px-6 text-center">
-                <p className="max-w-[320px] text-[13.5px] text-[var(--label-2)]">{status}</p>
-                {error && <p className="max-w-[340px] text-[12px] text-[#ff8a80]">{error}</p>}
+                <p className="max-w-[340px] text-[13.5px] text-[#8c8c8c]">{status}</p>
+                {error && <p className="max-w-[380px] text-[12px] text-[#ff8a80]">{error}</p>}
               </div>
             )}
           </div>
 
-          {/* Barra superior flotante (respeta safe-area en iPhone; arriba en PC) */}
+          {/* Barra superior */}
           <div
-            className="absolute inset-x-0 top-0 z-10 flex flex-col gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent px-3.5 pb-4 pt-3 sm:order-first sm:static sm:border-b sm:border-[var(--border)] sm:bg-[#141416] sm:bg-none sm:pb-2.5"
+            className="absolute inset-x-0 top-0 z-10 flex flex-col gap-2 bg-gradient-to-b from-black/75 via-black/40 to-transparent px-3.5 pb-4 pt-3 sm:order-first sm:static sm:border-b sm:border-white/[0.08] sm:bg-[#1a1a1a] sm:bg-none sm:pb-2.5"
             style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-[15px] font-bold tracking-tight text-white">Datamosh en vivo</h3>
-                  {resolutionLabel && (
-                    <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono text-[10.5px] text-white/90">
-                      {resolutionLabel}
-                      {engineKind === "webcodecs" ? " · H.264" : ""}
-                    </span>
-                  )}
-                </div>
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="text-[15px] font-bold tracking-tight text-white">
+                  Datamosh en vivo
+                </h3>
+                {resolutionLabel && (
+                  <span className="rounded-full bg-white/12 px-2.5 py-0.5 font-mono text-[10.5px] text-[#f5c518]">
+                    {resolutionLabel}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 disabled={recording}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md hover:bg-black/80 disabled:opacity-40 sm:h-8 sm:w-8 sm:bg-[var(--fill)]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 disabled:opacity-40 sm:h-8 sm:w-8 sm:bg-[#262626]"
                 aria-label="Cerrar"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => void startCamera()}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold backdrop-blur-md transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${
                   running && sourceMode === "camera"
-                    ? "bg-white text-black"
+                    ? "bg-[#f5c518] text-black"
                     : "border border-white/15 bg-black/50 text-white hover:border-white/35"
                 }`}
               >
                 <Camera className="h-3.5 w-3.5" />
-                <span>{running && sourceMode === "camera" ? "Cámara" : "Usar cámara"}</span>
+                <span>{running && sourceMode === "camera" ? "Cámara activa" : "Usar cámara"}</span>
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold backdrop-blur-md transition-colors ${
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors ${
                   running && sourceMode === "file"
-                    ? "bg-white text-black"
+                    ? "bg-[#f5c518] text-black"
                     : "border border-white/15 bg-black/50 text-white hover:border-white/35"
                 }`}
               >
                 <Film className="h-3.5 w-3.5" />
                 <span>Usar vídeo</span>
               </button>
-              {running && sourceMode === "camera" && (
+
+              {isDesktop && desktopCams.length > 0 && (
+                <select
+                  value={selectedCam}
+                  onChange={(e) => {
+                    setSelectedCam(e.target.value);
+                    if (running && sourceMode === "camera") {
+                      void startNativeDesktopCamera(e.target.value, nativeCodec);
+                    }
+                  }}
+                  className="h-[34px] max-w-[200px] rounded-full border border-white/15 bg-[#202020] px-3 text-[11.5px] text-white outline-none"
+                >
+                  {desktopCams.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {isDesktop && (
+                <div className="inline-flex rounded-full border border-white/15 bg-[#202020] p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: "h264", label: "H.264 1080p" },
+                      { id: "mpeg4", label: "MPEG-4 clásico" },
+                    ] as const
+                  ).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setNativeCodec(c.id);
+                        if (running && sourceMode === "camera") {
+                          void startNativeDesktopCamera(selectedCam, c.id);
+                        }
+                      }}
+                      className={`rounded-full px-2.5 py-1 font-semibold transition-colors ${
+                        nativeCodec === c.id ? "bg-white text-black" : "text-[#8c8c8c] hover:text-white"
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!isDesktop && running && sourceMode === "camera" && (
                 <button
                   type="button"
                   onClick={flipCamera}
-                  className="ml-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-black/50 px-3 text-[12px] font-semibold text-white backdrop-blur-md hover:border-white/35"
+                  className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/15 bg-black/50 px-3 text-[12px] font-semibold text-white hover:border-white/35"
                   title="Cambiar cámara frontal / trasera"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Girar</span>
                 </button>
               )}
+
               <input
                 ref={fileInputRef}
                 type="file"
@@ -444,24 +617,24 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
             </div>
 
             {recording && (
-              <div className="self-start rounded-full bg-black/75 px-3 py-1 font-mono text-[12px] font-semibold text-[#ff453a] backdrop-blur-md">
+              <div className="self-start rounded-full bg-black/75 px-3 py-1 font-mono text-[12px] font-semibold text-[#ff453a]">
                 <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-[#ff453a]" />
                 REC {String(Math.floor(recSeconds / 60)).padStart(2, "0")}:
                 {String(recSeconds % 60).padStart(2, "0")}
+                {breaking ? " · PAUSA EN CORTE" : ""}
               </div>
             )}
           </div>
 
-          {/* Error flotante cuando corre */}
           {running && error && (
             <div className="absolute inset-x-4 bottom-[168px] z-10 rounded-[12px] bg-[#ff453a]/85 px-3 py-2 text-center text-[12px] font-medium text-white">
               {error}
             </div>
           )}
 
-          {/* Controles flotantes inferiores (pantalla completa en móvil, dock sólido en PC) */}
+          {/* Controles inferiores */}
           <div
-            className="absolute inset-x-0 bottom-0 z-10 space-y-2.5 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-3.5 pt-6 sm:static sm:border-t sm:border-[var(--border)] sm:bg-[#141416] sm:bg-none sm:p-3.5"
+            className="absolute inset-x-0 bottom-0 z-10 space-y-2.5 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-3.5 pt-6 sm:static sm:border-t sm:border-white/[0.08] sm:bg-[#1a1a1a] sm:bg-none sm:p-3.5"
             style={{ paddingBottom: "max(14px, env(safe-area-inset-bottom))" }}
           >
             <div className="grid grid-cols-4 gap-2">
@@ -469,12 +642,12 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
                 type="button"
                 disabled={!running}
                 onClick={() => setBreaking((v) => !v)}
-                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border text-[11.5px] font-semibold backdrop-blur-md transition-colors disabled:opacity-40 ${
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[14px] border text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
                   breaking
-                    ? "border-white bg-white text-black"
-                    : "border-white/15 bg-black/55 text-white hover:border-white/35 sm:bg-[var(--group)]"
+                    ? "border-[#f5c518] bg-[#f5c518] text-black"
+                    : "border-white/15 bg-[#262626] text-white hover:border-white/35"
                 }`}
-                title="Retiene el fotograma anterior (atajo 1)"
+                title="Retiene el fotograma anterior (atajo 1 / B)"
               >
                 <Scissors className="h-4 w-4" />
                 <span>Cortar</span>
@@ -484,12 +657,12 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
                 type="button"
                 disabled={!running}
                 onClick={() => setStretching((v) => !v)}
-                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border text-[11.5px] font-semibold backdrop-blur-md transition-colors disabled:opacity-40 ${
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[14px] border text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
                   stretching
-                    ? "border-white bg-white text-black"
-                    : "border-white/15 bg-black/55 text-white hover:border-white/35 sm:bg-[var(--group)]"
+                    ? "border-[#f5c518] bg-[#f5c518] text-black"
+                    : "border-white/15 bg-[#262626] text-white hover:border-white/35"
                 }`}
-                title="Multiplica el movimiento 4× (atajo 2)"
+                title="Multiplica el movimiento 4× (atajo 2 / S)"
               >
                 <MoveHorizontal className="h-4 w-4" />
                 <span>Estirar</span>
@@ -499,12 +672,12 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
                 type="button"
                 disabled={!running}
                 onClick={() => setGliding((v) => !v)}
-                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border text-[11.5px] font-semibold backdrop-blur-md transition-colors disabled:opacity-40 ${
+                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[14px] border text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
                   gliding
-                    ? "border-white bg-white text-black"
-                    : "border-white/15 bg-black/55 text-white hover:border-white/35 sm:bg-[var(--group)]"
+                    ? "border-[#f5c518] bg-[#f5c518] text-black"
+                    : "border-white/15 bg-[#262626] text-white hover:border-white/35"
                 }`}
-                title="Repite el último vector de movimiento (atajo 3)"
+                title="Repite el último vector de movimiento (atajo 3 / G)"
               >
                 <Waves className="h-4 w-4" />
                 <span>Deslizar</span>
@@ -514,8 +687,8 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
                 type="button"
                 disabled={!running}
                 onClick={handleClear}
-                className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[15px] border border-white/15 bg-black/55 text-[11.5px] font-semibold text-white backdrop-blur-md transition-colors hover:border-white/35 disabled:opacity-40 sm:bg-[var(--group)]"
-                title="Restaura un fotograma limpio (atajo 4)"
+                className="flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[14px] border border-white/15 bg-[#262626] text-[11.5px] font-semibold text-white transition-colors hover:border-white/35 disabled:opacity-40"
+                title="Restaura un fotograma limpio (atajo 4 / C)"
               >
                 <Eraser className="h-4 w-4" />
                 <span>Limpiar</span>
@@ -523,14 +696,14 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="hidden text-[11.5px] text-[var(--label-3)] sm:inline">
-                Atajos: 1 Cortar · 2 Estirar · 3 Deslizar · 4 Limpiar
+              <span className="hidden text-[11.5px] text-[#8c8c8c] sm:inline">
+                Atajos: 1/B Cortar · 2/S Estirar · 3/G Deslizar · 4/C Limpiar
               </span>
               <button
                 type="button"
                 disabled={!running}
                 onClick={toggleRecording}
-                className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 text-[13.5px] font-bold transition-colors disabled:opacity-40 sm:w-auto ${
+                className={`inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 text-[13px] font-bold transition-colors disabled:opacity-40 sm:w-auto ${
                   recording
                     ? "bg-[#ff453a] text-white"
                     : "bg-white text-black hover:bg-[#e5e5ea]"

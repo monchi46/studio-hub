@@ -1,8 +1,8 @@
 import type { MascotVariant } from "../../core/ui/CatMascot";
 
-export type AspectRatio = "9:16" | "1:1" | "16:9";
+export type AspectRatio = "9:16" | "4:5" | "1:1" | "16:9";
 export type MediaKind = "video" | "image" | "audio";
-export type TrackKind = "text" | "video" | "audio";
+export type TrackKind = "text" | "effect" | "video" | "audio";
 export type FitMode = "fill" | "fit";
 export type BgMode = "black" | "blur";
 export type EffectKind =
@@ -30,6 +30,19 @@ export type TransitionKind = "none" | "fade" | "dip-black" | "zoom" | "datamosh"
 export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
 export type TextPos = "top" | "center" | "bottom";
+export type TrackingDetectMode = "movement" | "contrast" | "bright" | "dark";
+export type TrackingInsideMode = "none" | "invert" | "threshold" | "zoom";
+export type TrackingBgMode = "original" | "gray" | "dim";
+export type TrackingLabelMode = "id-xy" | "id" | "none";
+export type TrackingLinkMode = "none" | "nearest" | "two" | "all";
+export type DatamoshTimelineMode = "stretch" | "glide" | "break";
+
+export interface EffectKeyframe {
+  /** Tiempo relativo dentro del clip (segundos) */
+  time: number;
+  intensity: number; // 0..100
+  paramB?: number; // 0..100
+}
 
 export interface MediaAsset {
   id: string;
@@ -40,6 +53,8 @@ export interface MediaAsset {
   width?: number;
   height?: number;
   thumbDataUrl?: string;
+  /** Tira de fotogramas para mostrar preview real en los clips de la línea de tiempo */
+  filmstrip?: string[];
   waveform?: number[]; // normalized 0..1 peaks
   sizeBytes?: number;
   source?: "device" | "beats" | "pinterest";
@@ -57,7 +72,9 @@ export interface BeatOverlayMeta {
 export interface TimelineClip {
   id: string;
   track: TrackKind;
-  mediaId?: string; // undefined for text clips
+  /** Índice de capa para multipista de vídeo (0 = V1 base, 1 = V2 overlay, 2 = V3...) */
+  trackIndex?: number;
+  mediaId?: string; // undefined for text/effect clips
   label: string;
   start: number; // seconds on timeline
   duration: number; // seconds on timeline (after speed)
@@ -66,6 +83,7 @@ export interface TimelineClip {
   speed: 0.5 | 1 | 2;
   reversed: boolean;
   volume: number; // 0..1.5 (1 = 100%)
+  muted?: boolean;
   fadeIn: number; // seconds
   fadeOut: number; // seconds
   fitMode: FitMode;
@@ -73,18 +91,36 @@ export interface TimelineClip {
   effect: EffectKind;
   transitionIn: TransitionKind;
   motion?: MotionKind;
-  scale?: number; // 1..2 (default 1)
+  /** Transformación interactiva sobre el reproductor (en fracción normalizada del canvas) */
+  posX?: number; // -1..1 (0 = centrado)
+  posY?: number; // -1..1 (0 = centrado)
+  scale?: number; // 0.15..3 (default 1)
+  rotation?: number; // grados -180..180
+  opacity?: number; // 0..1 (default 1)
   brightness?: number; // 50..150 (default 100)
   contrast?: number; // 50..150 (default 100)
   saturation?: number; // 0..200 (default 100)
+  // Parámetros TouchDesigner Blob Track
+  trackingMode?: TrackingDetectMode;
+  trackingInside?: TrackingInsideMode;
+  trackingBg?: TrackingBgMode;
+  trackingLabelMode?: TrackingLabelMode;
+  trackingLinks?: TrackingLinkMode;
+  trackingLineWidth?: number;
+  trackingSmoothing?: number;
   trackingSensitivity?: number;
   trackingMaxBoxes?: number;
   trackingMinSize?: number;
-  trackingColor?: "#ffffff" | "#ff4f9a" | "#f5c518";
+  trackingMaxSize?: number;
+  trackingColor?: "#ffffff" | "#ff4f9a" | "#f5c518" | "#00f0ff";
   trackingLines?: boolean;
+  // Parámetros Datamosh en línea de tiempo
+  datamoshMode?: DatamoshTimelineMode;
+  // Parámetros genéricos + keyframes de automatización
   effectIntensity?: number; // 0..100 (default 60)
   effectVariant?: boolean; // toggle contextual por preset
   effectParamB?: number; // 0..100 (default 50)
+  effectKeyframes?: EffectKeyframe[];
   // Text-only fields
   text?: string;
   textColor?: "#ffffff" | "#f5c518";
@@ -109,14 +145,49 @@ export interface EditorProject {
   updatedAt: number;
 }
 
-export const ASPECT_DIMENSIONS: Record<AspectRatio, { w: number; h: number; label: string }> = {
-  "9:16": { w: 1080, h: 1920, label: "9:16 Vertical" },
-  "1:1": { w: 1080, h: 1080, label: "1:1 Cuadrado" },
-  "16:9": { w: 1920, h: 1080, label: "16:9 Horizontal" },
+export const ASPECT_DIMENSIONS: Record<
+  AspectRatio,
+  { w: number; h: number; label: string; hint: string }
+> = {
+  "9:16": { w: 1080, h: 1920, label: "9:16 Historia / Reel", hint: "1080×1920 · Recomendado IG/TikTok" },
+  "4:5": { w: 1080, h: 1350, label: "4:5 Post Instagram", hint: "1080×1350 · Recomendado Feed IG" },
+  "1:1": { w: 1080, h: 1080, label: "1:1 Cuadrado", hint: "1080×1080 · Post cuadrado" },
+  "16:9": { w: 1920, h: 1080, label: "16:9 YouTube 1080p", hint: "1920×1080 · Horizontal HD" },
 };
 
 export const MIN_CLIP_DUR = 0.25;
 export const FPS_STEP = 1 / 30;
+
+export function evalEffectKeyframes(
+  clip: TimelineClip,
+  relTime: number
+): { intensity: number; paramB: number } {
+  const baseI = clip.effectIntensity ?? 60;
+  const baseB = clip.effectParamB ?? 50;
+  const kfs = clip.effectKeyframes;
+  if (!kfs || kfs.length === 0) return { intensity: baseI, paramB: baseB };
+  const sorted = [...kfs].sort((a, b) => a.time - b.time);
+  if (relTime <= sorted[0].time) {
+    return { intensity: sorted[0].intensity, paramB: sorted[0].paramB ?? baseB };
+  }
+  const last = sorted[sorted.length - 1];
+  if (relTime >= last.time) {
+    return { intensity: last.intensity, paramB: last.paramB ?? baseB };
+  }
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (relTime >= a.time && relTime <= b.time) {
+      const span = Math.max(0.001, b.time - a.time);
+      const t = (relTime - a.time) / span;
+      return {
+        intensity: Math.round(a.intensity + (b.intensity - a.intensity) * t),
+        paramB: Math.round((a.paramB ?? baseB) + ((b.paramB ?? baseB) - (a.paramB ?? baseB)) * t),
+      };
+    }
+  }
+  return { intensity: baseI, paramB: baseB };
+}
 
 export function uid(prefix = "id"): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -217,13 +288,15 @@ export function snapTime(
 
 export function createClipFromMedia(
   asset: MediaAsset,
-  start: number
+  start: number,
+  trackIndex = 0
 ): TimelineClip {
   const track: TrackKind = asset.kind === "audio" ? "audio" : "video";
   const dur = asset.kind === "image" ? 4 : Math.max(MIN_CLIP_DUR, asset.duration || 4);
   return {
     id: uid("clip"),
     track,
+    trackIndex: track === "video" ? trackIndex : 0,
     mediaId: asset.id,
     label: asset.name.replace(/\.[^.]+$/, ""),
     start: Math.max(0, start),
@@ -233,12 +306,18 @@ export function createClipFromMedia(
     speed: 1,
     reversed: false,
     volume: 1,
+    muted: false,
     fadeIn: 0,
     fadeOut: 0,
-    fitMode: "fill",
+    fitMode: trackIndex > 0 ? "fit" : "fill",
     bgMode: "black",
     effect: "none",
     transitionIn: "none",
+    posX: 0,
+    posY: 0,
+    scale: trackIndex > 0 ? 0.55 : 1,
+    rotation: 0,
+    opacity: 1,
   };
 }
 
@@ -264,6 +343,49 @@ export function createTextClip(start: number, text = "Tu texto"): TimelineClip {
     textColor: "#ffffff",
     textSize: "md",
     textPos: "bottom",
+  };
+}
+
+export function createEffectClip(
+  effect: EffectKind,
+  label: string,
+  start: number,
+  duration = 3.5
+): TimelineClip {
+  return {
+    id: uid("fx"),
+    track: "effect",
+    label,
+    start: Math.max(0, start),
+    duration: Math.max(MIN_CLIP_DUR, duration),
+    trimStart: 0,
+    sourceDuration: 180,
+    speed: 1,
+    reversed: false,
+    volume: 0,
+    fadeIn: 0,
+    fadeOut: 0,
+    fitMode: "fill",
+    bgMode: "black",
+    effect,
+    transitionIn: "none",
+    effectIntensity: 65,
+    effectParamB: 50,
+    effectVariant: false,
+    effectKeyframes: [],
+    datamoshMode: "stretch",
+    trackingMode: "contrast",
+    trackingInside: "none",
+    trackingBg: "original",
+    trackingLabelMode: "id-xy",
+    trackingLinks: "nearest",
+    trackingLineWidth: 1.5,
+    trackingSmoothing: 55,
+    trackingSensitivity: 55,
+    trackingMaxBoxes: 12,
+    trackingMinSize: 18,
+    trackingColor: "#ffffff",
+    trackingLines: true,
   };
 }
 

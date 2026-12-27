@@ -206,15 +206,18 @@ export async function probeMediaFile(
     };
   }
 
-  // Video (compatible con iOS Safari: usar loadedmetadata + load() + timeouts)
+  // Video (compatible con Windows WebView2 y Safari iOS: montar en DOM oculto + preload auto)
   const url = URL.createObjectURL(file);
+  const vid = document.createElement("video");
+  vid.muted = true;
+  vid.playsInline = true;
+  vid.setAttribute("playsinline", "");
+  vid.setAttribute("webkit-playsinline", "");
+  vid.preload = "auto";
+  vid.style.cssText =
+    "position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;";
+  document.body.appendChild(vid);
   try {
-    const vid = document.createElement("video");
-    vid.muted = true;
-    vid.playsInline = true;
-    vid.setAttribute("playsinline", "");
-    vid.setAttribute("webkit-playsinline", "");
-    vid.preload = "metadata";
     vid.src = url;
     vid.load();
 
@@ -232,8 +235,7 @@ export async function probeMediaFile(
         window.clearTimeout(timer);
         reject(new Error(`No se pudo cargar el vídeo ${name}`));
       };
-      const timer = window.setTimeout(done, 6000);
-      vid.addEventListener("loadedmetadata", done, { once: true });
+      const timer = window.setTimeout(done, 7000);
       vid.addEventListener("loadeddata", done, { once: true });
       vid.addEventListener("canplay", done, { once: true });
       vid.addEventListener("error", fail, { once: true });
@@ -243,20 +245,31 @@ export async function probeMediaFile(
       await seekVideoEl(vid, 1e7);
     }
     const duration = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
-    await seekVideoEl(vid, Math.min(0.25, duration * 0.1));
 
+    // Extraer tira de fotogramas (filmstrip de 8 miniaturas) para la línea de tiempo
+    const filmstrip: string[] = [];
     let thumbDataUrl: string | undefined;
-    if (vid.videoWidth > 0 && vid.videoHeight > 0 && vid.readyState >= 2) {
-      const thumbCanvas = document.createElement("canvas");
-      thumbCanvas.width = 240;
-      thumbCanvas.height = 180;
-      const tctx = thumbCanvas.getContext("2d");
-      if (tctx) {
-        const s = Math.max(240 / vid.videoWidth, 180 / vid.videoHeight);
+    const stripCount = duration < 1.5 ? 4 : 8;
+    const thumbCanvas = document.createElement("canvas");
+    thumbCanvas.width = 180;
+    thumbCanvas.height = 120;
+    const tctx = thumbCanvas.getContext("2d");
+
+    for (let i = 0; i < stripCount; i++) {
+      const sampleT = Math.min(
+        Math.max(0.05, duration - 0.05),
+        ((i + 0.5) / stripCount) * duration
+      );
+      await seekVideoEl(vid, sampleT);
+      if (tctx && vid.videoWidth > 0 && vid.videoHeight > 0 && vid.readyState >= 2) {
+        const s = Math.max(thumbCanvas.width / vid.videoWidth, thumbCanvas.height / vid.videoHeight);
         const dw = vid.videoWidth * s;
         const dh = vid.videoHeight * s;
-        tctx.drawImage(vid, (240 - dw) / 2, (180 - dh) / 2, dw, dh);
-        thumbDataUrl = thumbCanvas.toDataURL("image/jpeg", 0.7);
+        tctx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+        tctx.drawImage(vid, (thumbCanvas.width - dw) / 2, (thumbCanvas.height - dh) / 2, dw, dh);
+        const dataUrl = thumbCanvas.toDataURL("image/jpeg", 0.62);
+        filmstrip.push(dataUrl);
+        if (!thumbDataUrl) thumbDataUrl = dataUrl;
       }
     }
 
@@ -280,6 +293,7 @@ export async function probeMediaFile(
         width: vid.videoWidth || undefined,
         height: vid.videoHeight || undefined,
         thumbDataUrl,
+        filmstrip: filmstrip.length > 0 ? filmstrip : undefined,
         waveform,
         sizeBytes: file.size,
         source,
@@ -287,6 +301,10 @@ export async function probeMediaFile(
       audioBuffer,
     };
   } finally {
+    vid.pause();
+    vid.removeAttribute("src");
+    vid.load();
+    vid.remove();
     URL.revokeObjectURL(url);
   }
 }
@@ -310,7 +328,10 @@ export async function buildReversedVideoStrip(
   vid.playsInline = true;
   vid.setAttribute("playsinline", "");
   vid.setAttribute("webkit-playsinline", "");
-  vid.preload = "metadata";
+  vid.preload = "auto";
+  vid.style.cssText =
+    "position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;";
+  document.body.appendChild(vid);
   vid.src = url;
   vid.load();
 
@@ -329,21 +350,21 @@ export async function buildReversedVideoStrip(
         window.clearTimeout(timer);
         reject(new Error("No se pudo abrir el vídeo para reversa"));
       };
-      const timer = window.setTimeout(done, 6000);
-      vid.addEventListener("loadedmetadata", done, { once: true });
+      const timer = window.setTimeout(done, 7000);
       vid.addEventListener("loadeddata", done, { once: true });
+      vid.addEventListener("canplay", done, { once: true });
       vid.addEventListener("error", fail, { once: true });
     });
 
     const duration = Math.max(0.25, Math.min(30, vid.duration || 5));
     const isLong = duration > 10;
-    const fps = opts.fps ?? (isLong ? 10 : 16);
-    const maxDim = opts.maxDim ?? (isLong ? 540 : 640);
+    const fps = opts.fps ?? (isLong ? 12 : 18);
+    const maxDim = opts.maxDim ?? (isLong ? 540 : 720);
     const scale = Math.min(1, maxDim / Math.max(vid.videoWidth || 640, vid.videoHeight || 640));
     const fw = Math.max(64, Math.round((vid.videoWidth || 640) * scale));
     const fh = Math.max(64, Math.round((vid.videoHeight || 1138) * scale));
 
-    const total = Math.max(2, Math.min(150, Math.ceil(duration * fps)));
+    const total = Math.max(2, Math.min(180, Math.ceil(duration * fps)));
     const frames: HTMLCanvasElement[] = [];
 
     for (let i = 0; i < total; i++) {
@@ -351,13 +372,13 @@ export async function buildReversedVideoStrip(
         throw new DOMException("Cancelado", "AbortError");
       }
       // Sample from end to start
-      const t = Math.max(0, duration - (i / Math.max(1, total - 1)) * duration);
+      const t = Math.max(0.01, duration - 0.02 - (i / Math.max(1, total - 1)) * Math.max(0.05, duration - 0.03));
       await seekVideoEl(vid, t);
       const c = document.createElement("canvas");
       c.width = fw;
       c.height = fh;
       const ctx = c.getContext("2d");
-      if (ctx) ctx.drawImage(vid, 0, 0, fw, fh);
+      if (ctx && vid.readyState >= 2) ctx.drawImage(vid, 0, 0, fw, fh);
       frames.push(c);
       opts.onProgress(Math.round(((i + 1) / total) * 100));
       if (i % 3 === 0) {
@@ -370,6 +391,7 @@ export async function buildReversedVideoStrip(
     vid.pause();
     vid.removeAttribute("src");
     vid.load();
+    vid.remove();
     URL.revokeObjectURL(url);
   }
 }
@@ -443,7 +465,14 @@ export async function mixTimelineAudio(
   const reversedCache = new Map<string, AudioBuffer>();
 
   for (const clip of project.clips) {
-    if (clip.track === "text" || !clip.mediaId || clip.volume <= 0.001) continue;
+    if (
+      clip.track === "text" ||
+      clip.track === "effect" ||
+      !clip.mediaId ||
+      clip.muted ||
+      clip.volume <= 0.001
+    )
+      continue;
     const baseBuf = audioBuffers.get(clip.mediaId);
     if (!baseBuf) continue;
 
@@ -510,7 +539,7 @@ export async function exportEditorProjectToMp4(opts: {
   sources: LoadedVisualSources;
   audioBuffers: Map<string, AudioBuffer>;
   mediaBlobs?: Map<string, Blob>;
-  resolution?: "1080p" | "720p";
+  resolution?: "720p" | "1080p" | "4k";
   fps?: 30;
   onProgress: (pct: number, stage: string) => void;
   signal?: AbortSignal;
@@ -521,11 +550,15 @@ export async function exportEditorProjectToMp4(opts: {
     throw new Error("Añade al menos un vídeo, foto o audio antes de exportar.");
   }
 
-  // Si algún clip de vídeo con volumen > 0 no se decodificó al importar (>35 MB),
-  // intentar decodificar su audio bajo demanda antes de mezclar.
   if (mediaBlobs) {
     for (const clip of project.clips) {
-      if (clip.track === "video" && clip.mediaId && clip.volume > 0.001 && !audioBuffers.has(clip.mediaId)) {
+      if (
+        clip.track === "video" &&
+        clip.mediaId &&
+        !clip.muted &&
+        clip.volume > 0.001 &&
+        !audioBuffers.has(clip.mediaId)
+      ) {
         const blob = mediaBlobs.get(clip.mediaId);
         if (blob) {
           onProgress(2, "Extrayendo audio del vídeo…");
@@ -537,7 +570,7 @@ export async function exportEditorProjectToMp4(opts: {
   }
 
   const baseDims = ASPECT_DIMENSIONS[project.aspectRatio];
-  const scale = opts.resolution === "720p" ? 720 / 1080 : 1;
+  const scale = opts.resolution === "720p" ? 720 / 1080 : opts.resolution === "4k" ? 2 : 1;
   // H.264 requires even dimensions
   const width = Math.floor((baseDims.w * scale) / 2) * 2;
   const height = Math.floor((baseDims.h * scale) / 2) * 2;
@@ -551,8 +584,6 @@ export async function exportEditorProjectToMp4(opts: {
   );
   if (signal?.aborted) throw new DOMException("Exportación cancelada", "AbortError");
 
-  // Ensure silent project still has a tiny non-zero floor if user exported video-only
-  // so players & assertMp4Audio see a clean 2-channel AAC track.
   if (!hasAudibleClips) {
     const ch0 = mixedAudio.getChannelData(0);
     const ch1 = mixedAudio.getChannelData(1);
@@ -568,16 +599,18 @@ export async function exportEditorProjectToMp4(opts: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("No se pudo inicializar el lienzo de exportación");
 
-  // Helper to sync any non-reversed <video> element to exact frame timestamp
+  // Sync ALL overlapping video clips (multi-track V1, V2, V3...) at exact timestamp
   async function syncVideosForFrame(t: number): Promise<void> {
-    const visualClip = project.clips.find(
+    const activeClips = project.clips.filter(
       (c) => c.track === "video" && t >= c.start && t < c.start + c.duration
     );
-    if (!visualClip || !visualClip.mediaId || visualClip.reversed) return;
-    const vid = sources.videos.get(visualClip.mediaId);
-    if (!vid) return;
-    const srcTime = visualClip.trimStart + (t - visualClip.start) * (visualClip.speed || 1);
-    await seekVideoEl(vid, srcTime);
+    for (const visualClip of activeClips) {
+      if (!visualClip.mediaId || visualClip.reversed) continue;
+      const vid = sources.videos.get(visualClip.mediaId);
+      if (!vid) continue;
+      const srcTime = visualClip.trimStart + (t - visualClip.start) * (visualClip.speed || 1);
+      await seekVideoEl(vid, srcTime);
+    }
   }
 
   // Primary path: WebCodecs H.264 + AAC + mp4-muxer (async per-frame video seek + instant cancel)

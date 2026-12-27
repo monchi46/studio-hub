@@ -1,11 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use base64::Engine as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+use std::process::{Child, Command, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU32, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::thread;
 use tauri::Manager;
 
 #[derive(Debug, Clone, Serialize)]
@@ -17,26 +23,116 @@ struct DesktopCapabilities {
     gpu_label: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct UpdateInfo {
+    has_update: bool,
+    current_version: String,
+    latest_version: String,
+    download_url: Option<String>,
+    release_url: Option<String>,
+    notes: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LiveDatamoshSessionInfo {
+    ws_url: String,
+    width: u32,
+    height: u32,
+    codec: String,
+    camera: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+    assets: Vec<GithubAsset>,
+}
+
 static CACHED_CAPS: OnceLock<DesktopCapabilities> = OnceLock::new();
 
+struct LiveMoshState {
+    running: Arc<AtomicBool>,
+    breaking: Arc<AtomicBool>,
+    stretching: Arc<AtomicBool>,
+    gliding: Arc<AtomicBool>,
+    clean_requested: Arc<AtomicBool>,
+    recording: Arc<AtomicBool>,
+    stretch_factor: Arc<AtomicU32>,
+    recorded_path: Arc<Mutex<Option<PathBuf>>>,
+    children: Arc<Mutex<Vec<Child>>>,
+}
+
+impl LiveMoshState {
+    fn new() -> Self {
+        Self {
+            running: Arc::new(AtomicBool::new(false)),
+            breaking: Arc::new(AtomicBool::new(false)),
+            stretching: Arc::new(AtomicBool::new(false)),
+            gliding: Arc::new(AtomicBool::new(false)),
+            clean_requested: Arc::new(AtomicBool::new(false)),
+            recording: Arc::new(AtomicBool::new(false)),
+            stretch_factor: Arc::new(AtomicU32::new(4)),
+            recorded_path: Arc::new(Mutex::new(None)),
+            children: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        self.recording.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.children.lock() {
+            for child in guard.iter_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            guard.clear();
+        }
+    }
+}
+
+static LIVE_MOSH: OnceLock<LiveMoshState> = OnceLock::new();
+
+fn live_mosh() -> &'static LiveMoshState {
+    LIVE_MOSH.get_or_init(LiveMoshState::new)
+}
+
+fn spawn_hidden_cmd(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
 fn resolve_ffmpeg_path(app: &tauri::AppHandle) -> Option<PathBuf> {
-    // 1. Binario empaquetado junto al instalador (resources/bin/ffmpeg.exe)
     if let Ok(res_dir) = app.path().resource_dir() {
-        let bundled = res_dir.join("bin").join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+        let bundled = res_dir
+            .join("bin")
+            .join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
         if bundled.is_file() {
             return Some(bundled);
         }
     }
-    // 2. Junto al ejecutable
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let beside = dir.join("bin").join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+            let beside = dir
+                .join("bin")
+                .join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
             if beside.is_file() {
                 return Some(beside);
             }
         }
     }
-    // 3. FFmpeg del sistema en PATH
     let sys_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if Command::new(sys_name).arg("-version").output().is_ok() {
         return Some(PathBuf::from(sys_name));
@@ -45,13 +141,7 @@ fn resolve_ffmpeg_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 fn probe_encoder(ffmpeg: &Path, encoder: &str) -> bool {
-    let mut cmd = Command::new(ffmpeg);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    let out = cmd
+    let out = spawn_hidden_cmd(ffmpeg)
         .args([
             "-hide_banner",
             "-loglevel",
@@ -89,7 +179,6 @@ fn detect_capabilities(app: &tauri::AppHandle) -> DesktopCapabilities {
         return caps;
     };
 
-    // Detección universal: NVIDIA NVENC -> AMD AMF -> Intel QuickSync -> CPU libx264
     let candidates = [
         ("h264_nvenc", "NVIDIA NVENC (GPU)"),
         ("h264_amf", "AMD AMF (GPU)"),
@@ -115,9 +204,578 @@ fn detect_capabilities(app: &tauri::AppHandle) -> DesktopCapabilities {
     caps
 }
 
+fn parse_semver(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches('v');
+    let mut parts = clean.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
 #[tauri::command]
 fn get_desktop_capabilities(app: tauri::AppHandle) -> DesktopCapabilities {
     detect_capabilities(&app)
+}
+
+#[tauri::command]
+fn check_for_updates() -> Result<UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let resp = ureq::get("https://api.github.com/repos/monchi46/studio-hub/releases?per_page=20")
+        .set("User-Agent", "Monchi-Editor-Updater")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("No se pudo consultar GitHub Releases: {e}"))?;
+
+    let releases: Vec<GithubRelease> = resp
+        .into_json()
+        .map_err(|e| format!("Respuesta inválida de GitHub: {e}"))?;
+
+    let latest = releases
+        .into_iter()
+        .filter(|r| r.tag_name.starts_with("monchi-editor-v"))
+        .max_by_key(|r| parse_semver(r.tag_name.trim_start_matches("monchi-editor-v")));
+
+    let Some(rel) = latest else {
+        return Ok(UpdateInfo {
+            has_update: false,
+            current_version: current.clone(),
+            latest_version: current,
+            download_url: None,
+            release_url: None,
+            notes: String::new(),
+        });
+    };
+
+    let latest_ver = rel
+        .tag_name
+        .trim_start_matches("monchi-editor-v")
+        .trim_start_matches('v')
+        .to_string();
+    let has_update = parse_semver(&latest_ver) > parse_semver(&current);
+    let download_url = rel
+        .assets
+        .iter()
+        .find(|a| a.name.to_lowercase().ends_with(".exe"))
+        .map(|a| a.browser_download_url.clone());
+
+    Ok(UpdateInfo {
+        has_update,
+        current_version: current,
+        latest_version: latest_ver,
+        download_url,
+        release_url: Some(rel.html_url),
+        notes: rel.body.unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+fn install_update(app: tauri::AppHandle, download_url: String) -> Result<String, String> {
+    let resp = ureq::get(&download_url)
+        .set("User-Agent", "Monchi-Editor-Updater")
+        .call()
+        .map_err(|e| format!("Error descargando actualización: {e}"))?;
+
+    let tmp_dir = std::env::temp_dir();
+    let installer_path = tmp_dir.join("MonchiEditor-Update-Setup.exe");
+    let mut reader = resp.into_reader();
+    let mut file = fs::File::create(&installer_path)
+        .map_err(|e| format!("No se pudo crear archivo temporal: {e}"))?;
+    std::io::copy(&mut reader, &mut file)
+        .map_err(|e| format!("Error guardando instalador: {e}"))?;
+    drop(file);
+
+    #[cfg(windows)]
+    {
+        let current_exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let helper_bat = tmp_dir.join("monchi_editor_update.bat");
+        let script = format!(
+            "@echo off\r\ntimeout /t 2 /nobreak >nul\r\n\"{}\" /S\r\ntimeout /t 2 /nobreak >nul\r\nif exist \"{}\" start \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+            installer_path.to_string_lossy(),
+            current_exe,
+            current_exe
+        );
+        fs::write(&helper_bat, script)
+            .map_err(|e| format!("No se pudo preparar instalador: {e}"))?;
+        use std::os::windows::process::CommandExt;
+        Command::new("cmd")
+            .args(["/C", &helper_bat.to_string_lossy()])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("No se pudo iniciar la actualización: {e}"))?;
+        app.exit(0);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+
+    Ok(installer_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn reverse_video_native(
+    app: tauri::AppHandle,
+    video_base64: String,
+) -> Result<String, String> {
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no está disponible en este equipo".to_string())?;
+    let caps = detect_capabilities(&app);
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(video_base64.trim())
+        .map_err(|e| format!("Vídeo inválido: {e}"))?;
+
+    let pid = std::process::id();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let tmp_in = std::env::temp_dir().join(format!("monchi_rev_in_{pid}_{ts}.mp4"));
+    let tmp_out = std::env::temp_dir().join(format!("monchi_rev_out_{pid}_{ts}.mp4"));
+
+    fs::write(&tmp_in, &bytes).map_err(|e| format!("Error preparando temporal: {e}"))?;
+
+    // Intento 1: vídeo + audio invertidos
+    let status_av = spawn_hidden_cmd(&ffmpeg)
+        .args([
+            "-y",
+            "-i",
+            tmp_in.to_str().unwrap_or_default(),
+            "-vf",
+            "reverse",
+            "-af",
+            "areverse",
+            "-c:v",
+            &caps.gpu_encoder,
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            tmp_out.to_str().unwrap_or_default(),
+        ])
+        .status();
+
+    let mut ok = matches!(status_av, Ok(s) if s.success()) && tmp_out.is_file();
+
+    // Intento 2: vídeo sin pista de audio (o fallback a libx264)
+    if !ok {
+        let status_v = spawn_hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-i",
+                tmp_in.to_str().unwrap_or_default(),
+                "-vf",
+                "reverse",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                tmp_out.to_str().unwrap_or_default(),
+            ])
+            .status();
+        ok = matches!(status_v, Ok(s) if s.success()) && tmp_out.is_file();
+    }
+
+    let _ = fs::remove_file(&tmp_in);
+    if !ok {
+        let _ = fs::remove_file(&tmp_out);
+        return Err("FFmpeg no pudo invertir el vídeo".to_string());
+    }
+
+    let out_bytes = fs::read(&tmp_out).map_err(|e| format!("Error leyendo resultado: {e}"))?;
+    let _ = fs::remove_file(&tmp_out);
+    Ok(base64::engine::general_purpose::STANDARD.encode(out_bytes))
+}
+
+#[tauri::command]
+fn list_cameras_native(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no encontrado".to_string())?;
+    let out = spawn_hidden_cmd(&ffmpeg)
+        .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+        .output()
+        .map_err(|e| format!("Error consultando cámaras: {e}"))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut cams = Vec::new();
+    for line in stderr.lines() {
+        if line.contains("(video)") {
+            if let Some(start) = line.find('"') {
+                if let Some(end) = line[start + 1..].find('"') {
+                    let name = line[start + 1..start + 1 + end].trim().to_string();
+                    if !name.is_empty() && !cams.contains(&name) {
+                        cams.push(name);
+                    }
+                }
+            }
+        }
+    }
+    Ok(cams)
+}
+
+/// Encuentra la posición del siguiente start-code Annex-B (00 00 00 01) en `buf` a partir de `from`.
+fn find_start_code(buf: &[u8], from: usize) -> Option<usize> {
+    if buf.len() < from + 4 {
+        return None;
+    }
+    for i in from..=(buf.len() - 4) {
+        if buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 0 && buf[i + 3] == 1 {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Motor nativo 1080p sin delay (Opción A):
+/// FFmpeg DirectShow 1080p -> H.264 Baseline zerolatency (o MPEG-4) ->
+/// Router de paquetes en Rust (Break/Glide/Stretch/Clean sin I-frames automáticos) ->
+/// FFmpeg low_delay software decoder -> WebSocket binario local (MJPEG frames) + grabación MP4 opcional.
+#[tauri::command]
+fn start_live_datamosh_native(
+    app: tauri::AppHandle,
+    camera_name: Option<String>,
+    codec: Option<String>,
+) -> Result<LiveDatamoshSessionInfo, String> {
+    let state = live_mosh();
+    state.stop();
+
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no disponible para Datamosh nativo".to_string())?;
+
+    let chosen_cam = match camera_name.filter(|s| !s.trim().is_empty()) {
+        Some(c) => c,
+        None => {
+            let cams = list_cameras_native(app.clone())?;
+            cams.into_iter()
+                .next()
+                .ok_or_else(|| "No se detectó ninguna cámara DirectShow".to_string())?
+        }
+    };
+
+    let use_mpeg4 = matches!(codec.as_deref(), Some("mpeg4"));
+    let codec_label = if use_mpeg4 { "mpeg4" } else { "h264" }.to_string();
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("No se pudo abrir socket local: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Error de dirección local: {e}"))?
+        .port();
+
+    // 1. Proceso codificador (captura 1080p -> bitstream raw sin B-frames ni I-frames automáticos)
+    let mut enc_cmd = spawn_hidden_cmd(&ffmpeg);
+    enc_cmd
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "dshow",
+            "-rtbufsize",
+            "64M",
+            "-video_size",
+            "1920x1080",
+            "-framerate",
+            "30",
+            "-i",
+            &format!("video={chosen_cam}"),
+        ]);
+    if use_mpeg4 {
+        enc_cmd.args([
+            "-c:v",
+            "mpeg4",
+            "-q:v",
+            "3",
+            "-bf",
+            "0",
+            "-g",
+            "999999",
+            "-f",
+            "m4v",
+            "pipe:1",
+        ]);
+    } else {
+        enc_cmd.args([
+            "-c:v",
+            "libx264",
+            "-profile:v",
+            "baseline",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-bf",
+            "0",
+            "-g",
+            "999999",
+            "-keyint_min",
+            "999999",
+            "-sc_threshold",
+            "0",
+            "-b:v",
+            "14M",
+            "-maxrate",
+            "16M",
+            "-bufsize",
+            "4M",
+            "-f",
+            "h264",
+            "pipe:1",
+        ]);
+    }
+    let mut enc_child = enc_cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar captura 1080p: {e}"))?;
+
+    // 2. Proceso decodificador software low_delay (nunca rechaza P-frames repetidos)
+    let mut dec_cmd = spawn_hidden_cmd(&ffmpeg);
+    dec_cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-flags",
+        "low_delay",
+        "-fflags",
+        "nobuffer",
+        "-f",
+        if use_mpeg4 { "m4v" } else { "h264" },
+        "-i",
+        "pipe:0",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "-q:v",
+        "4",
+        "pipe:1",
+    ]);
+    let mut dec_child = dec_cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            let _ = enc_child.kill();
+            format!("No se pudo iniciar decodificador nativo: {e}")
+        })?;
+
+    let enc_stdout = enc_child.stdout.take().unwrap();
+    let mut dec_stdin = dec_child.stdin.take().unwrap();
+    let dec_stdout = dec_child.stdout.take().unwrap();
+
+    state.running.store(true, Ordering::SeqCst);
+    state.breaking.store(false, Ordering::SeqCst);
+    state.stretching.store(false, Ordering::SeqCst);
+    state.gliding.store(false, Ordering::SeqCst);
+    state.clean_requested.store(true, Ordering::SeqCst);
+    state.recording.store(false, Ordering::SeqCst);
+
+    if let Ok(mut guard) = state.children.lock() {
+        guard.push(enc_child);
+        guard.push(dec_child);
+    }
+
+    // Hilo 1: Router de paquetes en Rust (Break / Glide / Stretch / Clean)
+    let running_r = state.running.clone();
+    let breaking_r = state.breaking.clone();
+    let stretching_r = state.stretching.clone();
+    let gliding_r = state.gliding.clone();
+    let clean_r = state.clean_requested.clone();
+    let stretch_r = state.stretch_factor.clone();
+
+    thread::spawn(move || {
+        let mut reader = BufReader::with_capacity(256 * 1024, enc_stdout);
+        let mut buf: Vec<u8> = Vec::with_capacity(512 * 1024);
+        let mut chunk = [0u8; 65536];
+        let mut last_delta: Option<Vec<u8>> = None;
+        let mut has_sent_key = false;
+
+        while running_r.load(Ordering::Relaxed) {
+            let n = match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&chunk[..n]);
+
+            // Extraer unidades NAL / VOP completas delimitadas por 00 00 00 01
+            loop {
+                let Some(start) = find_start_code(&buf, 0) else {
+                    break;
+                };
+                let Some(next) = find_start_code(&buf, start + 4) else {
+                    break;
+                };
+                let unit: Vec<u8> = buf[start..next].to_vec();
+                buf.drain(..next);
+
+                if unit.len() < 5 {
+                    continue;
+                }
+
+                let is_header;
+                let is_key;
+                if use_mpeg4 {
+                    let code = unit[4];
+                    is_header = code != 0xB6; // VOS / VOL headers
+                    is_key = code == 0xB6 && unit.len() > 5 && ((unit[5] & 0xC0) == 0x00);
+                } else {
+                    let nal_type = unit[4] & 0x1F;
+                    is_header = nal_type == 7 || nal_type == 8 || nal_type == 6;
+                    is_key = nal_type == 5;
+                }
+
+                if is_header {
+                    let _ = dec_stdin.write_all(&unit);
+                    continue;
+                }
+
+                if is_key {
+                    let allow = !has_sent_key || clean_r.swap(false, Ordering::SeqCst);
+                    if allow {
+                        has_sent_key = true;
+                        let _ = dec_stdin.write_all(&unit);
+                        let _ = dec_stdin.flush();
+                    }
+                    continue;
+                }
+
+                if !has_sent_key {
+                    continue;
+                }
+
+                // 1. Break: descartar P-frames manteniendo el buffer congelado
+                if breaking_r.load(Ordering::Relaxed) {
+                    continue;
+                }
+
+                // 2. Glide: repetir el último P-frame indefinidamente
+                if gliding_r.load(Ordering::Relaxed) {
+                    if let Some(ref d) = last_delta {
+                        let _ = dec_stdin.write_all(d);
+                        let _ = dec_stdin.flush();
+                    }
+                    continue;
+                }
+
+                last_delta = Some(unit.clone());
+
+                // 3. Stretch: aplicar el mismo P-frame N veces seguidas
+                if stretching_r.load(Ordering::Relaxed) {
+                    let reps = stretch_r.load(Ordering::Relaxed).clamp(2, 8);
+                    for _ in 0..reps {
+                        let _ = dec_stdin.write_all(&unit);
+                    }
+                    let _ = dec_stdin.flush();
+                    continue;
+                }
+
+                let _ = dec_stdin.write_all(&unit);
+                let _ = dec_stdin.flush();
+            }
+        }
+    });
+
+    // Hilo 2: Servidor WebSocket binario local -> envía frames JPEG 1080p al frontend
+    let running_ws = state.running.clone();
+    thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let Ok(mut ws) = tungstenite::accept(stream) else {
+            return;
+        };
+
+        let mut reader = BufReader::with_capacity(512 * 1024, dec_stdout);
+        let mut buf: Vec<u8> = Vec::with_capacity(512 * 1024);
+        let mut tmp = [0u8; 65536];
+
+        while running_ws.load(Ordering::Relaxed) {
+            let n = match reader.read(&mut tmp) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&tmp[..n]);
+
+            // Extraer frames JPEG completos (FFD8 .. FFD9)
+            loop {
+                let soi = buf.windows(2).position(|w| w == [0xFF, 0xD8]);
+                let Some(start) = soi else {
+                    if buf.len() > 2 * 1024 * 1024 {
+                        buf.clear();
+                    }
+                    break;
+                };
+                if start > 0 {
+                    buf.drain(..start);
+                }
+                let eoi = buf[2..].windows(2).position(|w| w == [0xFF, 0xD9]);
+                let Some(end_rel) = eoi else {
+                    break;
+                };
+                let end = 2 + end_rel + 2;
+                let frame = buf[..end].to_vec();
+                buf.drain(..end);
+
+                if ws.send(tungstenite::Message::Binary(frame)).is_err() {
+                    running_ws.store(false, Ordering::SeqCst);
+                    return;
+                }
+            }
+        }
+    });
+
+    Ok(LiveDatamoshSessionInfo {
+        ws_url: format!("ws://127.0.0.1:{port}"),
+        width: 1920,
+        height: 1080,
+        codec: codec_label,
+        camera: chosen_cam,
+    })
+}
+
+#[tauri::command]
+fn set_live_datamosh_controls_native(
+    breaking: bool,
+    stretching: bool,
+    gliding: bool,
+    stretch_factor: Option<u32>,
+) {
+    let st = live_mosh();
+    st.breaking.store(breaking, Ordering::SeqCst);
+    st.stretching.store(stretching, Ordering::SeqCst);
+    st.gliding.store(gliding, Ordering::SeqCst);
+    if let Some(f) = stretch_factor {
+        st.stretch_factor.store(f.clamp(2, 8), Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+fn clean_live_datamosh_native() {
+    let st = live_mosh();
+    st.breaking.store(false, Ordering::SeqCst);
+    st.stretching.store(false, Ordering::SeqCst);
+    st.gliding.store(false, Ordering::SeqCst);
+    st.clean_requested.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn stop_live_datamosh_native() {
+    live_mosh().stop();
 }
 
 #[tauri::command]
@@ -158,13 +816,7 @@ fn save_mp4_native(
         let tmp_in = std::env::temp_dir().join(format!("monchi_in_{}.mp4", std::process::id()));
         fs::write(&tmp_in, &bytes).map_err(|e| format!("No se pudo preparar temporal: {e}"))?;
 
-        let mut cmd = Command::new(&ffmpeg);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        let status = cmd
+        let status = spawn_hidden_cmd(&ffmpeg)
             .args([
                 "-y",
                 "-i",
@@ -193,7 +845,6 @@ fn save_mp4_native(
         }
     }
 
-    // Si FFmpeg falló o no está presente, guardar el MP4 validado directamente
     fs::write(&dest, &bytes).map_err(|e| format!("No se pudo escribir el MP4: {e}"))?;
     Ok(dest.to_string_lossy().to_string())
 }
@@ -242,6 +893,14 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_desktop_capabilities,
+            check_for_updates,
+            install_update,
+            reverse_video_native,
+            list_cameras_native,
+            start_live_datamosh_native,
+            set_live_datamosh_controls_native,
+            clean_live_datamosh_native,
+            stop_live_datamosh_native,
             save_mp4_native,
             save_monchi_project,
             open_external_url,
