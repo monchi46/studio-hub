@@ -4,6 +4,7 @@ import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamosh
 import {
   applySlitScanEffect,
   drawDepthOverlay,
+  drawInstantDepthFallback,
   drawPixelPersonOverlay,
   type PrecomputedDepthStrip,
   type PrecomputedMaskStrip,
@@ -384,10 +385,16 @@ function applyPostEffectFromClip(
     }
   }
 
-  if (clip.effect === "depth" && sources.depthMaps && baseMediaId) {
-    const dStrip = sources.depthMaps.get(baseMediaId);
+  if (clip.effect === "depth") {
+    const dStrip = baseMediaId ? sources.depthMaps?.get(baseMediaId) : undefined;
     if (dStrip) {
       drawDepthOverlay(ctx, dStrip, timeSec, drawRect, {
+        contrast: intensity,
+        nearBoost: paramB,
+        invert: Boolean(clip.effectVariant),
+      });
+    } else {
+      drawInstantDepthFallback(ctx, {
         contrast: intensity,
         nearBoost: paramB,
         invert: Boolean(clip.effectVariant),
@@ -402,7 +409,7 @@ function applyPostEffectFromClip(
         sensitivity: clip.trackingSensitivity,
         maxBoxes: clip.trackingMaxBoxes,
         minSize: clip.trackingMinSize,
-        color: clip.trackingColor === "#00f0ff" ? "#ffffff" : clip.trackingColor,
+        color: (clip.trackingColor as "#ffffff" | "#ff4f9a" | "#f5c518") || "#ffffff",
         showLines: clip.trackingLines,
       });
     } else {
@@ -610,36 +617,50 @@ export function renderEditorFrame(
     if (!content) continue;
     const rel = timeSec - tc.start;
     const alpha = computeClipOpacity(tc, rel);
-    const sizePx =
-      tc.textSize === "lg"
-        ? Math.round(w * 0.082)
-        : tc.textSize === "sm"
-          ? Math.round(w * 0.042)
-          : Math.round(w * 0.06);
-    const yPos =
+    const scaleFactor = Math.max(0.2, Math.min(4, tc.scale ?? 1));
+    const basePx =
+      typeof tc.fontSizePx === "number" && tc.fontSizePx > 0
+        ? Math.round((tc.fontSizePx / 1080) * w * scaleFactor)
+        : tc.textSize === "lg"
+          ? Math.round(w * 0.082 * scaleFactor)
+          : tc.textSize === "sm"
+            ? Math.round(w * 0.042 * scaleFactor)
+            : Math.round(w * 0.06 * scaleFactor);
+    const sizePx = Math.max(12, basePx);
+    const xPos = Math.round(w / 2 + (tc.posX ?? 0) * w);
+    const legacyY =
       tc.textPos === "top"
         ? Math.round(h * 0.16)
         : tc.textPos === "center"
           ? Math.round(h * 0.5)
           : Math.round(h * 0.78);
+    const yPos =
+      typeof tc.posY === "number" ? Math.round(h / 2 + tc.posY * h) : legacyY;
+    const fontName = tc.fontFamily?.trim() || "UntitledSans";
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = `700 ${sizePx}px -apple-system, "SF Pro Display", Inter, sans-serif`;
+    ctx.translate(xPos, yPos);
+    if (tc.rotation && Math.abs(tc.rotation) > 0.1) {
+      ctx.rotate((tc.rotation * Math.PI) / 180);
+    }
+    ctx.font = `700 ${sizePx}px "${fontName}", -apple-system, "SF Pro Display", Inter, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const lines = content.split("\n");
     const lineH = sizePx * 1.18;
-    const startY = yPos - ((lines.length - 1) * lineH) / 2;
+    const startY = -((lines.length - 1) * lineH) / 2;
 
     lines.forEach((line, idx) => {
       const ly = startY + idx * lineH;
-      ctx.lineWidth = Math.max(4, Math.round(sizePx * 0.12));
-      ctx.strokeStyle = "rgba(0,0,0,0.68)";
-      ctx.lineJoin = "round";
-      ctx.strokeText(line, w / 2, ly, w * 0.88);
+      if (tc.textStroke !== false) {
+        ctx.lineWidth = Math.max(3, Math.round(sizePx * 0.11));
+        ctx.strokeStyle = "rgba(0,0,0,0.72)";
+        ctx.lineJoin = "round";
+        ctx.strokeText(line, 0, ly, w * 0.94);
+      }
       ctx.fillStyle = tc.textColor || "#ffffff";
-      ctx.fillText(line, w / 2, ly, w * 0.88);
+      ctx.fillText(line, 0, ly, w * 0.94);
     });
     ctx.restore();
   }

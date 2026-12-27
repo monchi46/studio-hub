@@ -238,27 +238,59 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       nativeWsRef.current = ws;
 
       let busy = false;
-      ws.onmessage = (ev) => {
-        if (busy || !(ev.data instanceof Blob)) return;
-        busy = true;
-        void createImageBitmap(ev.data)
-          .then((bmp) => {
-            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-              canvas.width = bmp.width;
-              canvas.height = bmp.height;
-            }
-            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-            bmp.close();
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            busy = false;
-          });
-      };
+      let gotFirstFrame = false;
+      const firstFramePromise = new Promise<boolean>((resolve) => {
+        const timer = window.setTimeout(() => {
+          if (!gotFirstFrame) resolve(false);
+        }, 2500);
 
-      ws.onerror = () => {
-        setError("Se perdió la conexión con el motor nativo de cámara.");
-      };
+        ws.onmessage = (ev) => {
+          if (!(ev.data instanceof Blob)) return;
+          if (!gotFirstFrame) {
+            gotFirstFrame = true;
+            window.clearTimeout(timer);
+            resolve(true);
+          }
+          if (busy) return;
+          busy = true;
+          void createImageBitmap(ev.data)
+            .then((bmp) => {
+              if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+                canvas.width = bmp.width;
+                canvas.height = bmp.height;
+              }
+              ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+              bmp.close();
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              busy = false;
+            });
+        };
+
+        ws.onerror = () => {
+          window.clearTimeout(timer);
+          if (!gotFirstFrame) resolve(false);
+          else setError("Se perdió la conexión con el motor nativo de cámara.");
+        };
+
+        ws.onclose = () => {
+          window.clearTimeout(timer);
+          if (!gotFirstFrame) resolve(false);
+        };
+      });
+
+      const okFirst = await firstFramePromise;
+      if (!okFirst) {
+        try {
+          ws.close();
+        } catch {
+          /* ignore */
+        }
+        nativeWsRef.current = null;
+        void stopLiveDatamoshDesktop();
+        return false;
+      }
 
       setEngineKind("native1080");
       setResolutionLabel(

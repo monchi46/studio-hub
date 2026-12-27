@@ -173,20 +173,40 @@ function seekVideo(vid: HTMLVideoElement, targetSec: number): Promise<void> {
 }
 
 function maskCanvasFromConfidence(conf: Float32Array, w: number, h: number): HTMLCanvasElement {
+  // 1. Umbral ajustado para pegarse al contorno real de la persona sin halo de fondo
+  const bin = new Uint8Array(w * h);
+  for (let i = 0; i < conf.length; i++) {
+    bin[i] = conf[i] >= 0.64 ? 255 : 0;
+  }
+  // 2. Erosión suave 3×3 para ceñir la silueta y eliminar halos sueltos
+  const eroded = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const idx = row + x;
+      if (
+        bin[idx] &&
+        bin[idx - 1] &&
+        bin[idx + 1] &&
+        bin[idx - w] &&
+        bin[idx + w]
+      ) {
+        eroded[idx] = 255;
+      }
+    }
+  }
+
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   const ctx = c.getContext("2d")!;
   const img = ctx.createImageData(w, h);
-  for (let i = 0; i < conf.length; i++) {
-    // Umbral nítido sobre la persona (sin halo sucio alrededor)
-    const v = conf[i];
-    const a = v > 0.55 ? 255 : v < 0.35 ? 0 : Math.round(((v - 0.35) / 0.2) * 255);
+  for (let i = 0; i < eroded.length; i++) {
     const j = i * 4;
     img.data[j] = 255;
     img.data[j + 1] = 255;
     img.data[j + 2] = 255;
-    img.data[j + 3] = a;
+    img.data[j + 3] = eroded[i];
   }
   ctx.putImageData(img, 0, 0);
   return c;
@@ -228,43 +248,52 @@ export async function precomputePersonMasks(
     vid.muted = true;
     vid.playsInline = true;
     vid.preload = "auto";
-    vid.src = url;
-    vid.load();
-    await new Promise<void>((resolve, reject) => {
-      const t = window.setTimeout(resolve, 6000);
-      vid.onloadedmetadata = () => { window.clearTimeout(t); resolve(); };
-      vid.onerror = () => { window.clearTimeout(t); reject(new Error("No se pudo abrir el vídeo")); };
-    });
+    vid.style.cssText =
+      "position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;";
+    document.body.appendChild(vid);
+    try {
+      vid.src = url;
+      vid.load();
+      await new Promise<void>((resolve, reject) => {
+        const t = window.setTimeout(resolve, 6000);
+        vid.onloadeddata = () => { window.clearTimeout(t); resolve(); };
+        vid.onerror = () => { window.clearTimeout(t); reject(new Error("No se pudo abrir el vídeo")); };
+      });
 
-    const vw = vid.videoWidth || 360;
-    const vh = vid.videoHeight || 640;
-    const workW = 288;
-    const workH = Math.max(96, Math.round((vh / Math.max(1, vw)) * workW));
-    const c = document.createElement("canvas");
-    c.width = workW;
-    c.height = workH;
-    const cctx = c.getContext("2d")!;
+      const vw = vid.videoWidth || 360;
+      const vh = vid.videoHeight || 640;
+      const workW = 320;
+      const workH = Math.max(96, Math.round((vh / Math.max(1, vw)) * workW));
+      const c = document.createElement("canvas");
+      c.width = workW;
+      c.height = workH;
+      const cctx = c.getContext("2d")!;
 
-    const fps = 12;
-    const total = Math.min(240, Math.max(2, Math.ceil(duration * fps)));
-    const frames: HTMLCanvasElement[] = [];
+      const fps = 12;
+      const total = Math.min(240, Math.max(2, Math.ceil(duration * fps)));
+      const frames: HTMLCanvasElement[] = [];
 
-    for (let i = 0; i < total; i++) {
-      if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
-      const tSec = Math.min(duration, (i / Math.max(1, total - 1)) * duration);
-      await seekVideo(vid, tSec);
-      cctx.drawImage(vid, 0, 0, workW, workH);
-      const res = segmenter.segment(c);
-      const conf = res.confidenceMasks?.[0]?.getAsFloat32Array();
-      if (conf) {
-        frames.push(maskCanvasFromConfidence(conf, workW, workH));
+      for (let i = 0; i < total; i++) {
+        if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
+        const tSec = Math.min(duration, (i / Math.max(1, total - 1)) * duration);
+        await seekVideo(vid, tSec);
+        cctx.drawImage(vid, 0, 0, workW, workH);
+        const res = segmenter.segment(c);
+        const conf = res.confidenceMasks?.[0]?.getAsFloat32Array();
+        if (conf) {
+          frames.push(maskCanvasFromConfidence(conf, workW, workH));
+        }
+        res.close?.();
+        if (onProgress && (i % 3 === 0 || i === total - 1)) {
+          onProgress(Math.round(((i + 1) / total) * 100));
+        }
       }
-      res.close?.();
-      if (onProgress && (i % 3 === 0 || i === total - 1)) {
-        onProgress(Math.round(((i + 1) / total) * 100));
-      }
+      return { mediaId, duration, frames };
+    } finally {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.remove();
     }
-    return { mediaId, duration, frames };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -274,8 +303,9 @@ let ppLayerCanvas: HTMLCanvasElement | null = null;
 let ppGridCanvas: HTMLCanvasElement | null = null;
 
 /**
- * Compone el efecto Pixel persona exacto (fondo intacto, persona pixelada en rejilla
- * fija al fotograma incluyendo canal alfa, con pulso sincronizado al BPM).
+ * Compone el efecto Pixel persona ceñido exactamente a la silueta real de la persona:
+ * primero pixela el fotograma en la rejilla y después recorta con la máscara nítida de
+ * resolución completa (`source-in`) para que los bloques nunca se salgan hacia el fondo.
  */
 export function drawPixelPersonOverlay(
   ctx: CanvasRenderingContext2D,
@@ -296,39 +326,23 @@ export function drawPixelPersonOverlay(
 
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
-  const maxFrac = 0.02 + (Math.max(5, Math.min(100, opts.maxIntensity)) / 100) * 0.085; // hasta ~10.5 % del ancho
+  const maxFrac = 0.014 + (Math.max(5, Math.min(100, opts.maxIntensity)) / 100) * 0.065;
 
   let blockFrac = maxFrac;
   if (opts.beatPulse) {
-    // Pulso de 2 tiempos (1-2s): limpio -> fino -> medio -> pico -> limpio
     const beats = (timelineSec * Math.max(40, bpm)) / 60;
-    const cycle = (beats % 4) / 4; // 0..1 cada compás
-    const env = Math.sin(cycle * Math.PI); // 0 -> 1 -> 0
-    const shaped = Math.pow(Math.max(0, env), 1.6);
-    if (shaped < 0.08) return; // momento limpio del pulso
-    blockFrac = 0.015 + shaped * (maxFrac - 0.015);
+    const cycle = (beats % 4) / 4;
+    const env = Math.sin(cycle * Math.PI);
+    const shaped = Math.pow(Math.max(0, env), 1.4);
+    if (shaped < 0.06) return;
+    blockFrac = 0.012 + shaped * (maxFrac - 0.012);
   }
 
   const blockPx = Math.max(4, Math.round(w * blockFrac));
   const gw = Math.max(8, Math.round(w / blockPx));
   const gh = Math.max(8, Math.round(h / blockPx));
 
-  if (!ppLayerCanvas) ppLayerCanvas = document.createElement("canvas");
-  if (ppLayerCanvas.width !== w || ppLayerCanvas.height !== h) {
-    ppLayerCanvas.width = w;
-    ppLayerCanvas.height = h;
-  }
-  const lctx = ppLayerCanvas.getContext("2d")!;
-  lctx.clearRect(0, 0, w, h);
-  // 1) Dibujar máscara en la región del vídeo
-  lctx.globalCompositeOperation = "source-over";
-  lctx.drawImage(mask, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
-  // 2) Recortar solo la persona desde el fotograma original
-  lctx.globalCompositeOperation = "source-in";
-  lctx.drawImage(ctx.canvas, 0, 0, w, h);
-  lctx.globalCompositeOperation = "source-over";
-
-  // 3) Pixelar RGB + Alfa a la rejilla anclada al fotograma
+  // 1) Pixelar el fotograma completo a la rejilla
   if (!ppGridCanvas) ppGridCanvas = document.createElement("canvas");
   if (ppGridCanvas.width !== gw || ppGridCanvas.height !== gh) {
     ppGridCanvas.width = gw;
@@ -337,17 +351,32 @@ export function drawPixelPersonOverlay(
   const gctx = ppGridCanvas.getContext("2d")!;
   gctx.clearRect(0, 0, gw, gh);
   gctx.imageSmoothingEnabled = true;
-  gctx.drawImage(ppLayerCanvas, 0, 0, gw, gh);
+  gctx.drawImage(ctx.canvas, 0, 0, gw, gh);
 
-  // 4) Componer la capa pixelada con bordes duros (vecino más cercano) sobre el fondo limpio
+  // 2) Recortar la capa pixelada con la silueta nítida de resolución completa de la persona
+  if (!ppLayerCanvas) ppLayerCanvas = document.createElement("canvas");
+  if (ppLayerCanvas.width !== w || ppLayerCanvas.height !== h) {
+    ppLayerCanvas.width = w;
+    ppLayerCanvas.height = h;
+  }
+  const lctx = ppLayerCanvas.getContext("2d")!;
+  lctx.clearRect(0, 0, w, h);
+  lctx.globalCompositeOperation = "source-over";
+  lctx.imageSmoothingEnabled = true;
+  lctx.drawImage(mask, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+  lctx.globalCompositeOperation = "source-in";
+  lctx.imageSmoothingEnabled = false;
+  lctx.drawImage(ppGridCanvas, 0, 0, gw, gh, 0, 0, w, h);
+  lctx.globalCompositeOperation = "source-over";
+
+  // 3) Componer la persona pixelada ajustada al borde exacto sobre el fondo limpio
   ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(ppGridCanvas, 0, 0, gw, gh, 0, 0, w, h);
+  ctx.drawImage(ppLayerCanvas, 0, 0);
   ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
-// 3. PROFUNDIDAD (Depth Anything V2 Base/Small con Float32 crudo sin blur de silueta)
+// 3. PROFUNDIDAD (Depth Anything V2 Small fiable + respaldo instantáneo en tiempo real)
 // ---------------------------------------------------------------------------
 
 export interface PrecomputedDepthStrip {
@@ -367,35 +396,86 @@ async function getDepthEstimator(onModelProgress?: (pct: number) => void) {
   const { pipeline, env } = await import("@huggingface/transformers");
   env.allowLocalModels = false;
 
-  let device: "webgpu" | "wasm" = "wasm";
-  let dtype: "fp16" | "q8" = "q8";
+  // Depth Anything V2 Small (q8) es rápido (~25 MB) y estable en Windows WebView2 y navegadores
+  const modelId = "onnx-community/depth-anything-v2-small";
+  const progressCb = (p: { status?: string; loaded?: number; total?: number }) => {
+    if (p.status === "progress" && p.total && onModelProgress) {
+      onModelProgress(Math.round((p.loaded! / p.total) * 100));
+    }
+  };
+
   try {
     const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } };
     if (nav.gpu && (await nav.gpu.requestAdapter())) {
-      device = "webgpu";
-      dtype = "fp16";
+      cachedDepthPipe = await pipeline("depth-estimation", modelId, {
+        device: "webgpu",
+        dtype: "q8",
+        progress_callback: progressCb,
+      });
+      cachedDepthModelName = "Depth V2 Small (GPU)";
+      return { pipe: cachedDepthPipe, model: cachedDepthModelName };
     }
   } catch {
-    /* fallback wasm */
+    /* fallback automático a WASM si WebGPU falla en WebView2 */
   }
 
-  // En Monchi Editor (Windows) o PC con WebGPU usamos modelo Base para siluetas mucho más limpias
-  const modelId =
-    isMonchiEditorDesktop() || device === "webgpu"
-      ? "onnx-community/depth-anything-v2-base"
-      : "onnx-community/depth-anything-v2-small";
-
   cachedDepthPipe = await pipeline("depth-estimation", modelId, {
-    device,
-    dtype,
-    progress_callback: (p: { status?: string; loaded?: number; total?: number }) => {
-      if (p.status === "progress" && p.total && onModelProgress) {
-        onModelProgress(Math.round((p.loaded! / p.total) * 100));
-      }
-    },
+    device: "wasm",
+    dtype: "q8",
+    progress_callback: progressCb,
   });
-  cachedDepthModelName = modelId.includes("base") ? "Depth V2 Base" : "Depth V2 Small";
+  cachedDepthModelName = isMonchiEditorDesktop() ? "Depth V2 Small (Desktop)" : "Depth V2 Small";
   return { pipe: cachedDepthPipe, model: cachedDepthModelName };
+}
+
+/**
+ * Respaldo inmediato de mapa de profundidad B/N cuando el modelo IA aún se está descargando
+ * o no se ha precalculado todavía, para que el efecto Profundidad SIEMPRE sea visible al instante.
+ */
+export function drawInstantDepthFallback(
+  ctx: CanvasRenderingContext2D,
+  opts: { contrast?: number; nearBoost?: number; invert?: boolean } = {}
+): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  const sw = Math.min(240, w);
+  const sh = Math.max(64, Math.round((h / Math.max(1, w)) * sw));
+  if (!depthOffCanvas) depthOffCanvas = document.createElement("canvas");
+  if (depthOffCanvas.width !== sw || depthOffCanvas.height !== sh) {
+    depthOffCanvas.width = sw;
+    depthOffCanvas.height = sh;
+  }
+  const dctx = depthOffCanvas.getContext("2d", { willReadFrequently: true })!;
+  dctx.drawImage(ctx.canvas, 0, 0, sw, sh);
+  const img = dctx.getImageData(0, 0, sw, sh);
+  const d = img.data;
+  const contrast = 1 + ((opts.contrast ?? 62) / 100) * 1.6;
+  const boost = ((opts.nearBoost ?? 55) - 50) / 100;
+  const inv = Boolean(opts.invert);
+
+  for (let y = 0; y < sh; y++) {
+    // Heurística de profundidad: centro-inferior más cercano, bordes/superior más lejano
+    const yNorm = y / Math.max(1, sh - 1);
+    for (let x = 0; x < sw; x++) {
+      const xNorm = x / Math.max(1, sw - 1);
+      const radial = 1 - Math.hypot((xNorm - 0.5) * 1.15, (yNorm - 0.58) * 1.05);
+      const j = (y * sw + x) * 4;
+      const lum = (d[j] * 0.299 + d[j + 1] * 0.587 + d[j + 2] * 0.114) / 255;
+      let v = Math.max(0, Math.min(1, lum * 0.62 + Math.max(0, radial) * 0.45 + boost));
+      v = Math.max(0, Math.min(1, (v - 0.5) * contrast + 0.5));
+      if (inv) v = 1 - v;
+      const g = Math.round(v * 255);
+      d[j] = g;
+      d[j + 1] = g;
+      d[j + 2] = g;
+      d[j + 3] = 255;
+    }
+  }
+  dctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(depthOffCanvas, 0, 0, w, h);
+  ctx.restore();
 }
 
 export async function precomputeDepthMaps(

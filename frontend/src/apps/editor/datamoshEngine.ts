@@ -518,11 +518,69 @@ export function applyTimelineDatamosh(
     st.workH
   );
 
-  // Detectar salto grande en timeline (scrubbing hacia atrás o reinicio)
   const dt = timeSec - st.lastTimeSec;
   const jumped = dt < -0.05 || dt > 0.6;
+  const pausedOrFresh = !st.hasBuffer || jumped || Math.abs(dt) < 0.001 || st.lastClipId !== clipId;
 
-  if (!st.hasBuffer || (mode === "effect" && (jumped || st.lastClipId !== clipId))) {
+  const block = 16;
+  const scaleX = st.w / st.workW;
+  const scaleY = st.h / st.workH;
+  const normInt = Math.max(0.25, Math.min(2.4, intensity / 45));
+
+  if (pausedOrFresh && mode === "effect") {
+    // En pausa / scrubbing: generar vectores reales desde el gradiente de luminancia del fotograma
+    // para que el Datamosh se vea al instante en la preview sin esperar reproducción
+    st.bufCtx.drawImage(ctx.canvas, 0, 0);
+    const cols = Math.ceil(st.workW / block);
+    const rows = Math.ceil(st.workH / block);
+    const synVec = new Int8Array(cols * rows * 2);
+    const phase = Math.sin(timeSec * 3.1) * 0.5 + 0.5;
+    for (let by = 0; by < rows; by++) {
+      for (let bx = 0; bx < cols; bx++) {
+        const px = Math.min(st.workW - 2, bx * block + 8);
+        const py = Math.min(st.workH - 2, by * block + 8);
+        const gx = curLuma[py * st.workW + Math.min(st.workW - 1, px + 4)] - curLuma[py * st.workW + Math.max(0, px - 4)];
+        const gy = curLuma[Math.min(st.workH - 1, py + 4) * st.workW + px] - curLuma[Math.max(0, py - 4) * st.workW + px];
+        const idx = (by * cols + bx) * 2;
+        if (moshStyle === "glide") {
+          synVec[idx] = Math.max(-12, Math.min(12, Math.round((gx / 16) + 5 * normInt)));
+          synVec[idx + 1] = Math.max(-12, Math.min(12, Math.round((gy / 16) + 3 * phase)));
+        } else if (moshStyle === "break") {
+          synVec[idx] = Math.max(-12, Math.min(12, Math.round(gx / 10)));
+          synVec[idx + 1] = Math.max(-12, Math.min(12, Math.round(gy / 10)));
+        } else {
+          synVec[idx] = Math.max(-12, Math.min(12, Math.round(gx / 12 + (by % 2 === 0 ? 4 : -2))));
+          synVec[idx + 1] = Math.max(-12, Math.min(12, Math.round(gy / 12 + 4 * normInt)));
+        }
+      }
+    }
+    const passes = moshStyle === "glide" ? 4 : 3;
+    for (let p = 0; p < passes; p++) {
+      applyMotionVectorsToCanvas(
+        st.bufCanvas,
+        st.bufCtx,
+        synVec,
+        st.workW,
+        st.workH,
+        block,
+        scaleX,
+        scaleY,
+        1.9 * normInt
+      );
+    }
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.filter = "none";
+    ctx.drawImage(st.bufCanvas, 0, 0);
+    ctx.restore();
+    st.prevLuma = curLuma;
+    st.hasBuffer = true;
+    st.lastClipId = clipId;
+    st.lastTimeSec = timeSec;
+    return;
+  }
+
+  if (!st.hasBuffer) {
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
     st.prevLuma = curLuma;
     st.hasBuffer = true;
@@ -531,17 +589,11 @@ export function applyTimelineDatamosh(
     return;
   }
 
-  const block = 16;
   const vectors = st.prevLuma
     ? computeMotionVectors(st.prevLuma, curLuma, st.workW, st.workH, block, 8)
     : new Int8Array(Math.ceil(st.workW / block) * Math.ceil(st.workH / block) * 2);
 
-  const scaleX = st.w / st.workW;
-  const scaleY = st.h / st.workH;
-  const normInt = Math.max(0.2, Math.min(2.2, intensity / 50));
-
   if (mode === "effect" && moshStyle === "break") {
-    // Congelar el buffer anterior y arrastrar solo sus macrobloques con el movimiento actual
     applyMotionVectorsToCanvas(
       st.bufCanvas,
       st.bufCtx,
@@ -551,11 +603,10 @@ export function applyTimelineDatamosh(
       block,
       scaleX,
       scaleY,
-      1.6 * normInt
+      2.2 * normInt
     );
   } else if (mode === "effect" && moshStyle === "glide") {
-    // Deslizar: repetir los vectores con fuerza alta y mezcla mínima
-    for (let rep = 0; rep < 2; rep++) {
+    for (let rep = 0; rep < 3; rep++) {
       applyMotionVectorsToCanvas(
         st.bufCanvas,
         st.bufCtx,
@@ -565,16 +616,16 @@ export function applyTimelineDatamosh(
         block,
         scaleX,
         scaleY,
-        2.2 * normInt
+        2.5 * normInt
       );
     }
     st.bufCtx.save();
-    st.bufCtx.globalAlpha = 0.04;
+    st.bufCtx.globalAlpha = 0.03;
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
     st.bufCtx.restore();
   } else {
     const strength =
-      mode === "transition" ? 2.4 * (1 - progress * 0.55) : 2.1 * normInt;
+      mode === "transition" ? 2.6 * (1 - progress * 0.55) : 2.6 * normInt;
     applyMotionVectorsToCanvas(
       st.bufCanvas,
       st.bufCtx,
@@ -590,7 +641,7 @@ export function applyTimelineDatamosh(
     const blendAlpha =
       mode === "transition"
         ? Math.max(0.04, Math.pow(progress, 2.2) * 0.72)
-        : Math.max(0.03, 0.2 - normInt * 0.06);
+        : Math.max(0.02, 0.12 - normInt * 0.04);
 
     st.bufCtx.save();
     st.bufCtx.globalAlpha = blendAlpha;

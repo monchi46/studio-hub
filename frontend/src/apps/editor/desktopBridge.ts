@@ -100,6 +100,29 @@ export async function listCamerasDesktop(): Promise<string[]> {
   }
 }
 
+export async function listSystemFontsDesktop(): Promise<string[]> {
+  const inv = getTauriInvoke();
+  if (inv) {
+    try {
+      return await inv<string[]>("list_system_fonts");
+    } catch {
+      /* fallback */
+    }
+  }
+  try {
+    const w = window as unknown as {
+      queryLocalFonts?: () => Promise<Array<{ family: string }>>;
+    };
+    if (typeof w.queryLocalFonts === "function") {
+      const list = await w.queryLocalFonts();
+      return Array.from(new Set(list.map((f) => f.family))).sort().slice(0, 150);
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
 export async function startLiveDatamoshDesktop(
   cameraName?: string,
   codec: "h264" | "mpeg4" = "h264"

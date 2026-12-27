@@ -426,6 +426,47 @@ fn list_cameras_native(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     Ok(cams)
 }
 
+#[tauri::command]
+fn list_system_fonts() -> Vec<String> {
+    let mut fonts = std::collections::BTreeSet::new();
+    let mut dirs_to_scan = Vec::new();
+    #[cfg(windows)]
+    {
+        dirs_to_scan.push(PathBuf::from(r"C:\Windows\Fonts"));
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs_to_scan.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        dirs_to_scan.push(PathBuf::from("/usr/share/fonts"));
+    }
+
+    for dir in dirs_to_scan {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                    let low = ext.to_lowercase();
+                    if low == "ttf" || low == "otf" || low == "ttc" {
+                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                            let clean = stem
+                                .replace('_', " ")
+                                .replace('-', " ")
+                                .trim()
+                                .to_string();
+                            if !clean.is_empty() && clean.len() < 48 {
+                                fonts.insert(clean);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fonts.into_iter().take(180).collect()
+}
+
 /// Encuentra la posición del siguiente start-code Annex-B (00 00 00 01) en `buf` a partir de `from`.
 fn find_start_code(buf: &[u8], from: usize) -> Option<usize> {
     if buf.len() < from + 4 {
@@ -439,10 +480,49 @@ fn find_start_code(buf: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// Motor nativo 1080p sin delay (Opción A):
-/// FFmpeg DirectShow 1080p -> H.264 Baseline zerolatency (o MPEG-4) ->
-/// Router de paquetes en Rust (Break/Glide/Stretch/Clean sin I-frames automáticos) ->
-/// FFmpeg low_delay software decoder -> WebSocket binario local (MJPEG frames) + grabación MP4 opcional.
+fn spawn_dshow_encoder(
+    ffmpeg: &Path,
+    chosen_cam: &str,
+    use_mpeg4: bool,
+    attempt: u8,
+) -> Result<Child, String> {
+    let mut enc_cmd = spawn_hidden_cmd(ffmpeg);
+    enc_cmd.args(["-hide_banner", "-loglevel", "error", "-f", "dshow", "-rtbufsize", "64M"]);
+    match attempt {
+        0 => {
+            // Intento 1: 1080p MJPEG (la mayoría de webcams 1080p en Windows requieren MJPEG para 30fps)
+            enc_cmd.args(["-vcodec", "mjpeg", "-video_size", "1920x1080", "-framerate", "30"]);
+        }
+        1 => {
+            // Intento 2: 1080p directo sin forzar codec de entrada
+            enc_cmd.args(["-video_size", "1920x1080", "-framerate", "30"]);
+        }
+        _ => {
+            // Intento 3: resolución y fps nativos por defecto de la webcam
+        }
+    }
+    enc_cmd.args(["-i", &format!("video={chosen_cam}"), "-pix_fmt", "yuv420p"]);
+
+    if use_mpeg4 {
+        enc_cmd.args([
+            "-c:v", "mpeg4", "-q:v", "3", "-bf", "0", "-g", "999999", "-f", "m4v", "pipe:1",
+        ]);
+    } else {
+        enc_cmd.args([
+            "-c:v", "libx264", "-profile:v", "baseline", "-preset", "ultrafast",
+            "-tune", "zerolatency", "-bf", "0", "-g", "999999", "-keyint_min", "999999",
+            "-sc_threshold", "0", "-b:v", "14M", "-maxrate", "16M", "-bufsize", "4M",
+            "-f", "h264", "pipe:1",
+        ]);
+    }
+    enc_cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar captura DirectShow: {e}"))
+}
+
+/// Motor nativo 1080p sin delay (Opción A) con verificación real de cámara:
 #[tauri::command]
 fn start_live_datamosh_native(
     app: tauri::AppHandle,
@@ -475,72 +555,21 @@ fn start_live_datamosh_native(
         .map_err(|e| format!("Error de dirección local: {e}"))?
         .port();
 
-    // 1. Proceso codificador (captura 1080p -> bitstream raw sin B-frames ni I-frames automáticos)
-    let mut enc_cmd = spawn_hidden_cmd(&ffmpeg);
-    enc_cmd
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "dshow",
-            "-rtbufsize",
-            "64M",
-            "-video_size",
-            "1920x1080",
-            "-framerate",
-            "30",
-            "-i",
-            &format!("video={chosen_cam}"),
-        ]);
-    if use_mpeg4 {
-        enc_cmd.args([
-            "-c:v",
-            "mpeg4",
-            "-q:v",
-            "3",
-            "-bf",
-            "0",
-            "-g",
-            "999999",
-            "-f",
-            "m4v",
-            "pipe:1",
-        ]);
-    } else {
-        enc_cmd.args([
-            "-c:v",
-            "libx264",
-            "-profile:v",
-            "baseline",
-            "-preset",
-            "ultrafast",
-            "-tune",
-            "zerolatency",
-            "-bf",
-            "0",
-            "-g",
-            "999999",
-            "-keyint_min",
-            "999999",
-            "-sc_threshold",
-            "0",
-            "-b:v",
-            "14M",
-            "-maxrate",
-            "16M",
-            "-bufsize",
-            "4M",
-            "-f",
-            "h264",
-            "pipe:1",
-        ]);
+    // Probar hasta 3 configuraciones de cámara DirectShow y verificar que el proceso siga vivo
+    let mut chosen_enc: Option<Child> = None;
+    for attempt in 0..3 {
+        if let Ok(mut child) = spawn_dshow_encoder(&ffmpeg, &chosen_cam, use_mpeg4, attempt) {
+            thread::sleep(std::time::Duration::from_millis(450));
+            if matches!(child.try_wait(), Ok(None)) {
+                chosen_enc = Some(child);
+                break;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
-    let mut enc_child = enc_cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("No se pudo iniciar captura 1080p: {e}"))?;
+    let mut enc_child = chosen_enc
+        .ok_or_else(|| "La cámara no aceptó captura DirectShow (usando modo navegador)".to_string())?;
 
     // 2. Proceso decodificador software low_delay (nunca rechaza P-frames repetidos)
     let mut dec_cmd = spawn_hidden_cmd(&ffmpeg);
@@ -897,6 +926,7 @@ fn main() {
             install_update,
             reverse_video_native,
             list_cameras_native,
+            list_system_fonts,
             start_live_datamosh_native,
             set_live_datamosh_controls_native,
             clean_live_datamosh_native,

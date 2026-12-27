@@ -72,6 +72,8 @@ export interface BeatOverlayMeta {
 export interface TimelineClip {
   id: string;
   track: TrackKind;
+  /** Canal libre en la línea de tiempo (0, 1, 2...); cualquier tipo de elemento puede ir en su propio canal */
+  lane?: number;
   /** Índice de capa para multipista de vídeo (0 = V1 base, 1 = V2 overlay, 2 = V3...) */
   trackIndex?: number;
   mediaId?: string; // undefined for text/effect clips
@@ -112,7 +114,7 @@ export interface TimelineClip {
   trackingMaxBoxes?: number;
   trackingMinSize?: number;
   trackingMaxSize?: number;
-  trackingColor?: "#ffffff" | "#ff4f9a" | "#f5c518" | "#00f0ff";
+  trackingColor?: string;
   trackingLines?: boolean;
   // Parámetros Datamosh en línea de tiempo
   datamoshMode?: DatamoshTimelineMode;
@@ -123,9 +125,13 @@ export interface TimelineClip {
   effectKeyframes?: EffectKeyframe[];
   // Text-only fields
   text?: string;
-  textColor?: "#ffffff" | "#f5c518";
+  textColor?: string;
   textSize?: TextSize;
   textPos?: TextPos;
+  fontFamily?: string;
+  /** Tamaño libre de fuente en px (referencia sobre 1080px de ancho) */
+  fontSizePx?: number;
+  textStroke?: boolean;
 }
 
 export interface EditorProject {
@@ -286,16 +292,28 @@ export function snapTime(
   return { time: Math.max(0, best), snappedTo };
 }
 
+export function getNextFreeLane(clips: TimelineClip[]): number {
+  if (clips.length === 0) return 0;
+  let maxLane = -1;
+  for (let i = 0; i < clips.length; i++) {
+    const l = clips[i].lane ?? i;
+    if (l > maxLane) maxLane = l;
+  }
+  return maxLane + 1;
+}
+
 export function createClipFromMedia(
   asset: MediaAsset,
   start: number,
-  trackIndex = 0
+  trackIndex = 0,
+  lane?: number
 ): TimelineClip {
   const track: TrackKind = asset.kind === "audio" ? "audio" : "video";
   const dur = asset.kind === "image" ? 4 : Math.max(MIN_CLIP_DUR, asset.duration || 4);
   return {
     id: uid("clip"),
     track,
+    lane,
     trackIndex: track === "video" ? trackIndex : 0,
     mediaId: asset.id,
     label: asset.name.replace(/\.[^.]+$/, ""),
@@ -321,10 +339,11 @@ export function createClipFromMedia(
   };
 }
 
-export function createTextClip(start: number, text = "Tu texto"): TimelineClip {
+export function createTextClip(start: number, text = "Tu texto", lane?: number): TimelineClip {
   return {
     id: uid("txt"),
     track: "text",
+    lane,
     label: text,
     start: Math.max(0, start),
     duration: 3.5,
@@ -333,16 +352,24 @@ export function createTextClip(start: number, text = "Tu texto"): TimelineClip {
     speed: 1,
     reversed: false,
     volume: 0,
-    fadeIn: 0.2,
-    fadeOut: 0.2,
+    fadeIn: 0,
+    fadeOut: 0,
     fitMode: "fit",
     bgMode: "black",
     effect: "none",
     transitionIn: "none",
+    posX: 0,
+    posY: 0.24,
+    scale: 1,
+    rotation: 0,
+    opacity: 1,
     text,
     textColor: "#ffffff",
     textSize: "md",
     textPos: "bottom",
+    fontFamily: "UntitledSans",
+    fontSizePx: 64,
+    textStroke: true,
   };
 }
 
@@ -350,11 +377,13 @@ export function createEffectClip(
   effect: EffectKind,
   label: string,
   start: number,
-  duration = 3.5
+  duration = 3.5,
+  lane?: number
 ): TimelineClip {
   return {
     id: uid("fx"),
     track: "effect",
+    lane,
     label,
     start: Math.max(0, start),
     duration: Math.max(MIN_CLIP_DUR, duration),
