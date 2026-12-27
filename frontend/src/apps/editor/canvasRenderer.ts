@@ -5,11 +5,12 @@ import {
   applyGrossClipEffect,
   applySlitScanEffect,
   drawDepthOverlay,
+  drawPersonMaskOverlay,
   drawPixelPersonOverlay,
+  type DecodedGifStrip,
   type PrecomputedDepthStrip,
   type PrecomputedMaskStrip,
 } from "./heavyEffectsEngine";
-import { applyFlora3DEffect } from "./flora3dEngine";
 import { applyShaderEffect, isShaderEffect } from "./shaderEffectsEngine";
 import {
   applyTouchDesignerBlobTrack,
@@ -27,6 +28,8 @@ import {
 export interface LoadedVisualSources {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
+  /** Decoded animated GIF frames keyed by mediaId (for Person Mask & animated overlays) */
+  gifStrips?: Map<string, DecodedGifStrip>;
   /** Reversed frame strips keyed by mediaId: array of canvases ordered from end->start */
   reversedFrames: Map<string, { frames: HTMLCanvasElement[]; fps: number; duration: number }>;
   /** Precomputed Blob Tracking frames keyed by mediaId */
@@ -474,26 +477,6 @@ function applyPostEffectFromClip(
     });
   }
 
-  if (clip.effect === "flora") {
-    const dStrip = baseMediaId ? sources.depthMaps?.get(baseMediaId) : undefined;
-    applyFlora3DEffect(ctx, {
-      timeSec,
-      clipRelSec: Math.max(0, timeSec - clip.start),
-      bpm: project.bpm || 140,
-      anchorX: clip.floraAnchorX ?? 50,
-      anchorY: clip.floraAnchorY ?? 84,
-      depthZ: clip.floraDepthZ ?? 52,
-      size: clip.floraSize ?? (60 + paramB * 1.2),
-      growthSpeed: clip.floraGrowthSpeed ?? 60,
-      density: clip.floraDensity ?? intensity,
-      color: clip.floraColor || "#b8ff7a",
-      trackingBoxes: Boolean(clip.floraTrackingBoxes),
-      depthStrip: dStrip,
-      srcTimeSec: timeSec,
-      drawRect,
-    });
-  }
-
   if (isShaderEffect(clip.effect)) {
     applyShaderEffect(ctx, clip.effect, {
       timeSec,
@@ -515,6 +498,24 @@ function applyPostEffectFromClip(
         maxIntensity: intensity,
         beatPulse: clip.effectVariant !== false,
         tightness: paramB,
+      });
+    }
+  }
+
+  if (clip.effect === "person-mask" && sources.personMasks && baseMediaId) {
+    const mStrip = sources.personMasks.get(baseMediaId);
+    if (mStrip) {
+      const fillMediaId = clip.personMaskMediaId;
+      drawPersonMaskOverlay(ctx, mStrip, timeSec, timeSec, drawRect, {
+        fillKind: clip.personMaskFill ?? "tv-static",
+        color: clip.personMaskColor || "#f5c518",
+        tightness: paramB,
+        opacity: intensity,
+        invert: Boolean(clip.personMaskInvert),
+        blendMode: clip.personMaskBlend ?? "source-over",
+        mediaImage: fillMediaId ? sources.images.get(fillMediaId) ?? null : null,
+        mediaVideo: fillMediaId ? sources.videos.get(fillMediaId) ?? null : null,
+        mediaGif: fillMediaId ? sources.gifStrips?.get(fillMediaId) ?? null : null,
       });
     }
   }

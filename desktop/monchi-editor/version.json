@@ -1,9 +1,10 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "changes": [
-    "Gross Clip completo: BPM y downbeat editables, slots Tiempo y Gate combinables (Half-Time, Beat 1 x4, Tape Stop/Start, Freeze beat 4/1, Glitch Shuffle, Scratch + Corcheas, Semicorcheas, Contratiempos, Beats 1 y 3, Trance A, Negro beat 4) y Time mix",
-    "Controles MOSH completos: modo Derretir, cortes de escena (Cada N / Auto / Manual cruzando el corte), región Sujeto/Fondo y Datamosh real de paquetes FFmpeg (Bloom + Transferencia de movimiento entre clips)",
-    "Flora 3D integrada en escena: árbol procedural 3D con oclusión por mapa de profundidad, sombra de contacto, color/luz y grano casados con el vídeo, y cajitas tracking 3D opcionales",
-    "Arreglados cuadrados pegados en Tracking, profundidad WASM q8 y zoom/orientación de cámara en Datamosh en vivo móvil"
+    "Datamosh en vivo Windows: arreglada pantalla verde en Deslizar (MPEG-4 Part 2 a 1080p con separador de 3 bytes) y botón Limpiar instantáneo",
+    "Datamosh en línea de tiempo reescrito: flujo óptico suavizado continuo píxel a píxel sin cuadrados rotos ni bordes negros",
+    "Profundidad 3D arreglada: DLLs ONNX/DirectML empaquetadas en el instalador + respaldo automático a WebGPU/WASM q8",
+    "Nuevo efecto Máscara persona: reemplaza a la persona (o el fondo) por texturas animadas de ejemplo o por cualquier foto, vídeo o GIF propio",
+    "Eliminado el efecto Flora"
   ]
 }

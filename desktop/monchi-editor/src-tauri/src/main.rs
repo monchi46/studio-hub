@@ -470,14 +470,22 @@ fn list_system_fonts() -> Vec<String> {
 }
 
 /// Encuentra la posición del siguiente start-code Annex-B (00 00 00 01) en `buf` a partir de `from`.
-fn find_start_code(buf: &[u8], from: usize) -> Option<usize> {
+/// Busca el siguiente código de inicio (3 bytes `00 00 01` para MPEG-4, o 4/3 bytes para H.264).
+/// Devuelve `(indice_inicio, longitud_codigo)` para leer el byte de tipo justo en `start + sc_len`.
+fn find_start_code_any(buf: &[u8], from: usize, use_mpeg4: bool) -> Option<(usize, usize)> {
     if buf.len() < from + 4 {
         return None;
     }
-    for i in from..=(buf.len() - 4) {
-        if buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 0 && buf[i + 3] == 1 {
-            return Some(i);
+    let last = buf.len() - 3;
+    let mut i = from;
+    while i <= last {
+        if !use_mpeg4 && i + 3 < buf.len() && buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 0 && buf[i + 3] == 1 {
+            return Some((i, 4));
         }
+        if buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 1 {
+            return Some((i, 3));
+        }
+        i += 1;
     }
     None
 }
@@ -506,14 +514,17 @@ fn spawn_dshow_encoder(
     enc_cmd.args(["-i", &format!("video={chosen_cam}"), "-pix_fmt", "yuv420p"]);
 
     if use_mpeg4 {
+        // MPEG-4 Part 2 (.m4v) a 1080p alta calidad: 1 VOP completo por frame, sin bloqueo frame_num
+        // al repetir P-frames en Deslizar/Estirar (cero verde) y -g 24 para que Limpiar restaure en <1s.
         enc_cmd.args([
-            "-c:v", "mpeg4", "-q:v", "3", "-bf", "0", "-g", "999999", "-f", "m4v", "pipe:1",
+            "-c:v", "mpeg4", "-q:v", "2", "-bf", "0", "-g", "24", "-f", "m4v", "pipe:1",
         ]);
     } else {
+        // H.264 single-slice (sin sliced-threads para no partir frames en tiras) + -g 24 para Limpiar
         enc_cmd.args([
             "-c:v", "libx264", "-profile:v", "baseline", "-preset", "ultrafast",
-            "-tune", "zerolatency", "-bf", "0", "-g", "999999", "-keyint_min", "999999",
-            "-sc_threshold", "0", "-b:v", "14M", "-maxrate", "16M", "-bufsize", "4M",
+            "-x264-params", "sliced-threads=0:slices=1:ref=1:bframes=0:scenecut=0:rc-lookahead=0:sync-lookahead=0",
+            "-g", "24", "-keyint_min", "24", "-b:v", "12M", "-maxrate", "14M", "-bufsize", "4M",
             "-f", "h264", "pipe:1",
         ]);
     }
@@ -547,7 +558,8 @@ fn start_live_datamosh_native(
         }
     };
 
-    let use_mpeg4 = matches!(codec.as_deref(), Some("mpeg4"));
+    // Por defecto usar MPEG-4 Part 2 (.m4v): 1080p limpio y cero pantalla verde al repetir P-frames
+    let use_mpeg4 = !matches!(codec.as_deref(), Some("h264"));
     let codec_label = if use_mpeg4 { "mpeg4" } else { "h264" }.to_string();
 
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -643,29 +655,29 @@ fn start_live_datamosh_native(
             };
             buf.extend_from_slice(&chunk[..n]);
 
-            // Extraer unidades NAL / VOP completas delimitadas por 00 00 00 01
+            // Extraer unidades completas (3 bytes `00 00 01` en MPEG-4, 3/4 bytes en H.264)
             loop {
-                let Some(start) = find_start_code(&buf, 0) else {
+                let Some((start, sc_len)) = find_start_code_any(&buf, 0, use_mpeg4) else {
                     break;
                 };
-                let Some(next) = find_start_code(&buf, start + 4) else {
+                let Some((next, _)) = find_start_code_any(&buf, start + sc_len, use_mpeg4) else {
                     break;
                 };
                 let unit: Vec<u8> = buf[start..next].to_vec();
                 buf.drain(..next);
 
-                if unit.len() < 5 {
+                if unit.len() <= sc_len + 1 {
                     continue;
                 }
 
                 let is_header;
                 let is_key;
                 if use_mpeg4 {
-                    let code = unit[4];
-                    is_header = code != 0xB6; // VOS / VOL headers
-                    is_key = code == 0xB6 && unit.len() > 5 && ((unit[5] & 0xC0) == 0x00);
+                    let code = unit[sc_len];
+                    is_header = code != 0xB6; // VOS / VOL / GOV headers
+                    is_key = code == 0xB6 && ((unit[sc_len + 1] & 0xC0) == 0x00);
                 } else {
-                    let nal_type = unit[4] & 0x1F;
+                    let nal_type = unit[sc_len] & 0x1F;
                     is_header = nal_type == 7 || nal_type == 8 || nal_type == 6;
                     is_key = nal_type == 5;
                 }
@@ -675,10 +687,17 @@ fn start_live_datamosh_native(
                     continue;
                 }
 
+                let mosh_active = breaking_r.load(Ordering::Relaxed)
+                    || gliding_r.load(Ordering::Relaxed)
+                    || stretching_r.load(Ordering::Relaxed);
+
                 if is_key {
-                    let allow = !has_sent_key || clean_r.swap(false, Ordering::SeqCst);
+                    // Dejar pasar I-frame solo al arrancar o cuando el usuario pulsa Limpiar
+                    // (con -g 24 llega en <0.8s y limpia el frame al instante)
+                    let allow = !has_sent_key || (!mosh_active && clean_r.swap(false, Ordering::SeqCst));
                     if allow {
                         has_sent_key = true;
+                        last_delta = None;
                         let _ = dec_stdin.write_all(&unit);
                         let _ = dec_stdin.flush();
                     }
@@ -694,7 +713,7 @@ fn start_live_datamosh_native(
                     continue;
                 }
 
-                // 2. Glide: repetir el último P-frame indefinidamente
+                // 2. Glide (Deslizar): repetir el último P-VOP indefinidamente
                 if gliding_r.load(Ordering::Relaxed) {
                     if let Some(ref d) = last_delta {
                         let _ = dec_stdin.write_all(d);
@@ -705,7 +724,7 @@ fn start_live_datamosh_native(
 
                 last_delta = Some(unit.clone());
 
-                // 3. Stretch: aplicar el mismo P-frame N veces seguidas
+                // 3. Stretch (Estirar): aplicar el mismo P-VOP N veces seguidas
                 if stretching_r.load(Ordering::Relaxed) {
                     let reps = stretch_r.load(Ordering::Relaxed).clamp(2, 8);
                     for _ in 0..reps {

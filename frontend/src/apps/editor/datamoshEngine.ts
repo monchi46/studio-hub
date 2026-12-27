@@ -599,64 +599,16 @@ export function applyTimelineDatamosh(
   const jumped = dt < -0.05 || dt > 0.6;
   const pausedOrFresh = !st.hasBuffer || jumped || Math.abs(dt) < 0.001 || st.lastClipId !== clipId;
 
-  // Bloques de 8 px con solape para que no se vean costuras cuadradas
   const block = 8;
   const scaleX = st.w / st.workW;
   const scaleY = st.h / st.workH;
-  const normInt = Math.max(0.25, Math.min(2.4, intensity / 45));
+  const normInt = Math.max(0.25, Math.min(2.2, intensity / 55));
 
   if (pausedOrFresh && mode === "effect") {
+    // Al arrancar o pausar, conservar el fotograma real limpio (nunca trocearlo en bloques falsos)
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
     st.frameCount = 0;
     st.cutBoostFrames = 0;
-    const cols = Math.ceil(st.workW / block);
-    const rows = Math.ceil(st.workH / block);
-    const synVec = new Int8Array(cols * rows * 2);
-    const phase = Math.sin(timeSec * 3.1) * 0.5 + 0.5;
-    for (let by = 0; by < rows; by++) {
-      for (let bx = 0; bx < cols; bx++) {
-        const px = Math.min(st.workW - 2, bx * block + 4);
-        const py = Math.min(st.workH - 2, by * block + 4);
-        const lumaHere = curLuma[py * st.workW + px];
-        const gx = curLuma[py * st.workW + Math.min(st.workW - 1, px + 3)] - curLuma[py * st.workW + Math.max(0, px - 3)];
-        const gy = curLuma[Math.min(st.workH - 1, py + 3) * st.workW + px] - curLuma[Math.max(0, py - 3) * st.workW + px];
-        const idx = (by * cols + bx) * 2;
-        if (moshStyle === "melt") {
-          const drip = Math.round((2 + (lumaHere / 255) * 6) * normInt);
-          const curl = Math.round(Math.sin(bx * 0.45 + timeSec * 2.2) * 2.5 * normInt);
-          synVec[idx] = Math.max(-10, Math.min(10, curl));
-          synVec[idx + 1] = Math.max(-10, Math.min(10, drip));
-        } else if (moshStyle === "glide") {
-          synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 18 + 4 * normInt)));
-          synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 18 + 2.5 * phase)));
-        } else if (moshStyle === "break") {
-          synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 12)));
-          synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 12)));
-        } else {
-          synVec[idx] = Math.max(-10, Math.min(10, Math.round(gx / 14 + (by % 2 === 0 ? 3 : -1))));
-          synVec[idx + 1] = Math.max(-10, Math.min(10, Math.round(gy / 14 + 3 * normInt)));
-        }
-      }
-    }
-    const passes = moshStyle === "glide" || moshStyle === "melt" ? 3 : 2;
-    for (let p = 0; p < passes; p++) {
-      applyMotionVectorsToCanvas(
-        st.bufCanvas,
-        st.bufCtx,
-        synVec,
-        st.workW,
-        st.workH,
-        block,
-        scaleX,
-        scaleY,
-        1.7 * normInt
-      );
-    }
-    ctx.save();
-    ctx.globalAlpha = 1;
-    ctx.filter = "none";
-    ctx.drawImage(st.bufCanvas, 0, 0);
-    ctx.restore();
     st.prevLuma = curLuma;
     st.hasBuffer = true;
     st.lastClipId = clipId;
@@ -691,7 +643,7 @@ export function applyTimelineDatamosh(
         samples++;
       }
       const mad = diffSum / Math.max(1, samples);
-      if (mad > 34) triggeredCut = true;
+      if (mad > 32) triggeredCut = true;
     } else if (cutMode === "manual" && cutOpts?.manualCuts?.length) {
       for (const ct of cutOpts.manualCuts) {
         if (ct > st.lastTimeSec && ct <= timeSec + 0.015) {
@@ -702,8 +654,7 @@ export function applyTimelineDatamosh(
     }
   }
   if (triggeredCut) {
-    // Mantener el buffer previo vivo y potenciar el arrastre durante ~10 frames para cruzar el corte
-    st.cutBoostFrames = 10;
+    st.cutBoostFrames = 14;
   } else if (st.cutBoostFrames > 0) {
     st.cutBoostFrames--;
   }
@@ -712,7 +663,7 @@ export function applyTimelineDatamosh(
     ? computeMotionVectors(st.prevLuma, curLuma, st.workW, st.workH, block, 8)
     : new Int8Array(Math.ceil(st.workW / block) * Math.ceil(st.workH / block) * 2);
 
-  // Modo Derretir (melt): añade gravedad líquida + deriva orgánica por luminancia a los vectores reales
+  // Modo Derretir (melt): añade flujo líquido gravitatorio suave y continuo (sin cortes cuadrados)
   if (mode === "effect" && moshStyle === "melt") {
     const cols = Math.ceil(st.workW / block);
     const rows = Math.ceil(st.workH / block);
@@ -722,17 +673,18 @@ export function applyTimelineDatamosh(
         const px = Math.min(st.workW - 1, bx * block + 4);
         const py = Math.min(st.workH - 1, by * block + 4);
         const luma = curLuma[py * st.workW + px] / 255;
-        const gravity = Math.round((1.5 + luma * 5.2) * normInt);
-        const wave = Math.round(Math.sin(bx * 0.5 + timeSec * 3.0 + by * 0.15) * 2.2 * normInt);
+        const gravity = Math.round((1.2 + luma * 3.8) * normInt);
+        const wave = Math.round(Math.sin(bx * 0.35 + timeSec * 2.4 + by * 0.12) * 1.6 * normInt);
         vectors[idx] = Math.max(-10, Math.min(10, vectors[idx] + wave));
         vectors[idx + 1] = Math.max(-10, Math.min(10, vectors[idx + 1] + gravity));
       }
     }
   }
 
-  const cutBoost = st.cutBoostFrames > 0 ? 1.55 : 1.0;
+  const cutBoost = st.cutBoostFrames > 0 ? 1.45 : 1.0;
 
   if (mode === "effect" && moshStyle === "break") {
+    // Congelar: mantiene bufCanvas sin refrescar y solo lo arrastra el movimiento real
     applyMotionVectorsToCanvas(
       st.bufCanvas,
       st.bufCtx,
@@ -742,10 +694,10 @@ export function applyTimelineDatamosh(
       block,
       scaleX,
       scaleY,
-      2.0 * normInt * cutBoost
+      1.35 * normInt * cutBoost
     );
   } else if (mode === "effect" && (moshStyle === "glide" || moshStyle === "melt")) {
-    const reps = moshStyle === "melt" ? 2 : 3;
+    const reps = moshStyle === "melt" ? 2 : 2;
     for (let rep = 0; rep < reps; rep++) {
       applyMotionVectorsToCanvas(
         st.bufCanvas,
@@ -756,16 +708,16 @@ export function applyTimelineDatamosh(
         block,
         scaleX,
         scaleY,
-        (moshStyle === "melt" ? 1.85 : 2.2) * normInt * cutBoost
+        (moshStyle === "melt" ? 1.15 : 1.35) * normInt * cutBoost
       );
     }
     st.bufCtx.save();
-    st.bufCtx.globalAlpha = st.cutBoostFrames > 0 ? 0.015 : moshStyle === "melt" ? 0.045 : 0.03;
+    st.bufCtx.globalAlpha = st.cutBoostFrames > 0 ? 0.01 : moshStyle === "melt" ? 0.035 : 0.02;
     st.bufCtx.drawImage(ctx.canvas, 0, 0);
     st.bufCtx.restore();
   } else {
     const strength =
-      mode === "transition" ? 2.3 * (1 - progress * 0.55) : 2.3 * normInt * cutBoost;
+      mode === "transition" ? 1.5 * (1 - progress * 0.45) : 1.4 * normInt * cutBoost;
     applyMotionVectorsToCanvas(
       st.bufCanvas,
       st.bufCtx,
@@ -780,10 +732,10 @@ export function applyTimelineDatamosh(
 
     const blendAlpha =
       mode === "transition"
-        ? Math.max(0.04, Math.pow(progress, 2.2) * 0.72)
+        ? Math.max(0.03, Math.pow(progress, 2.4) * 0.65)
         : st.cutBoostFrames > 0
-          ? 0.015
-          : Math.max(0.02, 0.12 - normInt * 0.04);
+          ? 0.012
+          : Math.max(0.015, 0.09 - normInt * 0.03);
 
     st.bufCtx.save();
     st.bufCtx.globalAlpha = blendAlpha;
@@ -803,7 +755,7 @@ export function applyTimelineDatamosh(
 }
 
 // ---------------------------------------------------------------------------
-// Utilidades de luminancia y block-matching 8×8 con solape
+// Flujo óptico suavizado con umbral de quietud + advección bilineal continua
 // ---------------------------------------------------------------------------
 
 function extractLuma(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
@@ -824,21 +776,35 @@ function computeMotionVectors(
 ): Int8Array {
   const cols = Math.ceil(w / block);
   const rows = Math.ceil(h / block);
-  const out = new Int8Array(cols * rows * 2);
+  const raw = new Float32Array(cols * rows * 2);
   const step = 2;
 
   for (let by = 0; by < rows; by++) {
     const y0 = by * block;
+    if (y0 + block > h) continue;
     for (let bx = 0; bx < cols; bx++) {
       const x0 = bx * block;
+      if (x0 + block > w) continue;
+
+      // 1. Medir primero SAD en (0,0): si la zona está quieta, vector = (0,0) siempre
+      let zeroSad = 0;
+      for (let py = 0; py < block; py += 2) {
+        const row = (y0 + py) * w + x0;
+        for (let px = 0; px < block; px += 2) {
+          zeroSad += Math.abs(curr[row + px] - prev[row + px]);
+        }
+      }
+      if (zeroSad < 135) continue;
+
       let bestDx = 0;
       let bestDy = 0;
-      let bestSad = 1e9;
+      let bestSad = zeroSad;
 
       for (let dy = -radius; dy <= radius; dy += step) {
         const sy = y0 + dy;
         if (sy < 0 || sy + block > h) continue;
         for (let dx = -radius; dx <= radius; dx += step) {
+          if (dx === 0 && dy === 0) continue;
           const sx = x0 + dx;
           if (sx < 0 || sx + block > w) continue;
           let sad = 0;
@@ -857,29 +823,52 @@ function computeMotionVectors(
         }
       }
 
-      const idx = (by * cols + bx) * 2;
-      if (bestSad < 70) {
-        out[idx] = 0;
-        out[idx + 1] = 0;
-      } else {
-        out[idx] = bestDx;
-        out[idx + 1] = bestDy;
+      // Solo aceptar movimiento real si mejora claramente respecto a estar quieto
+      if (bestSad < zeroSad * 0.72 - 36) {
+        const idx = (by * cols + bx) * 2;
+        raw[idx] = bestDx;
+        raw[idx + 1] = bestDy;
       }
+    }
+  }
+
+  // 2. Suavizado espacial 3×3 del campo de vectores (movimiento orgánico y coherente, sin saltos de bloques)
+  const out = new Int8Array(cols * rows * 2);
+  for (let by = 0; by < rows; by++) {
+    for (let bx = 0; bx < cols; bx++) {
+      let sx = 0;
+      let sy = 0;
+      let wsum = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = by + oy;
+        if (ny < 0 || ny >= rows) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = bx + ox;
+          if (nx < 0 || nx >= cols) continue;
+          const wt = ox === 0 && oy === 0 ? 4 : ox === 0 || oy === 0 ? 2 : 1;
+          const ni = (ny * cols + nx) * 2;
+          sx += raw[ni] * wt;
+          sy += raw[ni + 1] * wt;
+          wsum += wt;
+        }
+      }
+      const idx = (by * cols + bx) * 2;
+      const vx = sx / Math.max(1, wsum);
+      const vy = sy / Math.max(1, wsum);
+      out[idx] = Math.abs(vx) < 0.45 ? 0 : Math.max(-12, Math.min(12, Math.round(vx)));
+      out[idx + 1] = Math.abs(vy) < 0.45 ? 0 : Math.max(-12, Math.min(12, Math.round(vy)));
     }
   }
   return out;
 }
 
-let scratchCanvas: HTMLCanvasElement | null = null;
-function getScratchCanvas(w: number, h: number): HTMLCanvasElement {
-  if (!scratchCanvas) scratchCanvas = document.createElement("canvas");
-  if (scratchCanvas.width !== w || scratchCanvas.height !== h) {
-    scratchCanvas.width = w;
-    scratchCanvas.height = h;
-  }
-  return scratchCanvas;
-}
+let advectSrcCanvas: HTMLCanvasElement | null = null;
+let advectDstCanvas: HTMLCanvasElement | null = null;
 
+/**
+ * Advección continua píxel a píxel con interpolación bilineal del campo de vectores.
+ * Elimina por completo los cuadros desconectados y los bordes negros.
+ */
 function applyMotionVectorsToCanvas(
   bufCanvas: HTMLCanvasElement,
   bufCtx: CanvasRenderingContext2D,
@@ -887,42 +876,113 @@ function applyMotionVectorsToCanvas(
   workW: number,
   workH: number,
   block: number,
-  scaleX: number,
-  scaleY: number,
+  _scaleX: number,
+  _scaleY: number,
   strength: number
 ): void {
-  const w = bufCanvas.width;
-  const h = bufCanvas.height;
-  const snap = getScratchCanvas(w, h);
-  const sctx = snap.getContext("2d");
-  if (!sctx) return;
-  sctx.drawImage(bufCanvas, 0, 0);
+  const fullW = bufCanvas.width;
+  const fullH = bufCanvas.height;
+  // Trabajar a resolución de flujo fluida (máx. 480px) y reescalar suave al canvas
+  const aw = Math.min(480, fullW);
+  const ah = Math.max(64, Math.round((fullH / Math.max(1, fullW)) * aw));
+
+  if (!advectSrcCanvas) advectSrcCanvas = document.createElement("canvas");
+  if (!advectDstCanvas) advectDstCanvas = document.createElement("canvas");
+  if (advectSrcCanvas.width !== aw || advectSrcCanvas.height !== ah) {
+    advectSrcCanvas.width = aw;
+    advectSrcCanvas.height = ah;
+    advectDstCanvas.width = aw;
+    advectDstCanvas.height = ah;
+  }
+
+  const sctx = advectSrcCanvas.getContext("2d", { willReadFrequently: true });
+  const dctx = advectDstCanvas.getContext("2d");
+  if (!sctx || !dctx) return;
+
+  sctx.drawImage(bufCanvas, 0, 0, aw, ah);
+  const srcImg = sctx.getImageData(0, 0, aw, ah);
+  const src = srcImg.data;
+  const dstImg = dctx.createImageData(aw, ah);
+  const dst = dstImg.data;
 
   const cols = Math.ceil(workW / block);
   const rows = Math.ceil(workH / block);
-  const bw = Math.ceil(block * scaleX);
-  const bh = Math.ceil(block * scaleY);
-  // Solape de ~25% para eliminar costuras de rejilla cuadrada
-  const padX = Math.max(2, Math.round(bw * 0.25));
-  const padY = Math.max(2, Math.round(bh * 0.25));
-  const drawW = bw + padX * 2;
-  const drawH = bh + padY * 2;
+  const vecScaleX = (aw / Math.max(1, workW)) * strength;
+  const vecScaleY = (ah / Math.max(1, workH)) * strength;
+  const gxStep = (cols - 1) / Math.max(1, aw - 1);
+  const gyStep = (rows - 1) / Math.max(1, ah - 1);
 
-  bufCtx.save();
-  bufCtx.globalAlpha = 0.82;
-  for (let by = 0; by < rows; by++) {
-    const dyBase = Math.floor(by * block * scaleY) - padY;
-    for (let bx = 0; bx < cols; bx++) {
-      const idx = (by * cols + bx) * 2;
-      const vx = vectors[idx];
-      const vy = vectors[idx + 1];
-      if (vx === 0 && vy === 0) continue;
+  let anyMoved = false;
 
-      const dxBase = Math.floor(bx * block * scaleX) - padX;
-      const sx = Math.max(0, Math.min(w - drawW, Math.round(dxBase + vx * scaleX * strength)));
-      const sy = Math.max(0, Math.min(h - drawH, Math.round(dyBase + vy * scaleY * strength)));
-      bufCtx.drawImage(snap, sx, sy, drawW, drawH, dxBase, dyBase, drawW, drawH);
+  for (let y = 0; y < ah; y++) {
+    const gy = y * gyStep;
+    const by0 = Math.floor(gy);
+    const by1 = Math.min(rows - 1, by0 + 1);
+    const fy = gy - by0;
+    const rowOff = y * aw;
+
+    for (let x = 0; x < aw; x++) {
+      const gx = x * gxStep;
+      const bx0 = Math.floor(gx);
+      const bx1 = Math.min(cols - 1, bx0 + 1);
+      const fx = gx - bx0;
+
+      // Interpolación bilineal del campo de vectores (0 costuras de bloque)
+      const i00 = (by0 * cols + bx0) * 2;
+      const i10 = (by0 * cols + bx1) * 2;
+      const i01 = (by1 * cols + bx0) * 2;
+      const i11 = (by1 * cols + bx1) * 2;
+
+      const vx0 = vectors[i00] + (vectors[i10] - vectors[i00]) * fx;
+      const vx1 = vectors[i01] + (vectors[i11] - vectors[i01]) * fx;
+      const vx = (vx0 + (vx1 - vx0) * fy) * vecScaleX;
+
+      const vy0 = vectors[i00 + 1] + (vectors[i10 + 1] - vectors[i00 + 1]) * fx;
+      const vy1 = vectors[i01 + 1] + (vectors[i11 + 1] - vectors[i01 + 1]) * fx;
+      const vy = (vy0 + (vy1 - vy0) * fy) * vecScaleY;
+
+      const di = (rowOff + x) * 4;
+      if (Math.abs(vx) < 0.08 && Math.abs(vy) < 0.08) {
+        dst[di] = src[di];
+        dst[di + 1] = src[di + 1];
+        dst[di + 2] = src[di + 2];
+        dst[di + 3] = 255;
+        continue;
+      }
+
+      anyMoved = true;
+      // Muestreo bilineal en el origen con clamp (cero bordes negros)
+      const sx = Math.max(0, Math.min(aw - 1.001, x - vx));
+      const sy = Math.max(0, Math.min(ah - 1.001, y - vy));
+      const x0 = sx | 0;
+      const y0 = sy | 0;
+      const tx = sx - x0;
+      const ty = sy - y0;
+      const x1 = x0 + 1;
+      const y1 = y0 + 1;
+
+      const p00 = (y0 * aw + x0) * 4;
+      const p10 = (y0 * aw + x1) * 4;
+      const p01 = (y1 * aw + x0) * 4;
+      const p11 = (y1 * aw + x1) * 4;
+
+      const w00 = (1 - tx) * (1 - ty);
+      const w10 = tx * (1 - ty);
+      const w01 = (1 - tx) * ty;
+      const w11 = tx * ty;
+
+      dst[di] = (src[p00] * w00 + src[p10] * w10 + src[p01] * w01 + src[p11] * w11) | 0;
+      dst[di + 1] = (src[p00 + 1] * w00 + src[p10 + 1] * w10 + src[p01 + 1] * w01 + src[p11 + 1] * w11) | 0;
+      dst[di + 2] = (src[p00 + 2] * w00 + src[p10 + 2] * w10 + src[p01 + 2] * w01 + src[p11 + 2] * w11) | 0;
+      dst[di + 3] = 255;
     }
   }
+
+  if (!anyMoved) return;
+  dctx.putImageData(dstImg, 0, 0);
+  bufCtx.save();
+  bufCtx.imageSmoothingEnabled = true;
+  bufCtx.imageSmoothingQuality = "high";
+  bufCtx.drawImage(advectDstCanvas, 0, 0, fullW, fullH);
   bufCtx.restore();
 }

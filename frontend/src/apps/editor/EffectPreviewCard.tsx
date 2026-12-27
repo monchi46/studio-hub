@@ -47,6 +47,11 @@ const EFFECT_VISUAL_META: Record<
     badge: "GPU",
     desc: "Pixelar sujeto",
   },
+  "person-mask": {
+    previewBg: "linear-gradient(135deg,#0f172a 0%,#a855f7 45%,#f5c518 100%)",
+    badge: "IA",
+    desc: "Reemplazar persona (GIF/textura)",
+  },
   depth: {
     previewBg: "linear-gradient(180deg,#ffffff 0%,#6b7280 55%,#000000 100%)",
     badge: "3D",
@@ -56,11 +61,6 @@ const EFFECT_VISUAL_META: Record<
     previewBg: "repeating-linear-gradient(90deg,#f5c518 0 8px,#181818 8px 16px,#ffffff 16px 20px,#181818 20px 28px)",
     badge: "BPM",
     desc: "Corte rítmico Gross",
-  },
-  flora: {
-    previewBg: "radial-gradient(circle at 50% 60%,#b8ff7a 0%,#15803d 48%,#052e16 100%)",
-    badge: "FX",
-    desc: "Flora orgánica BPM",
   },
 };
 

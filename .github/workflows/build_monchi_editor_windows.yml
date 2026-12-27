@@ -78,6 +78,15 @@ jobs:
       - name: Install Tauri CLI (prebuilt)
         run: npm install -g @tauri-apps/cli@2
 
+      - name: Prebuild Rust & bundle ONNX/DirectML DLLs
+        shell: pwsh
+        working-directory: desktop/monchi-editor/src-tauri
+        run: |
+          cargo build --release
+          Get-ChildItem -Path "target/release" -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName -Destination "bin/$($_.Name)" -Force
+          }
+
       - name: Build Tauri NSIS Windows installer
         working-directory: desktop/monchi-editor
         run: tauri build --bundles nsis

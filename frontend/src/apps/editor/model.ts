@@ -25,9 +25,19 @@ export type EffectKind =
   | "point-cloud"
   | "slit-scan"
   | "pixel-person"
+  | "person-mask"
   | "depth"
-  | "gross-clip"
-  | "flora";
+  | "gross-clip";
+export type PersonMaskFillKind =
+  | "tv-static"
+  | "liquid-chrome"
+  | "galaxy"
+  | "matrix"
+  | "plasma"
+  | "grid-3d"
+  | "solid"
+  | "media";
+export type PersonMaskBlendMode = "source-over" | "screen" | "overlay";
 export type TransitionKind = "none" | "fade" | "dip-black" | "zoom" | "datamosh";
 export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
@@ -162,15 +172,12 @@ export interface TimelineClip {
   grossGateDepth?: number; // 0..100
   grossBpm?: number; // si se omite usa project.bpm
   grossDownbeat?: number; // offset del golpe 1 en segundos
-  // Parámetros Flora 3D integrada en escena
-  floraColor?: string;
-  floraAnchorX?: number; // 0..100 (%)
-  floraAnchorY?: number; // 0..100 (%)
-  floraDepthZ?: number; // 0..100 (0=lejos, 100=cerca)
-  floraGrowthSpeed?: number; // 0..100
-  floraSize?: number; // 20..180 (%)
-  floraDensity?: number; // 15..100 (%)
-  floraTrackingBoxes?: boolean;
+  // Parámetros Máscara persona (reemplazar persona o fondo por textura / foto / vídeo / GIF)
+  personMaskFill?: PersonMaskFillKind;
+  personMaskMediaId?: string;
+  personMaskColor?: string;
+  personMaskInvert?: boolean;
+  personMaskBlend?: PersonMaskBlendMode;
   // Parámetros genéricos + keyframes de automatización
   effectIntensity?: number; // 0..100 (default 60)
   effectVariant?: boolean; // toggle contextual por preset
@@ -465,14 +472,10 @@ export function createEffectClip(
     grossTimeMix: 100,
     grossGateDepth: 100,
     grossDownbeat: 0,
-    floraColor: "#b8ff7a",
-    floraAnchorX: 50,
-    floraAnchorY: 84,
-    floraDepthZ: 52,
-    floraGrowthSpeed: 60,
-    floraSize: 100,
-    floraDensity: 68,
-    floraTrackingBoxes: false,
+    personMaskFill: "tv-static",
+    personMaskColor: "#f5c518",
+    personMaskInvert: false,
+    personMaskBlend: "source-over",
     trackingMode: "contrast",
     trackingInside: "none",
     trackingBg: "original",

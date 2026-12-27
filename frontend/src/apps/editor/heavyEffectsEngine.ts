@@ -466,7 +466,8 @@ export async function precomputeDepthMaps(
   signal?: AbortSignal
 ): Promise<PrecomputedDepthStrip> {
   // Opción B: en Monchi Editor de escritorio (Windows) ejecutar Depth Anything V2 nativo en Rust con GPU DirectML
-  if (isMonchiEditorDesktop()) {
+  // En la app de escritorio Windows, usar Depth Anything V2 nativo con DirectML (con respaldo automático a WebGPU/WASM q8 si falla o el archivo es muy grande para IPC)
+  if (isMonchiEditorDesktop() && blob.size <= 20 * 1024 * 1024) {
     onProgress?.(5, "Iniciando Depth Anything V2 nativo (GPU DirectML)…");
     let unlisten: (() => void) | null = null;
     try {
@@ -503,6 +504,9 @@ export async function precomputeDepthMaps(
           })),
         };
       }
+    } catch (nativeErr) {
+      console.warn("[Depth] Motor nativo falló, cambiando a WebGPU/WASM q8:", nativeErr);
+      onProgress?.(8, "Cambiando a motor Depth V2 integrado (WebGPU/WASM)…");
     } finally {
       unlisten?.();
     }
@@ -908,91 +912,347 @@ export function applyGrossClipEffect(
 }
 
 // ---------------------------------------------------------------------------
-// 5. FLORA (ramificaciones orgánicas y esporas luminosas reactivas al BPM)
+// 5. MÁSCARA PERSONA (reemplazar persona o fondo por textura, foto, vídeo o GIF)
 // ---------------------------------------------------------------------------
 
-export function applyFloraEffect(
-  ctx: CanvasRenderingContext2D,
+export interface DecodedGifStrip {
+  frames: HTMLCanvasElement[];
+  delaysSec: number[];
+  totalDurationSec: number;
+}
+
+/**
+ * Decodifica un GIF animado a frames de canvas usando ImageDecoder (Chromium/WebView2)
+ * para que se anime tanto en la vista previa como en la exportación MP4 fotograma a fotograma.
+ */
+export async function decodeAnimatedGifStrip(blob: Blob): Promise<DecodedGifStrip | null> {
+  if (!blob.type.includes("gif")) return null;
+  const w = window as unknown as {
+    ImageDecoder?: new (init: { data: BufferSource; type: string }) => {
+      tracks: { ready: Promise<void>; selectedTrack?: { frameCount: number } };
+      decode: (opts: { frameIndex: number }) => Promise<{
+        image: VideoFrame & { duration?: number };
+      }>;
+      close: () => void;
+    };
+  };
+  if (typeof w.ImageDecoder !== "function") return null;
+  try {
+    const buf = await blob.arrayBuffer();
+    const decoder = new w.ImageDecoder({ data: buf, type: "image/gif" });
+    await decoder.tracks.ready;
+    const count = Math.min(120, decoder.tracks.selectedTrack?.frameCount ?? 0);
+    if (count <= 1) {
+      decoder.close();
+      return null;
+    }
+    const frames: HTMLCanvasElement[] = [];
+    const delaysSec: number[] = [];
+    let totalDurationSec = 0;
+    for (let i = 0; i < count; i++) {
+      const res = await decoder.decode({ frameIndex: i });
+      const vf = res.image;
+      const c = document.createElement("canvas");
+      c.width = vf.displayWidth || vf.codedWidth || 320;
+      c.height = vf.displayHeight || vf.codedHeight || 320;
+      c.getContext("2d")!.drawImage(vf, 0, 0, c.width, c.height);
+      const durSec = Math.max(0.03, (vf.duration ?? 80_000) / 1_000_000);
+      vf.close();
+      frames.push(c);
+      delaysSec.push(durSec);
+      totalDurationSec += durSec;
+    }
+    decoder.close();
+    return { frames, delaysSec, totalDurationSec: Math.max(0.1, totalDurationSec) };
+  } catch {
+    return null;
+  }
+}
+
+let pmLayerCanvas: HTMLCanvasElement | null = null;
+let pmMaskCanvas: HTMLCanvasElement | null = null;
+
+function drawProceduralFill(
+  fctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  fillKind: "tv-static" | "liquid-chrome" | "galaxy" | "matrix" | "plasma" | "grid-3d" | "solid",
   timeSec: number,
-  bpm: number,
-  intensity = 65,
-  scaleParam = 50,
-  color = "#b8ff7a"
+  color: string
 ): void {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  const safeBpm = Math.max(50, Math.min(240, bpm || 140));
-  const beatPhase = (timeSec * safeBpm) / 60;
-  const pulse = 0.78 + 0.22 * Math.pow(Math.max(0, Math.sin(beatPhase * Math.PI)), 2);
-
-  const count = Math.max(4, Math.round(4 + (intensity / 100) * 14));
-  const reach = (0.14 + (scaleParam / 100) * 0.28) * Math.min(w, h) * pulse;
-
-  ctx.save();
-  ctx.globalCompositeOperation = "screen";
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-
-  for (let i = 0; i < count; i++) {
-    const seed = i * 1.6180339;
-    const side = i % 4; // 0=bottom, 1=left, 2=right, 3=top
-    const frac = (i + 0.5) / count;
-    let x0 = 0;
-    let y0 = 0;
-    let baseAngle = -Math.PI / 2;
-
-    if (side === 0) {
-      x0 = frac * w;
-      y0 = h + 4;
-      baseAngle = -Math.PI / 2 + Math.sin(timeSec * 0.9 + seed * 3) * 0.28;
-    } else if (side === 1) {
-      x0 = -4;
-      y0 = frac * h;
-      baseAngle = Math.sin(timeSec * 0.8 + seed * 4) * 0.3;
-    } else if (side === 2) {
-      x0 = w + 4;
-      y0 = frac * h;
-      baseAngle = Math.PI + Math.sin(timeSec * 0.8 + seed * 5) * 0.3;
-    } else {
-      x0 = frac * w;
-      y0 = -4;
-      baseAngle = Math.PI / 2 + Math.sin(timeSec * 0.9 + seed * 2) * 0.28;
-    }
-
-    // Tallo orgánico curvo
-    const len = reach * (0.65 + ((i * 37) % 100) / 160);
-    const sway = Math.sin(timeSec * 1.4 + seed * 5) * len * 0.22;
-    const cx = x0 + Math.cos(baseAngle) * len * 0.52 - Math.sin(baseAngle) * sway;
-    const cy = y0 + Math.sin(baseAngle) * len * 0.52 + Math.cos(baseAngle) * sway;
-    const x1 = x0 + Math.cos(baseAngle) * len;
-    const y1 = y0 + Math.sin(baseAngle) * len;
-
-    ctx.globalAlpha = 0.42 + (intensity / 100) * 0.35;
-    ctx.lineWidth = Math.max(1.5, Math.min(w, h) * 0.0032);
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.quadraticCurveTo(cx, cy, x1, y1);
-    ctx.stroke();
-
-    // Pétalos / floración en la punta + esporas flotantes
-    const petals = 5;
-    const petalR = Math.max(4, len * 0.16);
-    ctx.globalAlpha = 0.35 + (intensity / 100) * 0.45;
-    for (let p = 0; p < petals; p++) {
-      const a = (p / petals) * Math.PI * 2 + timeSec * 0.5 + seed;
-      const px = x1 + Math.cos(a) * petalR * 0.65;
-      const py = y1 + Math.sin(a) * petalR * 0.65;
-      ctx.beginPath();
-      ctx.ellipse(px, py, petalR * 0.65, petalR * 0.32, a, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Núcleo luminoso de la flor
-    ctx.globalAlpha = 0.85;
-    ctx.beginPath();
-    ctx.arc(x1, y1, Math.max(2, petalR * 0.28), 0, Math.PI * 2);
-    ctx.fill();
+  if (fillKind === "solid") {
+    fctx.fillStyle = color || "#f5c518";
+    fctx.fillRect(0, 0, w, h);
+    return;
   }
 
+  if (fillKind === "tv-static") {
+    const sw = Math.min(240, w);
+    const sh = Math.max(64, Math.round((h / Math.max(1, w)) * sw));
+    const c = document.createElement("canvas");
+    c.width = sw;
+    c.height = sh;
+    const cctx = c.getContext("2d")!;
+    const img = cctx.createImageData(sw, sh);
+    let seed = (Math.floor(timeSec * 30) * 1664525 + 1013904223) >>> 0;
+    for (let i = 0; i < img.data.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24) & 0xff;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    cctx.putImageData(img, 0, 0);
+    fctx.imageSmoothingEnabled = false;
+    fctx.drawImage(c, 0, 0, w, h);
+    // Líneas de escaneo CRT sutiles
+    fctx.fillStyle = "rgba(0,0,0,0.22)";
+    for (let y = 0; y < h; y += 4) fctx.fillRect(0, y, w, 1);
+    return;
+  }
+
+  if (fillKind === "liquid-chrome" || fillKind === "plasma") {
+    const sw = 120;
+    const sh = Math.max(64, Math.round((h / Math.max(1, w)) * sw));
+    const c = document.createElement("canvas");
+    c.width = sw;
+    c.height = sh;
+    const cctx = c.getContext("2d")!;
+    const img = cctx.createImageData(sw, sh);
+    const t = timeSec * 1.9;
+    for (let y = 0; y < sh; y++) {
+      const ny = (y / sh) * 5.0;
+      for (let x = 0; x < sw; x++) {
+        const nx = (x / sw) * 5.0;
+        const v1 = Math.sin(nx + t);
+        const v2 = Math.sin(ny * 1.3 - t * 1.1);
+        const v3 = Math.sin((nx + ny) * 0.9 + t * 0.8);
+        const v4 = Math.sin(Math.hypot(nx - 2.5, ny - 2.5) * 2.1 - t * 1.4);
+        const v = (v1 + v2 + v3 + v4) * 0.25; // -1..1
+        const idx = (y * sw + x) * 4;
+        if (fillKind === "liquid-chrome") {
+          const spec = Math.pow(Math.abs(Math.sin(v * Math.PI * 1.7)), 1.6);
+          const lum = Math.round(35 + spec * 220);
+          img.data[idx] = Math.min(255, Math.round(lum * 0.95));
+          img.data[idx + 1] = Math.min(255, Math.round(lum * 0.98));
+          img.data[idx + 2] = Math.min(255, Math.round(lum * 1.06));
+        } else {
+          // Plasma / fuego térmico vibrante
+          const u = v * 0.5 + 0.5;
+          img.data[idx] = Math.round(Math.min(255, Math.max(0, Math.sin(u * Math.PI * 1.4) * 255 + 40)));
+          img.data[idx + 1] = Math.round(Math.min(255, Math.max(0, Math.pow(u, 2.1) * 240)));
+          img.data[idx + 2] = Math.round(Math.min(255, Math.max(0, Math.cos(u * Math.PI * 1.8) * 180 + 50)));
+        }
+        img.data[idx + 3] = 255;
+      }
+    }
+    cctx.putImageData(img, 0, 0);
+    fctx.imageSmoothingEnabled = true;
+    fctx.drawImage(c, 0, 0, w, h);
+    return;
+  }
+
+  if (fillKind === "galaxy") {
+    const grad = fctx.createRadialGradient(
+      w * (0.5 + Math.sin(timeSec * 0.4) * 0.14),
+      h * (0.45 + Math.cos(timeSec * 0.35) * 0.12),
+      10,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.72
+    );
+    grad.addColorStop(0, "#6d28d9");
+    grad.addColorStop(0.42, "#1e1b4b");
+    grad.addColorStop(1, "#030712");
+    fctx.fillStyle = grad;
+    fctx.fillRect(0, 0, w, h);
+    // Estrellas en movimiento lento
+    for (let i = 0; i < 140; i++) {
+      const sx = (((i * 97.3 + timeSec * (10 + (i % 5) * 8)) % w) + w) % w;
+      const sy = (((i * 53.7 + Math.sin(timeSec + i) * 6) % h) + h) % h;
+      const rad = 0.8 + (i % 3) * 0.85;
+      const alpha = 0.4 + 0.6 * Math.abs(Math.sin(timeSec * 2 + i));
+      fctx.fillStyle = i % 7 === 0 ? `rgba(245,197,24,${alpha.toFixed(2)})` : `rgba(255,255,255,${alpha.toFixed(2)})`;
+      fctx.beginPath();
+      fctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      fctx.fill();
+    }
+    return;
+  }
+
+  if (fillKind === "matrix") {
+    fctx.fillStyle = "#031006";
+    fctx.fillRect(0, 0, w, h);
+    const cols = Math.max(18, Math.round(w / 16));
+    const cellW = w / cols;
+    const fontSize = Math.max(10, Math.round(cellW * 0.92));
+    fctx.font = `bold ${fontSize}px "IBM Plex Mono", monospace`;
+    const chars = "01アイウエオカキクケコ#@$%&";
+    for (let c = 0; c < cols; c++) {
+      const speed = 3.5 + ((c * 19) % 7);
+      const head = ((timeSec * speed + c * 3.7) % 28);
+      for (let r = 0; r < 28; r++) {
+        const dist = (head - r + 28) % 28;
+        if (dist > 11) continue;
+        const alpha = Math.max(0, 1 - dist / 11);
+        fctx.fillStyle = dist < 1.2 ? "#eaffea" : `rgba(34, 197, 94, ${(alpha * 0.92).toFixed(2)})`;
+        const ch = chars[(c * 13 + r * 7 + Math.floor(timeSec * 8)) % chars.length];
+        fctx.fillText(ch, c * cellW, (r / 28) * h + fontSize);
+      }
+    }
+    return;
+  }
+
+  // grid-3d: rejilla perspectiva synth animada
+  fctx.fillStyle = "#07070b";
+  fctx.fillRect(0, 0, w, h);
+  const horizonY = h * 0.42;
+  fctx.strokeStyle = color || "#f5c518";
+  fctx.lineWidth = Math.max(1, w / 420);
+  for (let i = -10; i <= 10; i++) {
+    fctx.beginPath();
+    fctx.moveTo(w * 0.5 + i * w * 0.04, horizonY);
+    fctx.lineTo(w * 0.5 + i * w * 0.24, h);
+    fctx.stroke();
+  }
+  const scroll = (timeSec * 1.4) % 1;
+  for (let r = 0; r < 14; r++) {
+    const t = Math.pow((r + scroll) / 14, 1.85);
+    const y = horizonY + t * (h - horizonY);
+    fctx.globalAlpha = Math.min(1, 0.2 + t * 0.85);
+    fctx.beginPath();
+    fctx.moveTo(0, y);
+    fctx.lineTo(w, y);
+    fctx.stroke();
+  }
+  fctx.globalAlpha = 1;
+}
+
+export interface PersonMaskOverlayOptions {
+  fillKind: "tv-static" | "liquid-chrome" | "galaxy" | "matrix" | "plasma" | "grid-3d" | "solid" | "media";
+  color: string;
+  tightness: number; // 0..100
+  opacity: number; // 0..100
+  invert: boolean;
+  blendMode: "source-over" | "screen" | "overlay";
+  mediaImage?: HTMLImageElement | null;
+  mediaVideo?: HTMLVideoElement | null;
+  mediaGif?: DecodedGifStrip | null;
+}
+
+/**
+ * Reemplaza a la persona (o el fondo si `invert === true`) por una textura animada de ejemplo
+ * o por cualquier foto, vídeo o GIF del usuario, usando la misma segmentación de Pixel persona.
+ */
+export function drawPersonMaskOverlay(
+  ctx: CanvasRenderingContext2D,
+  strip: PrecomputedMaskStrip,
+  srcTimeSec: number,
+  timelineSec: number,
+  drawRect: { dx: number; dy: number; dw: number; dh: number },
+  opts: PersonMaskOverlayOptions
+): void {
+  if (!strip.frames.length) return;
+  const idx = Math.min(
+    strip.frames.length - 1,
+    Math.max(0, Math.round((srcTimeSec / Math.max(0.01, strip.duration)) * (strip.frames.length - 1)))
+  );
+  const frame = strip.frames[idx];
+  if (!frame) return;
+
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  if (!pmLayerCanvas) pmLayerCanvas = document.createElement("canvas");
+  if (!pmMaskCanvas) pmMaskCanvas = document.createElement("canvas");
+  if (pmLayerCanvas.width !== w || pmLayerCanvas.height !== h) {
+    pmLayerCanvas.width = w;
+    pmLayerCanvas.height = h;
+  }
+  if (pmMaskCanvas.width !== frame.width || pmMaskCanvas.height !== frame.height) {
+    pmMaskCanvas.width = frame.width;
+    pmMaskCanvas.height = frame.height;
+  }
+
+  // 1. Construir máscara de silueta ajustable con `tightness` (y opción Invertir)
+  const tight = Math.max(0, Math.min(100, opts.tightness));
+  const threshold = Math.round(52 + (tight / 100) * 145);
+  const mctx = pmMaskCanvas.getContext("2d")!;
+  const mImg = mctx.createImageData(frame.width, frame.height);
+  for (let i = 0; i < frame.data.length; i++) {
+    const inside = frame.data[i] >= threshold;
+    const active = opts.invert ? !inside : inside;
+    const j = i * 4;
+    mImg.data[j] = 255;
+    mImg.data[j + 1] = 255;
+    mImg.data[j + 2] = 255;
+    mImg.data[j + 3] = active ? 255 : 0;
+  }
+  mctx.putImageData(mImg, 0, 0);
+
+  // 2. Dibujar el relleno (textura de ejemplo, GIF animado, vídeo o foto del usuario)
+  const lctx = pmLayerCanvas.getContext("2d")!;
+  lctx.clearRect(0, 0, w, h);
+  lctx.save();
+  if (opts.fillKind === "media") {
+    let drewMedia = false;
+    if (opts.mediaGif && opts.mediaGif.frames.length > 0) {
+      const modT = ((timelineSec % opts.mediaGif.totalDurationSec) + opts.mediaGif.totalDurationSec) % opts.mediaGif.totalDurationSec;
+      let acc = 0;
+      let chosen = opts.mediaGif.frames[0];
+      for (let i = 0; i < opts.mediaGif.frames.length; i++) {
+        acc += opts.mediaGif.delaysSec[i];
+        if (modT <= acc) {
+          chosen = opts.mediaGif.frames[i];
+          break;
+        }
+      }
+      const scale = Math.max(w / Math.max(1, chosen.width), h / Math.max(1, chosen.height));
+      const dw = chosen.width * scale;
+      const dh = chosen.height * scale;
+      lctx.drawImage(chosen, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      drewMedia = true;
+    } else if (opts.mediaVideo && opts.mediaVideo.readyState >= 2 && opts.mediaVideo.videoWidth > 0) {
+      const vid = opts.mediaVideo;
+      const dur = vid.duration || 4;
+      const targetT = ((timelineSec % dur) + dur) % dur;
+      if (Math.abs(vid.currentTime - targetT) > 0.08) {
+        try {
+          vid.currentTime = targetT;
+        } catch {
+          /* ignore seek error */
+        }
+      }
+      const scale = Math.max(w / vid.videoWidth, h / vid.videoHeight);
+      const dw = vid.videoWidth * scale;
+      const dh = vid.videoHeight * scale;
+      lctx.drawImage(vid, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      drewMedia = true;
+    } else if (opts.mediaImage && opts.mediaImage.complete && opts.mediaImage.naturalWidth > 0) {
+      const img = opts.mediaImage;
+      const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      lctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      drewMedia = true;
+    }
+    if (!drewMedia) {
+      drawProceduralFill(lctx, w, h, "tv-static", timelineSec, opts.color);
+    }
+  } else {
+    drawProceduralFill(lctx, w, h, opts.fillKind, timelineSec, opts.color);
+  }
+
+  // 3. Recortar el relleno con la máscara de la persona
+  lctx.globalCompositeOperation = "destination-in";
+  lctx.imageSmoothingEnabled = true;
+  lctx.drawImage(pmMaskCanvas, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+  lctx.restore();
+
+  // 4. Componer sobre el vídeo original
+  ctx.save();
+  ctx.globalAlpha = Math.max(0.05, Math.min(1, opts.opacity / 100));
+  ctx.globalCompositeOperation = opts.blendMode;
+  ctx.drawImage(pmLayerCanvas, 0, 0);
   ctx.restore();
 }

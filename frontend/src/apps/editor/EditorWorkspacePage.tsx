@@ -54,7 +54,11 @@ import {
 } from "./desktopBridge";
 import { EffectPreviewThumb, getEffectDescription } from "./EffectPreviewCard";
 import { FontPicker, ensureGoogleFontLoaded } from "./FontPicker";
-import { precomputeDepthMaps, precomputePersonMasks } from "./heavyEffectsEngine";
+import {
+  decodeAnimatedGifStrip,
+  precomputeDepthMaps,
+  precomputePersonMasks,
+} from "./heavyEffectsEngine";
 import {
   buildReversedVideoStrip,
   decodeBlobToAudioBuffer,
@@ -96,6 +100,8 @@ import {
   type GrossClipTimeSlot,
   type MediaAsset,
   type MotionKind,
+  type PersonMaskBlendMode,
+  type PersonMaskFillKind,
   type TimelineClip,
   type TrackingBgMode,
   type TrackingDetectMode,
@@ -149,7 +155,6 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "datamosh", label: "Datamosh" },
   { id: "gross-clip", label: "Corte rítmico" },
   { id: "tracking", label: "Tracking" },
-  { id: "flora", label: "Flora" },
   { id: "mirror", label: "Espejo" },
   { id: "thermal", label: "Térmico" },
   { id: "kaleidoscope", label: "Caleidoscopio" },
@@ -161,6 +166,7 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "point-cloud", label: "Nube puntos" },
   { id: "slit-scan", label: "Slit-scan" },
   { id: "pixel-person", label: "Pixel persona" },
+  { id: "person-mask", label: "Máscara persona" },
   { id: "depth", label: "Profundidad" },
 ];
 
@@ -185,6 +191,10 @@ const SHADER_EFFECT_UI: Partial<
     variantLabel: "Pulso al BPM",
     paramBLabel: "Ajuste silueta (holgado ↔ ceñido)",
   },
+  "person-mask": {
+    intensityLabel: "Opacidad relleno",
+    paramBLabel: "Ajuste silueta (holgado ↔ ceñido)",
+  },
   depth: {
     intensityLabel: "Contraste 3D",
     variantLabel: "Invertir",
@@ -192,10 +202,6 @@ const SHADER_EFFECT_UI: Partial<
   },
   "gross-clip": {
     intensityLabel: "Intensidad rítmica",
-  },
-  flora: {
-    intensityLabel: "Densidad flora",
-    paramBLabel: "Tamaño / alcance",
   },
 };
 
@@ -343,6 +349,13 @@ export function EditorWorkspacePage() {
         img.onerror = () => resolve();
       });
       sourcesRef.current.images.set(asset.id, img);
+      if (blob.type.includes("gif") || asset.name.toLowerCase().endsWith(".gif")) {
+        const gifStrip = await decodeAnimatedGifStrip(blob);
+        if (gifStrip) {
+          if (!sourcesRef.current.gifStrips) sourcesRef.current.gifStrips = new Map();
+          sourcesRef.current.gifStrips.set(asset.id, gifStrip);
+        }
+      }
     } else if (asset.kind === "video") {
       const prevVid = sourcesRef.current.videos.get(asset.id);
       if (prevVid && prevVid.parentNode) prevVid.parentNode.removeChild(prevVid);
@@ -1317,6 +1330,7 @@ export function EditorWorkspacePage() {
       const lane = laneOverride ?? getNextFreeLane(proj.clips);
       const fxClip = createEffectClip(effect, label, startPos, dur, lane);
       if (effect === "pixel-person") fxClip.effectVariant = true;
+      if (effect === "person-mask") fxClip.effectIntensity = 100;
       commitProject((prev) => ({ ...prev, clips: [...prev.clips, fxClip] }));
       setSelectedClipId(fxClip.id);
       setRightPanelOpen(true);
@@ -1328,7 +1342,7 @@ export function EditorWorkspacePage() {
           (c) => c.track === "video" && startPos >= c.start && startPos < c.start + c.duration
         ) ?? proj.clips.find((c) => c.track === "video");
       if (baseVid) {
-        if (effect === "pixel-person") void ensurePersonMasksForClip(baseVid);
+        if (effect === "pixel-person" || effect === "person-mask") void ensurePersonMasksForClip(baseVid);
         else if (effect === "depth") void ensureDepthForClip(baseVid);
       }
     },
@@ -3437,176 +3451,175 @@ export function EditorWorkspacePage() {
                     </div>
                   </div>
                 )}
-                {selectedClip.effect === "flora" && (
-                  <div className="space-y-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const baseVid =
-                          project.clips.find(
-                            (c) =>
-                              c.track === "video" &&
-                              playheadRef.current >= c.start &&
-                              playheadRef.current < c.start + c.duration
-                          ) ?? project.clips.find((c) => c.track === "video");
-                        if (!baseVid) {
-                          showToast("Añade primero un vídeo o foto al proyecto");
-                          return;
-                        }
-                        void ensureDepthForClip(baseVid);
-                      }}
-                      className="flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--fill)] px-2.5 text-[11px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>Analizar escena (profundidad 3D)</span>
-                    </button>
-                    {!isMonchiEditorDesktop() && (
-                      <p className="text-[10px] leading-snug text-[var(--label-2)]">
-                        En la app de Windows la oclusión 3D corre con GPU (DirectML) y exporta a 1080p.
-                      </p>
-                    )}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                          <span>Posición X</span>
-                          <span className="font-mono">{selectedClip.floraAnchorX ?? 50}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={95}
-                          value={selectedClip.floraAnchorX ?? 50}
-                          onChange={(e) =>
-                            updateSelectedClip({ floraAnchorX: Number(e.target.value) }, false)
-                          }
-                          className="w-full accent-[#f5c518]"
-                        />
-                      </div>
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                          <span>Suelo Y</span>
-                          <span className="font-mono">{selectedClip.floraAnchorY ?? 84}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={25}
-                          max={98}
-                          value={selectedClip.floraAnchorY ?? 84}
-                          onChange={(e) =>
-                            updateSelectedClip({ floraAnchorY: Number(e.target.value) }, false)
-                          }
-                          className="w-full accent-[#f5c518]"
-                        />
-                      </div>
-                    </div>
+                {selectedClip.effect === "person-mask" && (
+                  <div className="space-y-2.5 pt-1">
                     <div>
-                      <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                        <span>Profundidad Z (oclusión)</span>
-                        <span className="font-mono">{selectedClip.floraDepthZ ?? 52}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={5}
-                        max={95}
-                        value={selectedClip.floraDepthZ ?? 52}
-                        onChange={(e) =>
-                          updateSelectedClip({ floraDepthZ: Number(e.target.value) }, false)
-                        }
-                        className="w-full accent-[#f5c518]"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                          <span>Tamaño</span>
-                          <span className="font-mono">{selectedClip.floraSize ?? 100}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={25}
-                          max={180}
-                          value={selectedClip.floraSize ?? 100}
-                          onChange={(e) =>
-                            updateSelectedClip({ floraSize: Number(e.target.value) }, false)
-                          }
-                          className="w-full accent-[#f5c518]"
-                        />
-                      </div>
-                      <div>
-                        <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                          <span>Crecimiento</span>
-                          <span className="font-mono">{selectedClip.floraGrowthSpeed ?? 60}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={selectedClip.floraGrowthSpeed ?? 60}
-                          onChange={(e) =>
-                            updateSelectedClip({ floraGrowthSpeed: Number(e.target.value) }, false)
-                          }
-                          className="w-full accent-[#f5c518]"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                        <span>Densidad nube 3D</span>
-                        <span className="font-mono">{selectedClip.floraDensity ?? 68}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={15}
-                        max={100}
-                        value={selectedClip.floraDensity ?? 68}
-                        onChange={(e) =>
-                          updateSelectedClip({ floraDensity: Number(e.target.value) }, false)
-                        }
-                        className="w-full accent-[#f5c518]"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-[var(--label-2)]">Color flora</span>
-                      <div className="flex items-center gap-1.5">
-                        {(["#b8ff7a", "#ffffff", "#ff66c4", "#f5c518"] as const).map((col) => (
+                      <span className="mb-1 block text-[11px] text-[var(--label-2)]">
+                        Relleno de ejemplo o archivo propio
+                      </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: "tv-static", label: "Estática TV" },
+                            { id: "liquid-chrome", label: "Cromo líquido" },
+                            { id: "galaxy", label: "Galaxia" },
+                            { id: "matrix", label: "Matrix" },
+                            { id: "plasma", label: "Plasma" },
+                            { id: "grid-3d", label: "Rejilla 3D" },
+                            { id: "solid", label: "Color sólido" },
+                            { id: "media", label: "Foto / Vídeo / GIF" },
+                          ] as Array<{ id: PersonMaskFillKind; label: string }>
+                        ).map((fm) => (
                           <button
-                            key={col}
+                            key={fm.id}
                             type="button"
-                            onClick={() => updateSelectedClip({ floraColor: col })}
-                            className={`h-5 w-5 rounded-full border ${
-                              (selectedClip.floraColor ?? "#b8ff7a").toLowerCase() === col
-                                ? "border-white ring-2 ring-[#f5c518]"
-                                : "border-white/25"
+                            onClick={() => updateSelectedClip({ personMaskFill: fm.id })}
+                            className={`min-h-[26px] rounded-[7px] border text-[10px] font-semibold ${
+                              (selectedClip.personMaskFill ?? "tv-static") === fm.id
+                                ? "border-[#f5c518] bg-[#f5c518] text-black"
+                                : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
                             }`}
-                            style={{ background: col }}
-                          />
+                          >
+                            {fm.label}
+                          </button>
                         ))}
-                        <label className="flex h-6 cursor-pointer items-center rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5">
-                          <input
-                            type="color"
-                            value={selectedClip.floraColor || "#b8ff7a"}
-                            onChange={(e) =>
-                              updateSelectedClip({ floraColor: e.target.value }, false)
-                            }
-                            className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
-                          />
-                        </label>
                       </div>
                     </div>
+
+                    {((selectedClip.personMaskFill ?? "tv-static") === "solid" ||
+                      (selectedClip.personMaskFill ?? "tv-static") === "grid-3d") && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-[var(--label-2)]">Color</span>
+                        <div className="flex items-center gap-1.5">
+                          {(["#f5c518", "#ffffff", "#ff4f9a", "#00f0ff", "#000000"] as const).map((col) => (
+                            <button
+                              key={col}
+                              type="button"
+                              onClick={() => updateSelectedClip({ personMaskColor: col })}
+                              className={`h-5 w-5 rounded-full border ${
+                                (selectedClip.personMaskColor ?? "#f5c518").toLowerCase() === col
+                                  ? "border-white ring-2 ring-[#f5c518]"
+                                  : "border-white/25"
+                              }`}
+                              style={{ background: col }}
+                            />
+                          ))}
+                          <label className="flex h-6 cursor-pointer items-center rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5">
+                            <input
+                              type="color"
+                              value={selectedClip.personMaskColor || "#f5c518"}
+                              onChange={(e) =>
+                                updateSelectedClip({ personMaskColor: e.target.value }, false)
+                              }
+                              className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--fill)] p-2">
+                      <label className="flex min-h-[30px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-[7px] border border-[#f5c518]/60 bg-[#f5c518]/10 px-2 text-[11px] font-semibold text-[#f5c518] hover:bg-[#f5c518]/20">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Subir foto, vídeo o GIF</span>
+                        <input
+                          type="file"
+                          accept="image/*,video/*,.gif"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file || !projectRef.current) return;
+                            try {
+                              const { asset, normalizedBlob } = await probeMediaFile(file, file.name, "device");
+                              const storedBlob = normalizedBlob ?? file;
+                              await saveMediaBlob(projectRef.current.id, asset.id, storedBlob);
+                              await hydrateMediaBlob(asset, storedBlob);
+                              commitProject((prev) => ({
+                                ...prev,
+                                media: [...prev.media, asset],
+                                clips: prev.clips.map((c) =>
+                                  c.id === selectedClip.id
+                                    ? { ...c, personMaskFill: "media", personMaskMediaId: asset.id }
+                                    : c
+                                ),
+                              }));
+                              showToast(`Relleno «${file.name}» aplicado`);
+                            } catch {
+                              showToast("No se pudo cargar el archivo de máscara");
+                            }
+                          }}
+                        />
+                      </label>
+                      {project.media.filter((m) => m.kind === "image" || m.kind === "video").length > 0 && (
+                        <div>
+                          <span className="mb-0.5 block text-[10px] text-[var(--label-2)]">
+                            O elegir medio del proyecto
+                          </span>
+                          <select
+                            value={selectedClip.personMaskMediaId ?? ""}
+                            onChange={(e) => {
+                              const id = e.target.value;
+                              if (!id) return;
+                              updateSelectedClip({ personMaskFill: "media", personMaskMediaId: id });
+                            }}
+                            className="w-full rounded-[7px] border border-[var(--border)] bg-[#141416] px-2 py-1 text-[11px] text-white"
+                          >
+                            <option value="">Seleccionar foto / vídeo / GIF…</option>
+                            {project.media
+                              .filter((m) => m.kind === "image" || m.kind === "video")
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+
                     <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2.5 py-1.5 text-[11px] text-white">
-                      <span>Cajitas tracking 3D</span>
+                      <span>Invertir (aplicar al fondo)</span>
                       <input
                         type="checkbox"
-                        checked={Boolean(selectedClip.floraTrackingBoxes)}
+                        checked={Boolean(selectedClip.personMaskInvert)}
                         onChange={(e) =>
-                          updateSelectedClip({ floraTrackingBoxes: e.target.checked })
+                          updateSelectedClip({ personMaskInvert: e.target.checked })
                         }
                         className="accent-[#f5c518]"
                       />
                     </label>
+
+                    <div>
+                      <span className="mb-1 block text-[11px] text-[var(--label-2)]">Fusión</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: "source-over", label: "Normal" },
+                            { id: "screen", label: "Pantalla" },
+                            { id: "overlay", label: "Superponer" },
+                          ] as Array<{ id: PersonMaskBlendMode; label: string }>
+                        ).map((bm) => (
+                          <button
+                            key={bm.id}
+                            type="button"
+                            onClick={() => updateSelectedClip({ personMaskBlend: bm.id })}
+                            className={`min-h-[26px] rounded-[7px] border text-[10px] font-semibold ${
+                              (selectedClip.personMaskBlend ?? "source-over") === bm.id
+                                ? "border-[#f5c518] bg-[#f5c518] text-black"
+                                : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                            }`}
+                          >
+                            {bm.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
-                {(selectedClip.effect === "depth" || selectedClip.effect === "pixel-person") && (
+                {(selectedClip.effect === "depth" ||
+                  selectedClip.effect === "pixel-person" ||
+                  selectedClip.effect === "person-mask") && (
                   <button
                     type="button"
                     onClick={() => {

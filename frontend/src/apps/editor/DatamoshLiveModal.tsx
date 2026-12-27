@@ -48,7 +48,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [desktopCams, setDesktopCams] = useState<string[]>([]);
   const [selectedCam, setSelectedCam] = useState<string>("");
-  const [nativeCodec, setNativeCodec] = useState<"h264" | "mpeg4">("h264");
+  const [nativeCodec, setNativeCodec] = useState<"h264" | "mpeg4">("mpeg4");
 
   const [status, setStatus] = useState<string>(
     "Pulsa Usar cámara o elige un vídeo para hacer datamosh en vivo."
