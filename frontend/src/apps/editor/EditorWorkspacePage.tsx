@@ -160,7 +160,6 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "cool", label: "Frío" },
   { id: "contrast", label: "Contraste" },
   { id: "vintage", label: "Vintage" },
-  { id: "datamosh", label: "Datamosh" },
   { id: "gross-clip", label: "Corte rítmico" },
   { id: "tracking", label: "Tracking" },
   { id: "mirror", label: "Espejo" },
@@ -4621,7 +4620,30 @@ export function EditorWorkspacePage() {
               </div>
             )}
             {railTab === "effects" && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDatamoshStudioOpen(true)}
+                  className="flex w-full items-center gap-2.5 rounded-[12px] border border-[#f5c518]/50 bg-[#f5c518]/10 p-2 text-left transition-colors hover:bg-[#f5c518]/20"
+                >
+                  <video
+                    src="/datamosh-samples/cut.mp4"
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    className="h-10 w-14 shrink-0 rounded-[7px] border border-white/15 bg-black object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1 text-[12px] font-bold text-[#f5c518]">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span className="truncate">Estudio de Datamosh</span>
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] leading-tight text-[var(--label-2)]">
+                      Abre el estudio con ejemplos reales, presets y vista previa en vivo.
+                    </p>
+                  </div>
+                </button>
                 <p className="text-[11px] text-[var(--label-2)]">
                   Pulsa o <strong className="text-[#f5c518]">arrastra</strong> cualquier efecto a la línea de tiempo para crear un nuevo canal donde lo sueltes.
                 </p>
@@ -5497,6 +5519,32 @@ export function EditorWorkspacePage() {
                 renderInspector(mobileSheet === "format")}
               {mobileSheet === "effects" && (
                 <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheet(null);
+                      setDatamoshStudioOpen(true);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-[14px] border border-[#f5c518]/50 bg-[#f5c518]/10 p-2.5 text-left"
+                  >
+                    <video
+                      src="/datamosh-samples/cut.mp4"
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      className="h-11 w-16 shrink-0 rounded-[8px] border border-white/15 bg-black object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1 text-[13px] font-bold text-[#f5c518]">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <span>Estudio de Datamosh</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--label-2)]">
+                        Genera clips con datamosh real, presets y vista previa.
+                      </p>
+                    </div>
+                  </button>
                   {EFFECTS.map((ef) => (
                     <button
                       key={ef.id}
