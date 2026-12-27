@@ -72,6 +72,19 @@ jobs:
           $denoBin = Get-ChildItem -Path $denoExtract -Recurse -Filter "deno.exe" | Select-Object -First 1
           Copy-Item $denoBin.FullName -Destination "deno.exe" -Force
 
+          try {
+            $ffgZip = "$env:TEMP\ffglitch-win64.zip"
+            Invoke-WebRequest -Uri "https://ffglitch.org/pub/bin/win64/ffglitch-0.10.2-windows-x86_64.zip" -OutFile $ffgZip -TimeoutSec 60
+            $ffgExtract = "$env:TEMP\ffglitch-extract"
+            Expand-Archive -Path $ffgZip -DestinationPath $ffgExtract -Force
+            foreach ($binName in @("ffgac.exe", "ffedit.exe")) {
+              $found = Get-ChildItem -Path $ffgExtract -Recurse -Filter $binName | Select-Object -First 1
+              if ($found) { Copy-Item $found.FullName -Destination $binName -Force }
+            }
+          } catch {
+            Write-Warning "FFglitch no disponible ahora, se compila solo con FFmpeg: $_"
+          }
+
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 

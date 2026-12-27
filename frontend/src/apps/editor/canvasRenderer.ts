@@ -43,9 +43,43 @@ export interface LoadedVisualSources {
 /** Caché del último fotograma válido por mediaId para que el scrubbing NUNCA parpadee a negro */
 const lastValidFrameCache = new Map<string, HTMLCanvasElement>();
 
+// Canvases reutilizables para evitar crear 2-4 canvases nuevos por fotograma (fuga de RAM)
+let moshOrigCanvas: HTMLCanvasElement | null = null;
+let moshOutCanvas: HTMLCanvasElement | null = null;
+let moshMaskCanvas: HTMLCanvasElement | null = null;
+let moshMaskedCanvas: HTMLCanvasElement | null = null;
+
+function ensureScratchCanvas(
+  ref: HTMLCanvasElement | null,
+  w: number,
+  h: number
+): HTMLCanvasElement {
+  const c = ref ?? document.createElement("canvas");
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  return c;
+}
+
+/** Libera las cachés de lienzos al cerrar o cambiar de proyecto (evita acumulación de RAM). */
+export function clearCanvasRendererCaches(): void {
+  for (const c of lastValidFrameCache.values()) {
+    c.width = 1;
+    c.height = 1;
+  }
+  lastValidFrameCache.clear();
+  for (const c of [moshOrigCanvas, moshOutCanvas, moshMaskCanvas, moshMaskedCanvas]) {
+    if (c) {
+      c.width = 1;
+      c.height = 1;
+    }
+  }
+}
+
 function cacheVideoFrame(mediaId: string, vid: HTMLVideoElement): HTMLCanvasElement {
   let c = lastValidFrameCache.get(mediaId);
-  const w = Math.min(960, vid.videoWidth || 640);
+  const w = Math.min(640, vid.videoWidth || 480);
   const h = Math.max(1, Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * w));
   if (!c) {
     c = document.createElement("canvas");
@@ -374,10 +408,8 @@ function applyPostEffectFromClip(
     } else {
       const cw = ctx.canvas.width;
       const ch = ctx.canvas.height;
-      const origSnap = document.createElement("canvas");
-      origSnap.width = cw;
-      origSnap.height = ch;
-      origSnap.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
+      moshOrigCanvas = ensureScratchCanvas(moshOrigCanvas, cw, ch);
+      moshOrigCanvas.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
       applyTimelineDatamosh(
         ctx,
         clip.id,
@@ -388,10 +420,8 @@ function applyPostEffectFromClip(
         intensity,
         cutOpts
       );
-      const moshed = document.createElement("canvas");
-      moshed.width = cw;
-      moshed.height = ch;
-      moshed.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
+      moshOutCanvas = ensureScratchCanvas(moshOutCanvas, cw, ch);
+      moshOutCanvas.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
 
       if ((region === "subject" || region === "background") && sources.personMasks && baseMediaId) {
         const mStrip = sources.personMasks.get(baseMediaId);
@@ -405,10 +435,8 @@ function applyPostEffectFromClip(
               ]
             : null;
         if (mFrame) {
-          const maskC = document.createElement("canvas");
-          maskC.width = mFrame.width;
-          maskC.height = mFrame.height;
-          const mctx = maskC.getContext("2d")!;
+          moshMaskCanvas = ensureScratchCanvas(moshMaskCanvas, mFrame.width, mFrame.height);
+          const mctx = moshMaskCanvas.getContext("2d")!;
           const img = mctx.createImageData(mFrame.width, mFrame.height);
           for (let i = 0; i < mFrame.data.length; i++) {
             const v = mFrame.data[i];
@@ -421,17 +449,17 @@ function applyPostEffectFromClip(
           }
           mctx.putImageData(img, 0, 0);
 
-          const maskedMosh = document.createElement("canvas");
-          maskedMosh.width = cw;
-          maskedMosh.height = ch;
-          const mmCtx = maskedMosh.getContext("2d")!;
-          mmCtx.drawImage(moshed, 0, 0);
+          moshMaskedCanvas = ensureScratchCanvas(moshMaskedCanvas, cw, ch);
+          const mmCtx = moshMaskedCanvas.getContext("2d")!;
+          mmCtx.globalCompositeOperation = "source-over";
+          mmCtx.clearRect(0, 0, cw, ch);
+          mmCtx.drawImage(moshOutCanvas, 0, 0);
           mmCtx.globalCompositeOperation = "destination-in";
-          mmCtx.drawImage(maskC, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+          mmCtx.drawImage(moshMaskCanvas, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
 
           ctx.save();
-          ctx.drawImage(origSnap, 0, 0);
-          ctx.drawImage(maskedMosh, 0, 0);
+          ctx.drawImage(moshOrigCanvas, 0, 0);
+          ctx.drawImage(moshMaskedCanvas, 0, 0);
           ctx.restore();
         }
       } else {
@@ -440,11 +468,11 @@ function applyPostEffectFromClip(
         const rw = region === "left" || region === "right" ? cw / 2 : region === "center" ? cw * 0.64 : cw;
         const rh = region === "top" || region === "bottom" ? ch / 2 : region === "center" ? ch * 0.64 : ch;
         ctx.save();
-        ctx.drawImage(origSnap, 0, 0);
+        ctx.drawImage(moshOrigCanvas, 0, 0);
         ctx.beginPath();
         ctx.rect(rx, ry, rw, rh);
         ctx.clip();
-        ctx.drawImage(moshed, 0, 0);
+        ctx.drawImage(moshOutCanvas, 0, 0);
         ctx.restore();
       }
     }

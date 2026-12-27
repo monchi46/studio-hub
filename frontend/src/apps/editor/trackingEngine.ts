@@ -13,6 +13,15 @@
  *      inercia y fundido suave al aparecer/desaparecer).
  */
 
+let trackingOrigCopyCanvas: HTMLCanvasElement | null = null;
+
+export function clearTrackingCaches(): void {
+  if (trackingOrigCopyCanvas) {
+    trackingOrigCopyCanvas.width = 1;
+    trackingOrigCopyCanvas.height = 1;
+  }
+}
+
 export interface TrackingSettings {
   sensitivity: number; // 10..95 (default 52; mayor = más sensible al movimiento)
   maxBoxes: number; // 3..30 (default 14)
@@ -832,12 +841,15 @@ export function applyTouchDesignerBlobTrack(
   st.lastTimeSec = timeSec;
   st.lastKey = clipKey;
 
-  // Guardar copia limpia del frame original para efectos Inside (Invert / Zoom / Threshold)
+  // Guardar copia limpia del frame original para efectos Inside (Invert / Zoom / Threshold) reutilizando canvas
   let origCopy: HTMLCanvasElement | null = null;
   if (insideMode !== "none" && visible.length > 0) {
-    origCopy = document.createElement("canvas");
-    origCopy.width = cw;
-    origCopy.height = ch;
+    if (!trackingOrigCopyCanvas) trackingOrigCopyCanvas = document.createElement("canvas");
+    if (trackingOrigCopyCanvas.width !== cw || trackingOrigCopyCanvas.height !== ch) {
+      trackingOrigCopyCanvas.width = cw;
+      trackingOrigCopyCanvas.height = ch;
+    }
+    origCopy = trackingOrigCopyCanvas;
     origCopy.getContext("2d")?.drawImage(ctx.canvas, 0, 0);
   }
 

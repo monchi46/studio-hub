@@ -312,11 +312,22 @@ pub fn run_native_depth(
         .spawn()
         .map_err(|e| format!("No se pudo lanzar FFmpeg para profundidad: {}", e))?;
 
+    let mut total_est = if is_image {
+        1usize
+    } else {
+        match duration_sec {
+            Some(dur) if dur > 0.2 => ((dur * eff_fps).ceil() as usize).clamp(1, max_frames),
+            _ => max_frames,
+        }
+    };
+
     let frame_bytes = input_size * input_size * 3;
-    let mut raw_frames: Vec<Vec<u8>> = Vec::new();
+    let mut buf = vec![0u8; frame_bytes];
+    let mut frames_b64: Vec<String> = Vec::with_capacity(total_est.min(max_frames));
+
     if let Some(mut stdout) = child.stdout.take() {
+        let mut idx = 0usize;
         loop {
-            let mut buf = vec![0u8; frame_bytes];
             let mut read_total = 0usize;
             while read_total < frame_bytes {
                 match stdout.read(&mut buf[read_total..]) {
@@ -328,27 +339,30 @@ pub fn run_native_depth(
             if read_total < frame_bytes {
                 break;
             }
-            raw_frames.push(buf);
+            let depth_u8 = infer_depth_frame(&buf, input_size, target_grid)?;
+            frames_b64.push(base64::engine::general_purpose::STANDARD.encode(&depth_u8));
+            idx += 1;
+            if idx > total_est {
+                total_est = idx;
+            }
+            let pct = 42 + ((idx * 56) / total_est.max(1)) as u32;
+            emit_progress(
+                app,
+                pct.min(99),
+                &format!("{} · fotograma {}/{}", model_used, idx, total_est),
+            );
         }
     }
     let _ = child.wait();
     let _ = fs::remove_file(&in_path);
 
-    if raw_frames.is_empty() {
-        return Err("FFmpeg no pudo extraer fotogramas del clip".into());
+    // Liberar la sesión ONNX/DirectML al terminar para no retener 500MB–1.5GB de RAM/VRAM en reposo
+    if let Ok(mut guard) = DEPTH_SESSION.lock() {
+        *guard = None;
     }
 
-    let total = raw_frames.len();
-    let mut frames_b64 = Vec::with_capacity(total);
-    for (idx, frame_rgb) in raw_frames.iter().enumerate() {
-        let depth_u8 = infer_depth_frame(frame_rgb, input_size, target_grid)?;
-        frames_b64.push(base64::engine::general_purpose::STANDARD.encode(&depth_u8));
-        let pct = 42 + (((idx + 1) * 58) / total) as u32;
-        emit_progress(
-            app,
-            pct.min(99),
-            &format!("{} · fotograma {}/{}", model_used, idx + 1, total),
-        );
+    if frames_b64.is_empty() {
+        return Err("FFmpeg no pudo extraer fotogramas del clip".into());
     }
 
     emit_progress(app, 100, "Mapa de profundidad 3D listo");

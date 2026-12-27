@@ -356,15 +356,15 @@ export async function buildReversedVideoStrip(
       vid.addEventListener("error", fail, { once: true });
     });
 
-    const duration = Math.max(0.25, Math.min(30, vid.duration || 5));
-    const isLong = duration > 10;
-    const fps = opts.fps ?? (isLong ? 12 : 18);
-    const maxDim = opts.maxDim ?? (isLong ? 540 : 720);
+    const duration = Math.max(0.25, Math.min(20, vid.duration || 5));
+    const isLong = duration > 8;
+    const fps = opts.fps ?? (isLong ? 10 : 14);
+    const maxDim = opts.maxDim ?? (isLong ? 384 : 480);
     const scale = Math.min(1, maxDim / Math.max(vid.videoWidth || 640, vid.videoHeight || 640));
     const fw = Math.max(64, Math.round((vid.videoWidth || 640) * scale));
     const fh = Math.max(64, Math.round((vid.videoHeight || 1138) * scale));
 
-    const total = Math.max(2, Math.min(180, Math.ceil(duration * fps)));
+    const total = Math.max(2, Math.min(90, Math.ceil(duration * fps)));
     const frames: HTMLCanvasElement[] = [];
 
     for (let i = 0; i < total; i++) {

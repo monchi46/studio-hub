@@ -35,7 +35,7 @@ function getSlitScanState(canvas: HTMLCanvasElement): SlitScanState {
   }
   const w = Math.max(64, canvas.width);
   const h = Math.max(64, canvas.height);
-  const bufW = Math.min(360, w);
+  const bufW = Math.min(280, w);
   const bufH = Math.max(64, Math.round((h / Math.max(1, w)) * bufW));
   const state: SlitScanState = {
     w,
@@ -43,7 +43,7 @@ function getSlitScanState(canvas: HTMLCanvasElement): SlitScanState {
     bufW,
     bufH,
     frames: [],
-    maxFrames: 36,
+    maxFrames: 24,
     writeIdx: 0,
     count: 0,
     lastTimeSec: -999,
@@ -722,7 +722,7 @@ function getGrossClipState(canvas: HTMLCanvasElement): GrossClipState {
   }
   const w = Math.max(64, canvas.width);
   const h = Math.max(64, canvas.height);
-  const bufW = Math.min(540, w);
+  const bufW = Math.min(360, w);
   const bufH = Math.max(64, Math.round((h / Math.max(1, w)) * bufW));
   const state: GrossClipState = {
     w,
@@ -730,13 +730,23 @@ function getGrossClipState(canvas: HTMLCanvasElement): GrossClipState {
     bufW,
     bufH,
     frames: [],
-    maxFrames: 96,
+    maxFrames: 48,
     writeIdx: 0,
     count: 0,
     lastTimeSec: -999,
   };
   grossClipMap.set(canvas, state);
   return state;
+}
+
+/** Libera canvases temporales pesados al salir o cambiar de proyecto. */
+export function releaseHeavyEffectCaches(): void {
+  for (const c of [ppLayerCanvas, ppGridCanvas, ppMaskCanvas, depthOffCanvas]) {
+    if (c) {
+      c.width = 1;
+      c.height = 1;
+    }
+  }
 }
 
 export interface GrossClipOptions {

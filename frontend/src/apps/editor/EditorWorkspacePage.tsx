@@ -44,8 +44,13 @@ import { fetchBeatProjectDetail, fetchBeatProjects } from "../../lib/api";
 import type { BeatProject, BeatProjectDetail, BeatTrack } from "../../lib/types";
 import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
-import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
+import {
+  clearCanvasRendererCaches,
+  renderEditorFrame,
+  type LoadedVisualSources,
+} from "./canvasRenderer";
 import { DatamoshLiveModal } from "./DatamoshLiveModal";
+import { DatamoshStudioModal } from "./DatamoshStudioModal";
 import {
   datamoshPacketsNativeDesktop,
   downloadYoutubeMp4Desktop,
@@ -58,7 +63,9 @@ import {
   decodeAnimatedGifStrip,
   precomputeDepthMaps,
   precomputePersonMasks,
+  releaseHeavyEffectCaches,
 } from "./heavyEffectsEngine";
+import { clearTrackingCaches } from "./trackingEngine";
 import {
   buildReversedVideoStrip,
   decodeBlobToAudioBuffer,
@@ -295,8 +302,9 @@ export function EditorWorkspacePage() {
   const [beatsError, setBeatsError] = useState<string | null>(null);
   const [activeBeatProject, setActiveBeatProject] = useState<BeatProjectDetail | null>(null);
 
-  // Export modal + long task overlay + Datamosh live studio
+  // Export modal + long task overlay + Datamosh live & studio
   const [datamoshOpen, setDatamoshOpen] = useState(false);
+  const [datamoshStudioOpen, setDatamoshStudioOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportRes, setExportRes] = useState<"720p" | "1080p" | "4k">("1080p");
   const [exportDone, setExportDone] = useState<{
@@ -483,8 +491,31 @@ export function EditorWorkspacePage() {
     return () => {
       cancelled = true;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      for (const vid of sourcesRef.current.videos.values()) {
+        try {
+          vid.pause();
+          vid.removeAttribute("src");
+          vid.load();
+          if (vid.parentNode) vid.parentNode.removeChild(vid);
+        } catch {
+          /* ignore */
+        }
+      }
+      sourcesRef.current.videos.clear();
+      sourcesRef.current.images.clear();
+      sourcesRef.current.reversedFrames.clear();
+      sourcesRef.current.trackingData?.clear();
+      sourcesRef.current.personMasks?.clear();
+      sourcesRef.current.depthMaps?.clear();
+      sourcesRef.current.gifStrips?.clear();
+      blobsRef.current.clear();
+      audioBuffersRef.current.clear();
+      reversedAudioBuffersRef.current.clear();
       for (const u of objectUrlsRef.current.values()) URL.revokeObjectURL(u);
       objectUrlsRef.current.clear();
+      clearCanvasRendererCaches();
+      releaseHeavyEffectCaches();
+      clearTrackingCaches();
       if (liveAudioCtxRef.current) {
         void liveAudioCtxRef.current.close().catch(() => undefined);
       }
@@ -1390,6 +1421,34 @@ export function EditorWorkspacePage() {
       }
     },
     [handleImportFiles, showToast]
+  );
+
+  const handleInsertBakedDatamoshClip = useCallback(
+    async (blob: Blob, label: string, insertAtSec: number) => {
+      const proj = projectRef.current;
+      if (!proj) return;
+      const safeName = `${label.toLowerCase().replace(/[^a-z0-9]+/gi, "_")}_${Date.now()}.mp4`;
+      const { asset, audioBuffer } = await probeMediaFile(blob, safeName, "device");
+      asset.name = label;
+      await saveMediaBlob(proj.id, asset.id, blob);
+      await hydrateMediaBlob(asset, blob);
+      if (audioBuffer) audioBuffersRef.current.set(asset.id, audioBuffer);
+
+      commitProject((prev) => {
+        const videoCount = prev.clips.filter((c) => c.track === "video").length;
+        const lane = getNextFreeLane(prev.clips);
+        const clip = createClipFromMedia(asset, Math.max(0, insertAtSec), videoCount, lane);
+        clip.label = label;
+        setSelectedClipId(clip.id);
+        return {
+          ...prev,
+          media: [...prev.media, asset],
+          clips: [...prev.clips, clip],
+        };
+      });
+      showToast(`${label} añadido a la línea de tiempo`);
+    },
+    [commitProject, hydrateMediaBlob, showToast]
   );
 
   const handleSelectEffect = useCallback(
@@ -2964,7 +3023,15 @@ export function EditorWorkspacePage() {
             <details className="ed-acc" open>
               <summary>Datamosh (MOSH)</summary>
               <div className="ed-acc-body">
-                <span className="text-[11px] text-[var(--label-2)]">Modo</span>
+                <button
+                  type="button"
+                  onClick={() => setDatamoshStudioOpen(true)}
+                  className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-[9px] bg-[#f5c518] px-3 text-[12px] font-bold text-black hover:brightness-105"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Abrir Datamosh Studio (Paquetes reales)
+                </button>
+                <span className="text-[11px] text-[var(--label-2)]">Modo vista previa</span>
                 <div className="grid grid-cols-2 gap-1">
                   {(
                     [
@@ -4830,6 +4897,16 @@ export function EditorWorkspacePage() {
 
             <button
               type="button"
+              onClick={() => setDatamoshStudioOpen(true)}
+              title="Abrir Datamosh Studio (paquetes reales I/P y vectores)"
+              className="ed-icon-btn !min-h-[32px] !border-[#f5c518]/40 !px-2.5 text-[12px] !text-[#f5c518]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Datamosh</span>
+            </button>
+
+            <button
+              type="button"
               disabled={!selectedClipId}
               onClick={handleDuplicateSelected}
               title="Duplicar (Ctrl+D)"
@@ -5812,6 +5889,14 @@ export function EditorWorkspacePage() {
         onRecordedClip={(file) => {
           void handleImportFiles([file]);
         }}
+      />
+      <DatamoshStudioModal
+        open={datamoshStudioOpen}
+        onClose={() => setDatamoshStudioOpen(false)}
+        project={project}
+        playhead={playhead}
+        mediaBlobs={blobsRef.current}
+        onInsertBakedClip={handleInsertBakedDatamoshClip}
       />
     </div>
   );

@@ -1,7 +1,7 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "changes": [
-    "BPM general del proyecto editable desde la barra de transporte: todos los efectos reactivos al tempo (Gross Clip, Caleidoscopio, Líquido, Pixel persona) y la rejilla obedecen el mismo BPM global",
-    "Opción «¿Son visuales? Generar el mismo visual para otros beats» al exportar MP4: reutiliza el mismo vídeo y efectos para varios beats (de Mis beats o MP3/WAV locales), adaptando audio y BPM automáticamente a cada uno"
+    "Nuevo Datamosh Studio de paquetes reales (5 modos: Corte A→B, Bloom/Deslizar/Eco, Robar movimiento, Rítmico al BPM y Vectores reales con FFglitch en Windows + WebCodecs H.264 en navegador) con preview en bucle e inserción en 1 clic",
+    "Arregladas 7 fugas y picos de RAM: canvases reutilizables (0 creaciones por frame), transferencia por trozos de 3 MB en IPC, descarga automática de ONNX/DirectML tras calcular profundidad, buffers circulares recortados y limpieza total al cerrar proyecto"
   ]
 }

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod datamosh;
 mod depth;
 
 use base64::Engine as _;
@@ -1357,6 +1358,97 @@ async fn datamosh_packets_native(
     .map_err(|e| format!("Error interno en datamosh de paquetes: {}", e))?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadTempChunkResult {
+    chunk_base64: String,
+    bytes_read: usize,
+    total_size: u64,
+    eof: bool,
+}
+
+/// Escribe un archivo temporal en trozos de 3–4 MB para evitar picos de 1 GB de RAM al pasar vídeos grandes por IPC.
+#[tauri::command]
+fn write_temp_media_chunk(
+    file_name: String,
+    chunk_base64: String,
+    reset: bool,
+) -> Result<String, String> {
+    let dir = std::env::temp_dir().join("monchi_editor_staged");
+    fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear dir temporal: {}", e))?;
+    let safe_name: String = file_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let path = dir.join(if safe_name.is_empty() { "clip.bin".to_string() } else { safe_name });
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(chunk_base64.trim())
+        .map_err(|e| format!("Chunk base64 inválido: {}", e))?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(reset)
+        .append(!reset)
+        .open(&path)
+        .map_err(|e| format!("No se pudo abrir archivo temporal: {}", e))?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("Error escribiendo chunk temporal: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Lee un archivo temporal en trozos de 3–4 MB sin saturar la memoria del WebView.
+#[tauri::command]
+fn read_temp_media_chunk(
+    path: String,
+    offset: u64,
+    length: usize,
+) -> Result<ReadTempChunkResult, String> {
+    use std::io::Seek;
+    let p = Path::new(&path);
+    let meta = fs::metadata(p).map_err(|e| format!("Archivo temporal no encontrado: {}", e))?;
+    let total_size = meta.len();
+    let mut file = fs::File::open(p).map_err(|e| format!("No se pudo abrir archivo: {}", e))?;
+    file.seek(std::io::SeekFrom::Start(offset))
+        .map_err(|e| format!("Error de seek: {}", e))?;
+    let to_read = length.clamp(64 * 1024, 6 * 1024 * 1024);
+    let mut buf = vec![0u8; to_read];
+    let n = file
+        .read(&mut buf)
+        .map_err(|e| format!("Error leyendo archivo temporal: {}", e))?;
+    buf.truncate(n);
+    let eof = offset + (n as u64) >= total_size || n == 0;
+    Ok(ReadTempChunkResult {
+        chunk_base64: base64::engine::general_purpose::STANDARD.encode(&buf),
+        bytes_read: n,
+        total_size,
+        eof,
+    })
+}
+
+#[tauri::command]
+fn delete_temp_media_file(path: String) {
+    let p = Path::new(&path);
+    if p.is_file() {
+        let _ = fs::remove_file(p);
+    }
+}
+
+/// Datamosh Studio nativo (Corte A->B, Bloom/Deslizar/Eco, Robar movimiento, Rítmico BPM y Vectores FFglitch).
+#[tauri::command]
+async fn datamosh_studio_native(
+    app: tauri::AppHandle,
+    req: datamosh::DatamoshStudioRequest,
+) -> Result<datamosh::DatamoshStudioResult, String> {
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no encontrado en la instalación de Monchi Editor.".to_string())?;
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        datamosh::run_datamosh_studio(&app_clone, &ffmpeg, spawn_hidden_cmd, req)
+    })
+    .await
+    .map_err(|e| format!("Error interno en Datamosh Studio: {}", e))?
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -1367,6 +1459,10 @@ fn main() {
             compute_depth_native,
             download_youtube_mp4_native,
             datamosh_packets_native,
+            datamosh_studio_native,
+            write_temp_media_chunk,
+            read_temp_media_chunk,
+            delete_temp_media_file,
             list_cameras_native,
             list_system_fonts,
             start_live_datamosh_native,

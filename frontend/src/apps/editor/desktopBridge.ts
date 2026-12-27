@@ -277,3 +277,157 @@ export async function openExternalUrlDesktop(url: string): Promise<void> {
     window.open(url, "_blank", "noopener,noreferrer");
   }
 }
+
+const IPC_CHUNK_BYTES = 3 * 1024 * 1024; // 3 MB por trozo: evita picos de 800MB–1GB de RAM
+
+async function stageBlobToTempFile(blob: Blob, fileName: string): Promise<string> {
+  const inv = getTauriInvoke();
+  if (!inv) throw new Error("Solo disponible en escritorio Windows");
+  let offset = 0;
+  let stagedPath = "";
+  let first = true;
+  while (offset < blob.size) {
+    const slice = blob.slice(offset, offset + IPC_CHUNK_BYTES);
+    const ab = await slice.arrayBuffer();
+    const b64 = bytesToBase64(new Uint8Array(ab));
+    stagedPath = await inv<string>("write_temp_media_chunk", {
+      fileName,
+      chunkBase64: b64,
+      reset: first,
+    });
+    first = false;
+    offset += slice.size;
+  }
+  return stagedPath;
+}
+
+async function readTempFileToBlob(path: string, mime = "video/mp4"): Promise<Blob> {
+  const inv = getTauriInvoke();
+  if (!inv) throw new Error("Solo disponible en escritorio Windows");
+  const parts: Uint8Array[] = [];
+  let offset = 0;
+  while (true) {
+    const res = await inv<{
+      chunkBase64: string;
+      bytesRead: number;
+      totalSize: number;
+      eof: boolean;
+    }>("read_temp_media_chunk", {
+      path,
+      offset,
+      length: IPC_CHUNK_BYTES,
+    });
+    if (res.bytesRead > 0) {
+      const bin = atob(res.chunkBase64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      parts.push(arr);
+      offset += res.bytesRead;
+    }
+    if (res.eof || res.bytesRead === 0) break;
+  }
+  return new Blob(parts as BlobPart[], { type: mime });
+}
+
+async function deleteTempFile(path: string | null | undefined): Promise<void> {
+  if (!path) return;
+  const inv = getTauriInvoke();
+  if (!inv) return;
+  try {
+    await inv("delete_temp_media_file", { path });
+  } catch {
+    /* ignore */
+  }
+}
+
+export interface DatamoshStudioDesktopParams {
+  mode: "cut" | "bloom" | "transfer" | "bpm" | "vectors";
+  blobA: Blob;
+  isImageA?: boolean;
+  blobB?: Blob | null;
+  bloomSubtype?: "glide" | "bloom" | "echo";
+  atSec?: number;
+  durationSec?: number;
+  repeatFactor?: number;
+  bpm?: number;
+  beatDivision?: number;
+  vectorStyle?: "gravity" | "amplify" | "vortex" | "invert";
+  strength?: number;
+  width?: number;
+  height?: number;
+  onProgress?: (pct: number, stage: string) => void;
+}
+
+export async function datamoshStudioNativeDesktop(
+  params: DatamoshStudioDesktopParams
+): Promise<{ blob: Blob; engine: string } | null> {
+  const inv = getTauriInvoke();
+  if (!inv) return null;
+
+  const ts = Date.now();
+  let pathA: string | null = null;
+  let pathB: string | null = null;
+  let outPath: string | null = null;
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tauriEvent = (window as any).__TAURI__?.event;
+  let unlisten: (() => void) | null = null;
+  if (tauriEvent?.listen && params.onProgress) {
+    try {
+      unlisten = await tauriEvent.listen(
+        "datamosh-progress",
+        (ev: { payload?: { pct?: number; stage?: string } }) => {
+          if (ev?.payload) {
+            params.onProgress?.(ev.payload.pct ?? 50, ev.payload.stage ?? "Procesando datamosh…");
+          }
+        }
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
+  try {
+    params.onProgress?.(4, "Preparando Clip A sin saturar RAM…");
+    pathA = await stageBlobToTempFile(
+      params.blobA,
+      `mosh_a_${ts}.${params.isImageA ? "png" : "mp4"}`
+    );
+    if (params.blobB) {
+      params.onProgress?.(10, "Preparando Clip B…");
+      pathB = await stageBlobToTempFile(params.blobB, `mosh_b_${ts}.mp4`);
+    }
+
+    const res = await inv<{ outPath: string; sizeBytes: number; engine: string }>(
+      "datamosh_studio_native",
+      {
+        req: {
+          mode: params.mode,
+          clipAPath: pathA,
+          clipAIsImage: Boolean(params.isImageA),
+          clipBPath: pathB,
+          bloomSubtype: params.bloomSubtype ?? "bloom",
+          atSec: params.atSec ?? 0.5,
+          durationSec: params.durationSec ?? 2.0,
+          repeatFactor: params.repeatFactor ?? 4,
+          bpm: params.bpm ?? 140,
+          beatDivision: params.beatDivision ?? 1,
+          vectorStyle: params.vectorStyle ?? "gravity",
+          strength: params.strength ?? 65,
+          width: params.width ?? 1080,
+          height: params.height ?? 1920,
+        },
+      }
+    );
+
+    outPath = res.outPath;
+    params.onProgress?.(94, "Cargando MP4 datamoshed…");
+    const blob = await readTempFileToBlob(res.outPath, "video/mp4");
+    params.onProgress?.(100, "Datamosh real listo");
+    return { blob, engine: res.engine };
+  } finally {
+    if (unlisten) unlisten();
+    await Promise.all([deleteTempFile(pathA), deleteTempFile(pathB), deleteTempFile(outPath)]);
+  }
+}
+
