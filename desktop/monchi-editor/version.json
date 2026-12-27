@@ -1,12 +1,9 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.0",
   "changes": [
-    "Datamosh en línea de tiempo visible desde el primer fotograma y Datamosh Live arreglado para cámaras Windows (sin pantalla negra)",
-    "Canales dinámicos libres en la línea de tiempo: arrastra cualquier vídeo, foto, efecto, texto o audio y suéltalo para crear un canal nuevo al instante",
-    "Zoom en la línea de tiempo con Ctrl + rueda del ratón siempre activo automáticamente",
-    "Keyframes arreglados: mover los controles con keyframes activos actualiza y guarda la automatización en tiempo real",
-    "Profundidad funcionando al instante (con cálculo 3D IA optimizado) y Pixel persona ajustado exactamente a la silueta sin halo",
-    "Texto completo: selector de fuentes instaladas en tu PC + fuentes gratis de Google con preview real, tamaño libre en px, arrastre en el reproductor, sin fade-in/out por defecto y selector de color libre en texto y tracking",
-    "Los beats ya no añaden texto automáticamente encima del vídeo"
+    "Profundidad 3D real nativa en Rust con ONNX Runtime + GPU DirectML (Depth Anything V2 a 518px): fondo negro limpio, silueta nítida y controles en tiempo real de Contraste 3D, Corte de fondo negro e Invertir",
+    "Pixel persona 100 % customizable en tiempo real: slider de Ajuste de silueta (holgado ↔ ceñido), Tamaño de píxel y Pulso al BPM sin recalcular",
+    "Descargador integrado de vídeos MP4 de YouTube en 1080p con audio en la app de escritorio (yt-dlp + Deno + FFmpeg, sin cookies.txt)",
+    "Nuevos efectos: Corte rítmico tipo Gross Clip (Stutter 1/8, Half-Time, Scratch, Congelar, Gate al BPM), Región MOSH en Datamosh y Flora orgánica reactiva al BPM con selector de color libre"
   ]
 }

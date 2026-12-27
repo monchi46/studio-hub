@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod depth;
+
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -918,6 +920,158 @@ fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+fn resolve_bundled_bin(app: &tauri::AppHandle, win_name: &str, unix_name: &str) -> Option<PathBuf> {
+    let fname = if cfg!(windows) { win_name } else { unix_name };
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let p = res_dir.join("bin").join(fname);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join("bin").join(fname);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    Some(PathBuf::from(fname))
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct YoutubeDownloadResult {
+    filename: String,
+    mp4_base64: String,
+    size_bytes: u64,
+}
+
+#[tauri::command]
+async fn compute_depth_native(
+    app: tauri::AppHandle,
+    input_base64: String,
+    kind: String,
+    fps: Option<u32>,
+) -> Result<depth::NativeDepthResult, String> {
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no disponible en el paquete de escritorio".to_string())?;
+    let safe_fps = fps.unwrap_or(10);
+    tauri::async_runtime::spawn_blocking(move || {
+        depth::run_native_depth(&app, &ffmpeg, spawn_hidden_cmd, &input_base64, &kind, safe_fps)
+    })
+    .await
+    .map_err(|e| format!("Error interno en hilo de profundidad: {}", e))?
+}
+
+#[tauri::command]
+async fn download_youtube_mp4_native(
+    app: tauri::AppHandle,
+    url: String,
+) -> Result<YoutubeDownloadResult, String> {
+    let clean_url = url.trim().to_string();
+    if !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
+        return Err("Pega un enlace válido de YouTube (https://...)".into());
+    }
+    let ytdlp = resolve_bundled_bin(&app, "yt-dlp.exe", "yt-dlp")
+        .ok_or_else(|| "yt-dlp no disponible en esta instalación".to_string())?;
+    let deno = resolve_bundled_bin(&app, "deno.exe", "deno");
+    let ffmpeg = resolve_ffmpeg_path(&app);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let tmp_dir = std::env::temp_dir().join("monchi_editor_yt");
+        let _ = fs::create_dir_all(&tmp_dir);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let job_dir = tmp_dir.join(format!("job_{}", ts));
+        let _ = fs::create_dir_all(&job_dir);
+        let out_tpl = job_dir.join("%(title).60s.%(ext)s");
+
+        let mut cmd = spawn_hidden_cmd(&ytdlp);
+        cmd.args([
+            "--no-cookies",
+            "--no-playlist",
+            "--merge-output-format",
+            "mp4",
+            "-f",
+            "bv[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv[height<=1080]+ba/b[height<=1080]/best",
+            "-o",
+            out_tpl.to_str().unwrap_or("video.%(ext)s"),
+        ]);
+        if let Some(ref deno_path) = deno {
+            if deno_path.exists() {
+                cmd.args([
+                    "--js-runtimes",
+                    &format!("deno:{}", deno_path.to_string_lossy()),
+                ]);
+            }
+        }
+        if let Some(ref ff_path) = ffmpeg {
+            if let Some(ff_dir) = ff_path.parent() {
+                cmd.args(["--ffmpeg-location", &ff_dir.to_string_lossy()]);
+            }
+        }
+        cmd.arg(&clean_url);
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("No se pudo ejecutar yt-dlp: {}", e))?;
+
+        if !output.status.success() {
+            let err_txt = String::from_utf8_lossy(&output.stderr);
+            let _ = fs::remove_dir_all(&job_dir);
+            let last_line = err_txt
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("Error descargando vídeo de YouTube");
+            return Err(format!("No se pudo descargar de YouTube: {}", last_line));
+        }
+
+        // Buscar el archivo MP4 resultante
+        let mut found: Option<PathBuf> = None;
+        if let Ok(entries) = fs::read_dir(&job_dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                if p.is_file() {
+                    if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("mp4")).unwrap_or(false) {
+                        found = Some(p);
+                        break;
+                    }
+                    if found.is_none() {
+                        found = Some(p);
+                    }
+                }
+            }
+        }
+
+        let file_path = found.ok_or_else(|| {
+            let _ = fs::remove_dir_all(&job_dir);
+            "yt-dlp terminó pero no generó ningún MP4".to_string()
+        })?;
+
+        let filename = file_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("youtube_1080p.mp4")
+            .to_string();
+
+        let bytes = fs::read(&file_path)
+            .map_err(|e| format!("No se pudo leer el MP4 descargado: {}", e))?;
+        let size_bytes = bytes.len() as u64;
+        let _ = fs::remove_dir_all(&job_dir);
+
+        Ok(YoutubeDownloadResult {
+            filename,
+            mp4_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+            size_bytes,
+        })
+    })
+    .await
+    .map_err(|e| format!("Error interno descargando YouTube: {}", e))?
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -925,6 +1079,8 @@ fn main() {
             check_for_updates,
             install_update,
             reverse_video_native,
+            compute_depth_native,
+            download_youtube_mp4_native,
             list_cameras_native,
             list_system_fonts,
             start_live_datamosh_native,

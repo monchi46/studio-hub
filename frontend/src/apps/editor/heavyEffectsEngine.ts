@@ -8,7 +8,7 @@
  * con dynamic import() solo cuando el usuario aplica el efecto (0 KB en carga inicial).
  */
 
-import { isMonchiEditorDesktop } from "./desktopBridge";
+import { computeDepthNativeDesktop, isMonchiEditorDesktop } from "./desktopBridge";
 
 // ---------------------------------------------------------------------------
 // 1. SLIT-SCAN (buffer circular ligero de fotogramas)
@@ -115,13 +115,19 @@ export function applySlitScanEffect(
 }
 
 // ---------------------------------------------------------------------------
-// 2. PIXEL PERSONA (segmentación MediaPipe + mosaico RGBA duro con pulso BPM)
+// 2. PIXEL PERSONA (segmentación MediaPipe + ajuste de silueta customizable en tiempo real)
 // ---------------------------------------------------------------------------
+
+export interface RawMaskFrame {
+  data: Uint8Array; // confianza 0..255 (255 = persona segura, 0 = fondo)
+  width: number;
+  height: number;
+}
 
 export interface PrecomputedMaskStrip {
   mediaId: string;
   duration: number;
-  frames: HTMLCanvasElement[]; // máscaras alfa (blanco=persona, transparente=fondo)
+  frames: RawMaskFrame[];
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -172,44 +178,12 @@ function seekVideo(vid: HTMLVideoElement, targetSec: number): Promise<void> {
   });
 }
 
-function maskCanvasFromConfidence(conf: Float32Array, w: number, h: number): HTMLCanvasElement {
-  // 1. Umbral ajustado para pegarse al contorno real de la persona sin halo de fondo
-  const bin = new Uint8Array(w * h);
-  for (let i = 0; i < conf.length; i++) {
-    bin[i] = conf[i] >= 0.64 ? 255 : 0;
+function rawMaskFromConfidence(conf: Float32Array, w: number, h: number): RawMaskFrame {
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length && i < conf.length; i++) {
+    out[i] = Math.max(0, Math.min(255, Math.round(conf[i] * 255)));
   }
-  // 2. Erosión suave 3×3 para ceñir la silueta y eliminar halos sueltos
-  const eroded = new Uint8Array(w * h);
-  for (let y = 1; y < h - 1; y++) {
-    const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
-      const idx = row + x;
-      if (
-        bin[idx] &&
-        bin[idx - 1] &&
-        bin[idx + 1] &&
-        bin[idx - w] &&
-        bin[idx + w]
-      ) {
-        eroded[idx] = 255;
-      }
-    }
-  }
-
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext("2d")!;
-  const img = ctx.createImageData(w, h);
-  for (let i = 0; i < eroded.length; i++) {
-    const j = i * 4;
-    img.data[j] = 255;
-    img.data[j + 1] = 255;
-    img.data[j + 2] = 255;
-    img.data[j + 3] = eroded[i];
-  }
-  ctx.putImageData(img, 0, 0);
-  return c;
+  return { data: out, width: w, height: h };
 }
 
 export async function precomputePersonMasks(
@@ -238,7 +212,9 @@ export async function precomputePersonMasks(
       c.getContext("2d")!.drawImage(img, 0, 0, workW, workH);
       const res = segmenter.segment(c);
       const conf = res.confidenceMasks?.[0]?.getAsFloat32Array();
-      const mask = conf ? maskCanvasFromConfidence(conf, workW, workH) : c;
+      const mask = conf
+        ? rawMaskFromConfidence(conf, workW, workH)
+        : { data: new Uint8Array(workW * workH), width: workW, height: workH };
       res.close?.();
       onProgress?.(100);
       return { mediaId, duration: Math.max(0.5, duration), frames: [mask] };
@@ -271,7 +247,7 @@ export async function precomputePersonMasks(
 
       const fps = 12;
       const total = Math.min(240, Math.max(2, Math.ceil(duration * fps)));
-      const frames: HTMLCanvasElement[] = [];
+      const frames: RawMaskFrame[] = [];
 
       for (let i = 0; i < total; i++) {
         if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
@@ -281,7 +257,7 @@ export async function precomputePersonMasks(
         const res = segmenter.segment(c);
         const conf = res.confidenceMasks?.[0]?.getAsFloat32Array();
         if (conf) {
-          frames.push(maskCanvasFromConfidence(conf, workW, workH));
+          frames.push(rawMaskFromConfidence(conf, workW, workH));
         }
         res.close?.();
         if (onProgress && (i % 3 === 0 || i === total - 1)) {
@@ -301,11 +277,14 @@ export async function precomputePersonMasks(
 
 let ppLayerCanvas: HTMLCanvasElement | null = null;
 let ppGridCanvas: HTMLCanvasElement | null = null;
+let ppMaskCanvas: HTMLCanvasElement | null = null;
 
 /**
- * Compone el efecto Pixel persona ceñido exactamente a la silueta real de la persona:
- * primero pixela el fotograma en la rejilla y después recorta con la máscara nítida de
- * resolución completa (`source-in`) para que los bloques nunca se salgan hacia el fondo.
+ * Compone el efecto Pixel persona con ajuste de silueta customizable en tiempo real:
+ * - `tightness` 0..100 (por defecto 40 = ligeramente holgado, nada agresivo):
+ *   - 0..40: holgado (bloques cuadrados sobresaliendo un poco de la silueta)
+ *   - 41..70: equilibrado (silueta natural)
+ *   - 71..100: ceñido (pegado al contorno exacto)
  */
 export function drawPixelPersonOverlay(
   ctx: CanvasRenderingContext2D,
@@ -314,19 +293,19 @@ export function drawPixelPersonOverlay(
   timelineSec: number,
   bpm: number,
   drawRect: { dx: number; dy: number; dw: number; dh: number },
-  opts: { maxIntensity: number; beatPulse: boolean }
+  opts: { maxIntensity: number; beatPulse: boolean; tightness?: number }
 ): void {
   if (!strip.frames.length) return;
   const idx = Math.min(
     strip.frames.length - 1,
     Math.max(0, Math.round((srcTimeSec / Math.max(0.01, strip.duration)) * (strip.frames.length - 1)))
   );
-  const mask = strip.frames[idx];
-  if (!mask) return;
+  const frame = strip.frames[idx];
+  if (!frame) return;
 
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
-  const maxFrac = 0.014 + (Math.max(5, Math.min(100, opts.maxIntensity)) / 100) * 0.065;
+  const maxFrac = 0.014 + (Math.max(5, Math.min(100, opts.maxIntensity)) / 100) * 0.068;
 
   let blockFrac = maxFrac;
   if (opts.beatPulse) {
@@ -342,7 +321,33 @@ export function drawPixelPersonOverlay(
   const gw = Math.max(8, Math.round(w / blockPx));
   const gh = Math.max(8, Math.round(h / blockPx));
 
-  // 1) Pixelar el fotograma completo a la rejilla
+  // Construir máscara dinámica según el slider `tightness` (0 = muy holgado, 100 = muy ceñido)
+  const tight = Math.max(0, Math.min(100, opts.tightness ?? 40));
+  const thresh = Math.round((0.18 + (tight / 100) * 0.56) * 255); // 46..189
+  if (!ppMaskCanvas) ppMaskCanvas = document.createElement("canvas");
+  if (ppMaskCanvas.width !== frame.width || ppMaskCanvas.height !== frame.height) {
+    ppMaskCanvas.width = frame.width;
+    ppMaskCanvas.height = frame.height;
+  }
+  const mctx = ppMaskCanvas.getContext("2d")!;
+  const mImg = mctx.createImageData(frame.width, frame.height);
+  const softBand = 24;
+  for (let i = 0; i < frame.data.length; i++) {
+    const c = frame.data[i];
+    let a = 0;
+    if (c >= thresh + softBand) a = 255;
+    else if (c > thresh - softBand) {
+      a = Math.round(((c - (thresh - softBand)) / (softBand * 2)) * 255);
+    }
+    const j = i * 4;
+    mImg.data[j] = 255;
+    mImg.data[j + 1] = 255;
+    mImg.data[j + 2] = 255;
+    mImg.data[j + 3] = a;
+  }
+  mctx.putImageData(mImg, 0, 0);
+
+  // Si el usuario quiere un borde más holgado/bloques cuadrados (< 45), aplicamos la máscara en la rejilla de bloques
   if (!ppGridCanvas) ppGridCanvas = document.createElement("canvas");
   if (ppGridCanvas.width !== gw || ppGridCanvas.height !== gh) {
     ppGridCanvas.width = gw;
@@ -353,7 +358,6 @@ export function drawPixelPersonOverlay(
   gctx.imageSmoothingEnabled = true;
   gctx.drawImage(ctx.canvas, 0, 0, gw, gh);
 
-  // 2) Recortar la capa pixelada con la silueta nítida de resolución completa de la persona
   if (!ppLayerCanvas) ppLayerCanvas = document.createElement("canvas");
   if (ppLayerCanvas.width !== w || ppLayerCanvas.height !== h) {
     ppLayerCanvas.width = w;
@@ -361,22 +365,41 @@ export function drawPixelPersonOverlay(
   }
   const lctx = ppLayerCanvas.getContext("2d")!;
   lctx.clearRect(0, 0, w, h);
-  lctx.globalCompositeOperation = "source-over";
-  lctx.imageSmoothingEnabled = true;
-  lctx.drawImage(mask, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
-  lctx.globalCompositeOperation = "source-in";
-  lctx.imageSmoothingEnabled = false;
-  lctx.drawImage(ppGridCanvas, 0, 0, gw, gh, 0, 0, w, h);
-  lctx.globalCompositeOperation = "source-over";
 
-  // 3) Componer la persona pixelada ajustada al borde exacto sobre el fondo limpio
+  if (tight < 45) {
+    // Modo bloques holgados: la propia rejilla de bloques recorta la silueta (look mosaico más abierto)
+    gctx.globalCompositeOperation = "destination-in";
+    gctx.drawImage(
+      ppMaskCanvas,
+      (drawRect.dx / w) * gw,
+      (drawRect.dy / h) * gh,
+      (drawRect.dw / w) * gw,
+      (drawRect.dh / h) * gh
+    );
+    gctx.globalCompositeOperation = "source-over";
+    lctx.imageSmoothingEnabled = false;
+    lctx.drawImage(ppGridCanvas, 0, 0, gw, gh, 0, 0, w, h);
+  } else {
+    // Modo equilibrado/ceñido: pixelar el frame y recortar con la silueta suave/nítida
+    lctx.globalCompositeOperation = "source-over";
+    lctx.imageSmoothingEnabled = true;
+    const expandPx = Math.max(0, Math.round(((70 - tight) / 30) * 6));
+    if (expandPx > 0) lctx.filter = `blur(${expandPx}px)`;
+    lctx.drawImage(ppMaskCanvas, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+    lctx.filter = "none";
+    lctx.globalCompositeOperation = "source-in";
+    lctx.imageSmoothingEnabled = false;
+    lctx.drawImage(ppGridCanvas, 0, 0, gw, gh, 0, 0, w, h);
+    lctx.globalCompositeOperation = "source-over";
+  }
+
   ctx.save();
   ctx.drawImage(ppLayerCanvas, 0, 0);
   ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
-// 3. PROFUNDIDAD (Depth Anything V2 Small fiable + respaldo instantáneo en tiempo real)
+// 3. PROFUNDIDAD (Nativo Rust ONNX Runtime + GPU DirectML en Windows; WebGPU 518px en web)
 // ---------------------------------------------------------------------------
 
 export interface PrecomputedDepthStrip {
@@ -396,7 +419,6 @@ async function getDepthEstimator(onModelProgress?: (pct: number) => void) {
   const { pipeline, env } = await import("@huggingface/transformers");
   env.allowLocalModels = false;
 
-  // Depth Anything V2 Small (q8) es rápido (~25 MB) y estable en Windows WebView2 y navegadores
   const modelId = "onnx-community/depth-anything-v2-small";
   const progressCb = (p: { status?: string; loaded?: number; total?: number }) => {
     if (p.status === "progress" && p.total && onModelProgress) {
@@ -409,73 +431,23 @@ async function getDepthEstimator(onModelProgress?: (pct: number) => void) {
     if (nav.gpu && (await nav.gpu.requestAdapter())) {
       cachedDepthPipe = await pipeline("depth-estimation", modelId, {
         device: "webgpu",
-        dtype: "q8",
+        dtype: "fp16",
         progress_callback: progressCb,
       });
-      cachedDepthModelName = "Depth V2 Small (GPU)";
+      cachedDepthModelName = "Depth V2 Small (WebGPU)";
       return { pipe: cachedDepthPipe, model: cachedDepthModelName };
     }
   } catch {
-    /* fallback automático a WASM si WebGPU falla en WebView2 */
+    /* fallback automático a WASM si WebGPU falla */
   }
 
   cachedDepthPipe = await pipeline("depth-estimation", modelId, {
     device: "wasm",
-    dtype: "q8",
+    dtype: "fp32",
     progress_callback: progressCb,
   });
-  cachedDepthModelName = isMonchiEditorDesktop() ? "Depth V2 Small (Desktop)" : "Depth V2 Small";
+  cachedDepthModelName = "Depth V2 Small (WASM)";
   return { pipe: cachedDepthPipe, model: cachedDepthModelName };
-}
-
-/**
- * Respaldo inmediato de mapa de profundidad B/N cuando el modelo IA aún se está descargando
- * o no se ha precalculado todavía, para que el efecto Profundidad SIEMPRE sea visible al instante.
- */
-export function drawInstantDepthFallback(
-  ctx: CanvasRenderingContext2D,
-  opts: { contrast?: number; nearBoost?: number; invert?: boolean } = {}
-): void {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  const sw = Math.min(240, w);
-  const sh = Math.max(64, Math.round((h / Math.max(1, w)) * sw));
-  if (!depthOffCanvas) depthOffCanvas = document.createElement("canvas");
-  if (depthOffCanvas.width !== sw || depthOffCanvas.height !== sh) {
-    depthOffCanvas.width = sw;
-    depthOffCanvas.height = sh;
-  }
-  const dctx = depthOffCanvas.getContext("2d", { willReadFrequently: true })!;
-  dctx.drawImage(ctx.canvas, 0, 0, sw, sh);
-  const img = dctx.getImageData(0, 0, sw, sh);
-  const d = img.data;
-  const contrast = 1 + ((opts.contrast ?? 62) / 100) * 1.6;
-  const boost = ((opts.nearBoost ?? 55) - 50) / 100;
-  const inv = Boolean(opts.invert);
-
-  for (let y = 0; y < sh; y++) {
-    // Heurística de profundidad: centro-inferior más cercano, bordes/superior más lejano
-    const yNorm = y / Math.max(1, sh - 1);
-    for (let x = 0; x < sw; x++) {
-      const xNorm = x / Math.max(1, sw - 1);
-      const radial = 1 - Math.hypot((xNorm - 0.5) * 1.15, (yNorm - 0.58) * 1.05);
-      const j = (y * sw + x) * 4;
-      const lum = (d[j] * 0.299 + d[j + 1] * 0.587 + d[j + 2] * 0.114) / 255;
-      let v = Math.max(0, Math.min(1, lum * 0.62 + Math.max(0, radial) * 0.45 + boost));
-      v = Math.max(0, Math.min(1, (v - 0.5) * contrast + 0.5));
-      if (inv) v = 1 - v;
-      const g = Math.round(v * 255);
-      d[j] = g;
-      d[j + 1] = g;
-      d[j + 2] = g;
-      d[j + 3] = 255;
-    }
-  }
-  dctx.putImageData(img, 0, 0);
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(depthOffCanvas, 0, 0, w, h);
-  ctx.restore();
 }
 
 export async function precomputeDepthMaps(
@@ -486,7 +458,50 @@ export async function precomputeDepthMaps(
   onProgress?: (pct: number, stage?: string) => void,
   signal?: AbortSignal
 ): Promise<PrecomputedDepthStrip> {
-  onProgress?.(2, "Cargando modelo de profundidad (solo la primera vez)…");
+  // Opción B: en Monchi Editor de escritorio (Windows) ejecutar Depth Anything V2 nativo en Rust con GPU DirectML
+  if (isMonchiEditorDesktop()) {
+    onProgress?.(5, "Iniciando Depth Anything V2 nativo (GPU DirectML)…");
+    let unlisten: (() => void) | null = null;
+    try {
+      const w = window as unknown as {
+        __TAURI__?: {
+          event?: {
+            listen?: (
+              ev: string,
+              cb: (e: { payload: { pct: number; stage: string } }) => void
+            ) => Promise<() => void>;
+          };
+        };
+      };
+      if (w.__TAURI__?.event?.listen) {
+        unlisten = await w.__TAURI__.event.listen("depth-progress", (ev) => {
+          onProgress?.(ev.payload.pct, ev.payload.stage);
+        });
+      }
+    } catch {
+      /* ignore optional event listener */
+    }
+    try {
+      const native = await computeDepthNativeDesktop(blob, kind, 10);
+      if (native && native.frames.length > 0) {
+        onProgress?.(100, `Mapa 3D listo (${native.modelUsed})`);
+        return {
+          mediaId,
+          duration: Math.max(0.5, duration),
+          modelUsed: native.modelUsed,
+          frames: native.frames.map((data) => ({
+            data,
+            width: native.width,
+            height: native.height,
+          })),
+        };
+      }
+    } finally {
+      unlisten?.();
+    }
+  }
+
+  onProgress?.(2, "Cargando Depth Anything V2 (solo la primera vez)…");
   const { pipe, model } = await getDepthEstimator((mp) =>
     onProgress?.(Math.min(35, Math.round(mp * 0.35)), `Descargando ${model || "modelo"} (${mp}%)…`)
   );
@@ -495,7 +510,6 @@ export async function precomputeDepthMaps(
   const runOnCanvas = async (c: HTMLCanvasElement) => {
     const rawImg = await RawImage.fromCanvas(c);
     const out = await pipe(rawImg);
-    // Usar tensor Float32 crudo `predicted_depth` (evita banding de 8 bits)
     const tensor = out.predicted_depth;
     if (tensor && tensor.data && tensor.dims) {
       const h = tensor.dims[tensor.dims.length - 2];
@@ -517,15 +531,13 @@ export async function precomputeDepthMaps(
         el.onerror = () => reject(new Error("No se pudo leer la imagen para Profundidad"));
         el.src = url;
       });
-      const maxSide = 518;
-      const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
       const c = document.createElement("canvas");
-      c.width = Math.max(14, Math.round((img.naturalWidth * s) / 14) * 14);
-      c.height = Math.max(14, Math.round((img.naturalHeight * s) / 14) * 14);
-      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
-      onProgress?.(65, `Calculando mapa de profundidad (${model})…`);
+      c.width = 518;
+      c.height = 518;
+      c.getContext("2d")!.drawImage(img, 0, 0, 518, 518);
+      onProgress?.(65, `Calculando mapa de profundidad 3D (${model})…`);
       const frame = await runOnCanvas(c);
-      onProgress?.(100, "Mapa de profundidad listo");
+      onProgress?.(100, "Mapa de profundidad 3D listo");
       return { mediaId, duration: Math.max(0.5, duration), modelUsed: model, frames: [frame] };
     }
 
@@ -533,37 +545,44 @@ export async function precomputeDepthMaps(
     vid.muted = true;
     vid.playsInline = true;
     vid.preload = "auto";
-    vid.src = url;
-    vid.load();
-    await new Promise<void>((resolve, reject) => {
-      const t = window.setTimeout(resolve, 6000);
-      vid.onloadedmetadata = () => { window.clearTimeout(t); resolve(); };
-      vid.onerror = () => { window.clearTimeout(t); reject(new Error("No se pudo abrir el vídeo")); };
-    });
+    vid.style.cssText =
+      "position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;";
+    document.body.appendChild(vid);
+    try {
+      vid.src = url;
+      vid.load();
+      await new Promise<void>((resolve, reject) => {
+        const t = window.setTimeout(resolve, 6000);
+        vid.onloadeddata = () => { window.clearTimeout(t); resolve(); };
+        vid.onerror = () => { window.clearTimeout(t); reject(new Error("No se pudo abrir el vídeo")); };
+      });
 
-    const maxSide = 392;
-    const s = Math.min(1, maxSide / Math.max(vid.videoWidth || 360, vid.videoHeight || 640));
-    const c = document.createElement("canvas");
-    c.width = Math.max(14, Math.round(((vid.videoWidth || 360) * s) / 14) * 14);
-    c.height = Math.max(14, Math.round(((vid.videoHeight || 640) * s) / 14) * 14);
-    const cctx = c.getContext("2d")!;
+      const c = document.createElement("canvas");
+      c.width = 518;
+      c.height = 518;
+      const cctx = c.getContext("2d")!;
 
-    const fps = 8;
-    const total = Math.min(120, Math.max(2, Math.ceil(duration * fps)));
-    const frames: Array<{ data: Float32Array; width: number; height: number }> = [];
+      const fps = 8;
+      const total = Math.min(120, Math.max(2, Math.ceil(duration * fps)));
+      const frames: Array<{ data: Float32Array; width: number; height: number }> = [];
 
-    for (let i = 0; i < total; i++) {
-      if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
-      const tSec = Math.min(duration, (i / Math.max(1, total - 1)) * duration);
-      await seekVideo(vid, tSec);
-      cctx.drawImage(vid, 0, 0, c.width, c.height);
-      frames.push(await runOnCanvas(c));
-      onProgress?.(
-        35 + Math.round(((i + 1) / total) * 65),
-        `Calculando profundidad (${i + 1}/${total})…`
-      );
+      for (let i = 0; i < total; i++) {
+        if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
+        const tSec = Math.min(duration, (i / Math.max(1, total - 1)) * duration);
+        await seekVideo(vid, tSec);
+        cctx.drawImage(vid, 0, 0, 518, 518);
+        frames.push(await runOnCanvas(c));
+        onProgress?.(
+          35 + Math.round(((i + 1) / total) * 65),
+          `Calculando profundidad 3D (${i + 1}/${total})…`
+        );
+      }
+      return { mediaId, duration, modelUsed: model, frames };
+    } finally {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.remove();
     }
-    return { mediaId, duration, modelUsed: model, frames };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -572,8 +591,9 @@ export async function precomputeDepthMaps(
 let depthOffCanvas: HTMLCanvasElement | null = null;
 
 /**
- * Dibuja el mapa de profundidad B/N con curva no lineal (fondo a negro puro #000,
- * sujeto cercano a blanco brillante #fff con silueta nítida, sin blur destructivo).
+ * Dibuja el mapa de profundidad B/N real estilo Depth Anything V2:
+ * - Fondo lejano limpio a negro puro (#000) según `nearBoost` (corte de fondo)
+ * - Objetos cercanos y persona en escala de grises escultórica nítida (#fff)
  */
 export function drawDepthOverlay(
   ctx: CanvasRenderingContext2D,
@@ -598,24 +618,29 @@ export function drawDepthOverlay(
   const octx = depthOffCanvas.getContext("2d")!;
   const img = octx.createImageData(f.width, f.height);
 
-  // Percentiles 4 % y 98.5 % para fondo negro puro y sujeto blanco brillante
-  const sorted = Float32Array.from(f.data).sort();
-  const lo = sorted[Math.floor(sorted.length * 0.04)];
-  const hi = sorted[Math.floor(sorted.length * 0.985)];
-  const span = Math.max(1e-6, hi - lo);
+  // Corte de fondo (black floor) y techo blanco según sliders
+  const blackFloor = 0.02 + (Math.max(0, Math.min(100, opts.nearBoost)) / 100) * 0.42;
+  const contrastPow = 1.6 - (Math.max(0, Math.min(100, opts.contrast)) / 100) * 0.95; // 1.6..0.65
 
-  // Curva gamma + S-curve nítida
-  const gamma = 1.65 - (Math.max(0, Math.min(100, opts.nearBoost)) / 100) * 1.1; // 1.65..0.55
-  const k = 0.85 + (Math.max(0, Math.min(100, opts.contrast)) / 100) * 1.4;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < f.data.length; i += 4) {
+    const v = f.data[i];
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  const span = Math.max(1e-6, hi - lo);
 
   for (let i = 0; i < f.data.length; i++) {
     let v = (f.data[i] - lo) / span;
-    v = v < 0 ? 0 : v > 1 ? 1 : v;
+    if (v < 0) v = 0;
+    else if (v > 1) v = 1;
+    // Empujar fondo lejano a negro limpio conservando silueta nítida de objetos cercanos
+    v = (v - blackFloor) / Math.max(0.15, 1 - blackFloor);
+    if (v < 0) v = 0;
+    else if (v > 1) v = 1;
+    v = Math.pow(v, contrastPow);
     if (opts.invert) v = 1 - v;
-    v = Math.pow(v, gamma);
-    // S-curve suave que empuja fondo lejano a negro puro y cercano a blanco limpio
-    v = Math.min(1, Math.max(0, (v - 0.48) * k + 0.5));
-    v = v * v * (3 - 2 * v);
     const g = Math.round(v * 255);
     const j = i * 4;
     img.data[j] = g;
@@ -631,5 +656,220 @@ export function drawDepthOverlay(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(depthOffCanvas, drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// 4. CORTE RÍTMICO TIPO GROSS CLIP (sincronizado al BPM del proyecto)
+// ---------------------------------------------------------------------------
+
+interface GrossClipState {
+  w: number;
+  h: number;
+  bufW: number;
+  bufH: number;
+  frames: HTMLCanvasElement[];
+  maxFrames: number;
+  writeIdx: number;
+  count: number;
+  lastTimeSec: number;
+}
+
+const grossClipMap = new WeakMap<HTMLCanvasElement, GrossClipState>();
+
+function getGrossClipState(canvas: HTMLCanvasElement): GrossClipState {
+  const existing = grossClipMap.get(canvas);
+  if (existing && existing.w === canvas.width && existing.h === canvas.height) {
+    return existing;
+  }
+  const w = Math.max(64, canvas.width);
+  const h = Math.max(64, canvas.height);
+  const bufW = Math.min(540, w);
+  const bufH = Math.max(64, Math.round((h / Math.max(1, w)) * bufW));
+  const state: GrossClipState = {
+    w,
+    h,
+    bufW,
+    bufH,
+    frames: [],
+    maxFrames: 48,
+    writeIdx: 0,
+    count: 0,
+    lastTimeSec: -999,
+  };
+  grossClipMap.set(canvas, state);
+  return state;
+}
+
+export function applyGrossClipEffect(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  bpm: number,
+  mode: "stutter" | "halftime" | "scratch" | "freeze" | "gate" = "stutter",
+  intensity = 70
+): void {
+  const st = getGrossClipState(ctx.canvas);
+  const dt = timeSec - st.lastTimeSec;
+  if (dt < -0.05 || dt > 0.7) {
+    st.count = 0;
+    st.writeIdx = 0;
+  }
+
+  let slot = st.frames[st.writeIdx];
+  if (!slot) {
+    slot = document.createElement("canvas");
+    slot.width = st.bufW;
+    slot.height = st.bufH;
+    st.frames[st.writeIdx] = slot;
+  }
+  const sctx = slot.getContext("2d")!;
+  sctx.drawImage(ctx.canvas, 0, 0, st.bufW, st.bufH);
+  const newestIdx = st.writeIdx;
+  st.writeIdx = (st.writeIdx + 1) % st.maxFrames;
+  if (st.count < st.maxFrames) st.count++;
+  st.lastTimeSec = timeSec;
+
+  const safeBpm = Math.max(50, Math.min(240, bpm || 140));
+  const beats = (timeSec * safeBpm) / 60;
+  const barFrac = beats % 4; // 0..4 dentro del compás
+  const beatFrac = beats % 1; // 0..1 dentro del pulso
+  const mix = Math.max(0.15, Math.min(1, intensity / 100));
+
+  if (mode === "gate") {
+    // Corte rítmico tipo Gross Beat Gate (silencio visual / flash al ritmo de semicorcheas)
+    const sub = Math.floor((beats * 4) % 4);
+    const closed = sub === 1 || (mix > 0.6 && sub === 3);
+    if (closed) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0,0,0,${(0.75 + mix * 0.25).toFixed(2)})`;
+      ctx.fillRect(0, 0, st.w, st.h);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (st.count < 3) return;
+  const maxDelay = Math.min(st.count - 1, Math.max(2, Math.round(st.maxFrames * 0.75 * mix)));
+  let delayFrames = 0;
+
+  if (mode === "stutter") {
+    // Repite un micro-bucle cada medio pulso (1/8) estilo Gross Beat Repeat
+    const loopLen = Math.max(2, Math.min(maxDelay, Math.round(6 + (1 - mix) * 10)));
+    delayFrames = Math.floor((beatFrac * 2) % 1 * loopLen);
+  } else if (mode === "halftime") {
+    // Half-time: retrasa el vídeo a mitad de velocidad dentro de cada compás
+    delayFrames = Math.min(maxDelay, Math.round((barFrac / 4) * maxDelay));
+  } else if (mode === "scratch") {
+    // Scratch / Reversa en el 4º tiempo del compás
+    if (barFrac >= 3) {
+      const revFrac = barFrac - 3; // 0..1
+      delayFrames = Math.min(maxDelay, Math.round(revFrac * maxDelay));
+    }
+  } else if (mode === "freeze") {
+    // Congela el fotograma del golpe fuerte durante medio tiempo
+    if (beatFrac < 0.55 * mix) {
+      delayFrames = Math.min(maxDelay, Math.round(beatFrac * 18));
+    }
+  }
+
+  if (delayFrames > 0) {
+    const readIdx = (newestIdx - delayFrames + st.maxFrames) % st.maxFrames;
+    const f = st.frames[readIdx];
+    if (f) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(f, 0, 0, st.w, st.h);
+      ctx.restore();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. FLORA (ramificaciones orgánicas y esporas luminosas reactivas al BPM)
+// ---------------------------------------------------------------------------
+
+export function applyFloraEffect(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  bpm: number,
+  intensity = 65,
+  scaleParam = 50,
+  color = "#b8ff7a"
+): void {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  const safeBpm = Math.max(50, Math.min(240, bpm || 140));
+  const beatPhase = (timeSec * safeBpm) / 60;
+  const pulse = 0.78 + 0.22 * Math.pow(Math.max(0, Math.sin(beatPhase * Math.PI)), 2);
+
+  const count = Math.max(4, Math.round(4 + (intensity / 100) * 14));
+  const reach = (0.14 + (scaleParam / 100) * 0.28) * Math.min(w, h) * pulse;
+
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+
+  for (let i = 0; i < count; i++) {
+    const seed = i * 1.6180339;
+    const side = i % 4; // 0=bottom, 1=left, 2=right, 3=top
+    const frac = (i + 0.5) / count;
+    let x0 = 0;
+    let y0 = 0;
+    let baseAngle = -Math.PI / 2;
+
+    if (side === 0) {
+      x0 = frac * w;
+      y0 = h + 4;
+      baseAngle = -Math.PI / 2 + Math.sin(timeSec * 0.9 + seed * 3) * 0.28;
+    } else if (side === 1) {
+      x0 = -4;
+      y0 = frac * h;
+      baseAngle = Math.sin(timeSec * 0.8 + seed * 4) * 0.3;
+    } else if (side === 2) {
+      x0 = w + 4;
+      y0 = frac * h;
+      baseAngle = Math.PI + Math.sin(timeSec * 0.8 + seed * 5) * 0.3;
+    } else {
+      x0 = frac * w;
+      y0 = -4;
+      baseAngle = Math.PI / 2 + Math.sin(timeSec * 0.9 + seed * 2) * 0.28;
+    }
+
+    // Tallo orgánico curvo
+    const len = reach * (0.65 + ((i * 37) % 100) / 160);
+    const sway = Math.sin(timeSec * 1.4 + seed * 5) * len * 0.22;
+    const cx = x0 + Math.cos(baseAngle) * len * 0.52 - Math.sin(baseAngle) * sway;
+    const cy = y0 + Math.sin(baseAngle) * len * 0.52 + Math.cos(baseAngle) * sway;
+    const x1 = x0 + Math.cos(baseAngle) * len;
+    const y1 = y0 + Math.sin(baseAngle) * len;
+
+    ctx.globalAlpha = 0.42 + (intensity / 100) * 0.35;
+    ctx.lineWidth = Math.max(1.5, Math.min(w, h) * 0.0032);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.stroke();
+
+    // Pétalos / floración en la punta + esporas flotantes
+    const petals = 5;
+    const petalR = Math.max(4, len * 0.16);
+    ctx.globalAlpha = 0.35 + (intensity / 100) * 0.45;
+    for (let p = 0; p < petals; p++) {
+      const a = (p / petals) * Math.PI * 2 + timeSec * 0.5 + seed;
+      const px = x1 + Math.cos(a) * petalR * 0.65;
+      const py = y1 + Math.sin(a) * petalR * 0.65;
+      ctx.beginPath();
+      ctx.ellipse(px, py, petalR * 0.65, petalR * 0.32, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Núcleo luminoso de la flor
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(x1, y1, Math.max(2, petalR * 0.28), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.restore();
 }

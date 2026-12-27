@@ -46,7 +46,11 @@ import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import { MASCOT_COVERS } from "../beats/mascotCovers";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
 import { DatamoshLiveModal } from "./DatamoshLiveModal";
-import { isMonchiEditorDesktop, reverseVideoNativeDesktop } from "./desktopBridge";
+import {
+  downloadYoutubeMp4Desktop,
+  isMonchiEditorDesktop,
+  reverseVideoNativeDesktop,
+} from "./desktopBridge";
 import { EffectPreviewThumb, getEffectDescription } from "./EffectPreviewCard";
 import { FontPicker, ensureGoogleFontLoaded } from "./FontPicker";
 import { precomputeDepthMaps, precomputePersonMasks } from "./heavyEffectsEngine";
@@ -81,10 +85,12 @@ import {
   splitClipAt,
   type AspectRatio,
   type BgMode,
+  type DatamoshRegion,
   type DatamoshTimelineMode,
   type EditorProject,
   type EffectKind,
   type FitMode,
+  type GrossClipMode,
   type MediaAsset,
   type MotionKind,
   type TimelineClip,
@@ -138,7 +144,9 @@ const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "contrast", label: "Contraste" },
   { id: "vintage", label: "Vintage" },
   { id: "datamosh", label: "Datamosh" },
+  { id: "gross-clip", label: "Corte rítmico" },
   { id: "tracking", label: "Tracking" },
+  { id: "flora", label: "Flora" },
   { id: "mirror", label: "Espejo" },
   { id: "thermal", label: "Térmico" },
   { id: "kaleidoscope", label: "Caleidoscopio" },
@@ -169,8 +177,23 @@ const SHADER_EFFECT_UI: Partial<
   "pixel-sort": { intensityLabel: "Umbral brillo", variantLabel: "Vertical", paramBLabel: "Longitud" },
   "point-cloud": { intensityLabel: "Densidad", variantLabel: "Blanco y negro" },
   "slit-scan": { intensityLabel: "Retardo temporal", variantLabel: "Bandas verticales" },
-  "pixel-person": { intensityLabel: "Tamaño máximo", variantLabel: "Pulso al BPM" },
-  depth: { intensityLabel: "Contraste mapa", variantLabel: "Invertir", paramBLabel: "Brillo cercano" },
+  "pixel-person": {
+    intensityLabel: "Tamaño de píxel",
+    variantLabel: "Pulso al BPM",
+    paramBLabel: "Ajuste silueta (holgado ↔ ceñido)",
+  },
+  depth: {
+    intensityLabel: "Contraste 3D",
+    variantLabel: "Invertir",
+    paramBLabel: "Corte de fondo negro",
+  },
+  "gross-clip": {
+    intensityLabel: "Intensidad rítmica",
+  },
+  flora: {
+    intensityLabel: "Densidad flora",
+    paramBLabel: "Tamaño / alcance",
+  },
 };
 
 const TRANSITIONS: Array<{ id: TransitionKind; label: string }> = [
@@ -198,6 +221,8 @@ export function EditorWorkspacePage() {
   const [missingFiles, setMissingFiles] = useState<string[]>([]);
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [toast, setToast] = useState<string | null>(null);
+  const [ytImportUrl, setYtImportUrl] = useState("");
+  const [ytImporting, setYtImporting] = useState(false);
 
   // Undo / Redo stacks of clips + project visual settings
   const [undoStack, setUndoStack] = useState<EditorProject[]>([]);
@@ -853,6 +878,37 @@ export function EditorWorkspacePage() {
     },
     [commitProject, hydrateMediaBlob, showToast]
   );
+
+  // Descargador 1080p MP4 de YouTube (solo en app de escritorio Windows, sin cookies.txt)
+  const handleDownloadYoutubeDesktop = useCallback(async () => {
+    const url = ytImportUrl.trim();
+    if (!url || ytImporting) return;
+    setYtImporting(true);
+    const ac = new AbortController();
+    setBusyTask({
+      title: "Descargando de YouTube (1080p)",
+      stage: "Obteniendo vídeo H.264 + audio AAC desde tu PC…",
+      progress: 35,
+      showCat: true,
+      abortController: ac,
+    });
+    try {
+      const res = await downloadYoutubeMp4Desktop(url);
+      if (!res) {
+        showToast("Disponible solo en la app de escritorio Windows");
+        return;
+      }
+      const file = new File([res.blob], res.filename, { type: "video/mp4" });
+      setYtImportUrl("");
+      setBusyTask(null);
+      await handleImportFiles([file]);
+    } catch (err) {
+      setBusyTask(null);
+      showToast(err instanceof Error ? err.message : "Error descargando vídeo de YouTube");
+    } finally {
+      setYtImporting(false);
+    }
+  }, [ytImportUrl, ytImporting, handleImportFiles, showToast]);
 
   // Load Beats list when opening "Mis beats" tab
   const loadBeatsList = useCallback(async () => {
@@ -1936,6 +1992,36 @@ export function EditorWorkspacePage() {
               <span>Datamosh en vivo (cámara o vídeo)</span>
             </button>
 
+            {isMonchiEditorDesktop() && (
+              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-2">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[var(--label-2)]">
+                  <span>Importar vídeo de YouTube</span>
+                  <span className="font-mono text-[10px] text-[#f5c518]">1080p MP4</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="url"
+                    placeholder="Pega enlace de YouTube..."
+                    value={ytImportUrl}
+                    onChange={(e) => setYtImportUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleDownloadYoutubeDesktop();
+                    }}
+                    className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--fill)] px-2.5 py-1.5 text-[11.5px] text-white placeholder:text-[var(--label-3)] focus:border-[#f5c518] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={ytImporting || !ytImportUrl.trim()}
+                    onClick={() => void handleDownloadYoutubeDesktop()}
+                    className="flex shrink-0 items-center justify-center rounded-[9px] bg-[#f5c518] px-2.5 text-[11.5px] font-bold text-black disabled:opacity-40"
+                    title="Descargar MP4 1080p con audio"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {project.media.length === 0 ? (
               <div className="flex flex-col items-center rounded-[14px] border border-[var(--border)] bg-[var(--group)] px-4 py-6 text-center">
                 <CatMascot variant="idle" size={64} interactive={false} />
@@ -2574,6 +2660,34 @@ export function EditorWorkspacePage() {
                     className="w-full accent-[#f5c518]"
                   />
                 </div>
+                <div>
+                  <span className="mb-1 block text-[11px] text-[var(--label-2)]">Región MOSH</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: "full", label: "Todo" },
+                        { id: "top", label: "Arriba" },
+                        { id: "bottom", label: "Abajo" },
+                        { id: "center", label: "Centro" },
+                        { id: "left", label: "Izquierda" },
+                        { id: "right", label: "Derecha" },
+                      ] as Array<{ id: DatamoshRegion; label: string }>
+                    ).map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => updateSelectedClip({ datamoshRegion: r.id })}
+                        className={`min-h-[28px] rounded-[7px] border text-[10.5px] font-semibold ${
+                          (selectedClip.datamoshRegion ?? "full") === r.id
+                            ? "border-[#f5c518] bg-[#f5c518] text-black"
+                            : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </details>
           )}
@@ -2872,6 +2986,65 @@ export function EditorWorkspacePage() {
                       className="h-3.5 w-3.5 accent-[#f5c518]"
                     />
                   </label>
+                )}
+                {selectedClip.effect === "gross-clip" && (
+                  <div className="pt-1">
+                    <span className="mb-1 block text-[11px] text-[var(--label-2)]">Patrón rítmico (BPM)</span>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: "stutter", label: "Stutter 1/8" },
+                          { id: "halftime", label: "Half-Time" },
+                          { id: "scratch", label: "Scratch" },
+                          { id: "freeze", label: "Congelar" },
+                          { id: "gate", label: "Gate / Flash" },
+                        ] as Array<{ id: GrossClipMode; label: string }>
+                      ).map((gm) => (
+                        <button
+                          key={gm.id}
+                          type="button"
+                          onClick={() => updateSelectedClip({ grossClipMode: gm.id })}
+                          className={`min-h-[28px] rounded-[7px] border text-[10.5px] font-semibold ${
+                            (selectedClip.grossClipMode ?? "stutter") === gm.id
+                              ? "border-[#f5c518] bg-[#f5c518] text-black"
+                              : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                          }`}
+                        >
+                          {gm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {selectedClip.effect === "flora" && (
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] text-[var(--label-2)]">Color flora</span>
+                    <div className="flex items-center gap-1.5">
+                      {(["#b8ff7a", "#ffffff", "#ff66c4", "#f5c518"] as const).map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => updateSelectedClip({ floraColor: col })}
+                          className={`h-5 w-5 rounded-full border ${
+                            (selectedClip.floraColor ?? "#b8ff7a").toLowerCase() === col
+                              ? "border-white ring-2 ring-[#f5c518]"
+                              : "border-white/25"
+                          }`}
+                          style={{ background: col }}
+                        />
+                      ))}
+                      <label className="flex h-6 cursor-pointer items-center rounded-[7px] border border-[var(--border)] bg-[var(--fill)] px-1.5">
+                        <input
+                          type="color"
+                          value={selectedClip.floraColor || "#b8ff7a"}
+                          onChange={(e) =>
+                            updateSelectedClip({ floraColor: e.target.value }, false)
+                          }
+                          className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                        />
+                      </label>
+                    </div>
+                  </div>
                 )}
                 {(selectedClip.effect === "depth" || selectedClip.effect === "pixel-person") && (
                   <button

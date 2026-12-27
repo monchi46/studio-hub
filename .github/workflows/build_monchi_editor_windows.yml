@@ -52,7 +52,7 @@ jobs:
           pip install Pillow
           python prepare_icons.py
 
-      - name: Bundle static FFmpeg for Windows
+      - name: Bundle static FFmpeg, yt-dlp and Deno for Windows
         shell: pwsh
         working-directory: desktop/monchi-editor/src-tauri/bin
         run: |
@@ -62,6 +62,15 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $extract -Force
           $ff = Get-ChildItem -Path $extract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           Copy-Item $ff.FullName -Destination "ffmpeg.exe" -Force
+
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "yt-dlp.exe"
+
+          $denoZip = "$env:TEMP\deno-win.zip"
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile $denoZip
+          $denoExtract = "$env:TEMP\deno-extract"
+          Expand-Archive -Path $denoZip -DestinationPath $denoExtract -Force
+          $denoBin = Get-ChildItem -Path $denoExtract -Recurse -Filter "deno.exe" | Select-Object -First 1
+          Copy-Item $denoBin.FullName -Destination "deno.exe" -Force
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable

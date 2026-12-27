@@ -179,6 +179,63 @@ export async function saveMp4NativeDesktop(
   });
 }
 
+export interface NativeDepthStripResult {
+  width: number;
+  height: number;
+  modelUsed: string;
+  frames: Float32Array[];
+}
+
+export async function computeDepthNativeDesktop(
+  blob: Blob,
+  kind: "video" | "image",
+  fps = 10
+): Promise<NativeDepthStripResult | null> {
+  const inv = getTauriInvoke();
+  if (!inv) return null;
+  const buf = await blob.arrayBuffer();
+  const inputBase64 = bytesToBase64(new Uint8Array(buf));
+  const res = await inv<{
+    width: number;
+    height: number;
+    model_used: string;
+    frames_b64: string[];
+  }>("compute_depth_native", { inputBase64, kind, fps });
+
+  const frames: Float32Array[] = res.frames_b64.map((b64) => {
+    const bin = atob(b64);
+    const out = new Float32Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i) / 255;
+    }
+    return out;
+  });
+
+  return {
+    width: res.width,
+    height: res.height,
+    modelUsed: res.model_used,
+    frames,
+  };
+}
+
+export async function downloadYoutubeMp4Desktop(
+  url: string
+): Promise<{ filename: string; blob: Blob; sizeBytes: number } | null> {
+  const inv = getTauriInvoke();
+  if (!inv) return null;
+  const res = await inv<{
+    filename: string;
+    mp4_base64: string;
+    size_bytes: number;
+  }>("download_youtube_mp4_native", { url });
+  return {
+    filename: res.filename,
+    blob: base64ToBlob(res.mp4_base64, "video/mp4"),
+    sizeBytes: res.size_bytes,
+  };
+}
+
 export async function openExternalUrlDesktop(url: string): Promise<void> {
   const inv = getTauriInvoke();
   if (!inv) {

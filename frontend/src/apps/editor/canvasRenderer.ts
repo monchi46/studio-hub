@@ -2,9 +2,10 @@ import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
 import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
 import {
+  applyFloraEffect,
+  applyGrossClipEffect,
   applySlitScanEffect,
   drawDepthOverlay,
-  drawInstantDepthFallback,
   drawPixelPersonOverlay,
   type PrecomputedDepthStrip,
   type PrecomputedMaskStrip,
@@ -350,14 +351,69 @@ function applyPostEffectFromClip(
   }
 
   if (clip.effect === "datamosh") {
-    applyTimelineDatamosh(
+    const region = clip.datamoshRegion ?? "full";
+    if (region === "full") {
+      applyTimelineDatamosh(
+        ctx,
+        clip.id,
+        timeSec,
+        "effect",
+        0.5,
+        clip.datamoshMode ?? "stretch",
+        intensity
+      );
+    } else {
+      const cw = ctx.canvas.width;
+      const ch = ctx.canvas.height;
+      const origSnap = document.createElement("canvas");
+      origSnap.width = cw;
+      origSnap.height = ch;
+      origSnap.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
+      applyTimelineDatamosh(
+        ctx,
+        clip.id,
+        timeSec,
+        "effect",
+        0.5,
+        clip.datamoshMode ?? "stretch",
+        intensity
+      );
+      const rx = region === "right" ? cw / 2 : region === "center" ? cw * 0.18 : 0;
+      const ry = region === "bottom" ? ch / 2 : region === "center" ? ch * 0.18 : 0;
+      const rw = region === "left" || region === "right" ? cw / 2 : region === "center" ? cw * 0.64 : cw;
+      const rh = region === "top" || region === "bottom" ? ch / 2 : region === "center" ? ch * 0.64 : ch;
+      const moshed = document.createElement("canvas");
+      moshed.width = cw;
+      moshed.height = ch;
+      moshed.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
+      ctx.save();
+      ctx.drawImage(origSnap, 0, 0);
+      ctx.beginPath();
+      ctx.rect(rx, ry, rw, rh);
+      ctx.clip();
+      ctx.drawImage(moshed, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  if (clip.effect === "gross-clip") {
+    applyGrossClipEffect(
       ctx,
-      clip.id,
       timeSec,
-      "effect",
-      0.5,
-      clip.datamoshMode ?? "stretch",
+      project.bpm || 140,
+      clip.grossClipMode ?? "stutter",
       intensity
+    );
+  }
+
+  if (clip.effect === "flora") {
+    applyFloraEffect(
+      ctx,
+      timeSec,
+      project.bpm || 140,
+      intensity,
+      paramB,
+      clip.floraColor || "#b8ff7a"
     );
   }
 
@@ -381,20 +437,15 @@ function applyPostEffectFromClip(
       drawPixelPersonOverlay(ctx, mStrip, timeSec, timeSec, project.bpm || 140, drawRect, {
         maxIntensity: intensity,
         beatPulse: clip.effectVariant !== false,
+        tightness: paramB,
       });
     }
   }
 
-  if (clip.effect === "depth") {
-    const dStrip = baseMediaId ? sources.depthMaps?.get(baseMediaId) : undefined;
+  if (clip.effect === "depth" && sources.depthMaps && baseMediaId) {
+    const dStrip = sources.depthMaps.get(baseMediaId);
     if (dStrip) {
       drawDepthOverlay(ctx, dStrip, timeSec, drawRect, {
-        contrast: intensity,
-        nearBoost: paramB,
-        invert: Boolean(clip.effectVariant),
-      });
-    } else {
-      drawInstantDepthFallback(ctx, {
         contrast: intensity,
         nearBoost: paramB,
         invert: Boolean(clip.effectVariant),

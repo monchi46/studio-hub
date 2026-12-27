@@ -25,7 +25,9 @@ export type EffectKind =
   | "point-cloud"
   | "slit-scan"
   | "pixel-person"
-  | "depth";
+  | "depth"
+  | "gross-clip"
+  | "flora";
 export type TransitionKind = "none" | "fade" | "dip-black" | "zoom" | "datamosh";
 export type MotionKind = "none" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
 export type TextSize = "sm" | "md" | "lg";
@@ -36,6 +38,8 @@ export type TrackingBgMode = "original" | "gray" | "dim";
 export type TrackingLabelMode = "id-xy" | "id" | "none";
 export type TrackingLinkMode = "none" | "nearest" | "two" | "all";
 export type DatamoshTimelineMode = "stretch" | "glide" | "break";
+export type DatamoshRegion = "full" | "top" | "bottom" | "center" | "left" | "right";
+export type GrossClipMode = "stutter" | "halftime" | "scratch" | "freeze" | "gate";
 
 export interface EffectKeyframe {
   /** Tiempo relativo dentro del clip (segundos) */
@@ -116,8 +120,12 @@ export interface TimelineClip {
   trackingMaxSize?: number;
   trackingColor?: string;
   trackingLines?: boolean;
-  // Parámetros Datamosh en línea de tiempo
+  // Parámetros Datamosh en línea de tiempo (controles MOSH)
   datamoshMode?: DatamoshTimelineMode;
+  datamoshRegion?: DatamoshRegion;
+  // Parámetros Corte rítmico (Gross Clip) y Flora
+  grossClipMode?: GrossClipMode;
+  floraColor?: string;
   // Parámetros genéricos + keyframes de automatización
   effectIntensity?: number; // 0..100 (default 60)
   effectVariant?: boolean; // toggle contextual por preset
