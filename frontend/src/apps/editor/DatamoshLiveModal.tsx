@@ -131,8 +131,9 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
     if (!canvas) return;
     const vw = vid.videoWidth || 1080;
     const vh = vid.videoHeight || 1920;
-    // Mantener la resolución real nativa de la cámara hasta Full HD (1920px lado largo)
-    const maxDim = 1920;
+    // Fluido ante todo, como Supermosh Live: lado largo máximo 960.
+    // A 1080p el encoder/decoder acumula cola y se nota el delay en directo.
+    const maxDim = 960;
     const scale = Math.min(1, maxDim / Math.max(vw, vh));
     const w = Math.max(128, Math.round(vw * scale));
     const h = Math.max(128, Math.round(vh * scale));
@@ -149,28 +150,15 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         : "Modo compatibilidad activo"
     );
 
-    const vfcVid = vid as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
-    };
-    if (typeof vfcVid.requestVideoFrameCallback === "function") {
-      const onFrame = () => {
-        if (!pipelineRef.current) return;
-        pipelineRef.current.feedSource(vid);
-        vfcVid.requestVideoFrameCallback?.(onFrame);
-      };
-      vfcVid.requestVideoFrameCallback(onFrame);
-    } else {
-      let lastTick = 0;
-      const loop = (now: number) => {
-        if (!pipelineRef.current) return;
-        if (now - lastTick >= 33) {
-          lastTick = now;
-          pipelineRef.current.feedSource(vid);
-        }
-        rafRef.current = requestAnimationFrame(loop);
-      };
+    // Bucle a ritmo de pantalla (rAF), como Supermosh: se alimenta cada
+    // refresco y el pipeline descarta si el encoder va ocupado. Limitar a
+    // 30 fps con requestVideoFrameCallback añadía un frame de espera.
+    const loop = () => {
+      if (!pipelineRef.current) return;
+      pipelineRef.current.feedSource(vid);
       rafRef.current = requestAnimationFrame(loop);
-    }
+    };
+    rafRef.current = requestAnimationFrame(loop);
   };
 
   const startCamera = async (facing: "user" | "environment" = facingMode) => {
@@ -189,8 +177,9 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
         {
           video: {
             facingMode: { ideal: facing },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 60 },
           },
           audio: false,
         },
@@ -355,7 +344,14 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
       <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-black sm:h-[90dvh] sm:w-[92vw] sm:max-w-[1120px] sm:rounded-[22px] sm:border sm:border-[var(--border-hi)] sm:bg-[#141416]">
         {/* Cámara / vídeo: pantalla completa en móvil, lienzo grande en PC */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black">
-          <video ref={sourceVideoRef} playsInline muted className="pointer-events-none absolute h-1 w-1 opacity-0" />
+          <video
+            ref={sourceVideoRef}
+            playsInline
+            muted
+            className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-150 sm:object-contain ${
+              breaking ? "z-[5] opacity-50" : "opacity-0"
+            }`}
+          />
           <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
             <canvas
               ref={canvasRef}

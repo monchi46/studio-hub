@@ -79,12 +79,10 @@ export class LiveDatamoshPipeline {
     }
 
     const pixels = this.width * this.height;
+    // Bitrate bajo tipo Supermosh Live: menos datos = encoder/decoder sin cola.
+    // A 1080p y 6-8 Mbps el pipeline acumulaba frames y se notaba el delay.
     const targetBitrate =
-      pixels >= 1920 * 1080
-        ? 8_000_000
-        : pixels >= 1280 * 720
-          ? 6_000_000
-          : 4_000_000;
+      pixels >= 1280 * 720 ? 3_000_000 : pixels >= 854 * 480 ? 2_000_000 : 1_200_000;
 
     // Elegir nivel H.264 Constrained Baseline acorde a la resolución real (4K -> 5.1, 1080p -> 4.0/4.2, 720p -> 3.1)
     const candidates =
@@ -158,7 +156,7 @@ export class LiveDatamoshPipeline {
               if (this.needsKeyFrame || this.allowKeyFrame) {
                 this.needsKeyFrame = false;
                 this.allowKeyFrame = false;
-                if (this.decoder.decodeQueueSize < 4) {
+                if (this.decoder.decodeQueueSize < 2) {
                   this.decoder.decode(chunk);
                 }
                 return;
@@ -177,7 +175,7 @@ export class LiveDatamoshPipeline {
 
             // 2. Deslizar (repetir el último P-frame en bucle)
             if (this.controls.gliding && this.lastDeltaChunk) {
-              if (this.decoder.decodeQueueSize < 8) {
+              if (this.decoder.decodeQueueSize < 2) {
                 this.decoder.decode(this.lastDeltaChunk);
               }
               return;
@@ -191,14 +189,16 @@ export class LiveDatamoshPipeline {
             if (this.controls.stretching && chunk.type === "delta") {
               const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                if (this.decoder.decodeQueueSize < 10) {
+                if (this.decoder.decodeQueueSize < 3) {
                   this.decoder.decode(chunk);
                 }
               }
               return;
             }
 
-            if (this.decoder.decodeQueueSize < 4) {
+            // Soltar latencia: si el decoder lleva >2 frames de retraso,
+            // descartar deltas hasta ponerse al día (nunca acumular cola).
+            if (this.decoder.decodeQueueSize < 2) {
               this.decoder.decode(chunk);
             }
           } catch {
@@ -235,6 +235,14 @@ export class LiveDatamoshPipeline {
     if (!this.fallback) {
       this.fallback = new FallbackBlockMosher(this.width, this.height);
     }
+  }
+
+  public stats(): { encodeQueue: number; decodeQueue: number; framesFed: number } {
+    return {
+      encodeQueue: this.encoder?.encodeQueueSize ?? 0,
+      decodeQueue: this.decoder?.decodeQueueSize ?? 0,
+      framesFed: this.frameCounter,
+    };
   }
 
   public forceKeyframe(): void {
@@ -276,10 +284,13 @@ export class LiveDatamoshPipeline {
     }
 
     if (!this.encoder || this.encoder.state !== "configured") return;
-    if (this.encoder.encodeQueueSize > 1) return;
+    // Último frame gana: si el encoder aún trabaja, este frame se descarta.
+    // Encolar frames de cámara solo añade delay, nunca calidad.
+    if (this.encoder.encodeQueueSize > 0) return;
 
     try {
-      const ts = Math.round((this.frameCounter++ * 1_000_000) / 30);
+      this.frameCounter++;
+      const ts = Math.round(performance.now() * 1000);
       const vf = new VideoFrame(inputSource, { timestamp: ts });
       const keyFrame = this.forceNextKeyFrame;
       this.forceNextKeyFrame = false;
