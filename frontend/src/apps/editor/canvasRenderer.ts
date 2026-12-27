@@ -471,10 +471,11 @@ function applyPostEffectFromClip(
         labelMode: clip.trackingLabelMode ?? "id-xy",
         linkMode: clip.trackingLinks ?? (clip.trackingLines ? "nearest" : "none"),
         lineWidth: clip.trackingLineWidth ?? 1.5,
-        smoothing: clip.trackingSmoothing ?? 55,
+        smoothing: clip.trackingSmoothing ?? 48,
         sensitivity: clip.trackingSensitivity ?? intensity,
-        maxBoxes: clip.trackingMaxBoxes ?? 12,
+        maxBoxes: clip.trackingMaxBoxes ?? 14,
         minSize: clip.trackingMinSize ?? 3,
+        maxSize: clip.trackingMaxSize ?? 20,
         color: clip.trackingColor ?? "#ffffff",
       });
     }

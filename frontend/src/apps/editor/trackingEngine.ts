@@ -542,8 +542,9 @@ export interface TouchDesignerTrackingOptions {
   labelMode?: "id-xy" | "id" | "none";
   linkMode?: "none" | "nearest" | "two" | "all";
   sensitivity?: number; // 10..95
-  maxBoxes?: number; // 2..32
+  maxBoxes?: number; // 2..40
   minSize?: number; // 1..15 (% ancho)
+  maxSize?: number; // 6..45 (% ancho/alto)
   lineWidth?: number; // 1..4
   smoothing?: number; // 0..90
   color?: string;
@@ -606,10 +607,11 @@ export function applyTouchDesignerBlobTrack(
   const labelMode = opts.labelMode ?? "id-xy";
   const linkMode = opts.linkMode ?? "nearest";
   const sensitivity = Math.max(10, Math.min(95, opts.sensitivity ?? 58));
-  const maxBoxes = Math.max(2, Math.min(32, Math.round(opts.maxBoxes ?? 12)));
-  const minSizePct = Math.max(1, Math.min(18, opts.minSize ?? 3));
+  const maxBoxes = Math.max(2, Math.min(40, Math.round(opts.maxBoxes ?? 14)));
+  const minSizePct = Math.max(1, Math.min(15, opts.minSize ?? 3));
+  const maxSizePct = Math.max(minSizePct + 4, Math.min(45, opts.maxSize ?? 20));
   const lineWidth = Math.max(1, Math.min(4, opts.lineWidth ?? 1.5));
-  const smoothing = Math.max(0, Math.min(92, opts.smoothing ?? 55));
+  const smoothing = Math.max(0, Math.min(92, opts.smoothing ?? 48));
   const color = opts.color ?? "#ffffff";
 
   const st = getLiveTdState(ctx.canvas);
@@ -647,7 +649,6 @@ export function applyTouchDesignerBlobTrack(
       const diff = Math.abs(luma[i] - st.bgLuma[i]);
       scoreMap[i] = diff;
       if (diff > thresh * 0.55) mask[i] = 1;
-      // Fondo adaptativo (más lento donde hay movimiento, rápido donde está quieto)
       const adapt = diff > thresh * 0.55 ? 0.04 : 0.22;
       st.bgLuma[i] += (luma[i] - st.bgLuma[i]) * adapt;
     }
@@ -678,13 +679,29 @@ export function applyTouchDesignerBlobTrack(
     }
   }
 
-  // 2. Componentes conexas (BFS rápido) -> cajas candidatas
+  // 2. Componentes conexas (BFS rápido) con límite estricto de tamaño máximo y subdivisión local
   const visited = new Uint8Array(n);
   const queue = new Int32Array(n);
   const rawBoxes: RawBox[] = [];
   const minW = Math.max(3, Math.round((minSizePct / 100) * w));
   const minH = Math.max(3, Math.round((minSizePct / 100) * h));
-  const maxArea = n * 0.65;
+  const maxW = Math.max(minW + 4, Math.round((maxSizePct / 100) * w));
+  const maxH = Math.max(minH + 4, Math.round((maxSizePct / 100) * h));
+
+  const pushBoxIfValid = (x0: number, y0: number, x1: number, y1: number, energy: number) => {
+    const bw = x1 - x0 + 1;
+    const bh = y1 - y0 + 1;
+    if (bw < minW || bh < minH || bw > maxW || bh > maxH) return;
+    rawBoxes.push({
+      x: x0 / w,
+      y: y0 / h,
+      w: bw / w,
+      h: bh / h,
+      cx: (x0 + bw * 0.5) / w,
+      cy: (y0 + bh * 0.5) / h,
+      energy: Math.min(0.999, Math.max(0.01, energy)),
+    });
+  };
 
   for (let y = 0; y < h; y += 2) {
     for (let x = 0; x < w; x += 2) {
@@ -729,21 +746,52 @@ export function applyTouchDesignerBlobTrack(
 
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
-      if (bw < minW || bh < minH || area < 10 || area > maxArea) continue;
+      if (bw < minW || bh < minH || area < 8) continue;
 
-      rawBoxes.push({
-        x: minX / w,
-        y: minY / h,
-        w: bw / w,
-        h: bh / h,
-        cx: (minX + bw * 0.5) / w,
-        cy: (minY + bh * 0.5) / h,
-        energy: Math.min(0.999, Math.max(0.01, energySum / Math.max(1, area * 255))),
-      });
+      if (bw <= maxW && bh <= maxH) {
+        pushBoxIfValid(minX, minY, maxX, maxY, energySum / Math.max(1, area * 255));
+      } else {
+        // Subdividir blobs gigantes en sub-cajas locales ajustadas al tamaño máximo configurado
+        const cols = Math.min(6, Math.max(1, Math.ceil(bw / maxW)));
+        const rows = Math.min(6, Math.max(1, Math.ceil(bh / maxH)));
+        const cellW = bw / cols;
+        const cellH = bh / rows;
+        for (let r = 0; r < rows; r++) {
+          const sy0 = Math.floor(minY + r * cellH);
+          const sy1 = Math.min(maxY, Math.floor(minY + (r + 1) * cellH) - 1);
+          for (let c = 0; c < cols; c++) {
+            const sx0 = Math.floor(minX + c * cellW);
+            const sx1 = Math.min(maxX, Math.floor(minX + (c + 1) * cellW) - 1);
+            let cMinX = sx1;
+            let cMaxX = sx0;
+            let cMinY = sy1;
+            let cMaxY = sy0;
+            let cCount = 0;
+            let cEnergy = 0;
+            for (let py = sy0; py <= sy1; py++) {
+              const rowOff = py * w;
+              for (let px = sx0; px <= sx1; px++) {
+                const idx = rowOff + px;
+                if (!mask[idx]) continue;
+                cCount++;
+                cEnergy += scoreMap[idx];
+                if (px < cMinX) cMinX = px;
+                if (px > cMaxX) cMaxX = px;
+                if (py < cMinY) cMinY = py;
+                if (py > cMaxY) cMaxY = py;
+              }
+            }
+            if (cCount >= 8) {
+              pushBoxIfValid(cMinX, cMinY, cMaxX, cMaxY, cEnergy / Math.max(1, cCount * 255));
+            }
+          }
+        }
+      }
     }
   }
 
-  rawBoxes.sort((a, b) => b.w * b.h - a.w * a.h);
+  // Priorizar blobs con mayor energía local (evita que cajas grandes opaquen detalles rápidos)
+  rawBoxes.sort((a, b) => b.energy - a.energy);
   const topRaw = rawBoxes.slice(0, maxBoxes);
 
   // 3. Asociación con suavizado (glide) y persistencia (coasting)

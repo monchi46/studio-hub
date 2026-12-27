@@ -1,9 +1,7 @@
 {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "changes": [
-    "Profundidad 3D real nativa en Rust con ONNX Runtime + GPU DirectML (Depth Anything V2 a 518px): fondo negro limpio, silueta nítida y controles en tiempo real de Contraste 3D, Corte de fondo negro e Invertir",
-    "Pixel persona 100 % customizable en tiempo real: slider de Ajuste de silueta (holgado ↔ ceñido), Tamaño de píxel y Pulso al BPM sin recalcular",
-    "Descargador integrado de vídeos MP4 de YouTube en 1080p con audio en la app de escritorio (yt-dlp + Deno + FFmpeg, sin cookies.txt)",
-    "Nuevos efectos: Corte rítmico tipo Gross Clip (Stutter 1/8, Half-Time, Scratch, Congelar, Gate al BPM), Región MOSH en Datamosh y Flora orgánica reactiva al BPM con selector de color libre"
+    "Presets rápidos en Tracking: Rápido · Micro (muchos cuadrados pequeños rápidos), Velocidad media, Suave · Limpio e Invertido · TD",
+    "Arreglados los cuadrados gigantes en todos los modos de Tracking: límite de Tamaño máx. personalizable (8–45%), subdivisión local de blobs grandes y prioridad por energía en vez de tamaño"
   ]
 }

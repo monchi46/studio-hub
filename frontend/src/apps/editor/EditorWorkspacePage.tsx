@@ -2698,6 +2698,99 @@ export function EditorWorkspacePage() {
               <summary>Tracking (TouchDesigner)</summary>
               <div className="ed-acc-body">
                 <div>
+                  <span className="mb-1 block text-[11px] text-[var(--label-2)]">Presets rápidos</span>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedClip({
+                          trackingMode: "contrast",
+                          trackingInside: "none",
+                          trackingBg: "original",
+                          trackingMaxBoxes: 28,
+                          trackingMinSize: 2,
+                          trackingMaxSize: 11,
+                          trackingSmoothing: 14,
+                          trackingSensitivity: 72,
+                          effectIntensity: 72,
+                          trackingLinks: "nearest",
+                          trackingLabelMode: "id",
+                          trackingLineWidth: 1.2,
+                        })
+                      }
+                      className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                    >
+                      Rápido · Micro
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedClip({
+                          trackingMode: "movement",
+                          trackingInside: "none",
+                          trackingBg: "original",
+                          trackingMaxBoxes: 14,
+                          trackingMinSize: 3,
+                          trackingMaxSize: 18,
+                          trackingSmoothing: 46,
+                          trackingSensitivity: 58,
+                          effectIntensity: 58,
+                          trackingLinks: "nearest",
+                          trackingLabelMode: "id-xy",
+                          trackingLineWidth: 1.5,
+                        })
+                      }
+                      className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                    >
+                      Velocidad media
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedClip({
+                          trackingMode: "contrast",
+                          trackingInside: "none",
+                          trackingBg: "dim",
+                          trackingMaxBoxes: 8,
+                          trackingMinSize: 4,
+                          trackingMaxSize: 24,
+                          trackingSmoothing: 76,
+                          trackingSensitivity: 46,
+                          effectIntensity: 46,
+                          trackingLinks: "two",
+                          trackingLabelMode: "id-xy",
+                          trackingLineWidth: 1.5,
+                        })
+                      }
+                      className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                    >
+                      Suave · Limpio
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSelectedClip({
+                          trackingMode: "contrast",
+                          trackingInside: "invert",
+                          trackingBg: "original",
+                          trackingMaxBoxes: 12,
+                          trackingMinSize: 3,
+                          trackingMaxSize: 20,
+                          trackingSmoothing: 42,
+                          trackingSensitivity: 60,
+                          effectIntensity: 60,
+                          trackingLinks: "nearest",
+                          trackingLabelMode: "id",
+                          trackingLineWidth: 1.4,
+                        })
+                      }
+                      className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
+                    >
+                      Invertido · TD
+                    </button>
+                  </div>
+                </div>
+                <div>
                   <span className="mb-1 block text-[11px] text-[var(--label-2)]">Detectar por</span>
                   <div className="grid grid-cols-2 gap-1">
                     {(
@@ -2836,13 +2929,13 @@ export function EditorWorkspacePage() {
                   <div>
                     <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
                       <span>Cajas máx.</span>
-                      <span className="font-mono">{selectedClip.trackingMaxBoxes ?? 12}</span>
+                      <span className="font-mono">{selectedClip.trackingMaxBoxes ?? 14}</span>
                     </div>
                     <input
                       type="range"
                       min={2}
-                      max={30}
-                      value={selectedClip.trackingMaxBoxes ?? 12}
+                      max={40}
+                      value={selectedClip.trackingMaxBoxes ?? 14}
                       onChange={(e) =>
                         updateSelectedClip({ trackingMaxBoxes: Number(e.target.value) }, false)
                       }
@@ -2851,20 +2944,36 @@ export function EditorWorkspacePage() {
                   </div>
                   <div>
                     <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
-                      <span>Tamaño mín.</span>
-                      <span className="font-mono">{selectedClip.trackingMinSize ?? 3}%</span>
+                      <span>Tamaño máx.</span>
+                      <span className="font-mono">{selectedClip.trackingMaxSize ?? 20}%</span>
                     </div>
                     <input
                       type="range"
-                      min={1}
-                      max={15}
-                      value={selectedClip.trackingMinSize ?? 3}
+                      min={8}
+                      max={45}
+                      value={selectedClip.trackingMaxSize ?? 20}
                       onChange={(e) =>
-                        updateSelectedClip({ trackingMinSize: Number(e.target.value) }, false)
+                        updateSelectedClip({ trackingMaxSize: Number(e.target.value) }, false)
                       }
                       className="w-full accent-[#f5c518]"
                     />
                   </div>
+                </div>
+                <div>
+                  <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                    <span>Tamaño mín.</span>
+                    <span className="font-mono">{selectedClip.trackingMinSize ?? 3}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={15}
+                    value={selectedClip.trackingMinSize ?? 3}
+                    onChange={(e) =>
+                      updateSelectedClip({ trackingMinSize: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-[#f5c518]"
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
