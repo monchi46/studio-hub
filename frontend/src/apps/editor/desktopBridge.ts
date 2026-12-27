@@ -189,7 +189,8 @@ export interface NativeDepthStripResult {
 export async function computeDepthNativeDesktop(
   blob: Blob,
   kind: "video" | "image",
-  fps = 10
+  fps = 10,
+  durationSec?: number
 ): Promise<NativeDepthStripResult | null> {
   const inv = getTauriInvoke();
   if (!inv) return null;
@@ -200,7 +201,12 @@ export async function computeDepthNativeDesktop(
     height: number;
     model_used: string;
     frames_b64: string[];
-  }>("compute_depth_native", { inputBase64, kind, fps });
+  }>("compute_depth_native", {
+    inputBase64,
+    kind,
+    fps,
+    durationSec: durationSec ?? null,
+  });
 
   const frames: Float32Array[] = res.frames_b64.map((b64) => {
     const bin = atob(b64);

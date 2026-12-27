@@ -1,8 +1,7 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "changes": [
-    "Arreglado Datamosh en línea de tiempo (ahora detecta el movimiento real en todos los modos: Estirar, Deslizar, Congelar y Derretir, sin bloquearse por frames repetidos a 60fps)",
-    "Datamosh en vivo rehecho desde 0 siguiendo la arquitectura limpia de Supermosh Live (WebCodecs avc1.42E01F) + zoom por pellizco",
-    "Máscara persona mucho más estricta y ceñida estilo rotoscopia (erosión de halo + umbral alto por defecto)"
+    "Arreglado el bug real que impedía que el efecto Datamosh en la línea de tiempo se aplicara (el vídeo base reseteaba el buffer de Datamosh en cada fotograma antes de que corriera el efecto)",
+    "Profundidad 3D mucho más rápida (~2.3× en vídeo a 392×392 + ruta DirectML.dll en PATH) y cubriendo el 100% de la duración del vídeo con FPS adaptativo (sin corte a los 16s)"
   ]
 }

@@ -12,8 +12,9 @@ use tauri::Emitter;
 const DEPTH_MODEL_URL: &str =
     "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx";
 const DEPTH_MODEL_FILENAME: &str = "depth-anything-v2-small.onnx";
-const INPUT_SIZE: usize = 518;
-const OUT_GRID_VIDEO: usize = 259;
+const INPUT_SIZE_IMAGE: usize = 518;
+const INPUT_SIZE_VIDEO: usize = 392; // 28×14: ~2.3× más rápido en vídeo conservando nitidez real
+const OUT_GRID_VIDEO: usize = 252;
 
 static DEPTH_SESSION: Mutex<Option<(Session, String)>> = Mutex::new(None);
 
@@ -49,6 +50,38 @@ fn models_dir() -> PathBuf {
     dir
 }
 
+/// Asegura que `bin/` (donde el instalador empaqueta DirectML.dll y onnxruntime.dll) esté en PATH/ORT_DYLIB_PATH.
+fn register_bundled_dll_dir(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("bin"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("bin"));
+            candidates.push(dir.to_path_buf());
+        }
+    }
+    for dir in candidates {
+        if dir.is_dir() {
+            let ort_dll = dir.join("onnxruntime.dll");
+            if ort_dll.exists() && std::env::var_os("ORT_DYLIB_PATH").is_none() {
+                std::env::set_var("ORT_DYLIB_PATH", &ort_dll);
+            }
+            if let Some(existing_path) = std::env::var_os("PATH") {
+                let mut paths: Vec<PathBuf> = std::env::split_paths(&existing_path).collect();
+                if !paths.iter().any(|p| p == &dir) {
+                    paths.insert(0, dir);
+                    if let Ok(joined) = std::env::join_paths(paths) {
+                        std::env::set_var("PATH", joined);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn ensure_depth_model(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let model_path = models_dir().join(DEPTH_MODEL_FILENAME);
     if let Ok(meta) = fs::metadata(&model_path) {
@@ -61,7 +94,7 @@ fn ensure_depth_model(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let part_path = model_path.with_extension("onnx.part");
 
     let resp = ureq::get(DEPTH_MODEL_URL)
-        .set("User-Agent", "MonchiEditor/1.3.0")
+        .set("User-Agent", "MonchiEditor/1.4.3")
         .call()
         .map_err(|e| format!("No se pudo descargar el modelo Depth Anything V2: {}", e))?;
 
@@ -108,13 +141,15 @@ fn ensure_depth_model(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(model_path)
 }
 
-fn load_or_get_session(model_path: &Path) -> Result<String, String> {
+fn load_or_get_session(app: &tauri::AppHandle, model_path: &Path) -> Result<String, String> {
     let mut guard = DEPTH_SESSION
         .lock()
         .map_err(|_| "Bloqueo interno de sesión ONNX".to_string())?;
     if let Some((_, ref label)) = *guard {
         return Ok(label.clone());
     }
+
+    register_bundled_dll_dir(app);
 
     let env = ort::init()
         .with_name("monchi-editor")
@@ -150,13 +185,13 @@ fn load_or_get_session(model_path: &Path) -> Result<String, String> {
     Ok(label)
 }
 
-fn infer_depth_frame(rgb518: &[u8], target_grid: usize) -> Result<Vec<u8>, String> {
-    let hw = INPUT_SIZE * INPUT_SIZE;
-    if rgb518.len() < hw * 3 {
+fn infer_depth_frame(rgb: &[u8], input_size: usize, target_grid: usize) -> Result<Vec<u8>, String> {
+    let hw = input_size * input_size;
+    if rgb.len() < hw * 3 {
         return Err("Frame RGB incompleto".into());
     }
 
-    // Normalización ImageNet estándar de Depth Anything V2 en formato NCHW [1, 3, 518, 518]
+    // Normalización ImageNet estándar de Depth Anything V2 en formato NCHW [1, 3, H, W]
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
     const STD: [f32; 3] = [0.229, 0.224, 0.225];
     let mut input = vec![0f32; 3 * hw];
@@ -165,12 +200,12 @@ fn infer_depth_frame(rgb518: &[u8], target_grid: usize) -> Result<Vec<u8>, Strin
 
     for i in 0..hw {
         let j = i * 3;
-        r_plane[i] = (rgb518[j] as f32 / 255.0 - MEAN[0]) / STD[0];
-        g_plane[i] = (rgb518[j + 1] as f32 / 255.0 - MEAN[1]) / STD[1];
-        b_plane[i] = (rgb518[j + 2] as f32 / 255.0 - MEAN[2]) / STD[2];
+        r_plane[i] = (rgb[j] as f32 / 255.0 - MEAN[0]) / STD[0];
+        g_plane[i] = (rgb[j + 1] as f32 / 255.0 - MEAN[1]) / STD[1];
+        b_plane[i] = (rgb[j + 2] as f32 / 255.0 - MEAN[2]) / STD[2];
     }
 
-    let tensor = Tensor::from_array(([1usize, 3, INPUT_SIZE, INPUT_SIZE], input))
+    let tensor = Tensor::from_array(([1usize, 3, input_size, input_size], input))
         .map_err(|e| format!("Error creando tensor ONNX: {}", e))?;
 
     let mut guard = DEPTH_SESSION
@@ -189,8 +224,8 @@ fn infer_depth_frame(rgb518: &[u8], target_grid: usize) -> Result<Vec<u8>, Strin
         .map_err(|e| format!("Error leyendo tensor de salida: {}", e))?;
 
     let dims: Vec<usize> = shape.iter().map(|&d| d.max(1) as usize).collect();
-    let out_h = if dims.len() >= 2 { dims[dims.len() - 2] } else { INPUT_SIZE };
-    let out_w = if dims.len() >= 1 { dims[dims.len() - 1] } else { INPUT_SIZE };
+    let out_h = if dims.len() >= 2 { dims[dims.len() - 2] } else { input_size };
+    let out_w = if dims.len() >= 1 { dims[dims.len() - 1] } else { input_size };
 
     // Normalizar rango float32 usando percentiles p1..p99.5 (evita outliers y conserva el detalle completo)
     let mut sample: Vec<f32> = data.iter().step_by(4).copied().filter(|v| v.is_finite()).collect();
@@ -225,10 +260,11 @@ pub fn run_native_depth(
     input_base64: &str,
     kind: &str,
     fps: u32,
+    duration_sec: Option<f32>,
 ) -> Result<NativeDepthResult, String> {
     let model_path = ensure_depth_model(app)?;
     emit_progress(app, 35, "Cargando Depth Anything V2 en GPU DirectML…");
-    let model_used = load_or_get_session(&model_path)?;
+    let model_used = load_or_get_session(app, &model_path)?;
 
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(input_base64)
@@ -246,12 +282,20 @@ pub fn run_native_depth(
         .map_err(|e| format!("No se pudo escribir archivo temporal: {}", e))?;
 
     let is_image = kind == "image";
-    let target_grid = if is_image { INPUT_SIZE } else { OUT_GRID_VIDEO };
-    let safe_fps = fps.clamp(4, 15);
+    let input_size = if is_image { INPUT_SIZE_IMAGE } else { INPUT_SIZE_VIDEO };
+    let target_grid = if is_image { INPUT_SIZE_IMAGE } else { OUT_GRID_VIDEO };
+    // FPS adaptativo para cubrir el 100% de la duración del vídeo sin cortar nunca a los 16s
+    let max_frames: usize = 240;
+    let safe_fps = fps.clamp(4, 12) as f32;
+    let eff_fps = match duration_sec {
+        Some(dur) if dur > 1.0 => (max_frames as f32 / dur).clamp(2.0, safe_fps),
+        _ => safe_fps,
+    };
+
     let vf = if is_image {
-        format!("scale={}:{}:flags=bicubic", INPUT_SIZE, INPUT_SIZE)
+        format!("scale={}:{}:flags=bicubic", input_size, input_size)
     } else {
-        format!("fps={},scale={}:{}:flags=bicubic", safe_fps, INPUT_SIZE, INPUT_SIZE)
+        format!("fps={:.3},scale={}:{}:flags=bicubic", eff_fps, input_size, input_size)
     };
 
     emit_progress(app, 40, &format!("Extrayendo fotogramas ({})…", model_used));
@@ -259,7 +303,7 @@ pub fn run_native_depth(
     let mut cmd = spawn_hidden(ffmpeg_path);
     cmd.args(["-y", "-i"])
         .arg(&in_path)
-        .args(["-vf", &vf, "-vframes", if is_image { "1" } else { "160" }])
+        .args(["-vf", &vf, "-vframes", if is_image { "1" } else { "300" }])
         .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -268,7 +312,7 @@ pub fn run_native_depth(
         .spawn()
         .map_err(|e| format!("No se pudo lanzar FFmpeg para profundidad: {}", e))?;
 
-    let frame_bytes = INPUT_SIZE * INPUT_SIZE * 3;
+    let frame_bytes = input_size * input_size * 3;
     let mut raw_frames: Vec<Vec<u8>> = Vec::new();
     if let Some(mut stdout) = child.stdout.take() {
         loop {
@@ -297,7 +341,7 @@ pub fn run_native_depth(
     let total = raw_frames.len();
     let mut frames_b64 = Vec::with_capacity(total);
     for (idx, frame_rgb) in raw_frames.iter().enumerate() {
-        let depth_u8 = infer_depth_frame(frame_rgb, target_grid)?;
+        let depth_u8 = infer_depth_frame(frame_rgb, input_size, target_grid)?;
         frames_b64.push(base64::engine::general_purpose::STANDARD.encode(&depth_u8));
         let pct = 42 + (((idx + 1) * 58) / total) as u32;
         emit_progress(

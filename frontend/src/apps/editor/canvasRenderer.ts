@@ -703,13 +703,22 @@ export function renderEditorFrame(
           visualClip.mediaId
         );
       } else {
-        const hasDatamoshNext = project.clips.some(
+        const hasActiveDatamoshEffect = project.clips.some(
           (c) =>
-            (c.track === "video" && c.transitionIn === "datamosh") ||
-            (c.track === "effect" && c.effect === "datamosh")
+            c.track === "effect" &&
+            c.effect === "datamosh" &&
+            timeSec >= c.start &&
+            timeSec < c.start + c.duration
         );
-        if (hasDatamoshNext) {
-          captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
+        if (!hasActiveDatamoshEffect) {
+          const hasDatamoshNext = project.clips.some(
+            (c) =>
+              (c.track === "video" && c.transitionIn === "datamosh") ||
+              (c.track === "effect" && c.effect === "datamosh")
+          );
+          if (hasDatamoshNext) {
+            captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
+          }
         }
       }
     }

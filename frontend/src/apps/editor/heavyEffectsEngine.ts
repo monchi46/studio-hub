@@ -466,8 +466,8 @@ export async function precomputeDepthMaps(
   signal?: AbortSignal
 ): Promise<PrecomputedDepthStrip> {
   // Opción B: en Monchi Editor de escritorio (Windows) ejecutar Depth Anything V2 nativo en Rust con GPU DirectML
-  // En la app de escritorio Windows, usar Depth Anything V2 nativo con DirectML (con respaldo automático a WebGPU/WASM q8 si falla o el archivo es muy grande para IPC)
-  if (isMonchiEditorDesktop() && blob.size <= 20 * 1024 * 1024) {
+  // En la app de escritorio Windows, usar Depth Anything V2 nativo con DirectML (con respaldo automático a WebGPU/WASM q8 si falla)
+  if (isMonchiEditorDesktop() && blob.size <= 100 * 1024 * 1024) {
     onProgress?.(5, "Iniciando Depth Anything V2 nativo (GPU DirectML)…");
     let unlisten: (() => void) | null = null;
     try {
@@ -490,7 +490,7 @@ export async function precomputeDepthMaps(
       /* ignore optional event listener */
     }
     try {
-      const native = await computeDepthNativeDesktop(blob, kind, 10);
+      const native = await computeDepthNativeDesktop(blob, kind, 10, duration);
       if (native && native.frames.length > 0) {
         onProgress?.(100, `Mapa 3D listo (${native.modelUsed})`);
         return {

@@ -971,12 +971,21 @@ async fn compute_depth_native(
     input_base64: String,
     kind: String,
     fps: Option<u32>,
+    duration_sec: Option<f32>,
 ) -> Result<depth::NativeDepthResult, String> {
     let ffmpeg = resolve_ffmpeg_path(&app)
         .ok_or_else(|| "FFmpeg no disponible en el paquete de escritorio".to_string())?;
     let safe_fps = fps.unwrap_or(10);
     tauri::async_runtime::spawn_blocking(move || {
-        depth::run_native_depth(&app, &ffmpeg, spawn_hidden_cmd, &input_base64, &kind, safe_fps)
+        depth::run_native_depth(
+            &app,
+            &ffmpeg,
+            spawn_hidden_cmd,
+            &input_base64,
+            &kind,
+            safe_fps,
+            duration_sec,
+        )
     })
     .await
     .map_err(|e| format!("Error interno en hilo de profundidad: {}", e))?
