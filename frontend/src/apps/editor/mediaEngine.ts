@@ -14,6 +14,7 @@ import {
   getAudioClipSourceOffset,
   getClipLane,
   getProjectDuration,
+  isNativeReversedClip,
   uid,
   type EditorProject,
   type MediaAsset,
@@ -339,10 +340,19 @@ export async function buildReversedVideoStrip(
   opts: {
     fps?: number;
     maxDim?: number;
+    /** Rango fuente del clip [rangeStart, rangeEnd]; sin él, vídeo entero. */
+    rangeStart?: number;
+    rangeEnd?: number;
     onProgress: (pct: number) => void;
     signal?: AbortSignal;
   }
-): Promise<{ frames: HTMLCanvasElement[]; fps: number; duration: number }> {
+): Promise<{
+  frames: HTMLCanvasElement[];
+  fps: number;
+  duration: number;
+  rangeStart: number;
+  rangeEnd: number;
+}> {
   const url = URL.createObjectURL(blob);
   const vid = document.createElement("video");
   vid.muted = true;
@@ -377,7 +387,13 @@ export async function buildReversedVideoStrip(
       vid.addEventListener("error", fail, { once: true });
     });
 
-    const duration = Math.max(0.25, Math.min(20, vid.duration || 5));
+    const sourceDuration = Math.max(0.25, vid.duration || 5);
+    const rangeStart = Math.max(0, Math.min(sourceDuration, opts.rangeStart ?? 0));
+    const rangeEnd = Math.max(
+      rangeStart + 0.05,
+      Math.min(sourceDuration, opts.rangeEnd ?? sourceDuration)
+    );
+    const duration = Math.max(0.05, rangeEnd - rangeStart);
     const isLong = duration > 8;
     const fps = opts.fps ?? (isLong ? 10 : 14);
     const maxDim = opts.maxDim ?? (isLong ? 384 : 480);
@@ -392,8 +408,14 @@ export async function buildReversedVideoStrip(
       if (opts.signal?.aborted) {
         throw new DOMException("Cancelado", "AbortError");
       }
-      // Sample from end to start
-      const t = Math.max(0.01, duration - 0.02 - (i / Math.max(1, total - 1)) * Math.max(0.05, duration - 0.03));
+      // Sample from end of the CLIP RANGE to its start (never the whole source)
+      const t = Math.max(
+        rangeStart,
+        Math.min(
+          rangeEnd - 0.02,
+          rangeEnd - 0.02 - (i / Math.max(1, total - 1)) * Math.max(0.03, duration - 0.04)
+        )
+      );
       await seekVideoEl(vid, t);
       const c = document.createElement("canvas");
       c.width = fw;
@@ -407,7 +429,7 @@ export async function buildReversedVideoStrip(
       }
     }
 
-    return { frames, fps, duration };
+    return { frames, fps, duration, rangeStart, rangeEnd };
   } finally {
     vid.pause();
     vid.removeAttribute("src");
@@ -507,7 +529,7 @@ export async function mixTimelineAudio(
     if (!baseBuf) continue;
 
     let buf = baseBuf;
-    if (clip.reversed) {
+    if (clip.reversed && !isNativeReversedClip(clip)) {
       let rev = reversedCache.get(clip.mediaId);
       if (!rev) {
         rev = reverseAudioBuffer(baseBuf);
@@ -652,7 +674,11 @@ export async function exportEditorProjectToMp4(opts: {
       if (clip.disabled || t < clip.start || t >= clip.start + clip.duration) continue;
       if (hiddenLanes.has(getClipLane(clip))) continue;
 
-      if (clip.track === "video" && clip.mediaId && !clip.reversed) {
+      if (
+        clip.track === "video" &&
+        clip.mediaId &&
+        (!clip.reversed || isNativeReversedClip(clip))
+      ) {
         const vid = sources.clipVideos?.get(clip.id) ?? sources.videos.get(clip.mediaId);
         if (!vid) continue;
         if (clip.isFreezeFrame) {

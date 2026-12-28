@@ -26,6 +26,9 @@ import {
   evalSpeedCurveProgress,
   evalTransformKeyframes,
   getClipLane,
+  getClipSourceRange,
+  getReversedStripKey,
+  isNativeReversedClip,
   type BeatOverlayMeta,
   type EditorProject,
   type EffectKind,
@@ -39,8 +42,17 @@ export interface LoadedVisualSources {
   clipVideos?: Map<string, HTMLVideoElement>;
   /** Decoded animated GIF frames keyed by mediaId (for Person Mask & animated overlays) */
   gifStrips?: Map<string, DecodedGifStrip>;
-  /** Reversed frame strips keyed by mediaId: array of canvases ordered from end->start */
-  reversedFrames: Map<string, { frames: HTMLCanvasElement[]; fps: number; duration: number }>;
+  /** Tiras invertidas por medio+rango del clip (getReversedStripKey), frames fin->inicio del rango */
+  reversedFrames: Map<
+    string,
+    {
+      frames: HTMLCanvasElement[];
+      fps: number;
+      duration: number;
+      rangeStart?: number;
+      rangeEnd?: number;
+    }
+  >;
   /** Precomputed Blob Tracking frames keyed by mediaId */
   trackingData?: Map<string, ClipTrackingData>;
   /** Precomputed Pixel persona segmentation masks keyed by mediaId */
@@ -390,8 +402,10 @@ function computeClipSourceTime(clip: TimelineClip, timeSec: number): number {
   const u = clip.duration > 0.001 ? rel / clip.duration : 0;
   const curved = evalSpeedCurveProgress(clip.speedCurve, u);
   const rawSrcT = clip.trimStart + curved * clip.duration * (clip.speed || 1);
-  if (clip.reversed) {
-    return Math.max(0, Math.min(clip.sourceDuration, clip.sourceDuration - rawSrcT));
+  if (clip.reversed && !isNativeReversedClip(clip)) {
+    // Solo el rango recortado del clip, al revés: trimEnd -> trimStart.
+    const range = getClipSourceRange(clip);
+    return Math.max(range.start, Math.min(range.end, range.end - (rawSrcT - range.start)));
   }
   return Math.max(0, Math.min(clip.sourceDuration, rawSrcT));
 }
@@ -695,13 +709,27 @@ export function renderEditorFrame(
     let srcW = 0;
     let srcH = 0;
 
-    if (visualClip.reversed) {
-      const strip = sources.reversedFrames.get(visualClip.mediaId);
+    if (visualClip.reversed && !isNativeReversedClip(visualClip)) {
+      const strip =
+        sources.reversedFrames.get(getReversedStripKey(visualClip)) ??
+        sources.reversedFrames.get(visualClip.mediaId);
       if (strip && strip.frames.length > 0) {
         const u = visualClip.duration > 0.001 ? rel / visualClip.duration : 0;
         const curved = evalSpeedCurveProgress(visualClip.speedCurve, u);
-        const srcPos = visualClip.trimStart + curved * visualClip.duration * (visualClip.speed || 1);
-        const revRatio = Math.max(0, Math.min(1, srcPos / Math.max(0.01, strip.duration)));
+        // La tira ya es el rango del clip invertido: progreso directo.
+        // Tira antigua de vídeo entero (sin rango): mapear al tramo espejo correcto.
+        const range = getClipSourceRange(visualClip);
+        const revRatio =
+          strip.rangeStart !== undefined
+            ? Math.max(0, Math.min(1, curved))
+            : Math.max(
+                0,
+                Math.min(
+                  1,
+                  (visualClip.sourceDuration - range.end + curved * range.used) /
+                    Math.max(0.01, strip.duration)
+                )
+              );
         const frameIdx = Math.min(
           strip.frames.length - 1,
           Math.max(0, Math.floor(revRatio * strip.frames.length))
