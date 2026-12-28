@@ -1,6 +1,7 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "changes": [
+    "Reversa solo del rango del clip: al invertir un clip recortado ya no se ve el final del vídeo fuente, solo tu trozo al revés",
     "Nuevo flujo estilo CapCut: inspector en 3 pestañas (Básico, Velocidad, Color), curvas de velocidad, modos de fusión, keyframes de transformación con easing, controles de pista (bloquear/ocultar/silenciar), menú contextual con clic derecho, marcadores de golpe (M), rango I/O, congelar fotograma, extraer audio, J/K/L y guía de atajos (?)",
     "Datamosh Studio y Live corregidos: overflow truncate en FFglitch, filtro YUV anti-pantalla-verde real, -shortest en remux y respeto del punto de corte",
     "Rendimiento y RAM en Windows: transferencia por archivos temporales (sin picos Base64), reversa por segmentos de 5s, eventos de progreso Tauri activados, guardado nativo de MP4 y exportación de lotes a carpeta",
