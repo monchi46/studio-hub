@@ -280,7 +280,7 @@ export async function openExternalUrlDesktop(url: string): Promise<void> {
 
 const IPC_CHUNK_BYTES = 3 * 1024 * 1024; // 3 MB por trozo: evita picos de 800MB–1GB de RAM
 
-async function stageBlobToTempFile(blob: Blob, fileName: string): Promise<string> {
+export async function stageBlobToTempFile(blob: Blob, fileName: string): Promise<string> {
   const inv = getTauriInvoke();
   if (!inv) throw new Error("Solo disponible en escritorio Windows");
   let offset = 0;
@@ -329,7 +329,7 @@ async function readTempFileToBlob(path: string, mime = "video/mp4"): Promise<Blo
   return new Blob(parts as BlobPart[], { type: mime });
 }
 
-async function deleteTempFile(path: string | null | undefined): Promise<void> {
+export async function deleteTempFile(path: string | null | undefined): Promise<void> {
   if (!path) return;
   const inv = getTauriInvoke();
   if (!inv) return;
@@ -343,8 +343,10 @@ async function deleteTempFile(path: string | null | undefined): Promise<void> {
 export interface DatamoshStudioDesktopParams {
   mode: "cut" | "bloom" | "transfer" | "bpm" | "vectors";
   blobA: Blob;
+  stagedPathA?: string | null;
   isImageA?: boolean;
   blobB?: Blob | null;
+  stagedPathB?: string | null;
   bloomSubtype?: "glide" | "bloom" | "echo";
   atSec?: number;
   durationSec?: number;
@@ -355,6 +357,7 @@ export interface DatamoshStudioDesktopParams {
   strength?: number;
   width?: number;
   height?: number;
+  previewMode?: boolean;
   onProgress?: (pct: number, stage: string) => void;
 }
 
@@ -365,8 +368,8 @@ export async function datamoshStudioNativeDesktop(
   if (!inv) return null;
 
   const ts = Date.now();
-  let pathA: string | null = null;
-  let pathB: string | null = null;
+  let ownPathA: string | null = null;
+  let ownPathB: string | null = null;
   let outPath: string | null = null;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -388,14 +391,20 @@ export async function datamoshStudioNativeDesktop(
   }
 
   try {
-    params.onProgress?.(4, "Preparando Clip A sin saturar RAM…");
-    pathA = await stageBlobToTempFile(
-      params.blobA,
-      `mosh_a_${ts}.${params.isImageA ? "png" : "mp4"}`
-    );
-    if (params.blobB) {
-      params.onProgress?.(10, "Preparando Clip B…");
-      pathB = await stageBlobToTempFile(params.blobB, `mosh_b_${ts}.mp4`);
+    let pathA = params.stagedPathA ?? null;
+    if (!pathA) {
+      params.onProgress?.(4, "Preparando Vídeo A…");
+      ownPathA = await stageBlobToTempFile(
+        params.blobA,
+        `mosh_a_${ts}.${params.isImageA ? "png" : "mp4"}`
+      );
+      pathA = ownPathA;
+    }
+    let pathB = params.stagedPathB ?? null;
+    if (!pathB && params.blobB) {
+      params.onProgress?.(10, "Preparando Vídeo B…");
+      ownPathB = await stageBlobToTempFile(params.blobB, `mosh_b_${ts}.mp4`);
+      pathB = ownPathB;
     }
 
     const res = await inv<{ outPath: string; sizeBytes: number; engine: string }>(
@@ -416,6 +425,7 @@ export async function datamoshStudioNativeDesktop(
           strength: params.strength ?? 65,
           width: params.width ?? 1080,
           height: params.height ?? 1920,
+          previewMode: Boolean(params.previewMode),
         },
       }
     );
@@ -427,7 +437,11 @@ export async function datamoshStudioNativeDesktop(
     return { blob, engine: res.engine };
   } finally {
     if (unlisten) unlisten();
-    await Promise.all([deleteTempFile(pathA), deleteTempFile(pathB), deleteTempFile(outPath)]);
+    await Promise.all([
+      deleteTempFile(ownPathA),
+      deleteTempFile(ownPathB),
+      deleteTempFile(outPath),
+    ]);
   }
 }
 

@@ -1,7 +1,7 @@
 {
-  "version": "1.4.7",
+  "version": "1.4.8",
   "changes": [
-    "Arreglado congelado y pantalla verde en Cámara Datamosh en vivo (Windows): cabeceras MPEG-4 enviadas solo una vez al inicio (sin GOV timecode ni saltos de timestamp), salida MJPEG ligera sin saturación al Estirar, y WebSocket enviando siempre el frame más reciente",
-    "Arreglado el motor WebCodecs de Datamosh en vivo (timestamps monótonos al repetir/cortar P-frames + respaldo automático si el decoder software de WebView2 falla)"
+    "Arreglada la vista previa del Estudio de Datamosh: clicar cualquier efecto o preset ya no se resetea solo, la caché temporal evita re-subir el vídeo en cada cambio y la cola serializada recarga siempre el efecto exacto que seleccionaste",
+    "Vista previa rápida en <1 s (recorte 3,5 s + proporción 9:16 exacta) y arreglado el contenedor .mpg de FFglitch para que el modo Derretido líquido (Vectores) funcione de verdad en Windows"
   ]
 }

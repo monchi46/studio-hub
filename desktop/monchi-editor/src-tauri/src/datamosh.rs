@@ -35,6 +35,8 @@ pub struct DatamoshStudioRequest {
     /// Optional target width/height (even)
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Fast preview mode: trims to 3.5s, ultrafast encode, no audio
+    pub preview_mode: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -285,6 +287,12 @@ pub fn run_datamosh_studio(
         target_w, target_h, target_w, target_h
     );
 
+    let is_preview = req.preview_mode.unwrap_or(false);
+    let fps_str = if is_preview { "24" } else { "30" };
+    let fps_f = if is_preview { 24.0 } else { 30.0 };
+    let enc_preset = if is_preview { "ultrafast" } else { "veryfast" };
+    let enc_crf = if is_preview { "24" } else { "19" };
+
     // MODO 5: Vectores reales con FFglitch (ffgac + ffedit) si están empaquetados
     if req.mode == "vectors" {
         if let (Some(ffgac), Some(ffedit)) = (
@@ -296,30 +304,33 @@ pub fn run_datamosh_studio(
             let mpg_out = job_dir.join("vec_out.mpg");
             let script_path = job_dir.join("glitch_mv.js");
 
+            let mut ffgac_args: Vec<String> = vec!["-y".into()];
+            if is_preview {
+                ffgac_args.extend(["-t".into(), "3.5".into()]);
+            }
+            ffgac_args.extend([
+                "-i".into(),
+                in_a.to_string_lossy().to_string(),
+                "-an".into(),
+                "-vf".into(),
+                scale_vf.clone(),
+                "-r".into(),
+                fps_str.into(),
+                "-c:v".into(),
+                "mpeg2video".into(),
+                "-mpv_flags".into(),
+                "+nopimb+forcemv".into(),
+                "-qscale:v".into(),
+                "3".into(),
+                "-g".into(),
+                "9999".into(),
+                "-bf".into(),
+                "0".into(),
+                mpg_in.to_string_lossy().to_string(),
+            ]);
+
             let st1 = spawn_hidden(&ffgac)
-                .args([
-                    "-y",
-                    "-i",
-                    &in_a.to_string_lossy(),
-                    "-an",
-                    "-vf",
-                    &scale_vf,
-                    "-r",
-                    "30",
-                    "-c:v",
-                    "mpeg2video",
-                    "-mpv_flags",
-                    "+nopimb+forcemv",
-                    "-qscale:v",
-                    "2",
-                    "-g",
-                    "9999",
-                    "-bf",
-                    "0",
-                    "-f",
-                    "mpeg2video",
-                    &mpg_in.to_string_lossy(),
-                ])
+                .args(&ffgac_args)
                 .output()
                 .map_err(|e| format!("Error lanzando ffgac: {}", e))?;
 
@@ -346,36 +357,42 @@ pub fn run_datamosh_studio(
 
                 if st2.status.success() && mpg_out.is_file() {
                     emit_progress(app, 82, "Horneando MP4 H.264 limpio…");
+                    let mut remux_args: Vec<String> = vec![
+                        "-y".into(),
+                        "-i".into(),
+                        mpg_out.to_string_lossy().to_string(),
+                    ];
+                    if !is_preview {
+                        remux_args.extend([
+                            "-i".into(),
+                            in_a.to_string_lossy().to_string(),
+                            "-map".into(),
+                            "0:v:0".into(),
+                            "-map".into(),
+                            "1:a:0?".into(),
+                            "-c:a".into(),
+                            "aac".into(),
+                            "-b:a".into(),
+                            "192k".into(),
+                        ]);
+                    } else {
+                        remux_args.push("-an".into());
+                    }
+                    remux_args.extend([
+                        "-c:v".into(),
+                        "libx264".into(),
+                        "-preset".into(),
+                        enc_preset.into(),
+                        "-crf".into(),
+                        enc_crf.into(),
+                        "-pix_fmt".into(),
+                        "yuv420p".into(),
+                        "-movflags".into(),
+                        "+faststart".into(),
+                        final_out_path.to_string_lossy().to_string(),
+                    ]);
                     let remux = spawn_hidden(ffmpeg)
-                        .args([
-                            "-y",
-                            "-r",
-                            "30",
-                            "-i",
-                            &mpg_out.to_string_lossy(),
-                            "-i",
-                            &in_a.to_string_lossy(),
-                            "-map",
-                            "0:v:0",
-                            "-map",
-                            "1:a:0?",
-                            "-c:v",
-                            "libx264",
-                            "-preset",
-                            "veryfast",
-                            "-crf",
-                            "19",
-                            "-pix_fmt",
-                            "yuv420p",
-                            "-c:a",
-                            "aac",
-                            "-b:a",
-                            "192k",
-                            "-shortest",
-                            "-movflags",
-                            "+faststart",
-                            &final_out_path.to_string_lossy(),
-                        ])
+                        .args(&remux_args)
                         .output()
                         .map_err(|e| format!("Error horneando MP4 FFglitch: {}", e))?;
 
@@ -395,11 +412,13 @@ pub fn run_datamosh_studio(
     }
 
     // MODOS 1..4 (y fallback de vectors): Cirugía real de paquetes MPEG-4 Part 2 (0 B-frames, 0 I-frames extra)
-    emit_progress(app, 15, "Codificando Clip A a paquetes MPEG-4 sin B-frames…");
+    emit_progress(app, 15, "Codificando Clip A a paquetes MPEG-4…");
     let m4v_a = job_dir.join("clip_a.m4v");
     let mut args_a: Vec<String> = vec!["-y".into()];
     if req.clip_a_is_image.unwrap_or(false) {
         args_a.extend(["-loop".into(), "1".into(), "-t".into(), "0.5".into()]);
+    } else if is_preview {
+        args_a.extend(["-t".into(), "3.5".into()]);
     }
     args_a.extend([
         "-i".into(),
@@ -408,7 +427,7 @@ pub fn run_datamosh_studio(
         "-vf".into(),
         scale_vf.clone(),
         "-r".into(),
-        "30".into(),
+        fps_str.into(),
         "-c:v".into(),
         "mpeg4".into(),
         "-bf".into(),
@@ -418,7 +437,7 @@ pub fn run_datamosh_studio(
         "-sc_threshold".into(),
         "1000000000".into(),
         "-q:v".into(),
-        "2".into(),
+        if is_preview { "4".into() } else { "2".into() },
         "-f".into(),
         "m4v".into(),
         m4v_a.to_string_lossy().to_string(),
@@ -455,30 +474,35 @@ pub fn run_datamosh_studio(
         load_input_to_path(&req.clip_b_path, &req.clip_b_base64, &in_b)?;
         let m4v_b = job_dir.join("clip_b.m4v");
 
+        let mut args_b: Vec<String> = vec!["-y".into()];
+        if is_preview {
+            args_b.extend(["-t".into(), "3.5".into()]);
+        }
+        args_b.extend([
+            "-i".into(),
+            in_b.to_string_lossy().to_string(),
+            "-an".into(),
+            "-vf".into(),
+            scale_vf.clone(),
+            "-r".into(),
+            fps_str.into(),
+            "-c:v".into(),
+            "mpeg4".into(),
+            "-bf".into(),
+            "0".into(),
+            "-g".into(),
+            "9999".into(),
+            "-sc_threshold".into(),
+            "1000000000".into(),
+            "-q:v".into(),
+            if is_preview { "4".into() } else { "2".into() },
+            "-f".into(),
+            "m4v".into(),
+            m4v_b.to_string_lossy().to_string(),
+        ]);
+
         let status_b = spawn_hidden(ffmpeg)
-            .args([
-                "-y",
-                "-i",
-                &in_b.to_string_lossy(),
-                "-an",
-                "-vf",
-                &scale_vf,
-                "-r",
-                "30",
-                "-c:v",
-                "mpeg4",
-                "-bf",
-                "0",
-                "-g",
-                "9999",
-                "-sc_threshold",
-                "1000000000",
-                "-q:v",
-                "2",
-                "-f",
-                "m4v",
-                &m4v_b.to_string_lossy(),
-            ])
+            .args(&args_b)
             .output()
             .map_err(|e| format!("Error ejecutando FFmpeg en Clip B: {}", e))?;
         if !status_b.status.success() {
@@ -498,11 +522,10 @@ pub fn run_datamosh_studio(
 
         emit_progress(app, 64, "Aplicando cirugía de paquetes I/P…");
         if mode_str == "transfer" {
-            // Imagen o inicio de Clip A (I-frame 0 + pocos frames) + solo P-frames de Clip B
             let keep_a = if req.clip_a_is_image.unwrap_or(false) {
                 3
             } else {
-                vops_a.len().min(10)
+                vops_a.len().min(8)
             };
             for (idx, (vtype, bytes)) in vops_a.iter().take(keep_a).enumerate() {
                 if idx == 0 || *vtype != 0 {
@@ -517,22 +540,18 @@ pub fn run_datamosh_studio(
                 }
             }
         } else {
-            // Corte A -> B: conservar el final de A (hasta 1.5s = 45 frames) y entrar a B SIN su I-frame
-            let tail_keep = vops_a.len().min(45);
-            let start_a = vops_a.len().saturating_sub(tail_keep);
-            // Siempre empezar con el I-frame 0 para decodificar bien el inicio de A
-            out_stream.extend_from_slice(&vops_a[0].1);
-            for (vtype, bytes) in vops_a.iter().skip(start_a.max(1)) {
-                if *vtype != 0 {
+            // Corte A -> B: conservar inicio limpio de A (hasta ~1.2s desde frame 0) y entrar a B SIN su I-frame
+            let keep_a = vops_a.len().min((fps_f * 1.2) as usize).max(6.min(vops_a.len()));
+            for (idx, (vtype, bytes)) in vops_a.iter().take(keep_a).enumerate() {
+                if idx == 0 || *vtype != 0 {
                     out_stream.extend_from_slice(bytes);
                 }
             }
-            // Ahora los P-frames de B derriten directamente la última imagen de A
-            let dur_frames = (req.duration_sec.unwrap_or(2.0).clamp(0.4, 8.0) * 30.0).round() as usize;
+            let dur_frames = (req.duration_sec.unwrap_or(2.0).clamp(0.4, 8.0) * fps_f).round() as usize;
             let mut written_b = 0usize;
             for (idx, (vtype, bytes)) in vops_b.iter().enumerate() {
                 if *vtype == 0 {
-                    continue; // Eliminar I-frame de B (el corazón del datamosh clásico)
+                    continue;
                 }
                 let reps = if idx <= 6 && repeat_factor > 1 {
                     repeat_factor.min(6)
@@ -555,7 +574,7 @@ pub fn run_datamosh_studio(
         emit_progress(app, 58, "Sincronizando ráfagas P-frame al BPM…");
         let bpm = req.bpm.unwrap_or(140.0).clamp(50.0, 240.0);
         let div = req.beat_division.unwrap_or(1.0).clamp(0.25, 4.0);
-        let frames_per_pulse = (((60.0 / bpm) * div) * 30.0).round().max(4.0) as usize;
+        let frames_per_pulse = (((60.0 / bpm) * div) * fps_f).round().max(4.0) as usize;
         for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
             if idx == 0 {
                 out_stream.extend_from_slice(bytes);
@@ -575,9 +594,14 @@ pub fn run_datamosh_studio(
         // "bloom" (glide / bloom / echo) o fallback de "vectors"
         emit_progress(app, 58, "Aplicando Bloom / Deslizar en paquetes P-frame…");
         let subtype = req.bloom_subtype.as_deref().unwrap_or("bloom");
-        let at_frame = ((req.at_sec.unwrap_or(0.5) * 30.0).round() as usize)
-            .clamp(1, vops_a.len().saturating_sub(2).max(1));
-        let stretch_frames = (req.duration_sec.unwrap_or(1.5).clamp(0.3, 6.0) * 30.0).round() as usize;
+        let max_at = vops_a.len().saturating_sub(4).max(1);
+        let desired = (req.at_sec.unwrap_or(0.5) * fps_f).round() as usize;
+        let at_frame = if is_preview && desired >= max_at {
+            (vops_a.len() / 3).clamp(1, max_at)
+        } else {
+            desired.clamp(1, max_at)
+        };
+        let stretch_frames = (req.duration_sec.unwrap_or(1.5).clamp(0.3, 6.0) * fps_f).round() as usize;
 
         for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
             if idx == 0 {
@@ -614,37 +638,46 @@ pub fn run_datamosh_studio(
     fs::write(&mosh_m4v, &out_stream)
         .map_err(|e| format!("No se pudo escribir bitstream moshed: {}", e))?;
 
-    emit_progress(app, 82, "Horneando MP4 H.264 compatible con la timeline…");
+    emit_progress(app, 82, "Horneando MP4 H.264 compatible…");
+    let mut remux_args: Vec<String> = vec![
+        "-y".into(),
+        "-r".into(),
+        fps_str.into(),
+        "-i".into(),
+        mosh_m4v.to_string_lossy().to_string(),
+    ];
+    if !is_preview {
+        remux_args.extend([
+            "-i".into(),
+            in_a.to_string_lossy().to_string(),
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "1:a:0?".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+        ]);
+    } else {
+        remux_args.push("-an".into());
+    }
+    remux_args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        enc_preset.into(),
+        "-crf".into(),
+        enc_crf.into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        final_out_path.to_string_lossy().to_string(),
+    ]);
+
     let remux = spawn_hidden(ffmpeg)
-        .args([
-            "-y",
-            "-r",
-            "30",
-            "-i",
-            &mosh_m4v.to_string_lossy(),
-            "-i",
-            &in_a.to_string_lossy(),
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0?",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "19",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            &final_out_path.to_string_lossy(),
-        ])
+        .args(&remux_args)
         .output()
         .map_err(|e| format!("Error horneando MP4 moshed: {}", e))?;
 

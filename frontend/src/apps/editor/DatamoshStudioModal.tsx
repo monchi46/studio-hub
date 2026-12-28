@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Film, RefreshCw, Scissors, Sparkles, Wand2, X } from "lucide-react";
 import { AlertBanner, Button, CatMascot } from "../../core/ui";
-import { datamoshStudioNativeDesktop, isMonchiEditorDesktop } from "./desktopBridge";
+import {
+  datamoshStudioNativeDesktop,
+  deleteTempFile,
+  isMonchiEditorDesktop,
+  stageBlobToTempFile,
+} from "./desktopBridge";
 import {
   ASPECT_DIMENSIONS,
   getBarDuration,
@@ -176,10 +181,28 @@ export function DatamoshStudioModal({
 
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewSeqRef = useRef<number>(0);
+  const wasOpenRef = useRef<boolean>(false);
+  const previewUrlRef = useRef<string | null>(null);
+  const stagedPathsRef = useRef<Map<string, string>>(new Map());
+  const previewInFlightRef = useRef<boolean>(false);
+  const pendingPreviewRef = useRef<boolean>(false);
+  const runPreviewLatestRef = useRef<(() => Promise<void>) | null>(null);
 
-  // Auto-detectar clips al abrir
+  // Auto-detectar clips SOLO al abrir el modal (nunca al cambiar de modo o preset)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      previewAbortRef.current?.abort();
+      // Limpiar archivos temporales cacheados al cerrar el estudio
+      const paths = Array.from(stagedPathsRef.current.values());
+      stagedPathsRef.current.clear();
+      for (const p of paths) {
+        void deleteTempFile(p);
+      }
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setError(null);
 
     const timelineVids = project.clips
@@ -208,17 +231,24 @@ export function DatamoshStudioModal({
       setAtSec(rel);
     }
 
-    if (videoMedia.length < 2 && mode === "cut") {
+    if (videoMedia.length < 2) {
       setMode("bloom");
       setActivePresetId("drop-hit");
+    } else {
+      setMode("cut");
+      setActivePresetId("classic-cut");
     }
-  }, [open, project.clips, playhead, videoMedia, visualMedia, mode]);
+  }, [open, project.clips, playhead, videoMedia, visualMedia]);
 
+  // Liberar URL de preview SOLO al desmontar el componente
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
     };
-  }, [previewUrl]);
+  }, []);
 
   // Cerrar con Escape
   useEffect(() => {
@@ -233,6 +263,19 @@ export function DatamoshStudioModal({
   const assetA: MediaAsset | undefined = visualMedia.find((m) => m.id === mediaAId);
   const assetB: MediaAsset | undefined = videoMedia.find((m) => m.id === mediaBId);
   const barSec = getBarDuration(project.bpm || 140);
+
+  const ensureStagedPath = useCallback(
+    async (asset: MediaAsset, blob: Blob): Promise<string | null> => {
+      if (!isDesktop) return null;
+      const existing = stagedPathsRef.current.get(asset.id);
+      if (existing) return existing;
+      const ext = asset.kind === "image" ? "png" : "mp4";
+      const staged = await stageBlobToTempFile(blob, `mosh_cache_${asset.id}.${ext}`);
+      stagedPathsRef.current.set(asset.id, staged);
+      return staged;
+    },
+    [isDesktop]
+  );
 
   const runRender = useCallback(
     async (quality: "preview" | "final") => {
@@ -264,7 +307,13 @@ export function DatamoshStudioModal({
         return null;
       }
 
-      // Cancelar preview anterior si había una corriendo
+      // Si ya hay una preview corriendo, encolar una nueva con los últimos ajustes y esperar
+      if (quality === "preview" && previewInFlightRef.current) {
+        pendingPreviewRef.current = true;
+        previewAbortRef.current?.abort();
+        return null;
+      }
+
       previewAbortRef.current?.abort();
       const ac = new AbortController();
       previewAbortRef.current = ac;
@@ -276,12 +325,20 @@ export function DatamoshStudioModal({
         setProgress(5);
         setStage("Generando clip en alta calidad…");
       } else {
+        previewInFlightRef.current = true;
         setPreviewBusy(true);
+        setProgress(8);
+        setStage("Actualizando vista previa…");
       }
 
       const dims = ASPECT_DIMENSIONS[project.aspectRatio];
-      // Preview rápida a ~360px de ancho para responder en <1s; Final a 1080p (PC) o 720p (web)
-      const scale = quality === "preview" ? 360 / Math.max(dims.w, dims.h) : isDesktop ? 1 : 0.66;
+      // Preview rápida manteniendo proporción exacta (ej. 360×640 en 9:16)
+      const scale =
+        quality === "preview"
+          ? Math.min(1, 360 / Math.min(dims.w, dims.h))
+          : isDesktop
+            ? 1
+            : 0.66;
       const targetW = Math.max(240, Math.floor((dims.w * scale) / 2) * 2);
       const targetH = Math.max(240, Math.floor((dims.h * scale) / 2) * 2);
 
@@ -289,11 +346,16 @@ export function DatamoshStudioModal({
         let result: { blob: Blob; engine: string } | null = null;
 
         if (isDesktop) {
+          const stagedA = await ensureStagedPath(assetA, blobA);
+          const stagedB = assetB && blobB ? await ensureStagedPath(assetB, blobB) : null;
+
           result = await datamoshStudioNativeDesktop({
             mode,
             blobA,
+            stagedPathA: stagedA,
             isImageA: assetA.kind === "image",
             blobB,
+            stagedPathB: stagedB,
             bloomSubtype,
             atSec,
             durationSec,
@@ -304,6 +366,7 @@ export function DatamoshStudioModal({
             strength,
             width: targetW,
             height: targetH,
+            previewMode: quality === "preview",
             onProgress: (pct, st) => {
               if (mySeq === previewSeqRef.current) {
                 setProgress(pct);
@@ -341,15 +404,17 @@ export function DatamoshStudioModal({
           });
         }
 
-        if (ac.signal.aborted || mySeq !== previewSeqRef.current) return null;
+        if (ac.signal.aborted && quality === "preview") return null;
 
         if (quality === "preview") {
-          const url = URL.createObjectURL(result.blob);
-          setPreviewUrl((prev) => {
-            if (prev) URL.revokeObjectURL(prev);
-            return url;
-          });
+          const nextUrl = URL.createObjectURL(result.blob);
+          const oldUrl = previewUrlRef.current;
+          previewUrlRef.current = nextUrl;
+          setPreviewUrl(nextUrl);
           setPreviewEngine(result.engine);
+          if (oldUrl) {
+            window.setTimeout(() => URL.revokeObjectURL(oldUrl), 300);
+          }
         }
         return result;
       } catch (err) {
@@ -358,9 +423,18 @@ export function DatamoshStudioModal({
         }
         return null;
       } finally {
-        if (mySeq === previewSeqRef.current) {
-          if (quality === "final") setBakeBusy(false);
-          else setPreviewBusy(false);
+        if (quality === "final") {
+          setBakeBusy(false);
+        } else {
+          previewInFlightRef.current = false;
+          if (pendingPreviewRef.current) {
+            pendingPreviewRef.current = false;
+            window.setTimeout(() => {
+              void runPreviewLatestRef.current?.();
+            }, 50);
+          } else {
+            setPreviewBusy(false);
+          }
         }
       }
     },
@@ -371,6 +445,7 @@ export function DatamoshStudioModal({
       beatDivision,
       bloomSubtype,
       durationSec,
+      ensureStagedPath,
       isDesktop,
       mediaBlobs,
       mode,
@@ -382,7 +457,11 @@ export function DatamoshStudioModal({
     ]
   );
 
-  // Auto-actualizar la vista previa ~650ms después de tocar cualquier parámetro o preset
+  runPreviewLatestRef.current = async () => {
+    await runRender("preview");
+  };
+
+  // Auto-actualizar la vista previa ~350ms después de tocar cualquier parámetro, modo o preset
   useEffect(() => {
     if (!open || !autoPreview || bakeBusy || !assetA) return;
     if ((mode === "cut" || mode === "transfer") && !assetB) return;
@@ -390,7 +469,7 @@ export function DatamoshStudioModal({
 
     const timer = window.setTimeout(() => {
       void runRender("preview");
-    }, 650);
+    }, 350);
     return () => window.clearTimeout(timer);
   }, [
     open,
@@ -937,11 +1016,11 @@ export function DatamoshStudioModal({
           <div className="flex flex-col justify-between gap-4 border-t border-[var(--border)] bg-[#141414] p-4 sm:p-5 lg:border-t-0 lg:border-l">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[12px] font-bold text-white">
-                  <Film className="h-4 w-4 text-[#f5c518]" />
-                  Vista previa de tu vídeo
+                <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-bold text-white">
+                  <Film className="h-4 w-4 shrink-0 text-[#f5c518]" />
+                  <span className="truncate">Vista previa · {activeCard.label}</span>
                 </span>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--label-2)]">
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-[var(--label-2)]">
                   <input
                     type="checkbox"
                     checked={autoPreview}
@@ -963,7 +1042,9 @@ export function DatamoshStudioModal({
                     muted
                     playsInline
                     controls
-                    className="h-full w-full object-contain"
+                    className={`h-full w-full object-contain transition-opacity duration-150 ${
+                      previewBusy ? "opacity-45" : "opacity-100"
+                    }`}
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-2 px-6 text-center">
