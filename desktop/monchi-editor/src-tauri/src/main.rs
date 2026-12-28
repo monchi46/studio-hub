@@ -587,6 +587,7 @@ fn start_live_datamosh_native(
         .ok_or_else(|| "La cámara no aceptó captura DirectShow (usando modo navegador)".to_string())?;
 
     // 2. Proceso decodificador software low_delay (nunca rechaza P-frames repetidos)
+    // Salida MJPEG escalada a máx 1280px de ancho para no saturar el pipe ni congelar al Estirar
     let mut dec_cmd = spawn_hidden_cmd(&ffmpeg);
     dec_cmd.args([
         "-hide_banner",
@@ -600,12 +601,14 @@ fn start_live_datamosh_native(
         if use_mpeg4 { "m4v" } else { "h264" },
         "-i",
         "pipe:0",
+        "-vf",
+        "scale='min(1280,iw)':-2",
         "-f",
         "image2pipe",
         "-vcodec",
         "mjpeg",
         "-q:v",
-        "4",
+        "5",
         "pipe:1",
     ]);
     let mut dec_child = dec_cmd
@@ -648,6 +651,8 @@ fn start_live_datamosh_native(
         let mut chunk = [0u8; 65536];
         let mut last_delta: Option<Vec<u8>> = None;
         let mut has_sent_key = false;
+        let mut headers_sent = false;
+        let mut stretch_tick: u32 = 0;
 
         while running_r.load(Ordering::Relaxed) {
             let n = match reader.read(&mut chunk) {
@@ -673,18 +678,29 @@ fn start_live_datamosh_native(
 
                 let is_header;
                 let is_key;
+                let is_gov_or_userdata;
                 if use_mpeg4 {
                     let code = unit[sc_len];
-                    is_header = code != 0xB6; // VOS / VOL / GOV headers
+                    // 0xB3 = GOV timecode, 0xB2 = user_data: nunca reenviar en medio para evitar saltos de timestamp
+                    is_gov_or_userdata = code == 0xB3 || code == 0xB2;
+                    is_header = code != 0xB6 && !is_gov_or_userdata;
                     is_key = code == 0xB6 && ((unit[sc_len + 1] & 0xC0) == 0x00);
                 } else {
                     let nal_type = unit[sc_len] & 0x1F;
-                    is_header = nal_type == 7 || nal_type == 8 || nal_type == 6;
+                    is_gov_or_userdata = nal_type == 6;
+                    is_header = nal_type == 7 || nal_type == 8;
                     is_key = nal_type == 5;
                 }
 
+                if is_gov_or_userdata {
+                    continue;
+                }
+
                 if is_header {
-                    let _ = dec_stdin.write_all(&unit);
+                    // Enviar cabeceras VOS/VO/VOL (o SPS/PPS) SOLO una vez al arrancar para no resetear el decoder
+                    if !headers_sent {
+                        let _ = dec_stdin.write_all(&unit);
+                    }
                     continue;
                 }
 
@@ -693,11 +709,10 @@ fn start_live_datamosh_native(
                     || stretching_r.load(Ordering::Relaxed);
 
                 if is_key {
-                    // Dejar pasar I-frame solo al arrancar o cuando el usuario pulsa Limpiar
-                    // (con -g 24 llega en <0.8s y limpia el frame al instante)
                     let allow = !has_sent_key || (!mosh_active && clean_r.swap(false, Ordering::SeqCst));
                     if allow {
                         has_sent_key = true;
+                        headers_sent = true;
                         last_delta = None;
                         let _ = dec_stdin.write_all(&unit);
                         let _ = dec_stdin.flush();
@@ -709,12 +724,12 @@ fn start_live_datamosh_native(
                     continue;
                 }
 
-                // 1. Break: descartar P-frames manteniendo el buffer congelado
+                // 1. Break (Cortar): descartar P-frames manteniendo el fotograma anterior en pantalla
                 if breaking_r.load(Ordering::Relaxed) {
                     continue;
                 }
 
-                // 2. Glide (Deslizar): repetir el último P-VOP indefinidamente
+                // 2. Glide (Deslizar): repetir el último P-VOP a ritmo estable (30 fps, cero atasco)
                 if gliding_r.load(Ordering::Relaxed) {
                     if let Some(ref d) = last_delta {
                         let _ = dec_stdin.write_all(d);
@@ -725,13 +740,16 @@ fn start_live_datamosh_native(
 
                 last_delta = Some(unit.clone());
 
-                // 3. Stretch (Estirar): aplicar el mismo P-VOP N veces seguidas
+                // 3. Stretch (Estirar): repetir el P-VOP sin saturar el pipe (2× en frames alternos = ~45 fps fluidos)
                 if stretching_r.load(Ordering::Relaxed) {
-                    let reps = stretch_r.load(Ordering::Relaxed).clamp(2, 8);
-                    for _ in 0..reps {
-                        let _ = dec_stdin.write_all(&unit);
+                    stretch_tick = stretch_tick.wrapping_add(1);
+                    let reps = stretch_r.load(Ordering::Relaxed).clamp(2, 3);
+                    if stretch_tick % 2 == 0 {
+                        for _ in 0..reps {
+                            let _ = dec_stdin.write_all(&unit);
+                        }
+                        let _ = dec_stdin.flush();
                     }
-                    let _ = dec_stdin.flush();
                     continue;
                 }
 
@@ -741,7 +759,7 @@ fn start_live_datamosh_native(
         }
     });
 
-    // Hilo 2: Servidor WebSocket binario local -> envía frames JPEG 1080p al frontend
+    // Hilo 2: Servidor WebSocket binario local -> envía frames JPEG al frontend
     let running_ws = state.running.clone();
     thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else {
@@ -762,7 +780,8 @@ fn start_live_datamosh_native(
             };
             buf.extend_from_slice(&tmp[..n]);
 
-            // Extraer frames JPEG completos (FFD8 .. FFD9)
+            // Extraer todos los frames JPEG completos y enviar solo el más reciente (evita acumulación de delay)
+            let mut latest_frame: Option<Vec<u8>> = None;
             loop {
                 let soi = buf.windows(2).position(|w| w == [0xFF, 0xD8]);
                 let Some(start) = soi else {
@@ -779,9 +798,11 @@ fn start_live_datamosh_native(
                     break;
                 };
                 let end = 2 + end_rel + 2;
-                let frame = buf[..end].to_vec();
+                latest_frame = Some(buf[..end].to_vec());
                 buf.drain(..end);
+            }
 
+            if let Some(frame) = latest_frame {
                 if ws.send(tungstenite::Message::Binary(frame)).is_err() {
                     running_ws.store(false, Ordering::SeqCst);
                     return;

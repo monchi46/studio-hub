@@ -1,7 +1,7 @@
 {
-  "version": "1.4.6",
+  "version": "1.4.7",
   "changes": [
-    "Rediseño completo y visual del Estudio de Datamosh: 6 presets rápidos en 1 clic, vídeo de ejemplo real en bucle al lado de cada modo (flor + corredor con datamosh real), explicaciones sencillas sin jerga técnica y vista previa en directo que se actualiza sola al tocar cualquier control",
-    "Quitado Datamosh como efecto de la timeline: ahora funciona exclusivamente como Estudio dedicado que hornea clips reales en alta calidad y los inserta en tu cursor"
+    "Arreglado congelado y pantalla verde en Cámara Datamosh en vivo (Windows): cabeceras MPEG-4 enviadas solo una vez al inicio (sin GOV timecode ni saltos de timestamp), salida MJPEG ligera sin saturación al Estirar, y WebSocket enviando siempre el frame más reciente",
+    "Arreglado el motor WebCodecs de Datamosh en vivo (timestamps monótonos al repetir/cortar P-frames + respaldo automático si el decoder software de WebView2 falla)"
   ]
 }

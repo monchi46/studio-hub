@@ -38,7 +38,9 @@ export class LiveDatamoshPipeline {
   private forceNextKeyFrame = true;
   private allowKeyFrame = true;
   private hasMoshed = false;
-  private lastChunk: EncodedVideoChunk | null = null;
+  private lastDeltaBytes: Uint8Array<ArrayBuffer> | null = null;
+  private nextDecodeTs = 0;
+  private decoderErrorCount = 0;
   private frameCounter = 0;
   private destroyed = false;
   private usingFallback = false;
@@ -99,7 +101,12 @@ export class LiveDatamoshPipeline {
       error: (err) => {
         console.warn("[LiveDatamosh] decoder error:", err);
         if (this.destroyed) return;
-        // Si el decoder se cerró por un error interno, recrearlo limpiamente sin caer a un efecto falso
+        this.decoderErrorCount++;
+        // Si el decoder software de Chromium/WebView2 rechaza repetir/cortar P-frames, pasar al motor de bloques sin congelar ni ponerse verde
+        if (this.decoderErrorCount >= 2) {
+          this.enableFallback();
+          return;
+        }
         if (!this.decoder || this.decoder.state === "closed") {
           this.recreateDecoder();
         }
@@ -129,7 +136,19 @@ export class LiveDatamoshPipeline {
     this.needsKeyFrame = true;
     this.allowKeyFrame = true;
     this.forceNextKeyFrame = true;
-    this.lastChunk = null;
+    this.lastDeltaBytes = null;
+  }
+
+  private decodeDeltaBytes(bytes: Uint8Array<ArrayBuffer>): void {
+    if (!this.decoder || this.decoder.state !== "configured" || this.destroyed) return;
+    this.nextDecodeTs += 33_333;
+    this.decoder.decode(
+      new EncodedVideoChunk({
+        type: "delta",
+        timestamp: this.nextDecodeTs,
+        data: bytes,
+      })
+    );
   }
 
   async init(): Promise<"webcodecs" | "fallback"> {
@@ -171,7 +190,7 @@ export class LiveDatamoshPipeline {
 
       this.encoder = new VideoEncoder({
         output: (chunk, metadata) => {
-          if (this.destroyed || !this.decoder) return;
+          if (this.destroyed || !this.decoder || this.usingFallback) return;
           try {
             if (metadata?.decoderConfig && !this.decoderConfigured) {
               this.savedDecoderConfig = metadata.decoderConfig;
@@ -193,41 +212,53 @@ export class LiveDatamoshPipeline {
               if (this.needsKeyFrame || this.allowKeyFrame) {
                 this.needsKeyFrame = false;
                 this.allowKeyFrame = false;
-                this.lastChunk = null;
-                this.decoder.decode(chunk);
+                this.lastDeltaBytes = null;
+                this.nextDecodeTs += 33_333;
+                const keyBuf = new Uint8Array(new ArrayBuffer(chunk.byteLength));
+                chunk.copyTo(keyBuf);
+                this.decoder.decode(
+                  new EncodedVideoChunk({
+                    type: "key",
+                    timestamp: this.nextDecodeTs,
+                    data: keyBuf,
+                  })
+                );
                 return;
               }
-              // Con mosh activo o acumulado, ignorar I-frames automáticos para no limpiar solo
               if (anyActive || this.hasMoshed) {
                 return;
               }
             }
 
-            // Arquitectura directa de Supermosh Live (pasando el chunk real sin alterarlo):
             // 1. Cortar (Break): descartar chunks para retener el fotograma anterior
             if (this.controls.breaking) return;
 
-            // 2. Deslizar (Glide): repetir el último chunk real indefinidamente
-            if (this.controls.gliding && this.lastChunk) {
-              this.decoder.decode(this.lastChunk);
+            // 2. Deslizar (Glide): repetir el último P-frame con timestamps monótonos
+            if (this.controls.gliding && this.lastDeltaBytes) {
+              this.decodeDeltaBytes(this.lastDeltaBytes);
               return;
             }
 
-            this.lastChunk = chunk;
+            const deltaBuf = new Uint8Array(new ArrayBuffer(chunk.byteLength));
+            chunk.copyTo(deltaBuf);
+            this.lastDeltaBytes = deltaBuf;
 
-            // 3. Estirar (Stretch): decodificar el mismo chunk N veces seguidas
+            // 3. Estirar (Stretch): decodificar el mismo P-frame N veces con timestamps monótonos
             if (this.controls.stretching) {
-              const reps = Math.max(2, Math.min(6, this.controls.stretchFactor));
+              const reps = Math.max(2, Math.min(4, this.controls.stretchFactor));
               for (let i = 0; i < reps; i++) {
-                this.decoder.decode(chunk);
+                this.decodeDeltaBytes(deltaBuf);
               }
               return;
             }
 
-            this.decoder.decode(chunk);
+            this.decodeDeltaBytes(deltaBuf);
           } catch (err) {
             console.warn("[LiveDatamosh] decode chunk error:", err);
-            if (!this.decoder || this.decoder.state === "closed") {
+            this.decoderErrorCount++;
+            if (this.decoderErrorCount >= 2) {
+              this.enableFallback();
+            } else if (!this.decoder || this.decoder.state === "closed") {
               this.recreateDecoder();
             }
           }
@@ -237,7 +268,6 @@ export class LiveDatamoshPipeline {
         },
       });
 
-      // Configurar exactamente como Supermosh Live: solo codec, width y height
       this.encoder.configure({
         codec: chosenCodec,
         width: this.width,
@@ -272,7 +302,7 @@ export class LiveDatamoshPipeline {
     this.hasMoshed = false;
     this.allowKeyFrame = true;
     this.forceNextKeyFrame = true;
-    this.lastChunk = null;
+    this.lastDeltaBytes = null;
     if (this.fallback) {
       this.fallback.reset();
     }
