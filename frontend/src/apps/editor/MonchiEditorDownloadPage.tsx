@@ -13,9 +13,8 @@ import {
 import { CatMascot } from "../../core/ui";
 import { useIsMobile } from "../../core/useIsMobile";
 
-const RELEASES_API = "https://api.github.com/repos/monchi46/studio-hub/releases?per_page=20";
+const RELEASES_API = "https://api.github.com/repos/monchi46/studio-hub/releases?per_page=50";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
-const FALLBACK_TAG = "monchi-editor-v1.0.0";
 
 interface ReleaseInfo {
   version: string;
@@ -27,16 +26,16 @@ interface ReleaseInfo {
 }
 
 const FALLBACK_RELEASE: ReleaseInfo = {
-  version: "v1.0.0",
+  version: "v1.5.0",
   publishedAt: "",
-  assetName: "MonchiEditor-Setup-v1.0.0.exe",
+  assetName: "MonchiEditor-Setup-v1.5.0.exe",
   sizeMB: null,
-  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiEditor-Setup-v1.0.0.exe`,
+  downloadUrl: RELEASES_URL,
   notes: [
     "App de Windows ligera en Tauri + Rust con todo el Editor de MonchiHub y exportación nativa con FFmpeg.",
     "Detección automática universal de GPU (NVIDIA NVENC, AMD AMF, Intel QuickSync o CPU x264).",
-    "Datamosh en vivo H.264, Tracking real y los 9 presets WebGL tipo TouchDesigner.",
-    "Preparada para efectos pesados en GPU local (Profundidad, Pixel persona y Slit-scan).",
+    "Datamosh Studio real con FFglitch + Datamosh en vivo, Tracking y presets WebGL tipo TouchDesigner.",
+    "Profundidad en GPU DirectML, reversa por segmentos de baja RAM y guardado nativo sin límites del navegador.",
   ],
 };
 

@@ -527,7 +527,14 @@ async def upload_project_cover(
 # ---------------------------------------------------------------------------
 # Pistas y Versiones (202 Accepted Async Pipeline: MP3 Stream B2 + Drive + Picos)
 # ---------------------------------------------------------------------------
-async def _save_audio_upload_to_workdir(file: UploadFile, workdir: Path) -> tuple[Path, str, int]:
+MAX_AUDIO_UPLOAD_BYTES = 180 * 1024 * 1024  # 180 MB hard cap per audio upload
+
+
+async def _save_audio_upload_to_workdir(
+    file: UploadFile,
+    workdir: Path,
+    max_bytes: int | None = None,
+) -> tuple[Path, str, int]:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Archivo de audio sin nombre")
     safe_name = Path(file.filename).name
@@ -537,16 +544,34 @@ async def _save_audio_upload_to_workdir(file: UploadFile, workdir: Path) -> tupl
             status_code=400,
             detail="Formato no soportado. Usa .wav, .mp3, .flac, .aiff, .m4a u .ogg",
         )
+    effective_limit = MAX_AUDIO_UPLOAD_BYTES if max_bytes is None else min(MAX_AUDIO_UPLOAD_BYTES, max_bytes)
+    if effective_limit <= 0:
+        raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
+
     local_audio = workdir / safe_name
     size_bytes = 0
-    with local_audio.open("wb") as dst:
-        while True:
-            chunk = await file.read(UPLOAD_CHUNK_SIZE)
-            if not chunk:
-                break
-            dst.write(chunk)
-            size_bytes += len(chunk)
+    try:
+        with local_audio.open("wb") as dst:
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                size_bytes += len(chunk)
+                if size_bytes > effective_limit:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=(
+                            "Has superado tu cuota de almacenamiento"
+                            if max_bytes is not None and effective_limit == max_bytes
+                            else "El archivo supera el límite máximo permitido (180 MB)"
+                        ),
+                    )
+                dst.write(chunk)
+    except HTTPException:
+        local_audio.unlink(missing_ok=True)
+        raise
     if size_bytes == 0:
+        local_audio.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="El archivo de audio está vacío")
     return local_audio, safe_name, size_bytes
 
@@ -749,7 +774,10 @@ async def upload_new_track(
 
     workdir = create_job_workdir()
     try:
-        local_audio, safe_name, size_bytes = await _save_audio_upload_to_workdir(file, workdir)
+        remaining_bytes = max(0, int(u_row["storage_quota_bytes"]) - int(u_row["storage_used_bytes"]))
+        local_audio, safe_name, size_bytes = await _save_audio_upload_to_workdir(
+            file, workdir, max_bytes=remaining_bytes
+        )
         if int(u_row["storage_used_bytes"]) + size_bytes > int(u_row["storage_quota_bytes"]):
             cleanup_job_workdir(workdir)
             raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")
@@ -867,7 +895,10 @@ async def upload_track_version(
 
     workdir = create_job_workdir()
     try:
-        local_audio, safe_name, size_bytes = await _save_audio_upload_to_workdir(file, workdir)
+        remaining_bytes = max(0, int(u_row["storage_quota_bytes"]) - int(u_row["storage_used_bytes"]))
+        local_audio, safe_name, size_bytes = await _save_audio_upload_to_workdir(
+            file, workdir, max_bytes=remaining_bytes
+        )
         if int(u_row["storage_used_bytes"]) + size_bytes > int(u_row["storage_quota_bytes"]):
             cleanup_job_workdir(workdir)
             raise HTTPException(status_code=413, detail="Has superado tu cuota de almacenamiento")

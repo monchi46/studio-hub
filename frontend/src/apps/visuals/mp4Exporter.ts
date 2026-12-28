@@ -18,7 +18,7 @@ export interface ExportMp4Options {
     elapsedSec: number,
     customBins?: Uint8Array,
     customTimeDomain?: Float32Array
-  ) => void;
+  ) => void | Promise<void>;
   onProgress: (percent: number, stage: string) => void;
 }
 
@@ -354,7 +354,7 @@ export function inspectMp4Audio(bytes: Uint8Array): Mp4AudioReport {
   return report;
 }
 
-function validateMp4Audio(
+export function validateMp4Audio(
   report: Mp4AudioReport,
   expected: { sampleRate?: number; channels?: number; durationSec: number },
   strict: boolean
@@ -775,7 +775,7 @@ async function exportWithWebCodecs(
       ? computeFftBinsAtTime(monoSlice, sampleRate, elapsed, fftRe, fftIm, fftBins)
       : undefined;
 
-    renderFrame(elapsed, bins, tdWindow);
+    await renderFrame(elapsed, bins, tdWindow);
 
     const timestampUs = Math.round((f / fps) * 1_000_000);
     const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs });

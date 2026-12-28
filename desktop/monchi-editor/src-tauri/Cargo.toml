@@ -1,6 +1,6 @@
 [package]
 name = "monchi-editor"
-version = "1.4.9"
+version = "1.5.0"
 description = "Monchi Editor — Editor de visuales y efectos tipo TouchDesigner para MonchiHub"
 authors = ["monchi46"]
 edition = "2021"
@@ -17,6 +17,7 @@ rfd = "0.15"
 dirs = "5"
 ureq = { version = "2", features = ["json"] }
 tungstenite = "0.24"
+ttf-parser = "0.25"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 ort = { version = "=2.0.0-rc.15", features = ["download-binaries", "directml"] }

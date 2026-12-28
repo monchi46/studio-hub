@@ -406,12 +406,47 @@ export interface PrecomputedDepthStrip {
   mediaId: string;
   duration: number;
   modelUsed: string;
-  frames: Array<{ data: Float32Array; width: number; height: number }>;
+  frames: Array<{ data: Uint8Array; width: number; height: number }>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let cachedDepthPipe: any = null;
 let cachedDepthModelName = "";
+
+/** Libera modelos IA residentes en memoria al salir del editor. */
+export function disposeAiModels(): void {
+  try {
+    cachedDepthPipe?.dispose?.();
+  } catch {
+    /* ignore */
+  }
+  cachedDepthPipe = null;
+  cachedDepthModelName = "";
+  try {
+    cachedSegmenter?.close?.();
+  } catch {
+    /* ignore */
+  }
+  cachedSegmenter = null;
+}
+
+function normalizeFloatToU8(raw: Float32Array | Uint8Array): Uint8Array {
+  if (raw instanceof Uint8Array) return raw;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < raw.length; i += 4) {
+    const v = raw[i];
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  const span = Math.max(1e-6, hi - lo);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const n = (raw[i] - lo) / span;
+    out[i] = n <= 0 ? 0 : n >= 1 ? 255 : Math.round(n * 255);
+  }
+  return out;
+}
 
 async function getDepthEstimator(
   onModelProgress?: (pct: number) => void,
@@ -465,9 +500,8 @@ export async function precomputeDepthMaps(
   onProgress?: (pct: number, stage?: string) => void,
   signal?: AbortSignal
 ): Promise<PrecomputedDepthStrip> {
-  // Opción B: en Monchi Editor de escritorio (Windows) ejecutar Depth Anything V2 nativo en Rust con GPU DirectML
-  // En la app de escritorio Windows, usar Depth Anything V2 nativo con DirectML (con respaldo automático a WebGPU/WASM q8 si falla)
-  if (isMonchiEditorDesktop() && blob.size <= 100 * 1024 * 1024) {
+  // En la app de escritorio Windows, usar Depth Anything V2 nativo con DirectML (staging por chunks de 3MB sin límite de RAM)
+  if (isMonchiEditorDesktop()) {
     onProgress?.(5, "Iniciando Depth Anything V2 nativo (GPU DirectML)…");
     let unlisten: (() => void) | null = null;
     try {
@@ -547,10 +581,10 @@ export async function precomputeDepthMaps(
     if (tensor && tensor.data && tensor.dims) {
       const h = tensor.dims[tensor.dims.length - 2];
       const w = tensor.dims[tensor.dims.length - 1];
-      return { data: Float32Array.from(tensor.data as Float32Array), width: w, height: h };
+      return { data: normalizeFloatToU8(tensor.data as Float32Array), width: w, height: h };
     }
     const d = out.depth;
-    const arr = new Float32Array(d.width * d.height);
+    const arr = new Uint8Array(d.width * d.height);
     for (let i = 0; i < arr.length; i++) arr[i] = d.data[i * d.channels];
     return { data: arr, width: d.width, height: d.height };
   };
@@ -597,7 +631,7 @@ export async function precomputeDepthMaps(
 
       const fps = 8;
       const total = Math.min(120, Math.max(2, Math.ceil(duration * fps)));
-      const frames: Array<{ data: Float32Array; width: number; height: number }> = [];
+      const frames: Array<{ data: Uint8Array; width: number; height: number }> = [];
 
       for (let i = 0; i < total; i++) {
         if (signal?.aborted) throw new DOMException("Cancelado", "AbortError");
@@ -622,6 +656,7 @@ export async function precomputeDepthMaps(
 }
 
 let depthOffCanvas: HTMLCanvasElement | null = null;
+let depthOffImg: ImageData | null = null;
 
 /**
  * Dibuja el mapa de profundidad B/N real estilo Depth Anything V2:
@@ -647,22 +682,26 @@ export function drawDepthOverlay(
   if (depthOffCanvas.width !== f.width || depthOffCanvas.height !== f.height) {
     depthOffCanvas.width = f.width;
     depthOffCanvas.height = f.height;
+    depthOffImg = null;
   }
   const octx = depthOffCanvas.getContext("2d")!;
-  const img = octx.createImageData(f.width, f.height);
+  if (!depthOffImg || depthOffImg.width !== f.width || depthOffImg.height !== f.height) {
+    depthOffImg = octx.createImageData(f.width, f.height);
+  }
+  const img = depthOffImg;
 
   // Corte de fondo (black floor) y techo blanco según sliders
   const blackFloor = 0.02 + (Math.max(0, Math.min(100, opts.nearBoost)) / 100) * 0.42;
   const contrastPow = 1.6 - (Math.max(0, Math.min(100, opts.contrast)) / 100) * 0.95; // 1.6..0.65
 
-  let lo = Infinity;
-  let hi = -Infinity;
+  let lo = 255;
+  let hi = 0;
   for (let i = 0; i < f.data.length; i += 4) {
     const v = f.data[i];
     if (v < lo) lo = v;
     if (v > hi) hi = v;
   }
-  const span = Math.max(1e-6, hi - lo);
+  const span = Math.max(1, hi - lo);
 
   for (let i = 0; i < f.data.length; i++) {
     let v = (f.data[i] - lo) / span;
@@ -741,12 +780,22 @@ function getGrossClipState(canvas: HTMLCanvasElement): GrossClipState {
 
 /** Libera canvases temporales pesados al salir o cambiar de proyecto. */
 export function releaseHeavyEffectCaches(): void {
-  for (const c of [ppLayerCanvas, ppGridCanvas, ppMaskCanvas, depthOffCanvas]) {
+  for (const c of [
+    ppLayerCanvas,
+    ppGridCanvas,
+    ppMaskCanvas,
+    depthOffCanvas,
+    pmLayerCanvas,
+    pmMaskCanvas,
+    procFillCanvas,
+  ]) {
     if (c) {
       c.width = 1;
       c.height = 1;
     }
   }
+  depthOffImg = null;
+  procFillImg = null;
 }
 
 export interface GrossClipOptions {
@@ -962,9 +1011,12 @@ export async function decodeAnimatedGifStrip(blob: Blob): Promise<DecodedGifStri
     for (let i = 0; i < count; i++) {
       const res = await decoder.decode({ frameIndex: i });
       const vf = res.image;
+      const rawW = vf.displayWidth || vf.codedWidth || 320;
+      const rawH = vf.displayHeight || vf.codedHeight || 320;
+      const scale = Math.min(1, 480 / Math.max(rawW, rawH, 1));
       const c = document.createElement("canvas");
-      c.width = vf.displayWidth || vf.codedWidth || 320;
-      c.height = vf.displayHeight || vf.codedHeight || 320;
+      c.width = Math.max(16, Math.round(rawW * scale));
+      c.height = Math.max(16, Math.round(rawH * scale));
       c.getContext("2d")!.drawImage(vf, 0, 0, c.width, c.height);
       const durSec = Math.max(0.03, (vf.duration ?? 80_000) / 1_000_000);
       vf.close();
@@ -981,6 +1033,26 @@ export async function decodeAnimatedGifStrip(blob: Blob): Promise<DecodedGifStri
 
 let pmLayerCanvas: HTMLCanvasElement | null = null;
 let pmMaskCanvas: HTMLCanvasElement | null = null;
+let procFillCanvas: HTMLCanvasElement | null = null;
+let procFillImg: ImageData | null = null;
+
+function getProcFillBuffer(sw: number, sh: number): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  img: ImageData;
+} {
+  if (!procFillCanvas) procFillCanvas = document.createElement("canvas");
+  if (procFillCanvas.width !== sw || procFillCanvas.height !== sh) {
+    procFillCanvas.width = sw;
+    procFillCanvas.height = sh;
+    procFillImg = null;
+  }
+  const cctx = procFillCanvas.getContext("2d")!;
+  if (!procFillImg || procFillImg.width !== sw || procFillImg.height !== sh) {
+    procFillImg = cctx.createImageData(sw, sh);
+  }
+  return { canvas: procFillCanvas, ctx: cctx, img: procFillImg };
+}
 
 function drawProceduralFill(
   fctx: CanvasRenderingContext2D,
@@ -999,11 +1071,7 @@ function drawProceduralFill(
   if (fillKind === "tv-static") {
     const sw = Math.min(240, w);
     const sh = Math.max(64, Math.round((h / Math.max(1, w)) * sw));
-    const c = document.createElement("canvas");
-    c.width = sw;
-    c.height = sh;
-    const cctx = c.getContext("2d")!;
-    const img = cctx.createImageData(sw, sh);
+    const { canvas: c, ctx: cctx, img } = getProcFillBuffer(sw, sh);
     let seed = (Math.floor(timeSec * 30) * 1664525 + 1013904223) >>> 0;
     for (let i = 0; i < img.data.length; i += 4) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -1025,11 +1093,7 @@ function drawProceduralFill(
   if (fillKind === "liquid-chrome" || fillKind === "plasma") {
     const sw = 120;
     const sh = Math.max(64, Math.round((h / Math.max(1, w)) * sw));
-    const c = document.createElement("canvas");
-    c.width = sw;
-    c.height = sh;
-    const cctx = c.getContext("2d")!;
-    const img = cctx.createImageData(sw, sh);
+    const { canvas: c, ctx: cctx, img } = getProcFillBuffer(sw, sh);
     const t = timeSec * 1.9;
     for (let y = 0; y < sh; y++) {
       const ny = (y / sh) * 5.0;

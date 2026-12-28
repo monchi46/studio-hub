@@ -4,17 +4,33 @@ import {
   exportAlwaysMp4,
   inspectMp4Audio,
   stripAdtsHeader,
+  validateMp4Audio,
   type Mp4AudioReport,
 } from "../visuals/mp4Exporter";
 import { renderEditorFrame, type LoadedVisualSources } from "./canvasRenderer";
 import {
   ASPECT_DIMENSIONS,
+  evalSpeedCurveProgress,
+  getAudioClipSourceOffset,
+  getClipLane,
   getProjectDuration,
   uid,
   type EditorProject,
   type MediaAsset,
   type MediaKind,
 } from "./model";
+
+let sharedDecodeAudioCtx: AudioContext | null = null;
+function getSharedDecodeAudioCtx(): AudioContext | null {
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedDecodeAudioCtx || sharedDecodeAudioCtx.state === "closed") {
+    sharedDecodeAudioCtx = new Ctx();
+  }
+  return sharedDecodeAudioCtx;
+}
 
 export function detectMediaKind(file: { type?: string; name?: string }): MediaKind | null {
   const mime = (file.type || "").toLowerCase();
@@ -51,35 +67,40 @@ export function extractWaveformPeaks(buffer: AudioBuffer, bars = 80): number[] {
 }
 
 export async function decodeBlobToAudioBuffer(blob: Blob): Promise<AudioBuffer | null> {
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!Ctx) return null;
-  const ctx = new Ctx();
+  const ctx = getSharedDecodeAudioCtx();
+  if (!ctx) return null;
   try {
     const ab = await blob.arrayBuffer();
-    return await ctx.decodeAudioData(ab);
+    return await ctx.decodeAudioData(ab.slice(0));
   } catch {
     return null;
-  } finally {
-    await ctx.close().catch(() => undefined);
   }
 }
 
 export function reverseAudioBuffer(src: AudioBuffer): AudioBuffer {
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  const ctx = new Ctx();
-  try {
-    const out = ctx.createBuffer(src.numberOfChannels, src.length, src.sampleRate);
-    for (let ch = 0; ch < src.numberOfChannels; ch++) {
-      const s = src.getChannelData(ch);
-      const d = out.getChannelData(ch);
-      for (let i = 0, j = s.length - 1; i < s.length; i++, j--) {
-        d[i] = s[j];
-      }
+  const OfflineCtx =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
+      .webkitOfflineAudioContext;
+  const out = OfflineCtx
+    ? new OfflineCtx(src.numberOfChannels, Math.max(1, src.length), src.sampleRate).createBuffer(
+        src.numberOfChannels,
+        src.length,
+        src.sampleRate
+      )
+    : new AudioBuffer({
+        numberOfChannels: src.numberOfChannels,
+        length: src.length,
+        sampleRate: src.sampleRate,
+      });
+  for (let ch = 0; ch < src.numberOfChannels; ch++) {
+    const s = src.getChannelData(ch);
+    const d = out.getChannelData(ch);
+    for (let i = 0, j = s.length - 1; i < s.length; i++, j--) {
+      d[i] = s[j];
     }
-    return out;
-  } finally {
-    void ctx.close().catch(() => undefined);
   }
+  return out;
 }
 
 async function seekVideoEl(vid: HTMLVideoElement, targetSec: number): Promise<void> {
@@ -450,7 +471,8 @@ export function audioBufferToWavFile(buffer: AudioBuffer, filename = "mix.wav"):
 export async function mixTimelineAudio(
   project: EditorProject,
   audioBuffers: Map<string, AudioBuffer>,
-  durationSec: number
+  durationSec: number,
+  rangeStartSec = 0
 ): Promise<{ buffer: AudioBuffer; hasAudibleClips: boolean }> {
   const sampleRate = 48000;
   const totalSamples = Math.max(sampleRate, Math.ceil(durationSec * sampleRate));
@@ -463,16 +485,24 @@ export async function mixTimelineAudio(
   let hasAudibleClips = false;
 
   const reversedCache = new Map<string, AudioBuffer>();
+  const mutedLanes = new Set(project.mutedLanes ?? []);
+  const hiddenLanes = new Set(project.hiddenLanes ?? []);
+  const rangeEndSec = rangeStartSec + durationSec;
 
   for (const clip of project.clips) {
     if (
       clip.track === "text" ||
       clip.track === "effect" ||
+      clip.disabled ||
+      clip.isFreezeFrame ||
       !clip.mediaId ||
       clip.muted ||
       clip.volume <= 0.001
     )
       continue;
+    const lane = getClipLane(clip);
+    if (mutedLanes.has(lane) || hiddenLanes.has(lane)) continue;
+
     const baseBuf = audioBuffers.get(clip.mediaId);
     if (!baseBuf) continue;
 
@@ -486,35 +516,40 @@ export async function mixTimelineAudio(
       buf = rev;
     }
 
+    const clipEnd = clip.start + clip.duration;
+    if (clipEnd <= rangeStartSec || clip.start >= rangeEndSec) continue;
+
     const src = offline.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = clip.speed || 1;
 
     const gain = offline.createGain();
     const vol = Math.max(0, Math.min(1.5, clip.volume));
-    const start = Math.max(0, clip.start);
-    const end = Math.min(durationSec, clip.start + clip.duration);
-    if (end <= start) continue;
+    const alreadyInto = Math.max(0, rangeStartSec - clip.start);
+    const outStart = Math.max(0, clip.start - rangeStartSec);
+    const outEnd = Math.min(durationSec, clipEnd - rangeStartSec);
+    if (outEnd <= outStart) continue;
 
-    if (clip.fadeIn > 0.01) {
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(vol, Math.min(end, start + clip.fadeIn));
+    if (clip.fadeIn > 0.01 && alreadyInto < clip.fadeIn) {
+      const startVol = vol * Math.max(0.0001, alreadyInto / clip.fadeIn);
+      gain.gain.setValueAtTime(startVol, outStart);
+      gain.gain.linearRampToValueAtTime(vol, Math.min(outEnd, outStart + (clip.fadeIn - alreadyInto)));
     } else {
-      gain.gain.setValueAtTime(vol, start);
+      gain.gain.setValueAtTime(vol, outStart);
     }
 
     if (clip.fadeOut > 0.01) {
-      const fadeStart = Math.max(start, end - clip.fadeOut);
+      const fadeStart = Math.max(outStart, outEnd - clip.fadeOut);
       gain.gain.setValueAtTime(vol, fadeStart);
-      gain.gain.linearRampToValueAtTime(0.0001, end);
+      gain.gain.linearRampToValueAtTime(0.0001, outEnd);
     }
 
     src.connect(gain);
     gain.connect(offline.destination);
 
-    const offsetInSource = Math.max(0, Math.min(buf.duration - 0.02, clip.trimStart));
-    const sourceDurNeeded = Math.max(0.05, (end - start) * (clip.speed || 1));
-    src.start(start, offsetInSource, Math.min(buf.duration - offsetInSource, sourceDurNeeded));
+    const offsetInSource = getAudioClipSourceOffset(clip, buf.duration, alreadyInto);
+    const sourceDurNeeded = Math.max(0.05, (outEnd - outStart) * (clip.speed || 1));
+    src.start(outStart, offsetInSource, Math.min(buf.duration - offsetInSource, sourceDurNeeded));
     hasAudibleClips = true;
   }
 
@@ -530,9 +565,9 @@ export interface EditorExportResult {
 }
 
 /**
- * Exports the full EditorProject frame-by-frame to H.264 + AAC MP4 with
- * validated audible audio (using the same Safari iOS ASC workaround &
- * inspectMp4Audio verification as Visuales).
+ * Exports the full EditorProject (or In/Out range) frame-by-frame to H.264 + AAC MP4 with
+ * validated audible audio (using the exact Safari iOS 26 ASC + sample timestamp fix &
+ * validateMp4Audio verification as Visuales).
  */
 export async function exportEditorProjectToMp4(opts: {
   project: EditorProject;
@@ -541,11 +576,19 @@ export async function exportEditorProjectToMp4(opts: {
   mediaBlobs?: Map<string, Blob>;
   resolution?: "720p" | "1080p" | "4k";
   fps?: 30;
+  rangeStartSec?: number;
+  rangeEndSec?: number;
   onProgress: (pct: number, stage: string) => void;
   signal?: AbortSignal;
 }): Promise<EditorExportResult> {
   const { project, sources, audioBuffers, mediaBlobs, onProgress, signal } = opts;
-  const durationSec = getProjectDuration(project.clips);
+  const fullDuration = getProjectDuration(project.clips);
+  const rangeStart = Math.max(0, Math.min(fullDuration, opts.rangeStartSec ?? 0));
+  const rangeEnd = Math.max(
+    rangeStart,
+    Math.min(fullDuration, opts.rangeEndSec ?? fullDuration)
+  );
+  const durationSec = rangeEnd - rangeStart;
   if (durationSec < 0.25) {
     throw new Error("Añade al menos un vídeo, foto o audio antes de exportar.");
   }
@@ -554,6 +597,7 @@ export async function exportEditorProjectToMp4(opts: {
     for (const clip of project.clips) {
       if (
         clip.track === "video" &&
+        !clip.disabled &&
         clip.mediaId &&
         !clip.muted &&
         clip.volume > 0.001 &&
@@ -580,7 +624,8 @@ export async function exportEditorProjectToMp4(opts: {
   const { buffer: mixedAudio, hasAudibleClips } = await mixTimelineAudio(
     project,
     audioBuffers,
-    durationSec
+    durationSec,
+    rangeStart
   );
   if (signal?.aborted) throw new DOMException("Exportación cancelada", "AbortError");
 
@@ -599,17 +644,37 @@ export async function exportEditorProjectToMp4(opts: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("No se pudo inicializar el lienzo de exportación");
 
-  // Sync ALL overlapping video clips (multi-track V1, V2, V3...) at exact timestamp
+  const hiddenLanes = new Set(project.hiddenLanes ?? []);
+
+  // Sync ALL overlapping video clips (multi-track V1, V2, V3...) AND person-mask custom videos at exact timestamp
   async function syncVideosForFrame(t: number): Promise<void> {
-    const activeClips = project.clips.filter(
-      (c) => c.track === "video" && t >= c.start && t < c.start + c.duration
-    );
-    for (const visualClip of activeClips) {
-      if (!visualClip.mediaId || visualClip.reversed) continue;
-      const vid = sources.videos.get(visualClip.mediaId);
-      if (!vid) continue;
-      const srcTime = visualClip.trimStart + (t - visualClip.start) * (visualClip.speed || 1);
-      await seekVideoEl(vid, srcTime);
+    for (const clip of project.clips) {
+      if (clip.disabled || t < clip.start || t >= clip.start + clip.duration) continue;
+      if (hiddenLanes.has(getClipLane(clip))) continue;
+
+      if (clip.track === "video" && clip.mediaId && !clip.reversed) {
+        const vid = sources.clipVideos?.get(clip.id) ?? sources.videos.get(clip.mediaId);
+        if (!vid) continue;
+        if (clip.isFreezeFrame) {
+          await seekVideoEl(vid, clip.trimStart);
+        } else {
+          const u = clip.duration > 0.001 ? (t - clip.start) / clip.duration : 0;
+          const curved = evalSpeedCurveProgress(clip.speedCurve, u);
+          const srcTime = clip.trimStart + curved * clip.duration * (clip.speed || 1);
+          await seekVideoEl(vid, srcTime);
+        }
+      } else if (
+        clip.track === "effect" &&
+        clip.effect === "person-mask" &&
+        clip.personMaskFill === "media" &&
+        clip.personMaskMediaId
+      ) {
+        const maskVid = sources.videos.get(clip.personMaskMediaId);
+        if (maskVid && maskVid.duration > 0.05) {
+          const targetT = Math.max(0, t - clip.start) % maskVid.duration;
+          await seekVideoEl(maskVid, targetT);
+        }
+      }
     }
   }
 
@@ -629,13 +694,23 @@ export async function exportEditorProjectToMp4(opts: {
         sources,
         mixedAudio,
         durationSec,
+        rangeStart,
         fps,
         syncVideosForFrame,
         onProgress,
         signal,
       });
       const audioReport = inspectMp4Audio(new Uint8Array(await blob.arrayBuffer()));
-      if (audioReport.ok) {
+      const audioIssues = validateMp4Audio(
+        audioReport,
+        {
+          sampleRate: mixedAudio.sampleRate,
+          channels: Math.min(2, mixedAudio.numberOfChannels),
+          durationSec,
+        },
+        false
+      );
+      if (audioIssues.length === 0) {
         onProgress(100, "MP4 listo");
         return {
           blob,
@@ -644,17 +719,19 @@ export async function exportEditorProjectToMp4(opts: {
           resolution: `${width}×${height}`,
         };
       }
+      console.warn("[EditorExport] WebCodecs audio rechazado, saltando a respaldo:", audioIssues);
     } catch (err) {
       if ((err as Error)?.name === "AbortError") throw err;
       // Fall through to battle-tested exportAlwaysMp4 (MediaRecorder / FFmpeg.wasm)
     }
   }
 
-  // Fallback path: reuse Visuales' battle-tested exportAlwaysMp4 (MediaRecorder MP4 + FFmpeg.wasm)
+  // Fallback path: reuse Visuales' battle-tested exportAlwaysMp4 (con seek de vídeos activo)
   if (signal?.aborted) throw new DOMException("Exportación cancelada", "AbortError");
   const wavFile = audioBufferToWavFile(mixedAudio, "editor_mix.wav");
   const dummyAudio = document.createElement("audio");
   dummyAudio.src = URL.createObjectURL(wavFile);
+  let lastRealtimeSeekMs = 0;
   try {
     const res = await exportAlwaysMp4(
       {
@@ -664,11 +741,17 @@ export async function exportEditorProjectToMp4(opts: {
         clipDuration: durationSec,
         fps,
         needsFft: false,
-        renderFrame: (elapsedSec) => {
+        renderFrame: async (elapsedSec) => {
           if (signal?.aborted) {
             throw new DOMException("Exportación cancelada", "AbortError");
           }
-          renderEditorFrame(ctx, project, sources, elapsedSec);
+          const timelineT = rangeStart + elapsedSec;
+          const now = performance.now();
+          if (now - lastRealtimeSeekMs >= 28) {
+            lastRealtimeSeekMs = now;
+            await syncVideosForFrame(timelineT);
+          }
+          renderEditorFrame(ctx, project, sources, timelineT);
         },
         onProgress: (p, st) => onProgress(Math.max(10, p), st),
       },
@@ -693,6 +776,7 @@ async function encodeWithWebCodecsAsync(opts: {
   sources: LoadedVisualSources;
   mixedAudio: AudioBuffer;
   durationSec: number;
+  rangeStart: number;
   fps: number;
   syncVideosForFrame: (t: number) => Promise<void>;
   onProgress: (pct: number, stage: string) => void;
@@ -705,6 +789,7 @@ async function encodeWithWebCodecsAsync(opts: {
     sources,
     mixedAudio,
     durationSec,
+    rangeStart,
     fps,
     syncVideosForFrame,
     onProgress,
@@ -713,8 +798,18 @@ async function encodeWithWebCodecsAsync(opts: {
 
   const sampleRate = mixedAudio.sampleRate;
   const numChannels = Math.min(2, mixedAudio.numberOfChannels);
-  const videoBitrate = canvas.width >= 1080 ? 4_500_000 : 2_800_000;
-  const codecs = ["avc1.640028", "avc1.4d0028", "avc1.42001f"];
+  const maxDim = Math.max(canvas.width, canvas.height);
+  const videoBitrate = maxDim >= 2160 ? 12_000_000 : maxDim >= 1080 ? 5_000_000 : 2_800_000;
+  // Incluye H.264 Level 5.1/5.0/4.2 para soportar 4K@30 sin fallar
+  const codecs = [
+    "avc1.640033",
+    "avc1.640032",
+    "avc1.64002a",
+    "avc1.640028",
+    "avc1.4d0028",
+    "avc1.420028",
+    "avc1.42001f",
+  ];
 
   let chosenVideoCodec: string | null = null;
   for (const codec of codecs) {
@@ -736,13 +831,31 @@ async function encodeWithWebCodecsAsync(opts: {
   }
   if (!chosenVideoCodec) throw new Error("Codec H.264 no soportado");
 
-  const audioSupport = await AudioEncoder.isConfigSupported({
-    codec: "mp4a.40.2",
-    sampleRate,
-    numberOfChannels: numChannels,
-    bitrate: 192_000,
-  }).catch(() => ({ supported: false }));
-  if (!audioSupport.supported) throw new Error("AudioEncoder AAC no soportado");
+  // Probar configuración AAC con formato explícito 'aac' (Safari iOS 26+) y fallback estándar
+  const audioCandidates: AudioEncoderConfig[] = [
+    {
+      codec: "mp4a.40.2",
+      sampleRate,
+      numberOfChannels: numChannels,
+      bitrate: 192_000,
+      aac: { format: "aac" },
+    } as AudioEncoderConfig,
+    {
+      codec: "mp4a.40.2",
+      sampleRate,
+      numberOfChannels: numChannels,
+      bitrate: 192_000,
+    },
+  ];
+  let chosenAudioCfg: AudioEncoderConfig | null = null;
+  for (const cfg of audioCandidates) {
+    const sup = await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
+    if (sup.supported) {
+      chosenAudioCfg = cfg;
+      break;
+    }
+  }
+  if (!chosenAudioCfg) throw new Error("AudioEncoder AAC no soportado");
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -762,20 +875,28 @@ async function encodeWithWebCodecsAsync(opts: {
   });
 
   const syntheticAsc = buildAacAsc(sampleRate, numChannels);
+  const ascArrayBuffer = syntheticAsc.buffer.slice(
+    syntheticAsc.byteOffset,
+    syntheticAsc.byteOffset + syntheticAsc.byteLength
+  );
+  const AAC_FRAME_SAMPLES = 1024;
   let audioMetaSent = false;
   let audioChunks = 0;
+  let audioSamplePos = 0;
+
   const audioEncoder = new AudioEncoder({
     output: (chunk, meta) => {
-      audioChunks++;
       const raw = new Uint8Array(chunk.byteLength);
       chunk.copyTo(raw);
       const stripped = stripAdtsHeader(raw);
-      const cleanChunk = new EncodedAudioChunk({
-        type: chunk.type,
-        timestamp: chunk.timestamp,
-        duration: chunk.duration ?? undefined,
-        data: stripped,
-      });
+      if (stripped.byteLength === 0) return;
+
+      // Parche Safari/iOS 26 (WebKit #302253): derivar timestamps por posición real de muestras
+      const timestampUs = Math.round((audioSamplePos / sampleRate) * 1_000_000);
+      const durationUs = Math.round((AAC_FRAME_SAMPLES / sampleRate) * 1_000_000);
+      audioSamplePos += AAC_FRAME_SAMPLES;
+      audioChunks++;
+
       const safeMeta: EncodedAudioChunkMetadata | undefined = !audioMetaSent
         ? {
             ...(meta ?? {}),
@@ -783,12 +904,12 @@ async function encodeWithWebCodecsAsync(opts: {
               codec: "mp4a.40.2",
               sampleRate,
               numberOfChannels: numChannels,
-              description: syntheticAsc,
+              description: ascArrayBuffer,
             },
           }
         : undefined;
       audioMetaSent = true;
-      muxer.addAudioChunk(cleanChunk, safeMeta);
+      muxer.addAudioChunkRaw(stripped, "key", timestampUs, durationUs, safeMeta);
     },
     error: (e) => {
       encoderErr = e instanceof Error ? e : new Error(String(e));
@@ -802,12 +923,7 @@ async function encodeWithWebCodecsAsync(opts: {
     bitrate: videoBitrate,
     framerate: fps,
   });
-  audioEncoder.configure({
-    codec: "mp4a.40.2",
-    sampleRate,
-    numberOfChannels: numChannels,
-    bitrate: 192_000,
-  });
+  audioEncoder.configure(chosenAudioCfg);
 
   try {
     // 1. Encode audio frames
@@ -845,12 +961,13 @@ async function encodeWithWebCodecsAsync(opts: {
       if (signal?.aborted) throw new DOMException("Exportación cancelada", "AbortError");
       if (encoderErr) throw encoderErr;
 
-      const t = f / fps;
-      await syncVideosForFrame(t);
-      renderEditorFrame(ctx, project, sources, t);
+      const elapsed = f / fps;
+      const timelineT = rangeStart + elapsed;
+      await syncVideosForFrame(timelineT);
+      renderEditorFrame(ctx, project, sources, timelineT);
 
       const frame = new VideoFrame(canvas, {
-        timestamp: Math.round(t * 1_000_000),
+        timestamp: Math.round(elapsed * 1_000_000),
         duration: frameDurUs,
       });
       videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });

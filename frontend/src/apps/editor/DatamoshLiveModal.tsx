@@ -87,6 +87,8 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   });
   const usingUltraWideRef = useRef(false);
   const zoomLevelRef = useRef(1);
+  const zoomCapsRef = useRef(zoomCaps);
+  zoomCapsRef.current = zoomCaps;
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(1);
   const lastHwZoomTsRef = useRef<number>(0);
@@ -271,6 +273,17 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   ): Promise<boolean> => {
     const canvas = canvasRef.current;
     if (!canvas) return false;
+    if (nativeWsRef.current) {
+      try {
+        nativeWsRef.current.close();
+      } catch {
+        /* ignore */
+      }
+      nativeWsRef.current = null;
+    }
+    setBreaking(false);
+    setStretching(false);
+    setGliding(false);
     try {
       setStatus("Iniciando motor nativo 1080p sin delay…");
       const session = await startLiveDatamoshDesktop(camName || undefined, codec);
@@ -465,7 +478,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
           }
           if (overrideDeviceId && overrideDeviceId === ultraWideDeviceId) {
             // Conservar mainDeviceId previo para volver a 1×
-            mainDeviceId = zoomCaps.mainDeviceId;
+            mainDeviceId = zoomCapsRef.current.mainDeviceId;
           }
         } catch {
           /* ignore enumerateDevices error */
@@ -534,32 +547,35 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
   };
 
   const applyCameraZoom = (nextZoomRaw: number) => {
-    const clamped = Math.max(zoomCaps.min, Math.min(zoomCaps.max, nextZoomRaw));
+    const caps = zoomCapsRef.current;
+    const isRecordingNow = recorderRef.current?.state === "recording";
+    const clamped = Math.max(caps.min, Math.min(caps.max, nextZoomRaw));
     const rounded = Math.round(clamped * 20) / 20;
     zoomLevelRef.current = rounded;
     setZoomLevel(rounded);
 
-    // Si el usuario baja por debajo de 0.9× y existe lente Ultra Wide separada (sin hwMin < 1), cambiar a lente 0.5×
-    if (
-      rounded < 0.9 &&
-      zoomCaps.ultraWideDeviceId &&
-      !usingUltraWideRef.current &&
-      (!zoomCaps.hwSupported || zoomCaps.hwMin >= 1)
-    ) {
-      void startCamera(facingMode, zoomCaps.ultraWideDeviceId, 0.5);
-      return;
-    }
-    // Si vuelve a >= 0.95× desde la lente Ultra Wide separada, volver a la cámara normal 1×
-    if (rounded >= 0.95 && usingUltraWideRef.current && zoomCaps.mainDeviceId) {
-      void startCamera(facingMode, zoomCaps.mainDeviceId, rounded);
-      return;
+    // Nunca cambiar de lente física mientras se graba (pararía el MediaRecorder y descartaría el clip)
+    if (!isRecordingNow) {
+      if (
+        rounded < 0.9 &&
+        caps.ultraWideDeviceId &&
+        !usingUltraWideRef.current &&
+        (!caps.hwSupported || caps.hwMin >= 1)
+      ) {
+        void startCamera(facingMode, caps.ultraWideDeviceId, 0.5);
+        return;
+      }
+      if (rounded >= 0.95 && usingUltraWideRef.current && caps.mainDeviceId) {
+        void startCamera(facingMode, caps.mainDeviceId, rounded);
+        return;
+      }
     }
 
     const track = streamRef.current?.getVideoTracks?.()[0];
-    if (zoomCaps.hwSupported && track?.applyConstraints) {
+    if (caps.hwSupported && track?.applyConstraints) {
       const targetHw = usingUltraWideRef.current
-        ? Math.max(zoomCaps.hwMin, Math.min(zoomCaps.hwMax, rounded * 2))
-        : Math.max(zoomCaps.hwMin, Math.min(zoomCaps.hwMax, rounded));
+        ? Math.max(caps.hwMin, Math.min(caps.hwMax, rounded * 2))
+        : Math.max(caps.hwMin, Math.min(caps.hwMax, rounded));
       const now = performance.now();
       if (now - lastHwZoomTsRef.current >= 45) {
         lastHwZoomTsRef.current = now;
@@ -567,8 +583,7 @@ export function DatamoshLiveModal({ open, onClose, onRecordedClip }: DatamoshLiv
           .applyConstraints({ advanced: [{ zoom: targetHw } as MediaTrackConstraintSet] })
           .catch(() => undefined);
       }
-      // Si el usuario pellizca más allá del máximo hardware, completar con zoom digital suave
-      const extraDigital = rounded > zoomCaps.hwMax ? rounded / Math.max(1, zoomCaps.hwMax) : 1;
+      const extraDigital = rounded > caps.hwMax ? rounded / Math.max(1, caps.hwMax) : 1;
       setDigitalZoomScale(extraDigital);
       pipelineRef.current?.setDigitalZoom(extraDigital);
     } else {

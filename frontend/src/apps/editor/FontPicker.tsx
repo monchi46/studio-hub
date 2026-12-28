@@ -32,14 +32,26 @@ export const FREE_GOOGLE_FONTS: FreeFontEntry[] = [
 const loadedGoogleFonts = new Set<string>();
 let allPreviewSheetLoaded = false;
 
-export function ensureGoogleFontLoaded(fontName: string): void {
+export async function ensureGoogleFontLoaded(fontName: string): Promise<void> {
   const entry = FREE_GOOGLE_FONTS.find((f) => f.name === fontName);
-  if (!entry || !entry.googleQuery || loadedGoogleFonts.has(entry.name)) return;
-  loadedGoogleFonts.add(entry.name);
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = `https://fonts.googleapis.com/css2?family=${entry.googleQuery}&display=swap`;
-  document.head.appendChild(link);
+  if (!entry || !entry.googleQuery) return;
+  if (!loadedGoogleFonts.has(entry.name)) {
+    loadedGoogleFonts.add(entry.name);
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `https://fonts.googleapis.com/css2?family=${entry.googleQuery}&display=swap`;
+    document.head.appendChild(link);
+  }
+  try {
+    if (typeof document !== "undefined" && document.fonts?.load) {
+      await Promise.race([
+        document.fonts.load(`700 48px "${entry.name}"`),
+        new Promise((r) => window.setTimeout(r, 2500)),
+      ]);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function ensureAllFreePreviewFontsLoaded(): void {

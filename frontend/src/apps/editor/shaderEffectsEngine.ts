@@ -396,12 +396,46 @@ function buildAsciiAtlasCanvas(): HTMLCanvasElement {
   return c;
 }
 
+export function releaseShaderCaches(): void {
+  if (!cachedGl) return;
+  try {
+    const { gl, canvas } = cachedGl;
+    gl.deleteTexture(cachedGl.srcTex);
+    gl.deleteTexture(cachedGl.asciiTex);
+    gl.deleteTexture(cachedGl.fbTex[0]);
+    gl.deleteTexture(cachedGl.fbTex[1]);
+    gl.deleteFramebuffer(cachedGl.fb[0]);
+    gl.deleteFramebuffer(cachedGl.fb[1]);
+    for (const p of cachedGl.programs.values()) gl.deleteProgram(p);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    canvas.width = 1;
+    canvas.height = 1;
+  } catch {
+    /* ignore */
+  }
+  cachedGl = null;
+}
+
 function getGlRuntime(): GlRuntime | null {
   if (glUnavailable) return null;
-  if (cachedGl) return cachedGl;
+  if (cachedGl) {
+    if (cachedGl.gl.isContextLost()) {
+      cachedGl = null;
+    } else {
+      return cachedGl;
+    }
+  }
 
   try {
     const canvas = document.createElement("canvas");
+    canvas.addEventListener(
+      "webglcontextlost",
+      (ev) => {
+        ev.preventDefault();
+        cachedGl = null;
+      },
+      false
+    );
     const gl =
       (canvas.getContext("webgl2", { preserveDrawingBuffer: true, premultipliedAlpha: false }) as WebGLRenderingContext | null) ||
       (canvas.getContext("webgl", { preserveDrawingBuffer: true, premultipliedAlpha: false }) as WebGLRenderingContext | null);

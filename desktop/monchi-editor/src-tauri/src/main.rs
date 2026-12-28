@@ -222,139 +222,183 @@ fn get_desktop_capabilities(app: tauri::AppHandle) -> DesktopCapabilities {
     detect_capabilities(&app)
 }
 
+static SYSTEM_FONTS_CACHE: OnceLock<Vec<String>> = OnceLock::new();
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StagedFileResult {
+    out_path: String,
+    size_bytes: u64,
+}
+
 #[tauri::command]
-fn check_for_updates() -> Result<UpdateInfo, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let resp = ureq::get("https://api.github.com/repos/monchi46/studio-hub/releases?per_page=20")
-        .set("User-Agent", "Monchi-Editor-Updater")
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("No se pudo consultar GitHub Releases: {e}"))?;
+async fn check_for_updates() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let resp = ureq::get("https://api.github.com/repos/monchi46/studio-hub/releases?per_page=50")
+            .set("User-Agent", "Monchi-Editor-Updater")
+            .set("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(403, _) => {
+                    "Límite horario de GitHub alcanzado. Inténtalo de nuevo en unos minutos.".to_string()
+                }
+                other => format!("No se pudo consultar GitHub Releases: {other}"),
+            })?;
 
-    let releases: Vec<GithubRelease> = resp
-        .into_json()
-        .map_err(|e| format!("Respuesta inválida de GitHub: {e}"))?;
+        let releases: Vec<GithubRelease> = resp
+            .into_json()
+            .map_err(|e| format!("Respuesta inválida de GitHub: {e}"))?;
 
-    let latest = releases
-        .into_iter()
-        .filter(|r| r.tag_name.starts_with("monchi-editor-v"))
-        .max_by_key(|r| parse_semver(r.tag_name.trim_start_matches("monchi-editor-v")));
+        let latest = releases
+            .into_iter()
+            .filter(|r| r.tag_name.starts_with("monchi-editor-v"))
+            .max_by_key(|r| parse_semver(r.tag_name.trim_start_matches("monchi-editor-v")));
 
-    let Some(rel) = latest else {
-        return Ok(UpdateInfo {
-            has_update: false,
-            current_version: current.clone(),
-            latest_version: current,
-            download_url: None,
-            release_url: None,
-            notes: String::new(),
-        });
-    };
+        let Some(rel) = latest else {
+            return Ok(UpdateInfo {
+                has_update: false,
+                current_version: current.clone(),
+                latest_version: current,
+                download_url: None,
+                release_url: None,
+                notes: String::new(),
+            });
+        };
 
-    let latest_ver = rel
-        .tag_name
-        .trim_start_matches("monchi-editor-v")
-        .trim_start_matches('v')
-        .to_string();
-    let has_update = parse_semver(&latest_ver) > parse_semver(&current);
-    let download_url = rel
-        .assets
-        .iter()
-        .find(|a| a.name.to_lowercase().ends_with(".exe"))
-        .map(|a| a.browser_download_url.clone());
+        let latest_ver = rel
+            .tag_name
+            .trim_start_matches("monchi-editor-v")
+            .trim_start_matches('v')
+            .to_string();
+        let has_update = parse_semver(&latest_ver) > parse_semver(&current);
+        let download_url = rel
+            .assets
+            .iter()
+            .find(|a| a.name.to_lowercase().ends_with(".exe"))
+            .map(|a| a.browser_download_url.clone());
 
-    Ok(UpdateInfo {
-        has_update,
-        current_version: current,
-        latest_version: latest_ver,
-        download_url,
-        release_url: Some(rel.html_url),
-        notes: rel.body.unwrap_or_default(),
+        Ok(UpdateInfo {
+            has_update,
+            current_version: current,
+            latest_version: latest_ver,
+            download_url,
+            release_url: Some(rel.html_url),
+            notes: rel.body.unwrap_or_default(),
+        })
     })
+    .await
+    .map_err(|e| format!("Error comprobando actualizaciones: {e}"))?
 }
 
 #[tauri::command]
-fn install_update(app: tauri::AppHandle, download_url: String) -> Result<String, String> {
-    let resp = ureq::get(&download_url)
-        .set("User-Agent", "Monchi-Editor-Updater")
-        .call()
-        .map_err(|e| format!("Error descargando actualización: {e}"))?;
-
-    let tmp_dir = std::env::temp_dir();
-    let installer_path = tmp_dir.join("MonchiEditor-Update-Setup.exe");
-    let mut reader = resp.into_reader();
-    let mut file = fs::File::create(&installer_path)
-        .map_err(|e| format!("No se pudo crear archivo temporal: {e}"))?;
-    std::io::copy(&mut reader, &mut file)
-        .map_err(|e| format!("Error guardando instalador: {e}"))?;
-    drop(file);
-
-    #[cfg(windows)]
-    {
-        let current_exe = std::env::current_exe()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let helper_bat = tmp_dir.join("monchi_editor_update.bat");
-        let script = format!(
-            "@echo off\r\ntimeout /t 2 /nobreak >nul\r\n\"{}\" /S\r\ntimeout /t 2 /nobreak >nul\r\nif exist \"{}\" start \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
-            installer_path.to_string_lossy(),
-            current_exe,
-            current_exe
-        );
-        fs::write(&helper_bat, script)
-            .map_err(|e| format!("No se pudo preparar instalador: {e}"))?;
-        use std::os::windows::process::CommandExt;
-        Command::new("cmd")
-            .args(["/C", &helper_bat.to_string_lossy()])
-            .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|e| format!("No se pudo iniciar la actualización: {e}"))?;
-        app.exit(0);
+async fn install_update(app: tauri::AppHandle, download_url: String) -> Result<String, String> {
+    if !download_url.starts_with("https://") {
+        return Err("URL de actualización inválida".into());
     }
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resp = ureq::get(&download_url)
+            .set("User-Agent", "Monchi-Editor-Updater")
+            .call()
+            .map_err(|e| format!("Error descargando actualización: {e}"))?;
 
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-    }
+        let tmp_dir = std::env::temp_dir();
+        let installer_path = tmp_dir.join("MonchiEditor-Update-Setup.exe");
+        let mut reader = resp.into_reader();
+        let mut file = fs::File::create(&installer_path)
+            .map_err(|e| format!("No se pudo crear archivo temporal: {e}"))?;
+        std::io::copy(&mut reader, &mut file)
+            .map_err(|e| format!("Error guardando instalador: {e}"))?;
+        drop(file);
 
-    Ok(installer_path.to_string_lossy().to_string())
+        #[cfg(windows)]
+        {
+            let pid = std::process::id();
+            let current_exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let helper_bat = tmp_dir.join("monchi_editor_update.bat");
+            // Espera activamente a que el PID actual termine antes de lanzar NSIS /S (evita archivos bloqueados)
+            let script = format!(
+                "@echo off\r\n\
+set /a tries=0\r\n\
+:waitloop\r\n\
+tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\n\
+if not errorlevel 1 (\r\n\
+  set /a tries+=1\r\n\
+  if %tries% LSS 40 (\r\n\
+    timeout /t 1 /nobreak >nul\r\n\
+    goto waitloop\r\n\
+  )\r\n\
+)\r\n\
+\"{installer}\" /S\r\n\
+if %errorlevel%==0 (\r\n\
+  timeout /t 1 /nobreak >nul\r\n\
+  if exist \"{exe}\" start \"\" \"{exe}\"\r\n\
+)\r\n\
+del \"%~f0\"\r\n",
+                pid = pid,
+                installer = installer_path.to_string_lossy(),
+                exe = current_exe,
+            );
+            fs::write(&helper_bat, script)
+                .map_err(|e| format!("No se pudo preparar instalador: {e}"))?;
+            use std::os::windows::process::CommandExt;
+            Command::new("cmd")
+                .args(["/C", &helper_bat.to_string_lossy()])
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("No se pudo iniciar la actualización: {e}"))?;
+            app_clone.exit(0);
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = app_clone;
+        }
+
+        Ok(installer_path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Error interno instalando actualización: {e}"))?
 }
 
-#[tauri::command]
-fn reverse_video_native(
-    app: tauri::AppHandle,
-    video_base64: String,
-) -> Result<String, String> {
-    let ffmpeg = resolve_ffmpeg_path(&app)
-        .ok_or_else(|| "FFmpeg no está disponible en este equipo".to_string())?;
-    let caps = detect_capabilities(&app);
+/// Detecta duración en segundos de un vídeo leyendo el stderr de `ffmpeg -i`.
+fn probe_duration_sec(ffmpeg: &Path, path: &Path) -> Option<f64> {
+    let out = spawn_hidden_cmd(ffmpeg)
+        .args(["-hide_banner", "-i", path.to_str().unwrap_or_default()])
+        .output()
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines() {
+        if let Some(idx) = line.find("Duration:") {
+            let rest = line[idx + 9..].trim();
+            let token = rest.split(',').next()?.trim();
+            let parts: Vec<&str> = token.split(':').collect();
+            if parts.len() == 3 {
+                let h: f64 = parts[0].parse().ok()?;
+                let m: f64 = parts[1].parse().ok()?;
+                let s: f64 = parts[2].parse().ok()?;
+                return Some(h * 3600.0 + m * 60.0 + s);
+            }
+        }
+    }
+    None
+}
 
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(video_base64.trim())
-        .map_err(|e| format!("Vídeo inválido: {e}"))?;
-
-    let pid = std::process::id();
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let tmp_in = std::env::temp_dir().join(format!("monchi_rev_in_{pid}_{ts}.mp4"));
-    let tmp_out = std::env::temp_dir().join(format!("monchi_rev_out_{pid}_{ts}.mp4"));
-
-    fs::write(&tmp_in, &bytes).map_err(|e| format!("Error preparando temporal: {e}"))?;
-
-    // Intento 1: vídeo + audio invertidos
-    let status_av = spawn_hidden_cmd(&ffmpeg)
+fn reverse_single_segment(ffmpeg: &Path, gpu_encoder: &str, src: &Path, dst: &Path) -> bool {
+    let status_av = spawn_hidden_cmd(ffmpeg)
         .args([
             "-y",
             "-i",
-            tmp_in.to_str().unwrap_or_default(),
+            src.to_str().unwrap_or_default(),
             "-vf",
             "reverse",
             "-af",
             "areverse",
             "-c:v",
-            &caps.gpu_encoder,
+            gpu_encoder,
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -363,111 +407,282 @@ fn reverse_video_native(
             "192k",
             "-movflags",
             "+faststart",
-            tmp_out.to_str().unwrap_or_default(),
+            dst.to_str().unwrap_or_default(),
         ])
         .status();
-
-    let mut ok = matches!(status_av, Ok(s) if s.success()) && tmp_out.is_file();
-
-    // Intento 2: vídeo sin pista de audio (o fallback a libx264)
-    if !ok {
-        let status_v = spawn_hidden_cmd(&ffmpeg)
-            .args([
-                "-y",
-                "-i",
-                tmp_in.to_str().unwrap_or_default(),
-                "-vf",
-                "reverse",
-                "-an",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                tmp_out.to_str().unwrap_or_default(),
-            ])
-            .status();
-        ok = matches!(status_v, Ok(s) if s.success()) && tmp_out.is_file();
+    if matches!(status_av, Ok(s) if s.success()) && dst.is_file() {
+        return true;
     }
-
-    let _ = fs::remove_file(&tmp_in);
-    if !ok {
-        let _ = fs::remove_file(&tmp_out);
-        return Err("FFmpeg no pudo invertir el vídeo".to_string());
-    }
-
-    let out_bytes = fs::read(&tmp_out).map_err(|e| format!("Error leyendo resultado: {e}"))?;
-    let _ = fs::remove_file(&tmp_out);
-    Ok(base64::engine::general_purpose::STANDARD.encode(out_bytes))
+    let status_v = spawn_hidden_cmd(ffmpeg)
+        .args([
+            "-y",
+            "-i",
+            src.to_str().unwrap_or_default(),
+            "-vf",
+            "reverse",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            dst.to_str().unwrap_or_default(),
+        ])
+        .status();
+    matches!(status_v, Ok(s) if s.success()) && dst.is_file()
 }
 
+/// Invierte un vídeo de forma asíncrona y segura en RAM (troceado en segmentos de 5s si dura >7s).
+/// Acepta archivo temporal staged (`video_path`) o fallback `video_base64` y devuelve un archivo staged.
 #[tauri::command]
-fn list_cameras_native(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+async fn reverse_video_native(
+    app: tauri::AppHandle,
+    video_path: Option<String>,
+    video_base64: Option<String>,
+) -> Result<StagedFileResult, String> {
     let ffmpeg = resolve_ffmpeg_path(&app)
-        .ok_or_else(|| "FFmpeg no encontrado".to_string())?;
-    let out = spawn_hidden_cmd(&ffmpeg)
-        .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
-        .output()
-        .map_err(|e| format!("Error consultando cámaras: {e}"))?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let mut cams = Vec::new();
-    for line in stderr.lines() {
-        if line.contains("(video)") {
-            if let Some(start) = line.find('"') {
-                if let Some(end) = line[start + 1..].find('"') {
-                    let name = line[start + 1..start + 1 + end].trim().to_string();
-                    if !name.is_empty() && !cams.contains(&name) {
-                        cams.push(name);
+        .ok_or_else(|| "FFmpeg no está disponible en este equipo".to_string())?;
+    let caps = detect_capabilities(&app);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let pid = std::process::id();
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let job_dir = std::env::temp_dir().join(format!("monchi_rev_{pid}_{ts}"));
+        fs::create_dir_all(&job_dir).map_err(|e| format!("Error creando dir temporal: {e}"))?;
+
+        let (tmp_in, cleanup_in) = if let Some(p) = video_path.filter(|s| !s.trim().is_empty()) {
+            (PathBuf::from(p), false)
+        } else if let Some(b64) = video_base64.filter(|s| !s.trim().is_empty()) {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|e| format!("Vídeo inválido: {e}"))?;
+            let p = job_dir.join("in.mp4");
+            fs::write(&p, &bytes).map_err(|e| format!("Error preparando temporal: {e}"))?;
+            (p, true)
+        } else {
+            let _ = fs::remove_dir_all(&job_dir);
+            return Err("No se recibió archivo de vídeo para invertir".into());
+        };
+
+        let staged_dir = std::env::temp_dir().join("monchi_editor_staged");
+        let _ = fs::create_dir_all(&staged_dir);
+        let final_out = staged_dir.join(format!("rev_{pid}_{ts}.mp4"));
+
+        let dur_sec = probe_duration_sec(&ffmpeg, &tmp_in).unwrap_or(0.0);
+        let mut ok = false;
+
+        if dur_sec > 7.5 {
+            // Reversa por segmentos de 5s para mantener RAM < 450 MB incluso en 1080p de 60s
+            let seg_tpl = job_dir.join("seg_%03d.mp4");
+            let split_st = spawn_hidden_cmd(&ffmpeg)
+                .args([
+                    "-y",
+                    "-i",
+                    tmp_in.to_str().unwrap_or_default(),
+                    "-c",
+                    "copy",
+                    "-f",
+                    "segment",
+                    "-segment_time",
+                    "5",
+                    "-reset_timestamps",
+                    "1",
+                    seg_tpl.to_str().unwrap_or_default(),
+                ])
+                .status();
+
+            if matches!(split_st, Ok(s) if s.success()) {
+                let mut segs: Vec<PathBuf> = fs::read_dir(&job_dir)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|n| n.starts_with("seg_") && n.ends_with(".mp4"))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                segs.sort();
+
+                if !segs.is_empty() {
+                    let mut rev_segs: Vec<PathBuf> = Vec::with_capacity(segs.len());
+                    let mut all_ok = true;
+                    for (i, seg) in segs.iter().enumerate() {
+                        let dst = job_dir.join(format!("rseg_{:03}.mp4", i));
+                        if !reverse_single_segment(&ffmpeg, &caps.gpu_encoder, seg, &dst) {
+                            all_ok = false;
+                            break;
+                        }
+                        rev_segs.push(dst);
+                    }
+                    if all_ok {
+                        rev_segs.reverse();
+                        let list_path = job_dir.join("concat.txt");
+                        let list_body: String = rev_segs
+                            .iter()
+                            .map(|p| {
+                                let escaped = p.to_string_lossy().replace('\'', "'\\''");
+                                format!("file '{}'\n", escaped)
+                            })
+                            .collect();
+                        if fs::write(&list_path, list_body).is_ok() {
+                            let concat_st = spawn_hidden_cmd(&ffmpeg)
+                                .args([
+                                    "-y",
+                                    "-f",
+                                    "concat",
+                                    "-safe",
+                                    "0",
+                                    "-i",
+                                    list_path.to_str().unwrap_or_default(),
+                                    "-c",
+                                    "copy",
+                                    "-movflags",
+                                    "+faststart",
+                                    final_out.to_str().unwrap_or_default(),
+                                ])
+                                .status();
+                            ok = matches!(concat_st, Ok(s) if s.success()) && final_out.is_file();
+                        }
                     }
                 }
             }
         }
-    }
-    Ok(cams)
+
+        if !ok {
+            ok = reverse_single_segment(&ffmpeg, &caps.gpu_encoder, &tmp_in, &final_out);
+        }
+
+        if cleanup_in {
+            let _ = fs::remove_file(&tmp_in);
+        }
+        let _ = fs::remove_dir_all(&job_dir);
+
+        if !ok {
+            let _ = fs::remove_file(&final_out);
+            return Err("FFmpeg no pudo invertir el vídeo".to_string());
+        }
+
+        let size_bytes = fs::metadata(&final_out).map(|m| m.len()).unwrap_or(0);
+        Ok(StagedFileResult {
+            out_path: final_out.to_string_lossy().to_string(),
+            size_bytes,
+        })
+    })
+    .await
+    .map_err(|e| format!("Error interno en reversa de vídeo: {e}"))?
 }
 
 #[tauri::command]
-fn list_system_fonts() -> Vec<String> {
-    let mut fonts = std::collections::BTreeSet::new();
-    let mut dirs_to_scan = Vec::new();
-    #[cfg(windows)]
-    {
-        dirs_to_scan.push(PathBuf::from(r"C:\Windows\Fonts"));
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            dirs_to_scan.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
+async fn list_cameras_native(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let ffmpeg = resolve_ffmpeg_path(&app)
+        .ok_or_else(|| "FFmpeg no encontrado".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = spawn_hidden_cmd(&ffmpeg)
+            .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+            .output()
+            .map_err(|e| format!("Error consultando cámaras: {e}"))?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let mut cams = Vec::new();
+        for line in stderr.lines() {
+            if line.contains("(video)") {
+                if let Some(start) = line.find('"') {
+                    if let Some(end) = line[start + 1..].find('"') {
+                        let name = line[start + 1..start + 1 + end].trim().to_string();
+                        if !name.is_empty() && !cams.contains(&name) {
+                            cams.push(name);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(cams)
+    })
+    .await
+    .map_err(|e| format!("Error consultando cámaras: {e}"))?
+}
+
+fn read_opentype_family_name(path: &Path) -> Option<String> {
+    let data = fs::read(path).ok()?;
+    let face = ttf_parser::Face::parse(&data, 0).ok()?;
+    let mut fallback: Option<String> = None;
+    for name in face.names() {
+        let id = name.name_id;
+        if id != ttf_parser::name_id::TYPOGRAPHIC_FAMILY && id != ttf_parser::name_id::FAMILY {
+            continue;
+        }
+        if let Some(s) = name.to_string() {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed.starts_with('.') || trimmed.len() >= 64 {
+                continue;
+            }
+            if id == ttf_parser::name_id::TYPOGRAPHIC_FAMILY {
+                return Some(trimmed.to_string());
+            }
+            if fallback.is_none() {
+                fallback = Some(trimmed.to_string());
+            }
         }
     }
-    #[cfg(not(windows))]
-    {
-        dirs_to_scan.push(PathBuf::from("/usr/share/fonts"));
-    }
+    fallback
+}
 
-    for dir in dirs_to_scan {
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-                    let low = ext.to_lowercase();
-                    if low == "ttf" || low == "otf" || low == "ttc" {
-                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                            let clean = stem
-                                .replace('_', " ")
-                                .replace('-', " ")
-                                .trim()
-                                .to_string();
-                            if !clean.is_empty() && clean.len() < 48 {
-                                fonts.insert(clean);
+#[tauri::command]
+async fn list_system_fonts() -> Vec<String> {
+    if let Some(cached) = SYSTEM_FONTS_CACHE.get() {
+        return cached.clone();
+    }
+    let result = tauri::async_runtime::spawn_blocking(|| {
+        let mut fonts = std::collections::BTreeSet::new();
+        let mut dirs_to_scan = Vec::new();
+        #[cfg(windows)]
+        {
+            dirs_to_scan.push(PathBuf::from(r"C:\Windows\Fonts"));
+            if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                dirs_to_scan.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            dirs_to_scan.push(PathBuf::from("/usr/share/fonts"));
+        }
+
+        for dir in dirs_to_scan {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                        let low = ext.to_lowercase();
+                        if low == "ttf" || low == "otf" || low == "ttc" {
+                            if let Some(family) = read_opentype_family_name(&p) {
+                                fonts.insert(family);
+                            } else if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                                let clean = stem.replace('_', " ").replace('-', " ").trim().to_string();
+                                if !clean.is_empty() && clean.len() < 48 {
+                                    fonts.insert(clean);
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-    fonts.into_iter().take(180).collect()
+        fonts.into_iter().take(240).collect::<Vec<String>>()
+    })
+    .await
+    .unwrap_or_default();
+
+    let _ = SYSTEM_FONTS_CACHE.set(result.clone());
+    result
 }
 
 /// Encuentra la posición del siguiente start-code Annex-B (00 00 00 01) en `buf` a partir de `from`.
@@ -850,111 +1065,183 @@ fn stop_live_datamosh_native() {
     live_mosh().stop();
 }
 
-#[tauri::command]
-fn save_mp4_native(
-    app: tauri::AppHandle,
-    mp4_base64: String,
-    suggested_name: String,
+fn write_or_reencode_mp4(
+    app: &tauri::AppHandle,
+    src_path: &Path,
+    dest: &Path,
     reencode_gpu: bool,
 ) -> Result<String, String> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(mp4_base64.trim())
-        .map_err(|e| format!("Datos MP4 inválidos: {e}"))?;
-
-    let default_dir = dirs::video_dir()
-        .or_else(dirs::download_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let safe_name = if suggested_name.to_lowercase().ends_with(".mp4") {
-        suggested_name
-    } else {
-        format!("{suggested_name}.mp4")
-    };
-
-    let dest = rfd::FileDialog::new()
-        .set_title("Guardar vídeo MP4")
-        .set_directory(&default_dir)
-        .set_file_name(&safe_name)
-        .add_filter("Vídeo MP4", &["mp4"])
-        .save_file()
-        .ok_or_else(|| "Guardado cancelado".to_string())?;
-
-    if !reencode_gpu {
-        fs::write(&dest, &bytes).map_err(|e| format!("No se pudo escribir el MP4: {e}"))?;
-        return Ok(dest.to_string_lossy().to_string());
-    }
-
-    if let Some(ffmpeg) = resolve_ffmpeg_path(&app) {
-        let caps = detect_capabilities(&app);
-        let tmp_in = std::env::temp_dir().join(format!("monchi_in_{}.mp4", std::process::id()));
-        fs::write(&tmp_in, &bytes).map_err(|e| format!("No se pudo preparar temporal: {e}"))?;
-
-        let status = spawn_hidden_cmd(&ffmpeg)
-            .args([
-                "-y",
-                "-i",
-                tmp_in.to_str().unwrap_or_default(),
-                "-c:v",
-                &caps.gpu_encoder,
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-ac",
-                "2",
-                "-ar",
-                "48000",
-                "-movflags",
-                "+faststart",
-                dest.to_str().unwrap_or_default(),
-            ])
-            .status();
-        let _ = fs::remove_file(&tmp_in);
-
-        if matches!(status, Ok(s) if s.success()) {
-            return Ok(dest.to_string_lossy().to_string());
+    if reencode_gpu {
+        if let Some(ffmpeg) = resolve_ffmpeg_path(app) {
+            let caps = detect_capabilities(app);
+            let status = spawn_hidden_cmd(&ffmpeg)
+                .args([
+                    "-y",
+                    "-i",
+                    src_path.to_str().unwrap_or_default(),
+                    "-c:v",
+                    &caps.gpu_encoder,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-ac",
+                    "2",
+                    "-ar",
+                    "48000",
+                    "-movflags",
+                    "+faststart",
+                    dest.to_str().unwrap_or_default(),
+                ])
+                .status();
+            if matches!(status, Ok(s) if s.success()) && dest.is_file() {
+                return Ok(dest.to_string_lossy().to_string());
+            }
         }
     }
-
-    fs::write(&dest, &bytes).map_err(|e| format!("No se pudo escribir el MP4: {e}"))?;
+    fs::copy(src_path, dest).map_err(|e| format!("No se pudo escribir el MP4: {e}"))?;
     Ok(dest.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-fn save_monchi_project(suggested_name: String, json_content: String) -> Result<String, String> {
-    let default_dir = dirs::document_dir()
-        .or_else(dirs::download_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let safe_name = if suggested_name.to_lowercase().ends_with(".monchi") {
-        suggested_name
-    } else {
-        format!("{suggested_name}.monchi")
-    };
-    let dest = rfd::FileDialog::new()
-        .set_title("Guardar proyecto .monchi")
-        .set_directory(&default_dir)
-        .set_file_name(&safe_name)
-        .add_filter("Proyecto Monchi Editor", &["monchi", "json"])
-        .save_file()
-        .ok_or_else(|| "Guardado cancelado".to_string())?;
-    fs::write(&dest, json_content.as_bytes()).map_err(|e| format!("No se pudo guardar: {e}"))?;
-    Ok(dest.to_string_lossy().to_string())
+async fn save_mp4_native(
+    app: tauri::AppHandle,
+    mp4_path: Option<String>,
+    mp4_base64: Option<String>,
+    suggested_name: String,
+    reencode_gpu: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let default_dir = dirs::video_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let safe_name = if suggested_name.to_lowercase().ends_with(".mp4") {
+            suggested_name
+        } else {
+            format!("{suggested_name}.mp4")
+        };
+
+        let dest = rfd::FileDialog::new()
+            .set_title("Guardar vídeo MP4")
+            .set_directory(&default_dir)
+            .set_file_name(&safe_name)
+            .add_filter("Vídeo MP4", &["mp4"])
+            .save_file()
+            .ok_or_else(|| "Guardado cancelado".to_string())?;
+
+        let (src_path, cleanup_src) = if let Some(p) = mp4_path.filter(|s| !s.trim().is_empty()) {
+            (PathBuf::from(p), false)
+        } else if let Some(b64) = mp4_base64.filter(|s| !s.trim().is_empty()) {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|e| format!("Datos MP4 inválidos: {e}"))?;
+            let tmp_in = std::env::temp_dir().join(format!("monchi_save_{}.mp4", std::process::id()));
+            fs::write(&tmp_in, &bytes).map_err(|e| format!("No se pudo preparar temporal: {e}"))?;
+            (tmp_in, true)
+        } else {
+            return Err("No se recibió archivo MP4 para guardar".into());
+        };
+
+        let res = write_or_reencode_mp4(&app, &src_path, &dest, reencode_gpu);
+        if cleanup_src {
+            let _ = fs::remove_file(&src_path);
+        }
+        res
+    })
+    .await
+    .map_err(|e| format!("Error guardando MP4: {e}"))?
+}
+
+#[tauri::command]
+async fn pick_export_folder_native() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let default_dir = dirs::video_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let dir = rfd::FileDialog::new()
+            .set_title("Elegir carpeta para guardar los visuales")
+            .set_directory(&default_dir)
+            .pick_folder()
+            .ok_or_else(|| "Selección de carpeta cancelada".to_string())?;
+        Ok(dir.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Error abriendo selector de carpeta: {e}"))?
+}
+
+#[tauri::command]
+async fn save_mp4_to_folder_native(
+    app: tauri::AppHandle,
+    mp4_path: String,
+    folder_path: String,
+    file_name: String,
+    reencode_gpu: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe_base: String = file_name
+            .chars()
+            .map(|c| match c {
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+                _ => c,
+            })
+            .collect();
+        let safe_name = if safe_base.to_lowercase().ends_with(".mp4") {
+            safe_base
+        } else {
+            format!("{safe_base}.mp4")
+        };
+        let dest = PathBuf::from(&folder_path).join(safe_name);
+        write_or_reencode_mp4(&app, Path::new(&mp4_path), &dest, reencode_gpu)
+    })
+    .await
+    .map_err(|e| format!("Error guardando MP4 en carpeta: {e}"))?
+}
+
+#[tauri::command]
+async fn save_monchi_project(suggested_name: String, json_content: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let default_dir = dirs::document_dir()
+            .or_else(dirs::download_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let safe_name = if suggested_name.to_lowercase().ends_with(".monchi") {
+            suggested_name
+        } else {
+            format!("{suggested_name}.monchi")
+        };
+        let dest = rfd::FileDialog::new()
+            .set_title("Guardar proyecto .monchi")
+            .set_directory(&default_dir)
+            .set_file_name(&safe_name)
+            .add_filter("Proyecto Monchi Editor", &["monchi", "json"])
+            .save_file()
+            .ok_or_else(|| "Guardado cancelado".to_string())?;
+        fs::write(&dest, json_content.as_bytes()).map_err(|e| format!("No se pudo guardar: {e}"))?;
+        Ok(dest.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Error guardando proyecto: {e}"))?
 }
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
+    let clean = url.trim();
+    if !clean.starts_with("https://") && !clean.starts_with("http://") {
+        return Err("Solo se permiten enlaces http:// o https://".into());
+    }
     #[cfg(windows)]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", &url])
+        // rundll32 evita interpretación de & y metacaracteres de cmd.exe
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", clean])
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(not(windows))]
     {
         Command::new("xdg-open")
-            .arg(&url)
+            .arg(clean)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -983,6 +1270,7 @@ fn resolve_bundled_bin(app: &tauri::AppHandle, win_name: &str, unix_name: &str) 
 #[derive(Debug, Clone, Serialize)]
 struct YoutubeDownloadResult {
     filename: String,
+    out_path: Option<String>,
     mp4_base64: String,
     size_bytes: u64,
 }
@@ -990,7 +1278,8 @@ struct YoutubeDownloadResult {
 #[tauri::command]
 async fn compute_depth_native(
     app: tauri::AppHandle,
-    input_base64: String,
+    input_path: Option<String>,
+    input_base64: Option<String>,
     kind: String,
     fps: Option<u32>,
     duration_sec: Option<f32>,
@@ -1003,7 +1292,8 @@ async fn compute_depth_native(
             &app,
             &ffmpeg,
             spawn_hidden_cmd,
-            &input_base64,
+            input_path.as_deref(),
+            input_base64.as_deref(),
             &kind,
             safe_fps,
             duration_sec,
@@ -1107,14 +1397,21 @@ async fn download_youtube_mp4_native(
             .unwrap_or("youtube_1080p.mp4")
             .to_string();
 
-        let bytes = fs::read(&file_path)
-            .map_err(|e| format!("No se pudo leer el MP4 descargado: {}", e))?;
-        let size_bytes = bytes.len() as u64;
+        // Mover a monchi_editor_staged para leer en chunks de 3MB sin picos de RAM Base64
+        let staged_dir = std::env::temp_dir().join("monchi_editor_staged");
+        let _ = fs::create_dir_all(&staged_dir);
+        let staged_path = staged_dir.join(format!("yt_{}.mp4", ts));
+        let size_bytes = fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+        if fs::rename(&file_path, &staged_path).is_err() {
+            fs::copy(&file_path, &staged_path)
+                .map_err(|e| format!("No se pudo preparar MP4 descargado: {}", e))?;
+        }
         let _ = fs::remove_dir_all(&job_dir);
 
         Ok(YoutubeDownloadResult {
             filename,
-            mp4_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+            out_path: Some(staged_path.to_string_lossy().to_string()),
+            mp4_base64: String::new(),
             size_bytes,
         })
     })
@@ -1470,8 +1767,46 @@ async fn datamosh_studio_native(
     .map_err(|e| format!("Error interno en Datamosh Studio: {}", e))?
 }
 
+/// Limpia en segundo plano carpetas y archivos temporales huérfanos con más de 24 h de antigüedad.
+fn cleanup_stale_temp_files() {
+    thread::spawn(|| {
+        let tmp = std::env::temp_dir();
+        let cutoff = std::time::Duration::from_secs(24 * 3600);
+        let Ok(entries) = fs::read_dir(&tmp) else {
+            return;
+        };
+        for ent in entries.flatten() {
+            let p = ent.path();
+            let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let is_ours = name.starts_with("monchi_mosh_")
+                || name.starts_with("monchi_rev_")
+                || name.starts_with("monchi_editor_")
+                || name.starts_with("monchi_save_");
+            if !is_ours {
+                continue;
+            }
+            if let Ok(meta) = fs::metadata(&p) {
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(age) = modified.elapsed() {
+                        if age > cutoff {
+                            if p.is_dir() {
+                                let _ = fs::remove_dir_all(&p);
+                            } else {
+                                let _ = fs::remove_file(&p);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
 fn main() {
-    tauri::Builder::default()
+    cleanup_stale_temp_files();
+    let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_desktop_capabilities,
             check_for_updates,
@@ -1491,9 +1826,20 @@ fn main() {
             clean_live_datamosh_native,
             stop_live_datamosh_native,
             save_mp4_native,
+            pick_export_folder_native,
+            save_mp4_to_folder_native,
             save_monchi_project,
             open_external_url,
         ])
-        .run(tauri::generate_context!())
-        .expect("Error arrancando Monchi Editor");
+        .build(tauri::generate_context!())
+        .expect("Error construyendo Monchi Editor");
+
+    app.run(|_app_handle, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+        ) {
+            live_mosh().stop();
+        }
+    });
 }

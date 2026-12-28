@@ -1,6 +1,9 @@
 {
-  "version": "1.4.9",
+  "version": "1.5.0",
   "changes": [
-    "Eliminada la pantalla/bloques verdes en los efectos del Estudio de Datamosh: corregido el divisor de paquetes VOP para no truncar P-frames válidos, normalización obligatoria yuv420p (evita desajuste con vídeos HDR de iPhone), -ec favor_inter al decodificar y recorte anti-saturación YUV"
+    "Nuevo flujo estilo CapCut: inspector en 3 pestañas (Básico, Velocidad, Color), curvas de velocidad, modos de fusión, keyframes de transformación con easing, controles de pista (bloquear/ocultar/silenciar), menú contextual con clic derecho, marcadores de golpe (M), rango I/O, congelar fotograma, extraer audio, J/K/L y guía de atajos (?)",
+    "Datamosh Studio y Live corregidos: overflow truncate en FFglitch, filtro YUV anti-pantalla-verde real, -shortest en remux y respeto del punto de corte",
+    "Rendimiento y RAM en Windows: transferencia por archivos temporales (sin picos Base64), reversa por segmentos de 5s, eventos de progreso Tauri activados, guardado nativo de MP4 y exportación de lotes a carpeta",
+    "Arreglos globales del editor: audio AAC verificado en iOS 26 y 4K H.264, -75% RAM en mapas de profundidad, clonado automático de vídeos en pistas solapadas, nombres reales de fuentes del sistema y sesión resiliente ante arranque en frío de Render"
   ]
 }

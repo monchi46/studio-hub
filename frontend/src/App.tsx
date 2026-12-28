@@ -6,14 +6,16 @@ import { ThemeProvider } from "./core/ThemeContext";
 import { AuthModal } from "./core/LoginView";
 import { ShellLayout } from "./core/ShellLayout";
 import { AlertBanner, CatMascot, Skeleton } from "./core/ui";
-import { fetchBeatProjects, fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
+import { ApiError, fetchBeatProjects, fetchCurrentUser, getToken, pingBackendHealth, setToken } from "./lib/api";
 import type { BackendStatus, User } from "./lib/types";
 import { HubSelector } from "./pages/HubSelector";
 import { PrivacyPage, TermsPage } from "./pages/LegalPages";
 import { WelcomePage } from "./pages/WelcomePage";
-import { DesktopEditorBar } from "./apps/editor/DesktopEditorBar";
 import { isMonchiEditorDesktop } from "./apps/editor/desktopBridge";
 
+const DesktopEditorBar = lazy(() =>
+  import("./apps/editor/DesktopEditorBar").then((m) => ({ default: m.DesktopEditorBar }))
+);
 const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
 const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
@@ -79,14 +81,20 @@ function BootLoadingScreen({ sessionCheck = false }: { sessionCheck?: boolean })
   );
 }
 
-class RouteErrorBoundary extends Component<
-  { children: ReactNode },
+class RouteErrorBoundaryInner extends Component<
+  { children: ReactNode; resetKey?: string },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string }) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
   }
 
   render() {
@@ -99,11 +107,39 @@ class RouteErrorBoundary extends Component<
               Error al renderizar la vista: {this.state.error.message}
             </AlertBanner>
           </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => this.setState({ error: null })}
+              className="rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-black hover:bg-[#e5e5ea]"
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ error: null });
+                window.location.assign("/");
+              }}
+              className="rounded-full border border-white/15 bg-[#262626] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#323232]"
+            >
+              Volver al inicio
+            </button>
+          </div>
         </main>
       );
     }
     return this.props.children;
   }
+}
+
+function RouteErrorBoundary({ children }: { children: ReactNode }) {
+  const { pathname, key } = useLocation();
+  return (
+    <RouteErrorBoundaryInner resetKey={`${pathname}:${key}`}>
+      {children}
+    </RouteErrorBoundaryInner>
+  );
 }
 
 function getAppSection(pathname: string): string {
@@ -206,10 +242,42 @@ export function App() {
       setAuthChecking(false);
       return;
     }
-    fetchCurrentUser()
-      .then((u) => setUser(u))
-      .catch(() => setToken(null))
-      .finally(() => setAuthChecking(false));
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const verifySession = async (attempt: number) => {
+      if (cancelled) return;
+      try {
+        const u = await fetchCurrentUser();
+        if (!cancelled) {
+          setUser(u);
+          setAuthChecking(false);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const isUnauthorized = err instanceof ApiError && err.status === 401;
+        if (isUnauthorized) {
+          setToken(null);
+          setUser(null);
+          setAuthChecking(false);
+          return;
+        }
+        // Error transitorio (Render despertando 502/503/504 o corte de red):
+        // mantener el JWT y reintentar con backoff sin expulsar al usuario.
+        if (attempt < 7) {
+          const delayMs = Math.min(2500 * attempt, 8000);
+          retryTimer = setTimeout(() => void verifySession(attempt + 1), delayMs);
+        } else {
+          setAuthChecking(false);
+        }
+      }
+    };
+
+    void verifySession(1);
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, []);
 
   // Prefetch en idle: al entrar en Beats el chunk y los proyectos ya
@@ -269,18 +337,27 @@ export function App() {
       <ThemeProvider>
         <BrowserRouter>
           <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#1a1a1a] text-white">
-            <DesktopEditorBar
-              user={user}
-              backendStatus={backendStatus}
-              onOpenAuth={() => setAuthModalOpen(true)}
-              onLogout={handleLogout}
-            />
+            <Suspense fallback={<div className="h-9 shrink-0 border-b border-white/[0.08] bg-[#141414]" />}>
+              <DesktopEditorBar
+                user={user}
+                backendStatus={backendStatus}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onLogout={handleLogout}
+              />
+            </Suspense>
             <div className="relative min-h-0 flex-1 overflow-y-auto">
               <RouteErrorBoundary>
                 <Suspense fallback={<RouteSkeleton />}>
                   <Routes>
                     <Route path="/editor" element={<EditorProjectsPage />} />
-                    <Route path="/editor/:projectId" element={<EditorWorkspacePage />} />
+                    <Route
+                      path="/editor/:projectId"
+                      element={
+                        <EditorWorkspacePage
+                          userInstagramHandle={user?.instagram_handle ?? undefined}
+                        />
+                      }
+                    />
                     <Route path="*" element={<Navigate to="/editor" replace />} />
                   </Routes>
                 </Suspense>
@@ -445,7 +522,10 @@ export function App() {
           <Route path="/editor" element={renderProtected(<EditorProjectsPage />, "editor")} />
           <Route
             path="/editor/:projectId"
-            element={renderProtected(<EditorWorkspacePage />, "editor")}
+            element={renderProtected(
+              <EditorWorkspacePage userInstagramHandle={user?.instagram_handle ?? undefined} />,
+              "editor"
+            )}
           />
           <Route path="/yt-to-mp3" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />

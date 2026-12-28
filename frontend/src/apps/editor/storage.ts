@@ -20,8 +20,25 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_BLOBS);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("No se pudo abrir IndexedDB"));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error ?? new Error("No se pudo abrir IndexedDB"));
+    };
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new Error("IndexedDB bloqueada por otra pestaña"));
+    };
   });
   return dbPromise;
 }

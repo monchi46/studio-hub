@@ -263,6 +263,11 @@ export async function runRealDatamoshWeb(
   const codec = await pickBaselineCodec(w, h);
   opts.onProgress?.(6, "Codificando Clip A a paquetes H.264 sin B-frames…");
 
+  const cutStartA =
+    opts.mode === "cut" && !opts.isImageA
+      ? Math.max(0, (opts.atSec ?? 1.5) - 1.5)
+      : 0;
+
   const resA = await encodeSourceToPackets({
     blob: opts.blobA,
     isImage: Boolean(opts.isImageA),
@@ -270,7 +275,8 @@ export async function runRealDatamoshWeb(
     width: w,
     height: h,
     fps,
-    maxSec: opts.mode === "cut" ? 2.5 : 8,
+    maxSec: opts.mode === "cut" ? Math.max(1.0, Math.min(3.0, (opts.atSec ?? 1.5) - cutStartA || 2.0)) : 8,
+    startSec: cutStartA,
     onStep: (f) => opts.onProgress?.(6 + Math.round(f * 28), "Codificando paquetes de Clip A…"),
     signal: opts.signal,
   });
@@ -315,7 +321,7 @@ export async function runRealDatamoshWeb(
       let addedB = 0;
       for (let i = 0; i < pktsB.length && addedB < maxBFrames; i++) {
         if (pktsB[i].type !== "delta") continue;
-        const reps = i <= 6 && repeatFactor > 1 ? Math.min(6, repeatFactor) : 1;
+        const reps = i <= 6 && repeatFactor > 1 ? Math.min(4, repeatFactor) : 1;
         for (let r = 0; r < reps && addedB < maxBFrames; r++) {
           moshedSeq.push(pktsB[i]);
           addedB++;
@@ -334,7 +340,7 @@ export async function runRealDatamoshWeb(
       if (pktsA[i].type !== "delta") continue;
       moshedSeq.push(pktsA[i]);
       if (i % framesPerPulse === 0 || (i > 1 && i % framesPerPulse === 1)) {
-        for (let r = 0; r < Math.min(8, repeatFactor); r++) moshedSeq.push(pktsA[i]);
+        for (let r = 0; r < Math.min(6, repeatFactor); r++) moshedSeq.push(pktsA[i]);
       }
     }
   } else {
@@ -344,7 +350,7 @@ export async function runRealDatamoshWeb(
       1,
       Math.min(Math.max(1, pktsA.length - 2), Math.round((opts.atSec ?? 0.5) * fps))
     );
-    const stretchFrames = Math.max(8, Math.min(180, Math.round((opts.durationSec ?? 1.5) * fps)));
+    const stretchFrames = Math.max(8, Math.min(120, Math.round((opts.durationSec ?? 1.5) * fps)));
 
     for (let i = 0; i < pktsA.length; i++) {
       if (i === 0) {
@@ -357,13 +363,13 @@ export async function runRealDatamoshWeb(
         for (let r = 0; r < stretchFrames; r++) moshedSeq.push(pktsA[i]);
       } else if (subtype === "echo" && i === atFrame) {
         const winEnd = Math.min(pktsA.length, atFrame + 6);
-        for (let r = 0; r < Math.min(10, repeatFactor); r++) {
+        for (let r = 0; r < Math.min(8, repeatFactor); r++) {
           for (let j = atFrame; j < winEnd; j++) {
             if (pktsA[j].type === "delta") moshedSeq.push(pktsA[j]);
           }
         }
       } else if (subtype === "bloom" && i >= atFrame && i < atFrame + 3) {
-        for (let r = 0; r < Math.min(14, repeatFactor); r++) moshedSeq.push(pktsA[i]);
+        for (let r = 0; r < Math.min(10, repeatFactor); r++) moshedSeq.push(pktsA[i]);
       }
     }
   }
@@ -390,6 +396,7 @@ export async function runRealDatamoshWeb(
 
   let bakeErr: Error | null = null;
   let outFrameIndex = 0;
+  let hasDrawnAnyFrame = false;
 
   const reEncoder = new VideoEncoder({
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
@@ -405,25 +412,29 @@ export async function runRealDatamoshWeb(
     framerate: fps,
   });
 
-  const decoder = new VideoDecoder({
-    output: (vf) => {
-      try {
-        bakeCtx.drawImage(vf, 0, 0, w, h);
-        const cleanVf = new VideoFrame(bakeCanvas, {
-          timestamp: outFrameIndex * frameDurUs,
-          duration: frameDurUs,
-        });
-        reEncoder.encode(cleanVf, { keyFrame: outFrameIndex % (fps * 2) === 0 });
-        cleanVf.close();
-        outFrameIndex++;
-      } finally {
-        vf.close();
-      }
-    },
-    error: (err) => {
-      console.warn("[RealDatamoshWeb] decoder warning:", err);
-    },
-  });
+  const makeDecoder = () =>
+    new VideoDecoder({
+      output: (vf) => {
+        try {
+          bakeCtx.drawImage(vf, 0, 0, w, h);
+          hasDrawnAnyFrame = true;
+          const cleanVf = new VideoFrame(bakeCanvas, {
+            timestamp: outFrameIndex * frameDurUs,
+            duration: frameDurUs,
+          });
+          reEncoder.encode(cleanVf, { keyFrame: outFrameIndex % (fps * 2) === 0 });
+          cleanVf.close();
+          outFrameIndex++;
+        } finally {
+          vf.close();
+        }
+      },
+      error: (err) => {
+        console.warn("[RealDatamoshWeb] decoder warning:", err);
+      },
+    });
+
+  let decoder = makeDecoder();
 
   try {
     decoder.configure(resA.decoderConfig);
@@ -431,17 +442,61 @@ export async function runRealDatamoshWeb(
     for (let i = 0; i < total; i++) {
       if (opts.signal?.aborted) throw new DOMException("Cancelado", "AbortError");
       if (bakeErr) throw bakeErr;
-      if (decoder.state !== "configured") break;
+
+      // Recuperación automática si un decodificador H.264 estricto cierra tras repetir P-frames
+      if (decoder.state !== "configured") {
+        if (hasDrawnAnyFrame) {
+          // Mantener continuidad del último frame decodificado sin truncar el MP4
+          const holdVf = new VideoFrame(bakeCanvas, {
+            timestamp: outFrameIndex * frameDurUs,
+            duration: frameDurUs,
+          });
+          reEncoder.encode(holdVf, { keyFrame: outFrameIndex % (fps * 2) === 0 });
+          holdVf.close();
+          outFrameIndex++;
+          continue;
+        }
+        try {
+          decoder.close();
+        } catch {
+          /* ignore */
+        }
+        decoder = makeDecoder();
+        decoder.configure(resA.decoderConfig);
+        if (pktsA[0]) {
+          decoder.decode(
+            new EncodedVideoChunk({
+              type: "key",
+              timestamp: i * frameDurUs,
+              duration: frameDurUs,
+              data: pktsA[0].data,
+            })
+          );
+        }
+        continue;
+      }
 
       const pkt = moshedSeq[i];
-      decoder.decode(
-        new EncodedVideoChunk({
-          type: pkt.type,
-          timestamp: i * frameDurUs,
-          duration: frameDurUs,
-          data: pkt.data,
-        })
-      );
+      try {
+        decoder.decode(
+          new EncodedVideoChunk({
+            type: pkt.type,
+            timestamp: i * frameDurUs,
+            duration: frameDurUs,
+            data: pkt.data,
+          })
+        );
+      } catch {
+        if (hasDrawnAnyFrame) {
+          const holdVf = new VideoFrame(bakeCanvas, {
+            timestamp: outFrameIndex * frameDurUs,
+            duration: frameDurUs,
+          });
+          reEncoder.encode(holdVf, { keyFrame: outFrameIndex % (fps * 2) === 0 });
+          holdVf.close();
+          outFrameIndex++;
+        }
+      }
 
       while (decoder.decodeQueueSize >= 8 || reEncoder.encodeQueueSize >= 6) {
         if (bakeErr) throw bakeErr;

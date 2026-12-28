@@ -60,6 +60,15 @@ async function apiFetch<T>(
   }
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function apiFetchInner<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(init.headers);
@@ -92,7 +101,7 @@ async function apiFetchInner<T>(path: string, init: RequestInit = {}): Promise<T
           window.dispatchEvent(new CustomEvent("studiohub:unauthorized"));
         }
         const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
-        throw new Error(errBody.detail || `Error HTTP ${resp.status}`);
+        throw new ApiError(errBody.detail || `Error HTTP ${resp.status}`, resp.status);
       }
       return (await resp.json()) as T;
     } catch (err) {
@@ -103,7 +112,7 @@ async function apiFetchInner<T>(path: string, init: RequestInit = {}): Promise<T
       throw err;
     }
   }
-  throw new Error("No se pudo conectar con el servidor");
+  throw new ApiError("No se pudo conectar con el servidor", 0);
 }
 
 /**

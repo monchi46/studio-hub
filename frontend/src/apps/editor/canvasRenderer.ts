@@ -1,6 +1,10 @@
 import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { MASCOT_SRC, type MascotVariant } from "../../core/ui/CatMascot";
-import { applyTimelineDatamosh, captureTimelineReferenceFrame } from "./datamoshEngine";
+import {
+  applyTimelineDatamosh,
+  captureTimelineReferenceFrame,
+  clearTimelineDatamoshCaches,
+} from "./timelineDatamosh";
 import {
   applyGrossClipEffect,
   applySlitScanEffect,
@@ -19,6 +23,9 @@ import {
 } from "./trackingEngine";
 import {
   evalEffectKeyframes,
+  evalSpeedCurveProgress,
+  evalTransformKeyframes,
+  getClipLane,
   type BeatOverlayMeta,
   type EditorProject,
   type EffectKind,
@@ -28,6 +35,8 @@ import {
 export interface LoadedVisualSources {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
+  /** Elementos <video> clonados por clipId cuando 2 clips superpuestos comparten el mismo mediaId */
+  clipVideos?: Map<string, HTMLVideoElement>;
   /** Decoded animated GIF frames keyed by mediaId (for Person Mask & animated overlays) */
   gifStrips?: Map<string, DecodedGifStrip>;
   /** Reversed frame strips keyed by mediaId: array of canvases ordered from end->start */
@@ -36,12 +45,13 @@ export interface LoadedVisualSources {
   trackingData?: Map<string, ClipTrackingData>;
   /** Precomputed Pixel persona segmentation masks keyed by mediaId */
   personMasks?: Map<string, PrecomputedMaskStrip>;
-  /** Precomputed Depth Anything V2 float32 maps keyed by mediaId */
+  /** Precomputed Depth Anything V2 u8 maps keyed by mediaId */
   depthMaps?: Map<string, PrecomputedDepthStrip>;
 }
 
 /** Caché del último fotograma válido por mediaId para que el scrubbing NUNCA parpadee a negro */
 const lastValidFrameCache = new Map<string, HTMLCanvasElement>();
+const lastCachedVideoTime = new WeakMap<HTMLVideoElement, number>();
 
 // Canvases reutilizables para evitar crear 2-4 canvases nuevos por fotograma (fuga de RAM)
 let moshOrigCanvas: HTMLCanvasElement | null = null;
@@ -75,10 +85,15 @@ export function clearCanvasRendererCaches(): void {
       c.height = 1;
     }
   }
+  clearTimelineDatamoshCaches();
 }
 
 function cacheVideoFrame(mediaId: string, vid: HTMLVideoElement): HTMLCanvasElement {
   let c = lastValidFrameCache.get(mediaId);
+  const lastT = lastCachedVideoTime.get(vid);
+  if (c && lastT !== undefined && Math.abs(vid.currentTime - lastT) < 0.008) {
+    return c;
+  }
   const w = Math.min(640, vid.videoWidth || 480);
   const h = Math.max(1, Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * w));
   if (!c) {
@@ -90,7 +105,10 @@ function cacheVideoFrame(mediaId: string, vid: HTMLVideoElement): HTMLCanvasElem
     c.height = h;
   }
   const cctx = c.getContext("2d");
-  if (cctx) cctx.drawImage(vid, 0, 0, w, h);
+  if (cctx) {
+    cctx.drawImage(vid, 0, 0, w, h);
+    lastCachedVideoTime.set(vid, vid.currentTime);
+  }
   return c;
 }
 
@@ -364,6 +382,20 @@ function drawWaveformOverlay(
   ctx.restore();
 }
 
+function computeClipSourceTime(clip: TimelineClip, timeSec: number): number {
+  const rel = Math.max(0, Math.min(clip.duration, timeSec - clip.start));
+  if (clip.isFreezeFrame) {
+    return Math.max(0, Math.min(clip.sourceDuration, clip.trimStart));
+  }
+  const u = clip.duration > 0.001 ? rel / clip.duration : 0;
+  const curved = evalSpeedCurveProgress(clip.speedCurve, u);
+  const rawSrcT = clip.trimStart + curved * clip.duration * (clip.speed || 1);
+  if (clip.reversed) {
+    return Math.max(0, Math.min(clip.sourceDuration, clip.sourceDuration - rawSrcT));
+  }
+  return Math.max(0, Math.min(clip.sourceDuration, rawSrcT));
+}
+
 function applyPostEffectFromClip(
   ctx: CanvasRenderingContext2D,
   clip: TimelineClip,
@@ -372,9 +404,11 @@ function applyPostEffectFromClip(
   timeSec: number,
   rel: number,
   drawRect: { dx: number; dy: number; dw: number; dh: number },
-  baseMediaId?: string
+  baseMediaId?: string,
+  baseSrcTimeSec?: number
 ): void {
   const { intensity, paramB } = evalEffectKeyframes(clip, rel);
+  const maskTimeSec = baseSrcTimeSec ?? timeSec;
 
   // Filtros de color cuando viene de un bloque de la pista de Efectos
   if (clip.track === "effect") {
@@ -430,7 +464,7 @@ function applyPostEffectFromClip(
             ? mStrip.frames[
                 Math.min(
                   mStrip.frames.length - 1,
-                  Math.max(0, Math.round((timeSec / Math.max(0.01, mStrip.duration)) * (mStrip.frames.length - 1)))
+                  Math.max(0, Math.round((maskTimeSec / Math.max(0.01, mStrip.duration)) * (mStrip.frames.length - 1)))
                 )
               ]
             : null;
@@ -479,7 +513,6 @@ function applyPostEffectFromClip(
   }
 
   if (clip.effect === "gross-clip") {
-    // Compatibilidad con clips viejos que solo tenían grossClipMode
     let timeSlot = clip.grossTimeSlot;
     let gateSlot = clip.grossGateSlot;
     if (!timeSlot && !gateSlot) {
@@ -522,7 +555,7 @@ function applyPostEffectFromClip(
   if (clip.effect === "pixel-person" && sources.personMasks && baseMediaId) {
     const mStrip = sources.personMasks.get(baseMediaId);
     if (mStrip) {
-      drawPixelPersonOverlay(ctx, mStrip, timeSec, timeSec, project.bpm || 140, drawRect, {
+      drawPixelPersonOverlay(ctx, mStrip, maskTimeSec, timeSec, project.bpm || 140, drawRect, {
         maxIntensity: intensity,
         beatPulse: clip.effectVariant !== false,
         tightness: paramB,
@@ -534,7 +567,7 @@ function applyPostEffectFromClip(
     const mStrip = sources.personMasks.get(baseMediaId);
     if (mStrip) {
       const fillMediaId = clip.personMaskMediaId;
-      drawPersonMaskOverlay(ctx, mStrip, timeSec, timeSec, drawRect, {
+      drawPersonMaskOverlay(ctx, mStrip, maskTimeSec, timeSec, drawRect, {
         fillKind: clip.personMaskFill ?? "tv-static",
         color: clip.personMaskColor || "#f5c518",
         tightness: paramB,
@@ -551,7 +584,7 @@ function applyPostEffectFromClip(
   if (clip.effect === "depth" && sources.depthMaps && baseMediaId) {
     const dStrip = sources.depthMaps.get(baseMediaId);
     if (dStrip) {
-      drawDepthOverlay(ctx, dStrip, timeSec, drawRect, {
+      drawDepthOverlay(ctx, dStrip, maskTimeSec, drawRect, {
         contrast: intensity,
         nearBoost: paramB,
         invert: Boolean(clip.effectVariant),
@@ -562,7 +595,7 @@ function applyPostEffectFromClip(
   if (clip.effect === "tracking") {
     const precomp = baseMediaId ? sources.trackingData?.get(baseMediaId) : undefined;
     if (precomp && !clip.trackingMode && !clip.trackingInside) {
-      drawTrackingOverlay(ctx, precomp, timeSec, drawRect, {
+      drawTrackingOverlay(ctx, precomp, maskTimeSec, drawRect, {
         sensitivity: clip.trackingSensitivity,
         maxBoxes: clip.trackingMaxBoxes,
         minSize: clip.trackingMinSize,
@@ -601,33 +634,62 @@ export function renderEditorFrame(
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, w, h);
 
-  // Todas las capas de vídeo/foto activas en `timeSec`, ordenadas de V1 (0) hacia arriba (V2, V3...)
-  let activeVisualClips = project.clips
-    .filter(
-      (c) => c.track === "video" && timeSec >= c.start && timeSec < c.start + c.duration
-    )
-    .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0));
+  const hiddenLanes = project.hiddenLanes?.length ? new Set(project.hiddenLanes) : null;
 
-  if (activeVisualClips.length === 0) {
-    activeVisualClips = project.clips
-      .filter(
-        (c) =>
-          c.track === "video" &&
-          timeSec >= c.start &&
-          Math.abs(timeSec - (c.start + c.duration)) <= 0.06
-      )
-      .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0));
+  // Un solo recorrido por project.clips respetando clips desactivados y canales ocultos
+  const activeVisualClips: TimelineClip[] = [];
+  const endEdgeVisualClips: TimelineClip[] = [];
+  const activeEffectClips: TimelineClip[] = [];
+  const textClips: TimelineClip[] = [];
+  let hasActiveDatamoshEffect = false;
+  let hasAnyDatamoshInProject = false;
+
+  for (let i = 0; i < project.clips.length; i++) {
+    const c = project.clips[i];
+    if (c.disabled) continue;
+    if (hiddenLanes && hiddenLanes.has(getClipLane(c))) continue;
+    const end = c.start + c.duration;
+    const inRange = timeSec >= c.start && timeSec < end;
+
+    if (c.track === "video") {
+      if (c.transitionIn === "datamosh") hasAnyDatamoshInProject = true;
+      if (inRange) {
+        activeVisualClips.push(c);
+      } else if (timeSec >= c.start && Math.abs(timeSec - end) <= 0.06) {
+        endEdgeVisualClips.push(c);
+      }
+    } else if (c.track === "effect") {
+      if (c.effect === "datamosh") {
+        hasAnyDatamoshInProject = true;
+        if (inRange) hasActiveDatamoshEffect = true;
+      }
+      if (inRange && c.effect !== "none") {
+        activeEffectClips.push(c);
+      }
+    } else if (c.track === "text" && inRange) {
+      textClips.push(c);
+    }
+  }
+
+  const visualsToDraw = activeVisualClips.length > 0 ? activeVisualClips : endEdgeVisualClips;
+  if (visualsToDraw.length > 1) {
+    visualsToDraw.sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0));
   }
 
   let primaryDrawRect = { dx: 0, dy: 0, dw: w, dh: h };
   let primaryMediaId: string | undefined;
+  let primarySrcTimeSec: number | undefined;
 
-  for (const visualClip of activeVisualClips) {
+  for (const visualClip of visualsToDraw) {
     if (!visualClip.mediaId) continue;
     const rel = Math.max(0, timeSec - visualClip.start);
-    const opacity = computeClipOpacity(visualClip, rel);
+    const tf = evalTransformKeyframes(visualClip, rel);
+    const clipAlpha = computeClipOpacity(visualClip, rel);
+    const opacity = Math.max(0, Math.min(1, clipAlpha * tf.opacity));
     const filter = buildClipFilter(visualClip);
-    const { scale, panX } = computeClipTransform(visualClip, rel);
+    const { scale: motionScale, panX } = computeClipTransform(visualClip, rel);
+    const finalScale = motionScale * (tf.scale / Math.max(0.05, visualClip.scale ?? 1));
+    const clipSrcTimeSec = computeClipSourceTime(visualClip, timeSec);
 
     let drawEl: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null = null;
     let srcW = 0;
@@ -636,7 +698,9 @@ export function renderEditorFrame(
     if (visualClip.reversed) {
       const strip = sources.reversedFrames.get(visualClip.mediaId);
       if (strip && strip.frames.length > 0) {
-        const srcPos = visualClip.trimStart + rel * visualClip.speed;
+        const u = visualClip.duration > 0.001 ? rel / visualClip.duration : 0;
+        const curved = evalSpeedCurveProgress(visualClip.speedCurve, u);
+        const srcPos = visualClip.trimStart + curved * visualClip.duration * (visualClip.speed || 1);
         const revRatio = Math.max(0, Math.min(1, srcPos / Math.max(0.01, strip.duration)));
         const frameIdx = Math.min(
           strip.frames.length - 1,
@@ -656,15 +720,15 @@ export function renderEditorFrame(
         srcW = img.naturalWidth;
         srcH = img.naturalHeight;
       } else {
-        const vid = sources.videos.get(visualClip.mediaId);
+        const vid = sources.clipVideos?.get(visualClip.id) ?? sources.videos.get(visualClip.mediaId);
         if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
           drawEl = vid;
           srcW = vid.videoWidth;
           srcH = vid.videoHeight;
-          cacheVideoFrame(visualClip.mediaId, vid);
+          cacheVideoFrame(visualClip.id, vid);
         } else {
-          // Durante un seek rápido (scrubbing), usar último fotograma válido para NUNCA parpadear a negro
-          const cached = lastValidFrameCache.get(visualClip.mediaId);
+          const cached =
+            lastValidFrameCache.get(visualClip.id) ?? lastValidFrameCache.get(visualClip.mediaId);
           if (cached && cached.width > 0) {
             drawEl = cached;
             srcW = cached.width;
@@ -677,10 +741,14 @@ export function renderEditorFrame(
     if (drawEl && srcW > 0 && srcH > 0) {
       ctx.save();
       ctx.globalAlpha = opacity;
+      if (visualClip.blendMode && visualClip.blendMode !== "source-over") {
+        ctx.globalCompositeOperation = visualClip.blendMode;
+      }
 
       const isBaseLayer = (visualClip.trackIndex ?? 0) === 0;
       if (isBaseLayer && visualClip.fitMode === "fit" && visualClip.bgMode === "blur") {
         ctx.save();
+        ctx.globalCompositeOperation = "source-over";
         ctx.filter = "blur(28px) brightness(0.45)";
         drawSourceFit(ctx, drawEl, srcW, srcH, w, h, "fill", 1.08, 0);
         ctx.restore();
@@ -697,17 +765,50 @@ export function renderEditorFrame(
         w,
         h,
         visualClip.fitMode,
-        scale,
+        finalScale,
         panX,
-        visualClip.posX ?? 0,
-        visualClip.posY ?? 0,
-        visualClip.rotation ?? 0
+        tf.posX,
+        tf.posY,
+        tf.rotation
       );
       ctx.restore();
+
+      // Temperatura (cálido / frío)
+      const temp = visualClip.temperature ?? 0;
+      if (Math.abs(temp) >= 2) {
+        ctx.save();
+        ctx.globalCompositeOperation = "soft-light";
+        ctx.fillStyle =
+          temp > 0
+            ? `rgba(255, 168, 60, ${Math.min(0.42, (temp / 50) * 0.4).toFixed(3)})`
+            : `rgba(56, 160, 255, ${Math.min(0.42, (-temp / 50) * 0.4).toFixed(3)})`;
+        ctx.fillRect(drawRect.dx, drawRect.dy, drawRect.dw, drawRect.dh);
+        ctx.restore();
+      }
+
+      // Viñeta suave en bordes
+      const vig = visualClip.vignette ?? 0;
+      if (vig > 2) {
+        ctx.save();
+        const rad = ctx.createRadialGradient(
+          w * 0.5,
+          h * 0.5,
+          Math.min(w, h) * 0.28,
+          w * 0.5,
+          h * 0.5,
+          Math.max(w, h) * 0.72
+        );
+        rad.addColorStop(0, "rgba(0,0,0,0)");
+        rad.addColorStop(1, `rgba(0,0,0,${Math.min(0.88, (vig / 100) * 0.85).toFixed(3)})`);
+        ctx.fillStyle = rad;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
 
       if (isBaseLayer || !primaryMediaId) {
         primaryDrawRect = drawRect;
         primaryMediaId = visualClip.mediaId;
+        primarySrcTimeSec = clipSrcTimeSec;
       }
 
       const DATAMOSH_TRANS_DUR = 0.95;
@@ -728,34 +829,16 @@ export function renderEditorFrame(
           timeSec,
           rel,
           drawRect,
-          visualClip.mediaId
+          visualClip.mediaId,
+          clipSrcTimeSec
         );
-      } else {
-        const hasActiveDatamoshEffect = project.clips.some(
-          (c) =>
-            c.track === "effect" &&
-            c.effect === "datamosh" &&
-            timeSec >= c.start &&
-            timeSec < c.start + c.duration
-        );
-        if (!hasActiveDatamoshEffect) {
-          const hasDatamoshNext = project.clips.some(
-            (c) =>
-              (c.track === "video" && c.transitionIn === "datamosh") ||
-              (c.track === "effect" && c.effect === "datamosh")
-          );
-          if (hasDatamoshNext) {
-            captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
-          }
-        }
+      } else if (!hasActiveDatamoshEffect && hasAnyDatamoshInProject) {
+        captureTimelineReferenceFrame(ctx, visualClip.id, timeSec);
       }
     }
   }
 
   // Pista de Efectos (bloques automatizables estilo CapCut con keyframes)
-  const activeEffectClips = project.clips.filter(
-    (c) => c.track === "effect" && c.effect !== "none" && timeSec >= c.start && timeSec < c.start + c.duration
-  );
   for (const fxClip of activeEffectClips) {
     const rel = Math.max(0, timeSec - fxClip.start);
     applyPostEffectFromClip(
@@ -766,7 +849,8 @@ export function renderEditorFrame(
       timeSec,
       rel,
       primaryDrawRect,
-      primaryMediaId
+      primaryMediaId,
+      primarySrcTimeSec
     );
   }
 
@@ -775,16 +859,14 @@ export function renderEditorFrame(
     drawWaveformOverlay(ctx, project, timeSec, w, h);
   }
 
-  // Active text clips
-  const textClips = project.clips.filter(
-    (c) => c.track === "text" && timeSec >= c.start && timeSec < c.start + c.duration
-  );
+  // Active text clips (con soporte completo de Transform Keyframes: posición, escala, rotación, opacidad)
   for (const tc of textClips) {
     const content = (tc.text ?? tc.label ?? "").trim();
     if (!content) continue;
-    const rel = timeSec - tc.start;
-    const alpha = computeClipOpacity(tc, rel);
-    const scaleFactor = Math.max(0.2, Math.min(4, tc.scale ?? 1));
+    const rel = Math.max(0, timeSec - tc.start);
+    const tf = evalTransformKeyframes(tc, rel);
+    const alpha = Math.max(0, Math.min(1, computeClipOpacity(tc, rel) * tf.opacity));
+    const scaleFactor = Math.max(0.2, Math.min(4, tf.scale));
     const basePx =
       typeof tc.fontSizePx === "number" && tc.fontSizePx > 0
         ? Math.round((tc.fontSizePx / 1080) * w * scaleFactor)
@@ -794,7 +876,7 @@ export function renderEditorFrame(
             ? Math.round(w * 0.042 * scaleFactor)
             : Math.round(w * 0.06 * scaleFactor);
     const sizePx = Math.max(12, basePx);
-    const xPos = Math.round(w / 2 + (tc.posX ?? 0) * w);
+    const xPos = Math.round(w / 2 + tf.posX * w);
     const legacyY =
       tc.textPos === "top"
         ? Math.round(h * 0.16)
@@ -802,14 +884,16 @@ export function renderEditorFrame(
           ? Math.round(h * 0.5)
           : Math.round(h * 0.78);
     const yPos =
-      typeof tc.posY === "number" ? Math.round(h / 2 + tc.posY * h) : legacyY;
+      typeof tc.posY === "number" || (tc.transformKeyframes?.length ?? 0) > 0
+        ? Math.round(h / 2 + tf.posY * h)
+        : legacyY;
     const fontName = tc.fontFamily?.trim() || "UntitledSans";
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(xPos, yPos);
-    if (tc.rotation && Math.abs(tc.rotation) > 0.1) {
-      ctx.rotate((tc.rotation * Math.PI) / 180);
+    if (Math.abs(tf.rotation) > 0.1) {
+      ctx.rotate((tf.rotation * Math.PI) / 180);
     }
     ctx.font = `700 ${sizePx}px "${fontName}", -apple-system, "SF Pro Display", Inter, sans-serif`;
     ctx.textAlign = "center";
@@ -832,7 +916,7 @@ export function renderEditorFrame(
     ctx.restore();
   }
 
-  // Optional Beat overlay (title + @808monchi + collaborators with official IG glyph)
+  // Optional Beat overlay (title + author + collaborators with official IG glyph)
   if (project.showBeatOverlay && project.beatMeta) {
     drawBeatOverlay(ctx, project.beatMeta, w, h);
   }

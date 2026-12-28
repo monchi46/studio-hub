@@ -77,7 +77,7 @@ export function DesktopEditorBar({
           <CatMascot variant="cascos" size={20} interactive={false} />
           <span className="font-semibold tracking-tight text-white">Monchi Editor</span>
           <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#8c8c8c]">
-            v{caps?.version ?? "1.2.0"}
+            {caps?.version ? `v${caps.version}` : "…"}
           </span>
           {caps?.gpu_label && (
             <span className="hidden rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#8c8c8c] sm:inline">
@@ -93,7 +93,7 @@ export function DesktopEditorBar({
             disabled={checking}
             className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
               updateInfo?.has_update
-                ? "border-[#f5c518] bg-[#f5c518] text-black hover:bg-[#ffd542]"
+                ? "border-white bg-white text-black hover:bg-[#e5e5ea]"
                 : "border-white/10 bg-[#202020] text-[#b5b5b5] hover:border-white/25 hover:text-white"
             }`}
             title="Comprobar actualizaciones de Monchi Editor"
@@ -116,7 +116,7 @@ export function DesktopEditorBar({
                     backendStatus === "online"
                       ? "bg-emerald-400"
                       : backendStatus === "waking"
-                        ? "bg-[#f5c518]"
+                        ? "bg-amber-300"
                         : "bg-red-400"
                   }`}
                 />
@@ -161,7 +161,7 @@ export function DesktopEditorBar({
             <>
               <p>
                 Hay una versión nueva disponible:{" "}
-                <strong className="font-mono text-[#f5c518]">v{updateInfo.latest_version}</strong>{" "}
+                <strong className="font-mono text-white">v{updateInfo.latest_version}</strong>{" "}
                 <span className="font-mono text-xs text-[#8c8c8c]">
                   (tienes v{updateInfo.current_version})
                 </span>
@@ -184,7 +184,7 @@ export function DesktopEditorBar({
                   type="button"
                   disabled={installing || !updateInfo.download_url}
                   onClick={() => void handleInstallUpdate()}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#f5c518] px-4 py-2 text-[12px] font-bold text-black hover:bg-[#ffd542] disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[12px] font-bold text-black hover:bg-[#e5e5ea] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${installing ? "animate-spin" : ""}`} />
                   {installing ? "Descargando e instalando…" : "Actualizar y reiniciar"}
@@ -196,7 +196,14 @@ export function DesktopEditorBar({
               <Check className="h-4 w-4 text-emerald-400" />
               <span>
                 Tienes la última versión instalada (
-                <strong className="font-mono">v{updateInfo?.current_version ?? caps?.version ?? "1.2.0"}</strong>).
+                <strong className="font-mono">
+                  {updateInfo?.current_version
+                    ? `v${updateInfo.current_version}`
+                    : caps?.version
+                      ? `v${caps.version}`
+                      : "actual"}
+                </strong>
+                ).
               </span>
             </div>
           )}

@@ -565,6 +565,12 @@ interface LiveTdState {
   sampleCanvas: HTMLCanvasElement;
   sampleCtx: CanvasRenderingContext2D;
   bgLuma: Float32Array;
+  luma: Float32Array;
+  mask: Uint8Array;
+  scoreMap: Float32Array;
+  cleanMask: Uint8Array;
+  visited: Uint8Array;
+  queue: Int32Array;
   hasBg: boolean;
   tracks: ActiveTrack[];
   nextId: number;
@@ -583,12 +589,19 @@ function getLiveTdState(canvas: HTMLCanvasElement): LiveTdState {
     sampleCanvas.width = workW;
     sampleCanvas.height = workH;
     const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true })!;
+    const n = workW * workH;
     st = {
       w: workW,
       h: workH,
       sampleCanvas,
       sampleCtx,
-      bgLuma: new Float32Array(workW * workH),
+      bgLuma: new Float32Array(n),
+      luma: new Float32Array(n),
+      mask: new Uint8Array(n),
+      scoreMap: new Float32Array(n),
+      cleanMask: new Uint8Array(n),
+      visited: new Uint8Array(n),
+      queue: new Int32Array(n),
       hasBg: false,
       tracks: [],
       nextId: 1,
@@ -624,12 +637,11 @@ export function applyTouchDesignerBlobTrack(
   const color = opts.color ?? "#ffffff";
 
   const st = getLiveTdState(ctx.canvas);
-  const { w, h } = st;
+  const { w, h, luma, mask, scoreMap, cleanMask, visited, queue } = st;
   st.sampleCtx.drawImage(ctx.canvas, 0, 0, w, h);
   const rgba = st.sampleCtx.getImageData(0, 0, w, h).data;
 
   const n = w * h;
-  const luma = new Float32Array(n);
   let meanLuma = 0;
   for (let i = 0, j = 0; i < n; i++, j += 4) {
     const lv = rgba[j] * 0.299 + rgba[j + 1] * 0.587 + rgba[j + 2] * 0.114;
@@ -648,9 +660,9 @@ export function applyTouchDesignerBlobTrack(
     }
   }
 
-  // 1. Construir máscara binaria según el modo TouchDesigner
-  const mask = new Uint8Array(n);
-  const scoreMap = new Float32Array(n);
+  // 1. Construir máscara binaria reutilizando buffers preasignados (0 basura GC por frame)
+  mask.fill(0);
+  scoreMap.fill(0);
   const thresh = Math.max(8, 110 - sensitivity * 1.05);
 
   if (detectMode === "movement") {
@@ -674,7 +686,6 @@ export function applyTouchDesignerBlobTrack(
       if (luma[i] <= cut) mask[i] = 1;
     }
   } else {
-    // "contrast" (Stand Out): destaca objetos que contrastan con el entorno local y bordes
     for (let y = 1; y < h - 1; y++) {
       const row = y * w;
       for (let x = 1; x < w - 1; x++) {
@@ -688,8 +699,8 @@ export function applyTouchDesignerBlobTrack(
     }
   }
 
-  // 1b. Erosión ligera 3×3 para separar naturalmente blobs que apenas se tocan (sin crear rejillas artificiales)
-  const cleanMask = new Uint8Array(n);
+  // 1b. Erosión ligera 3×3
+  cleanMask.fill(0);
   for (let y = 1; y < h - 1; y++) {
     const row = y * w;
     for (let x = 1; x < w - 1; x++) {
@@ -700,9 +711,8 @@ export function applyTouchDesignerBlobTrack(
     }
   }
 
-  // 2. Componentes conexas (BFS rápido) con filtro estricto Min/Max tamaño (como Blob Track TOP de TouchDesigner)
-  const visited = new Uint8Array(n);
-  const queue = new Int32Array(n);
+  // 2. Componentes conexas (BFS rápido) con filtro estricto Min/Max tamaño
+  visited.fill(0);
   const rawBoxes: RawBox[] = [];
   const minW = Math.max(3, Math.round((minSizePct / 100) * w));
   const minH = Math.max(3, Math.round((minSizePct / 100) * h));

@@ -23,7 +23,9 @@ pub struct NativeDepthResult {
     pub width: usize,
     pub height: usize,
     pub model_used: String,
-    /// Each frame is base64-encoded grayscale u8 (width * height bytes) normalized 0..255
+    pub frame_count: usize,
+    pub out_path: Option<String>,
+    /// Legacy base64 list (empty when out_path binary file is written)
     pub frames_b64: Vec<String>,
 }
 
@@ -257,7 +259,8 @@ pub fn run_native_depth(
     app: &tauri::AppHandle,
     ffmpeg_path: &Path,
     spawn_hidden: fn(&Path) -> std::process::Command,
-    input_base64: &str,
+    input_path: Option<&str>,
+    input_base64: Option<&str>,
     kind: &str,
     fps: u32,
     duration_sec: Option<f32>,
@@ -266,10 +269,6 @@ pub fn run_native_depth(
     emit_progress(app, 35, "Cargando Depth Anything V2 en GPU DirectML…");
     let model_used = load_or_get_session(app, &model_path)?;
 
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(input_base64)
-        .map_err(|e| format!("Error decodificando archivo para profundidad: {}", e))?;
-
     let tmp_dir = std::env::temp_dir().join("monchi_editor_depth");
     let _ = fs::create_dir_all(&tmp_dir);
     let ts = std::time::SystemTime::now()
@@ -277,9 +276,20 @@ pub fn run_native_depth(
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let ext = if kind == "image" { "png" } else { "mp4" };
-    let in_path = tmp_dir.join(format!("depth_in_{}.{}", ts, ext));
-    fs::write(&in_path, &bytes)
-        .map_err(|e| format!("No se pudo escribir archivo temporal: {}", e))?;
+
+    let (in_path, cleanup_in) = if let Some(p) = input_path.filter(|s| !s.trim().is_empty()) {
+        (PathBuf::from(p), false)
+    } else if let Some(b64) = input_base64.filter(|s| !s.trim().is_empty()) {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("Error decodificando archivo para profundidad: {}", e))?;
+        let p = tmp_dir.join(format!("depth_in_{}.{}", ts, ext));
+        fs::write(&p, &bytes)
+            .map_err(|e| format!("No se pudo escribir archivo temporal: {}", e))?;
+        (p, true)
+    } else {
+        return Err("Falta archivo de entrada para calcular profundidad".into());
+    };
 
     let is_image = kind == "image";
     let input_size = if is_image { INPUT_SIZE_IMAGE } else { INPUT_SIZE_VIDEO };
@@ -321,12 +331,17 @@ pub fn run_native_depth(
         }
     };
 
+    let staged_dir = std::env::temp_dir().join("monchi_editor_staged");
+    let _ = fs::create_dir_all(&staged_dir);
+    let out_bin_path = staged_dir.join(format!("depth_u8_{}.bin", ts));
+    let mut out_file = fs::File::create(&out_bin_path)
+        .map_err(|e| format!("No se pudo crear archivo de mapa de profundidad: {}", e))?;
+
     let frame_bytes = input_size * input_size * 3;
     let mut buf = vec![0u8; frame_bytes];
-    let mut frames_b64: Vec<String> = Vec::with_capacity(total_est.min(max_frames));
+    let mut frame_count = 0usize;
 
     if let Some(mut stdout) = child.stdout.take() {
-        let mut idx = 0usize;
         loop {
             let mut read_total = 0usize;
             while read_total < frame_bytes {
@@ -340,28 +355,34 @@ pub fn run_native_depth(
                 break;
             }
             let depth_u8 = infer_depth_frame(&buf, input_size, target_grid)?;
-            frames_b64.push(base64::engine::general_purpose::STANDARD.encode(&depth_u8));
-            idx += 1;
-            if idx > total_est {
-                total_est = idx;
+            out_file
+                .write_all(&depth_u8)
+                .map_err(|e| format!("Error guardando mapa de profundidad: {}", e))?;
+            frame_count += 1;
+            if frame_count > total_est {
+                total_est = frame_count;
             }
-            let pct = 42 + ((idx * 56) / total_est.max(1)) as u32;
+            let pct = 42 + ((frame_count * 56) / total_est.max(1)) as u32;
             emit_progress(
                 app,
                 pct.min(99),
-                &format!("{} · fotograma {}/{}", model_used, idx, total_est),
+                &format!("{} · fotograma {}/{}", model_used, frame_count, total_est),
             );
         }
     }
+    drop(out_file);
     let _ = child.wait();
-    let _ = fs::remove_file(&in_path);
+    if cleanup_in {
+        let _ = fs::remove_file(&in_path);
+    }
 
     // Liberar la sesión ONNX/DirectML al terminar para no retener 500MB–1.5GB de RAM/VRAM en reposo
     if let Ok(mut guard) = DEPTH_SESSION.lock() {
         *guard = None;
     }
 
-    if frames_b64.is_empty() {
+    if frame_count == 0 {
+        let _ = fs::remove_file(&out_bin_path);
         return Err("FFmpeg no pudo extraer fotogramas del clip".into());
     }
 
@@ -370,6 +391,8 @@ pub fn run_native_depth(
         width: target_grid,
         height: target_grid,
         model_used,
-        frames_b64,
+        frame_count,
+        out_path: Some(out_bin_path.to_string_lossy().to_string()),
+        frames_b64: Vec::new(),
     })
 }

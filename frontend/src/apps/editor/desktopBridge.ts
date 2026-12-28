@@ -84,10 +84,20 @@ export async function installDesktopUpdate(downloadUrl: string): Promise<string 
 export async function reverseVideoNativeDesktop(blob: Blob): Promise<Blob | null> {
   const inv = getTauriInvoke();
   if (!inv) return null;
-  const buf = await blob.arrayBuffer();
-  const videoBase64 = bytesToBase64(new Uint8Array(buf));
-  const outB64 = await inv<string>("reverse_video_native", { videoBase64 });
-  return base64ToBlob(outB64, "video/mp4");
+  const ts = Date.now();
+  let inPath: string | null = null;
+  let outPath: string | null = null;
+  try {
+    inPath = await stageBlobToTempFile(blob, `rev_in_${ts}.mp4`);
+    const res = await inv<{ outPath: string; sizeBytes: number }>("reverse_video_native", {
+      videoPath: inPath,
+      videoBase64: null,
+    });
+    outPath = res.outPath;
+    return await readTempFileToBlob(res.outPath, "video/mp4");
+  } finally {
+    await Promise.all([deleteTempFile(inPath), deleteTempFile(outPath)]);
+  }
 }
 
 export async function listCamerasDesktop(): Promise<string[]> {
@@ -125,7 +135,7 @@ export async function listSystemFontsDesktop(): Promise<string[]> {
 
 export async function startLiveDatamoshDesktop(
   cameraName?: string,
-  codec: "h264" | "mpeg4" = "h264"
+  codec: "h264" | "mpeg4" = "mpeg4"
 ): Promise<LiveDatamoshSessionInfo | null> {
   const inv = getTauriInvoke();
   if (!inv) return null;
@@ -170,20 +180,57 @@ export async function saveMp4NativeDesktop(
 ): Promise<string | null> {
   const inv = getTauriInvoke();
   if (!inv) return null;
-  const buf = await blob.arrayBuffer();
-  const mp4Base64 = bytesToBase64(new Uint8Array(buf));
-  return await inv<string>("save_mp4_native", {
-    mp4Base64,
-    suggestedName,
-    reencodeGpu,
-  });
+  let stagedPath: string | null = null;
+  try {
+    stagedPath = await stageBlobToTempFile(blob, `export_${Date.now()}.mp4`);
+    return await inv<string>("save_mp4_native", {
+      mp4Path: stagedPath,
+      mp4Base64: null,
+      suggestedName,
+      reencodeGpu,
+    });
+  } finally {
+    await deleteTempFile(stagedPath);
+  }
+}
+
+export async function pickExportFolderDesktop(): Promise<string | null> {
+  const inv = getTauriInvoke();
+  if (!inv) return null;
+  try {
+    return await inv<string>("pick_export_folder_native");
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMp4ToFolderDesktop(
+  blob: Blob,
+  folderPath: string,
+  fileName: string,
+  reencodeGpu = false
+): Promise<string | null> {
+  const inv = getTauriInvoke();
+  if (!inv) return null;
+  let stagedPath: string | null = null;
+  try {
+    stagedPath = await stageBlobToTempFile(blob, `batch_${Date.now()}.mp4`);
+    return await inv<string>("save_mp4_to_folder_native", {
+      mp4Path: stagedPath,
+      folderPath,
+      fileName,
+      reencodeGpu,
+    });
+  } finally {
+    await deleteTempFile(stagedPath);
+  }
 }
 
 export interface NativeDepthStripResult {
   width: number;
   height: number;
   modelUsed: string;
-  frames: Float32Array[];
+  frames: Uint8Array[];
 }
 
 export async function computeDepthNativeDesktop(
@@ -194,35 +241,63 @@ export async function computeDepthNativeDesktop(
 ): Promise<NativeDepthStripResult | null> {
   const inv = getTauriInvoke();
   if (!inv) return null;
-  const buf = await blob.arrayBuffer();
-  const inputBase64 = bytesToBase64(new Uint8Array(buf));
-  const res = await inv<{
-    width: number;
-    height: number;
-    model_used: string;
-    frames_b64: string[];
-  }>("compute_depth_native", {
-    inputBase64,
-    kind,
-    fps,
-    durationSec: durationSec ?? null,
-  });
+  const ts = Date.now();
+  let inPath: string | null = null;
+  let outPath: string | null = null;
+  try {
+    inPath = await stageBlobToTempFile(
+      blob,
+      `depth_in_${ts}.${kind === "image" ? "png" : "mp4"}`
+    );
+    const res = await inv<{
+      width: number;
+      height: number;
+      model_used: string;
+      frame_count?: number;
+      out_path?: string | null;
+      frames_b64: string[];
+    }>("compute_depth_native", {
+      inputPath: inPath,
+      inputBase64: null,
+      kind,
+      fps,
+      durationSec: durationSec ?? null,
+    });
 
-  const frames: Float32Array[] = res.frames_b64.map((b64) => {
-    const bin = atob(b64);
-    const out = new Float32Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      out[i] = bin.charCodeAt(i) / 255;
+    const frameSize = res.width * res.height;
+    let frames: Uint8Array[];
+    if (res.out_path) {
+      outPath = res.out_path;
+      const binBlob = await readTempFileToBlob(res.out_path, "application/octet-stream");
+      const allBytes = new Uint8Array(await binBlob.arrayBuffer());
+      const count = res.frame_count ?? Math.floor(allBytes.length / frameSize);
+      frames = [];
+      for (let i = 0; i < count; i++) {
+        const start = i * frameSize;
+        if (start + frameSize <= allBytes.length) {
+          frames.push(allBytes.subarray(start, start + frameSize));
+        }
+      }
+    } else {
+      frames = res.frames_b64.map((b64) => {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          out[i] = bin.charCodeAt(i);
+        }
+        return out;
+      });
     }
-    return out;
-  });
 
-  return {
-    width: res.width,
-    height: res.height,
-    modelUsed: res.model_used,
-    frames,
-  };
+    return {
+      width: res.width,
+      height: res.height,
+      modelUsed: res.model_used,
+      frames,
+    };
+  } finally {
+    await Promise.all([deleteTempFile(inPath), deleteTempFile(outPath)]);
+  }
 }
 
 export async function downloadYoutubeMp4Desktop(
@@ -232,9 +307,22 @@ export async function downloadYoutubeMp4Desktop(
   if (!inv) return null;
   const res = await inv<{
     filename: string;
+    out_path?: string | null;
     mp4_base64: string;
     size_bytes: number;
   }>("download_youtube_mp4_native", { url });
+  if (res.out_path) {
+    try {
+      const blob = await readTempFileToBlob(res.out_path, "video/mp4");
+      return {
+        filename: res.filename,
+        blob,
+        sizeBytes: res.size_bytes,
+      };
+    } finally {
+      await deleteTempFile(res.out_path);
+    }
+  }
   return {
     filename: res.filename,
     blob: base64ToBlob(res.mp4_base64, "video/mp4"),

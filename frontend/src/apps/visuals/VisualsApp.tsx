@@ -299,41 +299,45 @@ function extractDominantRgb(img: HTMLImageElement): string {
   return "245, 158, 11";
 }
 
+let sharedVisualsDecodeCtx: AudioContext | null = null;
+function getVisualsDecodeCtx(): AudioContext {
+  if (!sharedVisualsDecodeCtx || sharedVisualsDecodeCtx.state === "closed") {
+    sharedVisualsDecodeCtx = new AudioContext();
+  }
+  return sharedVisualsDecodeCtx;
+}
+
 /** Calcula picos+RMS normalizados [0.06..1.0] de toda la canción para la onda exacta del beat. */
 async function computeFullWaveformPeaks(file: File, numPeaks = WAVE_PEAK_COUNT): Promise<number[]> {
-  const ctx = new AudioContext();
-  try {
-    const buf = await file.arrayBuffer();
-    const audioBuf = await ctx.decodeAudioData(buf);
-    const ch0 = audioBuf.getChannelData(0);
-    const step = Math.max(1, Math.floor(ch0.length / numPeaks));
-    const values: number[] = [];
-    let maxVal = 0.001;
+  const ctx = getVisualsDecodeCtx();
+  const buf = await file.arrayBuffer();
+  const audioBuf = await ctx.decodeAudioData(buf);
+  const ch0 = audioBuf.getChannelData(0);
+  const step = Math.max(1, Math.floor(ch0.length / numPeaks));
+  const values: number[] = [];
+  let maxVal = 0.001;
 
-    for (let i = 0; i < numPeaks; i++) {
-      const start = i * step;
-      const end = Math.min(ch0.length, start + step);
-      let peak = 0;
-      let sumSq = 0;
-      let count = 0;
-      const stride = Math.max(1, Math.floor((end - start) / 64));
-      for (let j = start; j < end; j += stride) {
-        const s = ch0[j];
-        const abs = Math.abs(s);
-        if (abs > peak) peak = abs;
-        sumSq += s * s;
-        count++;
-      }
-      const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
-      const combined = peak * 0.65 + rms * 0.35;
-      if (combined > maxVal) maxVal = combined;
-      values.push(combined);
+  for (let i = 0; i < numPeaks; i++) {
+    const start = i * step;
+    const end = Math.min(ch0.length, start + step);
+    let peak = 0;
+    let sumSq = 0;
+    let count = 0;
+    const stride = Math.max(1, Math.floor((end - start) / 64));
+    for (let j = start; j < end; j += stride) {
+      const s = ch0[j];
+      const abs = Math.abs(s);
+      if (abs > peak) peak = abs;
+      sumSq += s * s;
+      count++;
     }
-
-    return values.map((v) => Math.max(0.06, Math.min(1, v / maxVal)));
-  } finally {
-    await ctx.close().catch(() => undefined);
+    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    const combined = peak * 0.65 + rms * 0.35;
+    if (combined > maxVal) maxVal = combined;
+    values.push(combined);
   }
+
+  return values.map((v) => Math.max(0.06, Math.min(1, v / maxVal)));
 }
 
 /** Devuelve la onda exacta correspondiente al fragmento [startOffset, startOffset + clipDuration]. */
@@ -940,6 +944,19 @@ export default function VisualsApp() {
       ctx: audioCtxRef.current,
       analyser: analyserRef.current!,
       dest: streamDestRef.current!,
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const ctx = audioCtxRef.current;
+      if (ctx) {
+        audioCtxRef.current = null;
+        sourceNodeRef.current = null;
+        analyserRef.current = null;
+        streamDestRef.current = null;
+        void ctx.close().catch(() => undefined);
+      }
     };
   }, []);
 
