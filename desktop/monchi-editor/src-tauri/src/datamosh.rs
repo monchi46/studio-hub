@@ -111,24 +111,11 @@ pub fn split_mpeg4_vops_clean(data: &[u8]) -> (Vec<u8>, Vec<(u8, Vec<u8>)>) {
     let mut vops = Vec::with_capacity(positions.len());
     for idx in 0..positions.len() {
         let start = positions[idx];
-        let mut end = if idx + 1 < positions.len() {
+        let end = if idx + 1 < positions.len() {
             positions[idx + 1]
         } else {
             data.len()
         };
-        // Recortar cabeceras VOL/VOS si FFmpeg insertó una justo antes del siguiente I-VOP
-        let mut scan = start + 5;
-        while scan + 4 < end {
-            if data[scan] == 0x00
-                && data[scan + 1] == 0x00
-                && data[scan + 2] == 0x01
-                && (data[scan + 3] == 0xB0 || data[scan + 3] == 0xB5 || data[scan + 3] == 0x20)
-            {
-                end = scan;
-                break;
-            }
-            scan += 1;
-        }
         let vop_type = if start + 4 < end {
             (data[start + 4] >> 6) & 0x03
         } else {
@@ -318,6 +305,8 @@ pub fn run_datamosh_studio(
                 fps_str.into(),
                 "-c:v".into(),
                 "mpeg2video".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
                 "-mpv_flags".into(),
                 "+nopimb+forcemv".into(),
                 "-qscale:v".into(),
@@ -359,6 +348,10 @@ pub fn run_datamosh_studio(
                     emit_progress(app, 82, "Horneando MP4 H.264 limpio…");
                     let mut remux_args: Vec<String> = vec![
                         "-y".into(),
+                        "-ec".into(),
+                        "favor_inter".into(),
+                        "-err_detect".into(),
+                        "ignore_err".into(),
                         "-i".into(),
                         mpg_out.to_string_lossy().to_string(),
                     ];
@@ -379,6 +372,8 @@ pub fn run_datamosh_studio(
                         remux_args.push("-an".into());
                     }
                     remux_args.extend([
+                        "-vf".into(),
+                        "lutyuv=u='clip(val,24,232)':v='clip(val,24,232)'".into(),
                         "-c:v".into(),
                         "libx264".into(),
                         "-preset".into(),
@@ -430,6 +425,8 @@ pub fn run_datamosh_studio(
         fps_str.into(),
         "-c:v".into(),
         "mpeg4".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
         "-bf".into(),
         "0".into(),
         "-g".into(),
@@ -488,6 +485,8 @@ pub fn run_datamosh_studio(
             fps_str.into(),
             "-c:v".into(),
             "mpeg4".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
             "-bf".into(),
             "0".into(),
             "-g".into(),
@@ -641,6 +640,10 @@ pub fn run_datamosh_studio(
     emit_progress(app, 82, "Horneando MP4 H.264 compatible…");
     let mut remux_args: Vec<String> = vec![
         "-y".into(),
+        "-ec".into(),
+        "favor_inter".into(),
+        "-err_detect".into(),
+        "ignore_err".into(),
         "-r".into(),
         fps_str.into(),
         "-i".into(),
@@ -663,6 +666,8 @@ pub fn run_datamosh_studio(
         remux_args.push("-an".into());
     }
     remux_args.extend([
+        "-vf".into(),
+        "lutyuv=u='clip(val,24,232)':v='clip(val,24,232)'".into(),
         "-c:v".into(),
         "libx264".into(),
         "-preset".into(),

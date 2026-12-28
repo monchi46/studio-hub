@@ -1,7 +1,6 @@
 {
-  "version": "1.4.8",
+  "version": "1.4.9",
   "changes": [
-    "Arreglada la vista previa del Estudio de Datamosh: clicar cualquier efecto o preset ya no se resetea solo, la caché temporal evita re-subir el vídeo en cada cambio y la cola serializada recarga siempre el efecto exacto que seleccionaste",
-    "Vista previa rápida en <1 s (recorte 3,5 s + proporción 9:16 exacta) y arreglado el contenedor .mpg de FFglitch para que el modo Derretido líquido (Vectores) funcione de verdad en Windows"
+    "Eliminada la pantalla/bloques verdes en los efectos del Estudio de Datamosh: corregido el divisor de paquetes VOP para no truncar P-frames válidos, normalización obligatoria yuv420p (evita desajuste con vídeos HDR de iPhone), -ec favor_inter al decodificar y recorte anti-saturación YUV"
   ]
 }
