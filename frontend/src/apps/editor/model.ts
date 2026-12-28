@@ -582,6 +582,24 @@ export function createEffectClip(
 }
 
 /** Split clip at timeline position `cutSec`. Properly splits keyframes & manual cuts cleanly. */
+/** Clip invertido con MP4 nativo de escritorio: el medio ya está invertido y trimStart ya es espejo. */
+export function isNativeReversedClip(clip: TimelineClip): boolean {
+  return Boolean(clip.reversed && clip.reversedMediaId && clip.mediaId === clip.reversedMediaId);
+}
+
+/** Rango fuente que usa el clip: [trimStart, trimStart + duration*speed]. */
+export function getClipSourceRange(clip: TimelineClip): { start: number; end: number; used: number } {
+  const used = Math.max(0, clip.duration * (clip.speed || 1));
+  const start = Math.max(0, clip.trimStart);
+  return { start, end: Math.min(clip.sourceDuration || start + used, start + used), used };
+}
+
+/** Clave de la tira invertida: por medio Y rango del clip, nunca solo por medio. */
+export function getReversedStripKey(clip: TimelineClip): string {
+  const r = getClipSourceRange(clip);
+  return `${clip.mediaId ?? ""}:${r.start.toFixed(3)}:${r.end.toFixed(3)}`;
+}
+
 export function splitClipAt(
   clips: TimelineClip[],
   clipId: string,
@@ -636,8 +654,11 @@ export function splitClipAt(
     ? c.datamoshManualCuts.filter((ct) => ct >= cutSec)
     : undefined;
 
+  // En reversa web el primer trozo en timeline es la mitad ALTA del rango fuente.
+  const webReversed = c.reversed && !isNativeReversedClip(c);
   const left: TimelineClip = {
     ...c,
+    trimStart: webReversed ? c.trimStart + (c.duration - rel) * c.speed : c.trimStart,
     duration: rel,
     fadeOut: Math.min(c.fadeOut, rel / 2),
     effectKeyframes: leftEffectKfs,
@@ -650,7 +671,7 @@ export function splitClipAt(
     id: rightId,
     start: cutSec,
     duration: c.duration - rel,
-    trimStart: c.trimStart + rel * c.speed,
+    trimStart: webReversed ? c.trimStart : c.trimStart + rel * c.speed,
     fadeIn: 0,
     transitionIn: "none",
     effectKeyframes: rightEffectKfs,
@@ -678,7 +699,9 @@ export function rippleTrimLeft(
       return {
         ...c,
         duration: c.duration - rel,
-        trimStart: c.trimStart + rel * c.speed,
+        // Reversa web: quitar el principio en timeline deja la mitad baja del rango.
+        trimStart:
+          c.reversed && !isNativeReversedClip(c) ? c.trimStart : c.trimStart + rel * c.speed,
       };
     }
     if (getClipLane(c) === targetLane && c.start > target.start) {
@@ -702,7 +725,15 @@ export function rippleTrimRight(
   if (rel < MIN_CLIP_DUR || removed <= 0.05) return clips;
   return clips.map((c) => {
     if (c.id === clipId) {
-      return { ...c, duration: rel };
+      return {
+        ...c,
+        duration: rel,
+        // Reversa web: quitar el final en timeline deja la mitad alta del rango.
+        trimStart:
+          c.reversed && !isNativeReversedClip(c)
+            ? c.trimStart + removed * c.speed
+            : c.trimStart,
+      };
     }
     if (getClipLane(c) === targetLane && c.start >= target.start + target.duration - 0.01) {
       return { ...c, start: Math.max(0, c.start - removed) };
@@ -839,7 +870,7 @@ export function getAudioClipSourceOffset(
 ): number {
   const spd = clip.speed || 1;
   const maxOff = Math.max(0, bufDuration - 0.02);
-  if (clip.reversed) {
+  if (clip.reversed && !isNativeReversedClip(clip)) {
     const sourceUsed = clip.duration * spd;
     const revStart = Math.max(0, bufDuration - (clip.trimStart + sourceUsed));
     return Math.max(0, Math.min(maxOff, revStart + alreadyIntoClip * spd));

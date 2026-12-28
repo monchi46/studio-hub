@@ -111,9 +111,12 @@ import {
   getAudioClipSourceOffset,
   getBarDuration,
   getClipLane,
+  getClipSourceRange,
   getCutPoints,
   getNextFreeLane,
   getProjectDuration,
+  getReversedStripKey,
+  isNativeReversedClip,
   makeId,
   rippleTrimLeft,
   rippleTrimRight,
@@ -258,6 +261,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
   const objectUrlsRef = useRef<Map<string, string>>(new Map());
   const audioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const reversedAudioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const reversedStripBuildingRef = useRef<Set<string>>(new Set());
   const sourcesRef = useRef<LoadedVisualSources>({
     images: new Map(),
     videos: new Map(),
@@ -581,7 +585,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
       const activeVidClips = proj.clips.filter(
         (c) =>
           c.track === "video" &&
-          !c.reversed &&
+          (!c.reversed || isNativeReversedClip(c)) &&
           !c.disabled &&
           !hiddenLanes.has(getClipLane(c)) &&
           t >= c.start &&
@@ -875,7 +879,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
 
           let buf = audioBuffersRef.current.get(clip.mediaId);
           if (!buf) continue;
-          if (clip.reversed) {
+          if (clip.reversed && !isNativeReversedClip(clip)) {
             let rev = reversedAudioBuffersRef.current.get(clip.mediaId);
             if (!rev) {
               rev = reverseAudioBuffer(buf);
@@ -1289,6 +1293,47 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     }
   }
 
+  // Tiras invertidas por rango: reconstruir si trim/split/reapertura cambian el rango.
+  const reversedClipsSig = (project?.clips ?? [])
+    .filter((c) => c.reversed && c.mediaId && !isNativeReversedClip(c))
+    .map((c) => getReversedStripKey(c))
+    .join("|");
+  useEffect(() => {
+    if (!reversedClipsSig) return;
+    const timer = window.setTimeout(() => {
+      const proj = projectRef.current;
+      if (!proj) return;
+      for (const clip of proj.clips) {
+        if (!clip.reversed || !clip.mediaId || isNativeReversedClip(clip)) continue;
+        const key = getReversedStripKey(clip);
+        if (sourcesRef.current.reversedFrames.has(key)) continue;
+        if (reversedStripBuildingRef.current.has(key)) continue;
+        const blob = blobsRef.current.get(clip.mediaId);
+        const asset = proj.media.find((m) => m.id === clip.mediaId);
+        if (!blob || asset?.kind !== "video") continue;
+        const range = getClipSourceRange(clip);
+        reversedStripBuildingRef.current.add(key);
+        void buildReversedVideoStrip(blob, {
+          rangeStart: range.start,
+          rangeEnd: range.end,
+          onProgress: () => undefined,
+        })
+          .then((strip) => {
+            sourcesRef.current.reversedFrames.set(key, strip);
+            const canvas = previewCanvasRef.current;
+            const cur = projectRef.current;
+            if (canvas && cur) {
+              const ctx = canvas.getContext("2d");
+              if (ctx) renderEditorFrame(ctx, cur, sourcesRef.current, playheadRef.current);
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => reversedStripBuildingRef.current.delete(key));
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [reversedClipsSig]);
+
   // Toggle Reverse on a clip (reversible sin duplicar MP4 en escritorio; tira de frames en web)
   const handleToggleReverse = useCallback(
     async (clip: TimelineClip) => {
@@ -1410,7 +1455,9 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
           setBusyTask(null);
         }
 
-        if (!sourcesRef.current.reversedFrames.has(asset.id)) {
+        const stripKey = getReversedStripKey(clip);
+        const clipRange = getClipSourceRange(clip);
+        if (!sourcesRef.current.reversedFrames.has(stripKey)) {
           const ac = new AbortController();
           setBusyTask({
             title: "Preparando reversa",
@@ -1421,13 +1468,15 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
           });
           try {
             const strip = await buildReversedVideoStrip(blob, {
+              rangeStart: clipRange.start,
+              rangeEnd: clipRange.end,
               onProgress: (p) =>
                 setBusyTask((b) =>
                   b ? { ...b, progress: p, stage: `Invirtiendo fotogramas (${p}%)…` } : b
                 ),
               signal: ac.signal,
             });
-            sourcesRef.current.reversedFrames.set(asset.id, strip);
+            sourcesRef.current.reversedFrames.set(stripKey, strip);
           } catch (err) {
             setBusyTask(null);
             if ((err as Error)?.name === "AbortError") {
@@ -3094,8 +3143,12 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
             : prev
         );
       } else if (mode === "trim-l") {
+        const webReversed = activeClip.reversed && !isNativeReversedClip(activeClip);
         const maxShift = origDur - MIN_CLIP_DUR;
-        const minShift = -origTrim / (activeClip.speed || 1);
+        const minShift = webReversed
+          ? -Math.max(0, activeClip.sourceDuration - (origTrim + origDur * (activeClip.speed || 1))) /
+            (activeClip.speed || 1)
+          : -origTrim / (activeClip.speed || 1);
         const rawShift = Math.max(minShift, Math.min(maxShift, dxSec));
         const s = snapTime(origStart + rawShift, {
           enabled: magnet,
@@ -3118,7 +3171,11 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                         ...c,
                         start: origStart + appliedShift,
                         duration: origDur - appliedShift,
-                        trimStart: Math.max(0, origTrim + appliedShift * (activeClip.speed || 1)),
+                        // Reversa web: el borde izquierdo en timeline es el fin del rango;
+                        // trimStart (inicio del rango) no se mueve al recortar/extender por ahí.
+                        trimStart: webReversed
+                          ? origTrim
+                          : Math.max(0, origTrim + appliedShift * (activeClip.speed || 1)),
                       }
                     : c
                 ),
@@ -3126,9 +3183,12 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
             : prev
         );
       } else if (mode === "trim-r") {
+        const webReversed = activeClip.reversed && !isNativeReversedClip(activeClip);
         const maxDur = Math.max(
           MIN_CLIP_DUR,
-          (activeClip.sourceDuration - origTrim) / (activeClip.speed || 1)
+          webReversed
+            ? origDur + origTrim / (activeClip.speed || 1)
+            : (activeClip.sourceDuration - origTrim) / (activeClip.speed || 1)
         );
         const rawEnd = origStart + Math.max(MIN_CLIP_DUR, Math.min(maxDur, origDur + dxSec));
         const s = snapTime(rawEnd, {
@@ -3147,7 +3207,19 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
             ? {
                 ...prev,
                 clips: prev.clips.map((c) =>
-                  c.id === activeClip.id ? { ...c, duration: nextDur } : c
+                  c.id === activeClip.id
+                    ? {
+                        ...c,
+                        duration: nextDur,
+                        // Reversa web: el borde derecho es el inicio del rango fuente.
+                        trimStart: webReversed
+                          ? Math.max(
+                              0,
+                              origTrim + (origDur - nextDur) * (activeClip.speed || 1)
+                            )
+                          : c.trimStart,
+                      }
+                    : c
                 ),
               }
             : prev
