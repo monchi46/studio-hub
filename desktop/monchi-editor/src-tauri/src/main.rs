@@ -753,7 +753,7 @@ fn spawn_dshow_encoder(
 
 /// Motor nativo 1080p sin delay (Opción A) con verificación real de cámara:
 #[tauri::command]
-fn start_live_datamosh_native(
+async fn start_live_datamosh_native(
     app: tauri::AppHandle,
     camera_name: Option<String>,
     codec: Option<String>,
@@ -767,7 +767,7 @@ fn start_live_datamosh_native(
     let chosen_cam = match camera_name.filter(|s| !s.trim().is_empty()) {
         Some(c) => c,
         None => {
-            let cams = list_cameras_native(app.clone())?;
+            let cams = list_cameras_native(app.clone()).await?;
             cams.into_iter()
                 .next()
                 .ok_or_else(|| "No se detectó ninguna cámara DirectShow".to_string())?
