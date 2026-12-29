@@ -1,7 +1,9 @@
 import type {
   BeatOverlayMeta,
   BlendMode,
+  ClipAnimKind,
   EffectKind,
+  MaskShape,
   MotionKind,
   SpeedCurvePreset,
   TimelineClip,
@@ -54,6 +56,28 @@ export const MAX_HISTORY = 60;
 export const DESKTOP_HEAD_PX = 96;
 export const MOBILE_HEAD_PX = 44;
 
+export const SPEED_PRESETS = [0.25, 0.5, 1, 2, 4] as const;
+
+export const CLIP_ANIMS: Array<{ id: ClipAnimKind; label: string }> = [
+  { id: "none", label: "Ninguna" },
+  { id: "fade", label: "Fundido" },
+  { id: "slide-up", label: "Subir" },
+  { id: "slide-down", label: "Bajar" },
+  { id: "slide-left", label: "Izquierda" },
+  { id: "slide-right", label: "Derecha" },
+  { id: "zoom-in", label: "Zoom +" },
+  { id: "zoom-out", label: "Zoom −" },
+  { id: "pop", label: "Rebote" },
+];
+
+export const MASK_SHAPES: Array<{ id: MaskShape; label: string }> = [
+  { id: "none", label: "Sin máscara" },
+  { id: "circle", label: "Círculo" },
+  { id: "rect", label: "Rectángulo" },
+  { id: "split-h", label: "Dividida H" },
+  { id: "split-v", label: "Dividida V" },
+];
+
 export const BLEND_MODES: Array<{ id: BlendMode; label: string }> = [
   { id: "source-over", label: "Normal" },
   { id: "screen", label: "Pantalla" },
@@ -98,12 +122,13 @@ export const CAPCUT_SHORTCUTS: Array<{
       { keys: "Ctrl+B", desc: "Dividir clip en el cursor" },
       { keys: "Ctrl+Mayús+B", desc: "Dividir todas las pistas desbloqueadas" },
       { keys: "Q / W", desc: "Recortar a izquierda / derecha cerrando hueco" },
-      { keys: "V", desc: "Desactivar / activar clip seleccionado" },
+      { keys: "V", desc: "Desactivar / activar clip(s) seleccionado(s)" },
       { keys: "Ctrl+Mayús+S", desc: "Extraer audio del vídeo seleccionado" },
       { keys: "Ctrl+C / X / V", desc: "Copiar / Cortar / Pegar clip en el cursor" },
       { keys: "Ctrl+Mayús+C / V", desc: "Copiar / Pegar atributos (escala, color, rotación)" },
-      { keys: "Ctrl+D / Alt+Arrastrar", desc: "Duplicar clip" },
+      { keys: "Ctrl+D / Alt+Arrastrar", desc: "Duplicar clip(s)" },
       { keys: "Ctrl+G", desc: "Agrupar / desagrupar clips seleccionados" },
+      { keys: "Alt+G / Alt+Mayús+G", desc: "Crear / deshacer clip compuesto" },
       { keys: "Supr / Retroceso", desc: "Borrar selección" },
       { keys: "Ctrl+Z / Ctrl+Mayús+Z", desc: "Deshacer / Rehacer" },
     ],
@@ -113,10 +138,12 @@ export const CAPCUT_SHORTCUTS: Array<{
     items: [
       { keys: "N", desc: "Activar / desactivar imán a compases y bordes" },
       { keys: "P", desc: "Activar / desactivar imán de pista principal (ripple)" },
+      { keys: "~ / º", desc: "Activar / desactivar enlace de pistas (Linkage)" },
       { keys: "S", desc: "Activar / desactivar vista previa al pasar el ratón" },
-      { keys: "Ctrl + Rueda / + / −", desc: "Zoom de la línea de tiempo" },
+      { keys: "Ctrl + Rueda / + / −", desc: "Zoom en la posición del cursor" },
+      { keys: "Mayús + Rueda", desc: "Desplazar horizontalmente la timeline" },
       { keys: "Mayús+Z", desc: "Ajustar toda la línea de tiempo a pantalla" },
-      { keys: "Mayús + Clic", desc: "Selección múltiple de clips" },
+      { keys: "Arrastrar en hueco / Mayús+Clic", desc: "Selección en caja o múltiple de clips" },
       { keys: "Clic derecho", desc: "Menú contextual sobre cualquier clip" },
     ],
   },
@@ -124,6 +151,7 @@ export const CAPCUT_SHORTCUTS: Array<{
 
 export const EFFECTS: Array<{ id: EffectKind; label: string }> = [
   { id: "none", label: "Ninguno" },
+  { id: "adjustment", label: "Capa de ajuste" },
   { id: "bw", label: "Blanco y negro" },
   { id: "warm", label: "Cálido" },
   { id: "cool", label: "Frío" },

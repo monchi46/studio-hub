@@ -401,7 +401,7 @@ export async function buildReversedVideoStrip(
     const fw = Math.max(64, Math.round((vid.videoWidth || 640) * scale));
     const fh = Math.max(64, Math.round((vid.videoHeight || 1138) * scale));
 
-    const total = Math.max(2, Math.min(90, Math.ceil(duration * fps)));
+    const total = Math.max(2, Math.min(150, Math.ceil(duration * fps)));
     const frames: HTMLCanvasElement[] = [];
 
     for (let i = 0; i < total; i++) {

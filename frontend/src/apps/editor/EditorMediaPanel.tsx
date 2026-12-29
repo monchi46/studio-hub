@@ -139,7 +139,7 @@ export const EditorMediaPanel = memo(function EditorMediaPanel({
             </div>
           )}
 
-          {project.media.length === 0 ? (
+          {project.media.filter((m) => !m.internal).length === 0 ? (
             <div className="flex flex-col items-center rounded-[14px] border border-[var(--border)] bg-[var(--group)] px-4 py-6 text-center">
               <CatMascot variant="idle" size={64} interactive={false} />
               <p className="mt-2 text-[12.5px] text-[var(--label-2)]">
@@ -148,7 +148,9 @@ export const EditorMediaPanel = memo(function EditorMediaPanel({
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2">
-              {project.media.map((asset) => (
+              {project.media
+                .filter((m) => !m.internal)
+                .map((asset) => (
                 <div
                   key={asset.id}
                   draggable

@@ -416,17 +416,27 @@ fn run_reverse_ffmpeg(
             args.push(format!("{ss:.3}"));
         }
     }
-    args.push("-i".into());
-    args.push(src.to_string_lossy().to_string());
     if let Some(dur) = duration_sec {
         if dur > 0.01 {
+            // -t ANTES de -i limita la lectura del demuxer al tramo exacto del clip (sin leer hasta el final del vídeo)
+            let read_dur = dur + 0.15;
             args.push("-t".into());
-            args.push(format!("{dur:.3}"));
+            args.push(format!("{read_dur:.3}"));
         }
     }
-    args.extend(["-vf".into(), "reverse".into()]);
+    args.push("-i".into());
+    args.push(src.to_string_lossy().to_string());
+    let vf = match duration_sec {
+        Some(dur) if dur > 0.01 => format!("trim=duration={dur:.3},setpts=PTS-STARTPTS,reverse"),
+        _ => "reverse".to_string(),
+    };
+    args.extend(["-vf".into(), vf]);
     if with_audio {
-        args.extend(["-af".into(), "areverse".into()]);
+        let af = match duration_sec {
+            Some(dur) if dur > 0.01 => format!("atrim=duration={dur:.3},asetpts=PTS-STARTPTS,areverse"),
+            _ => "areverse".to_string(),
+        };
+        args.extend(["-af".into(), af]);
     }
     args.extend(["-c:v".into(), encoder.into()]);
     if encoder == "libx264" {

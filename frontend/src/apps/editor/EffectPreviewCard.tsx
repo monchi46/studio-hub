@@ -62,6 +62,11 @@ const EFFECT_VISUAL_META: Record<
     badge: "BPM",
     desc: "Corte rítmico Gross",
   },
+  adjustment: {
+    previewBg: "linear-gradient(135deg,#2563eb 0%,#ffffff 50%,#f59e0b 100%)",
+    badge: "CLR",
+    desc: "Capa de ajuste de color",
+  },
 };
 
 export function EffectPreviewThumb({ effect }: { effect: EffectKind }) {

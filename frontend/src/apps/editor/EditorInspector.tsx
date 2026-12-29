@@ -3,6 +3,8 @@ import {
   Diamond,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
   Music,
   RotateCcw,
   Scissors,
@@ -16,9 +18,12 @@ import {
 } from "lucide-react";
 import {
   BLEND_MODES,
+  CLIP_ANIMS,
+  MASK_SHAPES,
   MOTIONS,
   SHADER_EFFECT_UI,
   SPEED_CURVES,
+  SPEED_PRESETS,
   TRACKING_PRESETS,
   TRANSITIONS,
 } from "./editorConstants";
@@ -35,6 +40,7 @@ import {
   type AspectRatio,
   type BgMode,
   type BlendMode,
+  type ClipAnimKind,
   type DatamoshCutMode,
   type DatamoshRegion,
   type DatamoshTimelineMode,
@@ -43,6 +49,7 @@ import {
   type GrossClipGateSlot,
   type GrossClipTimeSlot,
   type KeyframeEasing,
+  type MaskShape,
   type PersonMaskBlendMode,
   type PersonMaskFillKind,
   type SpeedCurvePreset,
@@ -108,7 +115,7 @@ export const EditorInspector = memo(function EditorInspector({
   const [kfEasing, setKfEasing] = useState<KeyframeEasing>("ease");
 
   const visualMediaAssets = useMemo(
-    () => project.media.filter((m) => m.kind === "image" || m.kind === "video"),
+    () => project.media.filter((m) => !m.internal && (m.kind === "image" || m.kind === "video")),
     [project.media]
   );
 
@@ -458,6 +465,80 @@ export const EditorInspector = memo(function EditorInspector({
         </details>
 
         <details className="ed-acc">
+          <summary>Animación entrada / salida</summary>
+          <div className="ed-acc-body">
+            <div>
+              <div className="mb-1 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                <span>Entrada</span>
+                <span className="font-mono">{(selectedClip.animInDur ?? 0.35).toFixed(2)}s</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {CLIP_ANIMS.map((an) => (
+                  <button
+                    key={`tin-${an.id}`}
+                    type="button"
+                    onClick={() => onUpdateSelectedClip({ animIn: an.id as ClipAnimKind })}
+                    className={`min-h-[26px] rounded-[7px] border px-1 text-[10px] font-semibold ${
+                      (selectedClip.animIn ?? "none") === an.id
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                    }`}
+                  >
+                    {an.label}
+                  </button>
+                ))}
+              </div>
+              {(selectedClip.animIn ?? "none") !== "none" && (
+                <input
+                  type="range"
+                  min={10}
+                  max={200}
+                  value={Math.round((selectedClip.animInDur ?? 0.35) * 100)}
+                  onChange={(e) =>
+                    onUpdateSelectedClip({ animInDur: Number(e.target.value) / 100 }, false)
+                  }
+                  className="mt-1.5 w-full accent-white"
+                />
+              )}
+            </div>
+            <div className="border-t border-[var(--border)] pt-2">
+              <div className="mb-1 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                <span>Salida</span>
+                <span className="font-mono">{(selectedClip.animOutDur ?? 0.35).toFixed(2)}s</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {CLIP_ANIMS.map((an) => (
+                  <button
+                    key={`tout-${an.id}`}
+                    type="button"
+                    onClick={() => onUpdateSelectedClip({ animOut: an.id as ClipAnimKind })}
+                    className={`min-h-[26px] rounded-[7px] border px-1 text-[10px] font-semibold ${
+                      (selectedClip.animOut ?? "none") === an.id
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                    }`}
+                  >
+                    {an.label}
+                  </button>
+                ))}
+              </div>
+              {(selectedClip.animOut ?? "none") !== "none" && (
+                <input
+                  type="range"
+                  min={10}
+                  max={200}
+                  value={Math.round((selectedClip.animOutDur ?? 0.35) * 100)}
+                  onChange={(e) =>
+                    onUpdateSelectedClip({ animOutDur: Number(e.target.value) / 100 }, false)
+                  }
+                  className="mt-1.5 w-full accent-white"
+                />
+              )}
+            </div>
+          </div>
+        </details>
+
+        <details className="ed-acc">
           <summary>Fundido entrada / salida (opcional)</summary>
           <div className="ed-acc-body">
             <div>
@@ -519,7 +600,141 @@ export const EditorInspector = memo(function EditorInspector({
           </button>
         </div>
 
+        {/* Capa de ajuste global (Color, Viñeta, Grano sobre todas las pistas inferiores) */}
+        {selectedClip.effect === "adjustment" && (
+          <div className="space-y-2.5 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                Capa de ajuste (global)
+              </span>
+              {((selectedClip.brightness ?? 100) !== 100 ||
+                (selectedClip.contrast ?? 100) !== 100 ||
+                (selectedClip.saturation ?? 100) !== 100 ||
+                (selectedClip.temperature ?? 0) !== 0 ||
+                (selectedClip.vignette ?? 0) !== 0 ||
+                (selectedClip.grain ?? 0) !== 0) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSelectedClip({
+                      brightness: 100,
+                      contrast: 100,
+                      saturation: 100,
+                      temperature: 0,
+                      vignette: 0,
+                      grain: 0,
+                    })
+                  }
+                  className="text-[10.5px] font-medium text-white/75 hover:text-white hover:underline"
+                >
+                  Restablecer
+                </button>
+              )}
+            </div>
+            <p className="text-[10.5px] text-[var(--label-3)]">
+              Aplica corrección de color a todos los vídeos que estén debajo en la timeline.
+            </p>
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Brillo</span>
+                <span className="font-mono">{selectedClip.brightness ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={50}
+                max={150}
+                value={selectedClip.brightness ?? 100}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ brightness: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#f5c518]"
+              />
+            </div>
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Contraste</span>
+                <span className="font-mono">{selectedClip.contrast ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={50}
+                max={150}
+                value={selectedClip.contrast ?? 100}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ contrast: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#f5c518]"
+              />
+            </div>
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Saturación</span>
+                <span className="font-mono">{selectedClip.saturation ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={selectedClip.saturation ?? 100}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ saturation: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#f5c518]"
+              />
+            </div>
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Temperatura (frío ↔ cálido)</span>
+                <span className="font-mono">{selectedClip.temperature ?? 0}</span>
+              </div>
+              <input
+                type="range"
+                min={-100}
+                max={100}
+                value={selectedClip.temperature ?? 0}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ temperature: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#f5c518]"
+              />
+            </div>
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Viñeta</span>
+                <span className="font-mono">{selectedClip.vignette ?? 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={selectedClip.vignette ?? 0}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ vignette: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#f5c518]"
+              />
+            </div>
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Grano de película</span>
+                <span className="font-mono">{selectedClip.grain ?? 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={selectedClip.grain ?? 0}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ grain: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#f5c518]"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Automatización por Keyframes */}
+        {selectedClip.effect !== "adjustment" && (
         <details className="ed-acc" open>
           <summary>Automatización (Keyframes)</summary>
           <div className="ed-acc-body">
@@ -567,6 +782,7 @@ export const EditorInspector = memo(function EditorInspector({
             )}
           </div>
         </details>
+        )}
 
         {/* Parámetros de Datamosh */}
         {selectedClip.effect === "datamosh" && (
@@ -1026,7 +1242,9 @@ export const EditorInspector = memo(function EditorInspector({
         )}
 
         {/* Parámetros personalizables para todos los demás efectos */}
-        {selectedClip.effect !== "tracking" && selectedClip.effect !== "datamosh" && (
+        {selectedClip.effect !== "tracking" &&
+          selectedClip.effect !== "datamosh" &&
+          selectedClip.effect !== "adjustment" && (
           <details className="ed-acc" open>
             <summary>Parámetros del efecto</summary>
             <div className="ed-acc-body">
@@ -1480,28 +1698,70 @@ export const EditorInspector = memo(function EditorInspector({
       {/* PISTA AUDIO: controles directos */}
       {isAudioClip && (
         <div className="space-y-3 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-3">
-          <div className="grid grid-cols-3 gap-1.5">
-            {([0.5, 1, 2] as const).map((sp) => (
-              <button
-                key={sp}
-                type="button"
-                onClick={() =>
-                  onCommitProject((prev) => ({
-                    ...prev,
-                    clips: prev.clips.map((c) =>
-                      c.id === selectedClip.id ? changeClipSpeed(c, sp) : c
-                    ),
-                  }))
-                }
-                className={`min-h-[32px] rounded-[9px] border font-mono text-[11.5px] font-semibold ${
-                  selectedClip.speed === sp
-                    ? "border-white bg-white text-black"
-                    : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
-                }`}
-              >
-                {sp}×
-              </button>
-            ))}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-[var(--label-2)]">
+              <span>Velocidad</span>
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0.1}
+                  max={10}
+                  step={0.05}
+                  value={Number((selectedClip.speed || 1).toFixed(2))}
+                  onChange={(e) => {
+                    const v = Math.max(0.1, Math.min(10, Number(e.target.value) || 1));
+                    onCommitProject((prev) => ({
+                      ...prev,
+                      clips: prev.clips.map((c) =>
+                        c.id === selectedClip.id ? changeClipSpeed(c, v) : c
+                      ),
+                    }), false);
+                  }}
+                  className="w-16 rounded-[6px] border border-[var(--border)] bg-[var(--fill)] px-1.5 py-0.5 text-right font-mono text-[11px] text-white"
+                />
+                <span className="font-mono text-[11px] text-[var(--label-3)]">×</span>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={1000}
+              step={5}
+              value={Math.round((selectedClip.speed || 1) * 100)}
+              onChange={(e) => {
+                const v = Math.max(0.1, Math.min(10, Number(e.target.value) / 100));
+                onCommitProject((prev) => ({
+                  ...prev,
+                  clips: prev.clips.map((c) =>
+                    c.id === selectedClip.id ? changeClipSpeed(c, v) : c
+                  ),
+                }), false);
+              }}
+              className="w-full accent-white"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {SPEED_PRESETS.map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() =>
+                    onCommitProject((prev) => ({
+                      ...prev,
+                      clips: prev.clips.map((c) =>
+                        c.id === selectedClip.id ? changeClipSpeed(c, sp) : c
+                      ),
+                    }))
+                  }
+                  className={`min-h-[28px] rounded-[7px] border font-mono text-[10.5px] font-semibold ${
+                    Math.abs((selectedClip.speed || 1) - sp) < 0.01
+                      ? "border-white bg-white text-black"
+                      : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                  }`}
+                >
+                  {sp}×
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5">
@@ -1737,15 +1997,52 @@ export const EditorInspector = memo(function EditorInspector({
               </div>
             )}
 
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onUpdateSelectedClip({ flipX: !selectedClip.flipX })}
+                className={`flex min-h-[28px] items-center justify-center gap-1 rounded-[7px] border text-[10.5px] font-semibold ${
+                  selectedClip.flipX
+                    ? "border-white bg-white text-black"
+                    : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)] hover:text-white"
+                }`}
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5" />
+                <span>Voltear H</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSelectedClip({ flipY: !selectedClip.flipY })}
+                className={`flex min-h-[28px] items-center justify-center gap-1 rounded-[7px] border text-[10.5px] font-semibold ${
+                  selectedClip.flipY
+                    ? "border-white bg-white text-black"
+                    : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)] hover:text-white"
+                }`}
+              >
+                <FlipVertical2 className="h-3.5 w-3.5" />
+                <span>Voltear V</span>
+              </button>
+            </div>
+
             {((selectedClip.posX ?? 0) !== 0 ||
               (selectedClip.posY ?? 0) !== 0 ||
               (selectedClip.scale ?? 1) !== 1 ||
               (selectedClip.rotation ?? 0) !== 0 ||
-              (selectedClip.opacity ?? 1) !== 1) && (
+              (selectedClip.opacity ?? 1) !== 1 ||
+              selectedClip.flipX ||
+              selectedClip.flipY) && (
               <button
                 type="button"
                 onClick={() =>
-                  onUpdateSelectedClip({ posX: 0, posY: 0, scale: 1, rotation: 0, opacity: 1 })
+                  onUpdateSelectedClip({
+                    posX: 0,
+                    posY: 0,
+                    scale: 1,
+                    rotation: 0,
+                    opacity: 1,
+                    flipX: false,
+                    flipY: false,
+                  })
                 }
                 className="text-left text-[11px] font-medium text-white/80 hover:text-white hover:underline"
               >
@@ -1753,6 +2050,200 @@ export const EditorInspector = memo(function EditorInspector({
               </button>
             )}
           </div>
+
+          {/* Recorte de bordes (Crop) */}
+          <details className="ed-acc">
+            <summary>Recorte de bordes (Crop)</summary>
+            <div className="ed-acc-body">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { key: "cropTop", label: "Arriba" },
+                    { key: "cropBottom", label: "Abajo" },
+                    { key: "cropLeft", label: "Izquierda" },
+                    { key: "cropRight", label: "Derecha" },
+                  ] as const
+                ).map((edge) => {
+                  const val = Math.round(selectedClip[edge.key] ?? 0);
+                  return (
+                    <div key={edge.key}>
+                      <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                        <span>{edge.label}</span>
+                        <span className="font-mono">{val}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={45}
+                        value={val}
+                        onChange={(e) =>
+                          onUpdateSelectedClip({ [edge.key]: Number(e.target.value) }, false)
+                        }
+                        className="w-full accent-white"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              {((selectedClip.cropTop ?? 0) > 0 ||
+                (selectedClip.cropBottom ?? 0) > 0 ||
+                (selectedClip.cropLeft ?? 0) > 0 ||
+                (selectedClip.cropRight ?? 0) > 0) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSelectedClip({ cropTop: 0, cropBottom: 0, cropLeft: 0, cropRight: 0 })
+                  }
+                  className="text-left text-[11px] font-medium text-white/80 hover:text-white hover:underline"
+                >
+                  Quitar recorte
+                </button>
+              )}
+            </div>
+          </details>
+
+          {/* Animación entrada / salida */}
+          <details className="ed-acc">
+            <summary>Animación (Entrada / Salida)</summary>
+            <div className="ed-acc-body">
+              <div>
+                <div className="mb-1 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                  <span>Entrada</span>
+                  <span className="font-mono">{(selectedClip.animInDur ?? 0.35).toFixed(2)}s</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {CLIP_ANIMS.map((an) => (
+                    <button
+                      key={`vin-${an.id}`}
+                      type="button"
+                      onClick={() => onUpdateSelectedClip({ animIn: an.id as ClipAnimKind })}
+                      className={`min-h-[26px] rounded-[7px] border px-1 text-[10px] font-semibold ${
+                        (selectedClip.animIn ?? "none") === an.id
+                          ? "border-white bg-white text-black"
+                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {an.label}
+                    </button>
+                  ))}
+                </div>
+                {(selectedClip.animIn ?? "none") !== "none" && (
+                  <input
+                    type="range"
+                    min={10}
+                    max={200}
+                    value={Math.round((selectedClip.animInDur ?? 0.35) * 100)}
+                    onChange={(e) =>
+                      onUpdateSelectedClip({ animInDur: Number(e.target.value) / 100 }, false)
+                    }
+                    className="mt-1.5 w-full accent-white"
+                  />
+                )}
+              </div>
+              <div className="border-t border-[var(--border)] pt-2">
+                <div className="mb-1 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                  <span>Salida</span>
+                  <span className="font-mono">{(selectedClip.animOutDur ?? 0.35).toFixed(2)}s</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {CLIP_ANIMS.map((an) => (
+                    <button
+                      key={`vout-${an.id}`}
+                      type="button"
+                      onClick={() => onUpdateSelectedClip({ animOut: an.id as ClipAnimKind })}
+                      className={`min-h-[26px] rounded-[7px] border px-1 text-[10px] font-semibold ${
+                        (selectedClip.animOut ?? "none") === an.id
+                          ? "border-white bg-white text-black"
+                          : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {an.label}
+                    </button>
+                  ))}
+                </div>
+                {(selectedClip.animOut ?? "none") !== "none" && (
+                  <input
+                    type="range"
+                    min={10}
+                    max={200}
+                    value={Math.round((selectedClip.animOutDur ?? 0.35) * 100)}
+                    onChange={(e) =>
+                      onUpdateSelectedClip({ animOutDur: Number(e.target.value) / 100 }, false)
+                    }
+                    className="mt-1.5 w-full accent-white"
+                  />
+                )}
+              </div>
+            </div>
+          </details>
+
+          {/* Máscara geométrica */}
+          <details className="ed-acc">
+            <summary>Máscara geométrica</summary>
+            <div className="ed-acc-body">
+              <div className="grid grid-cols-3 gap-1">
+                {MASK_SHAPES.map((ms) => (
+                  <button
+                    key={ms.id}
+                    type="button"
+                    onClick={() => onUpdateSelectedClip({ maskShape: ms.id as MaskShape })}
+                    className={`min-h-[28px] rounded-[7px] border px-1 text-[10px] font-semibold ${
+                      (selectedClip.maskShape ?? "none") === ms.id
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
+                    }`}
+                  >
+                    {ms.label}
+                  </button>
+                ))}
+              </div>
+              {(selectedClip.maskShape ?? "none") !== "none" && (
+                <div className="space-y-2 pt-1">
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Tamaño / Posición</span>
+                      <span className="font-mono">{Math.round(selectedClip.maskSize ?? 65)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={Math.round(selectedClip.maskSize ?? 65)}
+                      onChange={(e) =>
+                        onUpdateSelectedClip({ maskSize: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-0.5 flex justify-between text-[10.5px] text-[var(--label-2)]">
+                      <span>Suavizado (Feather)</span>
+                      <span className="font-mono">{Math.round(selectedClip.maskFeather ?? 4)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={40}
+                      value={Math.round(selectedClip.maskFeather ?? 4)}
+                      onChange={(e) =>
+                        onUpdateSelectedClip({ maskFeather: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-white"
+                    />
+                  </div>
+                  <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2.5 py-1.5 text-[11px] text-white">
+                    <span>Invertir máscara</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedClip.maskInvert)}
+                      onChange={(e) => onUpdateSelectedClip({ maskInvert: e.target.checked })}
+                      className="accent-white"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          </details>
 
           {/* Fusión y Capa */}
           <div className="space-y-2.5 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-3">
@@ -1889,15 +2380,54 @@ export const EditorInspector = memo(function EditorInspector({
         </div>
       )}
 
-      {/* TAB 2: VELOCIDAD (Normal + Curvas CapCut + Reversa + Duración BPM) */}
+      {/* TAB 2: VELOCIDAD (Normal continua 0.1×–10× + Curvas CapCut + Reversa + Duración BPM) */}
       {!isAudioClip && videoTab === "speed" && (
         <div className="space-y-2.5">
           <div className="space-y-2.5 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-3">
-            <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
-              Velocidad normal
-            </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {([0.5, 1, 2] as const).map((sp) => (
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-3)]">
+                Velocidad normal
+              </span>
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0.1}
+                  max={10}
+                  step={0.05}
+                  value={Number((selectedClip.speed || 1).toFixed(2))}
+                  onChange={(e) => {
+                    const v = Math.max(0.1, Math.min(10, Number(e.target.value) || 1));
+                    onCommitProject((prev) => ({
+                      ...prev,
+                      clips: prev.clips.map((c) =>
+                        c.id === selectedClip.id ? { ...changeClipSpeed(c, v), speedCurve: "none" } : c
+                      ),
+                    }), false);
+                  }}
+                  className="w-16 rounded-[6px] border border-[var(--border)] bg-[var(--fill)] px-1.5 py-0.5 text-right font-mono text-[11px] text-white"
+                />
+                <span className="font-mono text-[11px] text-[var(--label-3)]">×</span>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={1000}
+              step={5}
+              value={Math.round((selectedClip.speed || 1) * 100)}
+              onChange={(e) => {
+                const v = Math.max(0.1, Math.min(10, Number(e.target.value) / 100));
+                onCommitProject((prev) => ({
+                  ...prev,
+                  clips: prev.clips.map((c) =>
+                    c.id === selectedClip.id ? { ...changeClipSpeed(c, v), speedCurve: "none" } : c
+                  ),
+                }), false);
+              }}
+              className="w-full accent-white"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {SPEED_PRESETS.map((sp) => (
                 <button
                   key={sp}
                   type="button"
@@ -1909,8 +2439,9 @@ export const EditorInspector = memo(function EditorInspector({
                       ),
                     }))
                   }
-                  className={`min-h-[32px] rounded-[9px] border font-mono text-[11.5px] font-semibold ${
-                    selectedClip.speed === sp && (!selectedClip.speedCurve || selectedClip.speedCurve === "none")
+                  className={`min-h-[28px] rounded-[7px] border font-mono text-[10.5px] font-semibold ${
+                    Math.abs((selectedClip.speed || 1) - sp) < 0.01 &&
+                    (!selectedClip.speedCurve || selectedClip.speedCurve === "none")
                       ? "border-white bg-white text-black"
                       : "border-[var(--border)] bg-[var(--fill)] text-[var(--label-2)]"
                   }`}
@@ -1999,7 +2530,7 @@ export const EditorInspector = memo(function EditorInspector({
         </div>
       )}
 
-      {/* TAB 3: COLOR (Brillo, Contraste, Saturación, Temperatura, Viñeta + Movimiento + Transición) */}
+      {/* TAB 3: COLOR (Brillo, Contraste, Saturación, Temperatura, Viñeta, Grano + Movimiento + Transición) */}
       {!isAudioClip && videoTab === "color" && (
         <div className="space-y-2.5">
           <div className="space-y-2.5 rounded-[12px] border border-[var(--border)] bg-[var(--group)] p-3">
@@ -2011,7 +2542,8 @@ export const EditorInspector = memo(function EditorInspector({
                 (selectedClip.contrast ?? 100) !== 100 ||
                 (selectedClip.saturation ?? 100) !== 100 ||
                 (selectedClip.temperature ?? 0) !== 0 ||
-                (selectedClip.vignette ?? 0) !== 0) && (
+                (selectedClip.vignette ?? 0) !== 0 ||
+                (selectedClip.grain ?? 0) !== 0) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -2021,6 +2553,7 @@ export const EditorInspector = memo(function EditorInspector({
                       saturation: 100,
                       temperature: 0,
                       vignette: 0,
+                      grain: 0,
                     })
                   }
                   className="text-[10.5px] font-medium text-white/75 hover:text-white hover:underline"
@@ -2110,6 +2643,23 @@ export const EditorInspector = memo(function EditorInspector({
                 value={selectedClip.vignette ?? 0}
                 onChange={(e) =>
                   onUpdateSelectedClip({ vignette: Number(e.target.value) }, false)
+                }
+                className="w-full accent-white"
+              />
+            </div>
+
+            <div>
+              <div className="mb-0.5 flex justify-between text-[11px] text-[var(--label-2)]">
+                <span>Grano de película</span>
+                <span className="font-mono">{selectedClip.grain ?? 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={selectedClip.grain ?? 0}
+                onChange={(e) =>
+                  onUpdateSelectedClip({ grain: Number(e.target.value) }, false)
                 }
                 className="w-full accent-white"
               />

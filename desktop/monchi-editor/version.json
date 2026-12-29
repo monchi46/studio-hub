@@ -1,12 +1,11 @@
 {
-  "version": "1.5.2",
+  "version": "1.5.3",
   "changes": [
-    "Reversa ultra-rápida solo del clip en Windows y web: FFmpeg salta directamente al tramo del clip (sin invertir el vídeo entero), usa GPU en clips mudos y el motor web decodifica hacia delante (3×–10× más rápido)",
-    "Datamosh sin pantallas verdes: limpieza real de start-codes MPEG-4, codificación A+B con cabecera VOL unificada, filtro anti-verde lut2 ultrarrápido en Estudio y Live, y protección anti-verde + recuperación en WebCodecs",
-    "Estudio de Datamosh rediseñado y más intuitivo: trabaja sobre los clips recortados de tu timeline, selector visual del segundo de corte/efecto, botón intercambiar A⇄B, vista previa adaptada al formato del proyecto y sin botones duplicados",
-    "Nuevo flujo estilo CapCut: inspector en 3 pestañas (Básico, Velocidad, Color), curvas de velocidad, modos de fusión, keyframes de transformación con easing, controles de pista (bloquear/ocultar/silenciar), menú contextual con clic derecho, marcadores de golpe (M), rango I/O, congelar fotograma, extraer audio, J/K/L y guía de atajos (?)",
-    "Datamosh Studio y Live corregidos: overflow truncate en FFglitch, filtro YUV anti-pantalla-verde real, -shortest en remux y respeto del punto de corte",
-    "Rendimiento y RAM en Windows: transferencia por archivos temporales (sin picos Base64), reversa por segmentos de 5s, eventos de progreso Tauri activados, guardado nativo de MP4 y exportación de lotes a carpeta",
-    "Arreglos globales del editor: audio AAC verificado en iOS 26 y 4K H.264, -75% RAM en mapas de profundidad, clonado automático de vídeos en pistas solapadas, nombres reales de fuentes del sistema y sesión resiliente ante arranque en frío de Render"
+    "Zoom en la timeline con Ctrl + Rueda anclado al punto exacto del cursor (estilo CapCut) + Mayús + Rueda para desplazamiento horizontal y regla de tiempo adaptativa",
+    "Selección en caja / lazo tipo escritorio de Windows arrastrando en la timeline (mover, duplicar, desactivar, silenciar, pegar atributos y borrar en lote)",
+    "Reversa real dentro del propio clip recortado: FFmpeg limita la lectura al tramo exacto del clip (-t antes de -i + trim/atrim), oculta el MP4 interno de la pestaña Medios y actualiza la vista previa al instante",
+    "Arrastre vertical entre canales, altura de timeline redimensionable, guía de corte con Cuchilla (B), HUD flotante, forma de onda en clips de vídeo y tiradores directos de Fade In / Fade Out",
+    "Velocidad continua 0.1×–10×, Enlace de pistas (~), Capa de ajuste global, Clips compuestos (Alt+G), Animaciones de entrada/salida, Máscaras geométricas, Voltear H/V, Recorte de bordes, Grano de película, Zoom del reproductor, Rejilla 3×3 y tirador de rotación",
+    "Datamosh sin pantallas verdes, Datamosh Studio rediseñado y rendimiento nativo con FFmpeg/GPU en Windows"
   ]
 }

@@ -17,6 +17,7 @@ import {
   Download,
   FolderPlus,
   Gauge,
+  Grid3x3,
   Layers,
   Music,
   PanelLeft,
@@ -26,6 +27,7 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  RotateCw,
   Scissors,
   SkipBack,
   SkipForward,
@@ -43,6 +45,7 @@ import type { BeatProject, BeatProjectDetail, BeatTrack } from "../../lib/types"
 import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import {
   clearCanvasRendererCaches,
+  clearClipFrameCache,
   renderEditorFrame,
   type LoadedVisualSources,
 } from "./canvasRenderer";
@@ -188,11 +191,17 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
   const [tool, setTool] = useState<"select" | "blade">("select");
   const [magnet, setMagnet] = useState(true);
   const [rippleMagnet, setRippleMagnet] = useState(true);
+  const [linkage, setLinkage] = useState(true);
   const [hoverScrub, setHoverScrub] = useState(false);
   const [pxPerSec, setPxPerSec] = useState(56);
+  const [timelineHeight, setTimelineHeight] = useState(288);
+  const [previewZoom, setPreviewZoom] = useState<"fit" | 0.5 | 1 | 1.5 | 2>("fit");
+  const [showSafeGrid, setShowSafeGrid] = useState(false);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(() => new Set());
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+  const [dropTargetLane, setDropTargetLane] = useState<number | "new-top" | "new-bottom" | null>(null);
+  const [dragHud, setDragHud] = useState<{ text: string; x: number; y: number } | null>(null);
   const [previewSnap, setPreviewSnap] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [isScrubbingPlayhead, setIsScrubbingPlayhead] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -642,9 +651,13 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
 
         if (playing && !activeVidClip.isFreezeFrame && !isReverseShuttle) {
           const hasCurve = activeVidClip.speedCurve && activeVidClip.speedCurve !== "none";
-          const targetRate = Math.min(4, Math.max(0.25, (activeVidClip.speed || 1) * shuttle));
+          const targetRate = Math.min(16, Math.max(0.0625, (activeVidClip.speed || 1) * shuttle));
           if (Math.abs(vid.playbackRate - targetRate) > 0.01) {
-            vid.playbackRate = targetRate;
+            try {
+              vid.playbackRate = targetRate;
+            } catch {
+              vid.playbackRate = Math.min(4, Math.max(0.25, targetRate));
+            }
           }
           const hasWebAudio = audioBuffersRef.current.has(activeVidClip.mediaId);
           vid.muted =
@@ -895,7 +908,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
 
           const src = ctx.createBufferSource();
           src.buffer = buf;
-          const playbackRate = (clip.speed || 1) * clampedRate;
+          const playbackRate = Math.min(16, Math.max(0.0625, (clip.speed || 1) * clampedRate));
           src.playbackRate.value = playbackRate;
           const gain = ctx.createGain();
           const targetVol = Math.max(0.0001, Math.min(1.5, clip.volume));
@@ -1346,6 +1359,23 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
       const proj = projectRef.current;
       if (!proj) return;
 
+      const clearClipCachesAndRepaint = (clipId: string) => {
+        const oldVid = sourcesRef.current.clipVideos?.get(clipId);
+        if (oldVid) {
+          try {
+            oldVid.pause();
+            oldVid.remove();
+          } catch {
+            // ignore
+          }
+          sourcesRef.current.clipVideos?.delete(clipId);
+        }
+        clearClipFrameCache(clipId);
+        requestAnimationFrame(() => {
+          paintPreviewAt(playheadRef.current);
+        });
+      };
+
       const computeMirroredTrim = (c: TimelineClip) =>
         Math.max(
           0,
@@ -1375,6 +1405,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
               : c
           ),
         }));
+        clearClipCachesAndRepaint(clip.id);
         showToast("Reversa desactivada");
         return;
       }
@@ -1385,6 +1416,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
           ...prev,
           clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, reversed: false } : c)),
         }));
+        clearClipCachesAndRepaint(clip.id);
         showToast("Reversa desactivada");
         return;
       }
@@ -1419,6 +1451,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
               : c
           ),
         }));
+        clearClipCachesAndRepaint(clip.id);
         showToast("Reversa activada");
         return;
       }
@@ -1455,11 +1488,12 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
               stagedPath,
             });
             if (revBlob && !ac.signal.aborted) {
-              const { asset: revAsset, audioBuffer } = await probeMediaFile(
+              const { asset: revAssetRaw, audioBuffer } = await probeMediaFile(
                 revBlob,
                 `${asset.name.replace(/\.[^.]+$/, "")}_rev.mp4`,
                 "device"
               );
+              const revAsset: MediaAsset = { ...revAssetRaw, internal: true };
               await saveMediaBlob(proj.id, revAsset.id, revBlob);
               await hydrateMediaBlob(revAsset, revBlob);
               if (audioBuffer) audioBuffersRef.current.set(revAsset.id, audioBuffer);
@@ -1484,6 +1518,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                 ),
               }));
               setBusyTask(null);
+              clearClipCachesAndRepaint(clip.id);
               showToast("Clip invertido con FFmpeg");
               return;
             }
@@ -1537,9 +1572,10 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         ...prev,
         clips: prev.clips.map((c) => (c.id === clip.id ? { ...c, reversed: true } : c)),
       }));
+      clearClipCachesAndRepaint(clip.id);
       showToast("Reversa activada");
     },
-    [commitProject, hydrateMediaBlob, showToast]
+    [commitProject, hydrateMediaBlob, paintPreviewAt, showToast]
   );
 
   const ensurePersonMasksForClip = useCallback(
@@ -1926,15 +1962,32 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     []
   );
 
+  const handleSetSelection = useCallback((ids: Set<string>, primaryId: string | null) => {
+    setContextMenu(null);
+    setSelectedClipIds(ids);
+    setSelectedClipId(primaryId);
+  }, []);
+
   const handleToggleDisabled = useCallback(
     (clipId: string) => {
-      commitProject((prev) => ({
-        ...prev,
-        clips: prev.clips.map((c) =>
-          c.id === clipId ? { ...c, disabled: !c.disabled } : c
-        ),
-      }));
-      showToast("Visibilidad del clip alternada (V)");
+      const multi = selectedClipIdsRef.current;
+      const targetIds = multi.size > 1 && multi.has(clipId) ? new Set(multi) : new Set([clipId]);
+      commitProject((prev) => {
+        const anyEnabled = prev.clips.some((c) => targetIds.has(c.id) && !c.disabled);
+        return {
+          ...prev,
+          clips: prev.clips.map((c) =>
+            targetIds.has(c.id)
+              ? { ...c, disabled: targetIds.size > 1 ? anyEnabled : !c.disabled }
+              : c
+          ),
+        };
+      });
+      showToast(
+        targetIds.size > 1
+          ? `Visibilidad alternada en ${targetIds.size} clips (V)`
+          : "Visibilidad del clip alternada (V)"
+      );
     },
     [commitProject, showToast]
   );
@@ -2335,10 +2388,95 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     });
   }, [showToast]);
 
+  const handleToggleLinkage = useCallback(() => {
+    setLinkage((v) => {
+      const next = !v;
+      showToast(
+        next
+          ? "Enlace de pistas activado (~): overlays y texto se mueven con su vídeo"
+          : "Enlace de pistas desactivado (~)"
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleToggleCompound = useCallback(
+    (forceUncompound = false) => {
+      const proj = projectRef.current;
+      if (!proj) return;
+      const ids = new Set(selectedClipIdsRef.current);
+      if (selectedClipIdRef.current) ids.add(selectedClipIdRef.current);
+      if (ids.size === 0) return;
+      const selected = proj.clips.filter((c) => ids.has(c.id));
+      const existingCompIds = new Set(
+        selected.map((c) => c.compoundId).filter((x): x is string => Boolean(x))
+      );
+      if (forceUncompound || (existingCompIds.size > 0 && selected.every((c) => Boolean(c.compoundId)))) {
+        if (existingCompIds.size === 0) {
+          showToast("Los clips seleccionados no forman un clip compuesto");
+          return;
+        }
+        commitProject((prev) => ({
+          ...prev,
+          clips: prev.clips.map((c) =>
+            c.compoundId && existingCompIds.has(c.compoundId)
+              ? { ...c, compoundId: undefined, compoundLabel: undefined }
+              : c
+          ),
+        }));
+        showToast("Clip compuesto deshecho");
+        return;
+      }
+      if (selected.length < 2) {
+        showToast("Selecciona 2 o más clips para crear un clip compuesto (Alt+G)");
+        return;
+      }
+      const existingCount = new Set(
+        proj.clips.map((c) => c.compoundId).filter((x): x is string => Boolean(x))
+      ).size;
+      const compId = makeId("comp");
+      const compLabel = `Compuesto ${existingCount + 1}`;
+      commitProject((prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) =>
+          ids.has(c.id) ? { ...c, compoundId: compId, compoundLabel: compLabel } : c
+        ),
+      }));
+      showToast(`${compLabel} creado (${selected.length} clips)`);
+    },
+    [commitProject, showToast]
+  );
+
+  const handleAddAdjustmentLayer = useCallback(() => {
+    const startPos = playheadRef.current;
+    let createdId = "";
+    commitProject((prev) => {
+      const lane = getNextFreeLane(prev.clips);
+      const base = createEffectClip("adjustment", "Capa de ajuste", startPos, 5, lane);
+      const clip: TimelineClip = {
+        ...base,
+        brightness: 100,
+        contrast: 100,
+        saturation: 100,
+        temperature: 0,
+        vignette: 0,
+        grain: 0,
+      };
+      createdId = clip.id;
+      return { ...prev, clips: [...prev.clips, clip] };
+    });
+    if (createdId) {
+      setSelectedClipId(createdId);
+      setSelectedClipIds(new Set([createdId]));
+    }
+    setRightPanelOpen(true);
+    showToast("Capa de ajuste añadida");
+  }, [commitProject, showToast]);
+
   const startPreviewTransformDrag = (
     e: ReactPointerEvent,
     clip: TimelineClip,
-    mode: "move" | "scale"
+    mode: "move" | "scale" | "rotate"
   ) => {
     e.stopPropagation();
     const canvas = previewCanvasRef.current;
@@ -2359,6 +2497,20 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     const origX = clip.posX ?? 0;
     const origY = clip.posY ?? 0;
     const origScale = clip.scale ?? 1;
+    const origRot = clip.rotation ?? 0;
+    const centerX = rect.left + rect.width * (0.5 + origX);
+    const centerY =
+      rect.top +
+      rect.height *
+        (0.5 +
+          (clip.track === "text" && typeof clip.posY !== "number"
+            ? clip.textPos === "top"
+              ? -0.34
+              : clip.textPos === "center"
+                ? 0
+                : 0.28
+            : origY));
+    const startAngle = Math.atan2(startY - centerY, startX - centerX) * (180 / Math.PI);
     const snapBefore = toHistorySnapshot(proj);
     let moved = false;
 
@@ -2381,6 +2533,27 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                 ...prev,
                 clips: prev.clips.map((c) =>
                   c.id === clip.id ? { ...c, posX: nx, posY: ny } : c
+                ),
+              }
+            : prev
+        );
+      } else if (mode === "rotate") {
+        const curAngle = Math.atan2(ev.clientY - centerY, ev.clientX - centerX) * (180 / Math.PI);
+        let nextRot = origRot + (curAngle - startAngle);
+        while (nextRot > 180) nextRot -= 360;
+        while (nextRot < -180) nextRot += 360;
+        for (const snapDeg of [-180, -90, 0, 90, 180]) {
+          if (Math.abs(nextRot - snapDeg) < 4) {
+            nextRot = snapDeg;
+            break;
+          }
+        }
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                clips: prev.clips.map((c) =>
+                  c.id === clip.id ? { ...c, rotation: Math.round(nextRot) } : c
                 ),
               }
             : prev
@@ -2476,17 +2649,51 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
   }, [commitProject, rippleMagnet, showToast]);
 
   const handleDuplicateSelected = useCallback(() => {
-    if (!selectedClipId) return;
+    const ids = new Set(selectedClipIdsRef.current);
+    if (selectedClipIdRef.current) ids.add(selectedClipIdRef.current);
+    if (ids.size === 0) return;
+
+    if (ids.size === 1) {
+      const onlyId = Array.from(ids)[0];
+      commitProject((prev) => {
+        const res = duplicateClip(prev.clips, onlyId);
+        if (res.newId) {
+          setSelectedClipId(res.newId);
+          setSelectedClipIds(new Set([res.newId]));
+        }
+        return { ...prev, clips: res.clips };
+      });
+      showToast("Clip duplicado");
+      return;
+    }
+
+    const createdIds: string[] = [];
     commitProject((prev) => {
-      const res = duplicateClip(prev.clips, selectedClipId);
-      if (res.newId) {
-        setSelectedClipId(res.newId);
-        setSelectedClipIds(new Set([res.newId]));
-      }
-      return { ...prev, clips: res.clips };
+      const picked = prev.clips.filter((c) => ids.has(c.id));
+      if (picked.length === 0) return prev;
+      const minStart = Math.min(...picked.map((c) => c.start));
+      const maxEnd = Math.max(...picked.map((c) => c.start + c.duration));
+      const shift = Math.max(0.25, maxEnd - minStart);
+      const clones = picked.map((c) => {
+        const newId = makeId("clip");
+        createdIds.push(newId);
+        return {
+          ...c,
+          id: newId,
+          start: c.start + shift,
+          groupId: undefined,
+          compoundId: undefined,
+          compoundLabel: undefined,
+        };
+      });
+      return { ...prev, clips: [...prev.clips, ...clones] };
     });
-    showToast("Clip duplicado");
-  }, [commitProject, selectedClipId, showToast]);
+    if (createdIds.length > 0) {
+      setSelectedClipId(createdIds[0]);
+      setSelectedClipIds(new Set(createdIds));
+      showToast(`${createdIds.length} clips duplicados`);
+    }
+  }, [commitProject, showToast]);
 
   const handleAddText = useCallback(
     (startOverride?: number, laneOverride?: number) => {
@@ -2509,20 +2716,6 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     },
     [commitProject, isMobileView, showToast]
   );
-
-  // Ctrl + Rueda del ratón siempre activo para hacer zoom en la línea de tiempo (sin botón)
-  useEffect(() => {
-    const el = timelineScrollRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const factor = e.deltaY > 0 ? 0.88 : 1.14;
-      setPxPerSec((prev) => Math.max(12, Math.min(240, Math.round(prev * factor))));
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [project?.id]);
 
   // Cargar automáticamente las Google Fonts usadas y repintar preview al terminar (Bug 3.11)
   const usedFontsKey = useMemo(() => {
@@ -2653,6 +2846,12 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
       } else if (mod && key === "g") {
         e.preventDefault();
         handleToggleGroup();
+      } else if (!mod && e.altKey && key === "g") {
+        e.preventDefault();
+        handleToggleCompound(e.shiftKey);
+      } else if (!mod && (e.key === "~" || e.key === "`" || e.key === "º" || e.key === "ª")) {
+        e.preventDefault();
+        handleToggleLinkage();
       } else if (mod && key === "a") {
         e.preventDefault();
         const clips = projectRef.current?.clips ?? [];
@@ -2749,15 +2948,39 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         e.preventDefault();
         const sc = timelineScrollRef.current;
         if (sc && totalDuration > 0.5) {
-          const fit = Math.max(20, Math.min(140, (sc.clientWidth - 110) / totalDuration));
+          const fit = Math.max(6, Math.min(400, (sc.clientWidth - 110) / totalDuration));
           setPxPerSec(Math.round(fit));
         }
       } else if (mod && (e.key === "=" || e.key === "+")) {
         e.preventDefault();
-        setPxPerSec((p) => Math.min(180, p + 14));
+        setPxPerSec((p) => {
+          const next = Math.min(400, Math.round(p * 1.25));
+          const sc = timelineScrollRef.current;
+          if (sc && next !== p) {
+            const ph = playheadRef.current;
+            const head = isMobileView ? MOBILE_HEAD_PX : DESKTOP_HEAD_PX;
+            const viewOffset = head + ph * p - sc.scrollLeft;
+            requestAnimationFrame(() => {
+              sc.scrollLeft = Math.max(0, head + ph * next - viewOffset);
+            });
+          }
+          return next;
+        });
       } else if (mod && e.key === "-") {
         e.preventDefault();
-        setPxPerSec((p) => Math.max(18, p - 14));
+        setPxPerSec((p) => {
+          const next = Math.max(6, Math.round(p * 0.8));
+          const sc = timelineScrollRef.current;
+          if (sc && next !== p) {
+            const ph = playheadRef.current;
+            const head = isMobileView ? MOBILE_HEAD_PX : DESKTOP_HEAD_PX;
+            const viewOffset = head + ph * p - sc.scrollLeft;
+            requestAnimationFrame(() => {
+              sc.scrollLeft = Math.max(0, head + ph * next - viewOffset);
+            });
+          }
+          return next;
+        });
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -2779,11 +3002,14 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     handleShuttle,
     handleSplitAllUnlocked,
     handleSplitAtPlayhead,
+    handleToggleCompound,
     handleToggleDisabled,
     handleToggleGroup,
     handleToggleHoverScrub,
+    handleToggleLinkage,
     handleToggleRippleMagnet,
     handleUndo,
+    isMobileView,
     jumpCut,
     selectedClipId,
     showToast,
@@ -3060,11 +3286,11 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
     }
   }
 
-  // Timeline drag & trim pointer interaction (soporta Alt+Drag duplicar, Shift+Clic multiselección, grupos y bloqueo de pista)
+  // Timeline drag, trim & fade pointer interaction (Alt+Drag duplicar, Shift+Clic multiselección, vertical lanes, Linkage, Compound, Fade handles y drag HUD)
   const startClipDrag = (
     e: ReactPointerEvent,
     clip: TimelineClip,
-    mode: "move" | "trim-l" | "trim-r"
+    mode: "move" | "trim-l" | "trim-r" | "fade-l" | "fade-r"
   ) => {
     if (e.button === 2) return; // El clic derecho abre menú contextual, no arrastra
     e.stopPropagation();
@@ -3109,6 +3335,8 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         ...clip,
         id: makeId("clip"),
         groupId: undefined,
+        compoundId: undefined,
+        compoundLabel: undefined,
       };
       baseClips = [...proj.clips, cloned];
       activeClip = cloned;
@@ -3124,11 +3352,20 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
 
     stopPlayback();
 
-    // Determinar conjunto de clips que se mueven juntos (selección múltiple o mismo groupId)
+    const origLane = getClipLane(activeClip);
+    const allLaneNums = baseClips.map((c) => getClipLane(c));
+    const minExistingLane = allLaneNums.length ? Math.min(...allLaneNums) : 0;
+    const maxExistingLane = allLaneNums.length ? Math.max(...allLaneNums) : 1;
+
+    // Determinar conjunto de clips que se mueven juntos (selección múltiple, groupId, compoundId y Linkage)
     const moveGroupIds = new Set<string>([activeClip.id]);
+    const linkedOverlayIds = new Set<string>();
     if (mode === "move" && !e.altKey) {
       if (selectedClipIdsRef.current.has(activeClip.id) && selectedClipIdsRef.current.size > 1) {
-        for (const id of selectedClipIdsRef.current) moveGroupIds.add(id);
+        for (const id of selectedClipIdsRef.current) {
+          const found = baseClips.find((c) => c.id === id);
+          if (found && !lockedLanes.has(getClipLane(found))) moveGroupIds.add(id);
+        }
       }
       if (activeClip.groupId) {
         for (const c of baseClips) {
@@ -3137,23 +3374,115 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
           }
         }
       }
+      if (activeClip.compoundId) {
+        for (const c of baseClips) {
+          if (c.compoundId === activeClip.compoundId && !lockedLanes.has(getClipLane(c))) {
+            moveGroupIds.add(c.id);
+          }
+        }
+      }
+      // Track Linkage (~): mover overlays/textos/efectos anclados encima al arrastrar un vídeo principal
+      if (linkage && activeClip.track === "video") {
+        const spanStart = activeClip.start - 0.05;
+        const spanEnd = activeClip.start + activeClip.duration + 0.05;
+        for (const c of baseClips) {
+          if (moveGroupIds.has(c.id) || lockedLanes.has(getClipLane(c))) continue;
+          const cLane = getClipLane(c);
+          if (cLane > origLane && c.track !== "audio") {
+            const mid = c.start + c.duration * 0.5;
+            if ((c.start >= spanStart && c.start <= spanEnd) || (mid >= spanStart && mid <= spanEnd)) {
+              moveGroupIds.add(c.id);
+              linkedOverlayIds.add(c.id);
+            }
+          }
+        }
+      }
     }
+
     const origStartsById = new Map<string, number>();
+    const origLanesById = new Map<string, number>();
     for (const c of baseClips) {
-      if (moveGroupIds.has(c.id)) origStartsById.set(c.id, c.start);
+      if (moveGroupIds.has(c.id)) {
+        origStartsById.set(c.id, c.start);
+        origLanesById.set(c.id, getClipLane(c));
+      }
     }
     const minGroupStart = Math.min(...Array.from(origStartsById.values()));
 
     const startX = e.clientX;
+    const startY = e.clientY;
     const origStart = activeClip.start;
     const origDur = activeClip.duration;
     const origTrim = activeClip.trimStart;
+    const origFadeIn = activeClip.fadeIn ?? 0;
+    const origFadeOut = activeClip.fadeOut ?? 0;
+    const origOrigTrimStart = activeClip.originalTrimStart;
     let moved = e.altKey && mode === "move";
+
+    const canVerticalDrag =
+      mode === "move" &&
+      moveGroupIds.size - linkedOverlayIds.size === 1;
+
+    const hitTestLaneAtClientY = (clientY: number): number | "new-top" | "new-bottom" | null => {
+      const sc = timelineScrollRef.current;
+      if (!sc) return null;
+      const rows = Array.from(sc.querySelectorAll<HTMLElement>("[data-lane-key]"));
+      if (rows.length === 0) return null;
+      let topMostRect: DOMRect | null = null;
+      for (const row of rows) {
+        const key = row.dataset.laneKey;
+        const r = row.getBoundingClientRect();
+        if (key !== "new-bottom" && (!topMostRect || r.top < topMostRect.top)) {
+          topMostRect = r;
+        }
+        if (clientY >= r.top && clientY <= r.bottom) {
+          if (key === "new-bottom") return "new-bottom";
+          const num = Number(key);
+          if (Number.isFinite(num)) return num;
+        }
+      }
+      if (topMostRect && clientY < topMostRect.top - 4) return "new-top";
+      return null;
+    };
 
     const onMove = (ev: PointerEvent) => {
       const dxSec = (ev.clientX - startX) / pxPerSec;
-      if (Math.abs(ev.clientX - startX) > 3) moved = true;
+      if (Math.abs(ev.clientX - startX) > 3 || Math.abs(ev.clientY - startY) > 6) moved = true;
       const thresh = 10 / pxPerSec;
+
+      if (mode === "fade-l") {
+        const maxFade = Math.max(0, origDur * 0.5);
+        const nextFade = Math.max(0, Math.min(maxFade, Number((origFadeIn + dxSec).toFixed(2))));
+        setDragHud({ text: `Fade in ${nextFade.toFixed(2)}s`, x: ev.clientX, y: ev.clientY });
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                clips: prev.clips.map((c) =>
+                  c.id === activeClip.id ? { ...c, fadeIn: nextFade } : c
+                ),
+              }
+            : prev
+        );
+        return;
+      }
+
+      if (mode === "fade-r") {
+        const maxFade = Math.max(0, origDur * 0.5);
+        const nextFade = Math.max(0, Math.min(maxFade, Number((origFadeOut - dxSec).toFixed(2))));
+        setDragHud({ text: `Fade out ${nextFade.toFixed(2)}s`, x: ev.clientX, y: ev.clientY });
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                clips: prev.clips.map((c) =>
+                  c.id === activeClip.id ? { ...c, fadeOut: nextFade } : c
+                ),
+              }
+            : prev
+        );
+        return;
+      }
 
       if (mode === "move") {
         const clampedDx = Math.max(-minGroupStart, dxSec);
@@ -3169,13 +3498,54 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         });
         const appliedDelta = s.time - origStart;
         setSnapGuideSec(s.snappedTo);
+
+        let nextLaneForActive = origLane;
+        let visualDropTarget: number | "new-top" | "new-bottom" | null = null;
+        if (canVerticalDrag && Math.abs(ev.clientY - startY) > 12) {
+          const hit = hitTestLaneAtClientY(ev.clientY);
+          if (hit === "new-bottom") {
+            visualDropTarget = "new-bottom";
+            nextLaneForActive = minExistingLane - 1;
+          } else if (hit === "new-top") {
+            visualDropTarget = "new-top";
+            nextLaneForActive = maxExistingLane + 1;
+          } else if (typeof hit === "number" && !lockedLanes.has(hit)) {
+            visualDropTarget = hit !== origLane ? hit : null;
+            nextLaneForActive = hit;
+          }
+        }
+        setDropTargetLane(visualDropTarget);
+
+        const nextStart = Math.max(0, origStart + appliedDelta);
+        const laneHint =
+          nextLaneForActive !== origLane
+            ? ` · Canal ${nextLaneForActive >= 0 ? nextLaneForActive + 1 : nextLaneForActive}`
+            : "";
+        setDragHud({
+          text: `Inicio ${formatTimecode(nextStart)} · Dur ${origDur.toFixed(2)}s${laneHint}`,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
+
         setProject((prev) =>
           prev
             ? {
                 ...prev,
                 clips: prev.clips.map((c) => {
                   const baseS = origStartsById.get(c.id);
-                  return baseS !== undefined ? { ...c, start: Math.max(0, baseS + appliedDelta) } : c;
+                  if (baseS === undefined) return c;
+                  const updatedStart = Math.max(0, baseS + appliedDelta);
+                  if (c.id === activeClip.id && canVerticalDrag) {
+                    const nextTrackIndex =
+                      c.track === "video" ? Math.max(0, nextLaneForActive - 1) : c.trackIndex;
+                    return {
+                      ...c,
+                      start: updatedStart,
+                      lane: nextLaneForActive,
+                      trackIndex: nextTrackIndex,
+                    };
+                  }
+                  return { ...c, start: updatedStart };
                 }),
               }
             : prev
@@ -3198,7 +3568,13 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
           thresholdSec: thresh,
         });
         const appliedShift = Math.max(minShift, Math.min(maxShift, s.time - origStart));
+        const nextDur = origDur - appliedShift;
         setSnapGuideSec(s.snappedTo);
+        setDragHud({
+          text: `Recorte izq · Inicio ${formatTimecode(origStart + appliedShift)} · Dur ${nextDur.toFixed(2)}s`,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
         setProject((prev) =>
           prev
             ? {
@@ -3208,9 +3584,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                     ? {
                         ...c,
                         start: origStart + appliedShift,
-                        duration: origDur - appliedShift,
-                        // Reversa web: el borde izquierdo en timeline es el fin del rango;
-                        // trimStart (inicio del rango) no se mueve al recortar/extender por ahí.
+                        duration: nextDur,
                         trimStart: webReversed
                           ? origTrim
                           : Math.max(0, origTrim + appliedShift * (activeClip.speed || 1)),
@@ -3222,6 +3596,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         );
       } else if (mode === "trim-r") {
         const webReversed = activeClip.reversed && !isNativeReversedClip(activeClip);
+        const nativeReversed = isNativeReversedClip(activeClip);
         const maxDur = Math.max(
           MIN_CLIP_DUR,
           webReversed
@@ -3240,6 +3615,11 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         });
         const nextDur = Math.max(MIN_CLIP_DUR, Math.min(maxDur, s.time - origStart));
         setSnapGuideSec(s.snappedTo);
+        setDragHud({
+          text: `Recorte der · Fin ${formatTimecode(origStart + nextDur)} · Dur ${nextDur.toFixed(2)}s`,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
         setProject((prev) =>
           prev
             ? {
@@ -3249,13 +3629,19 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                     ? {
                         ...c,
                         duration: nextDur,
-                        // Reversa web: el borde derecho es el inicio del rango fuente.
                         trimStart: webReversed
                           ? Math.max(
                               0,
                               origTrim + (origDur - nextDur) * (activeClip.speed || 1)
                             )
                           : c.trimStart,
+                        originalTrimStart:
+                          nativeReversed && origOrigTrimStart !== undefined
+                            ? Math.max(
+                                0,
+                                origOrigTrimStart + (origDur - nextDur) * (activeClip.speed || 1)
+                              )
+                            : c.originalTrimStart,
                       }
                     : c
                 ),
@@ -3270,6 +3656,8 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       setSnapGuideSec(null);
+      setDropTargetLane(null);
+      setDragHud(null);
       if (moved) {
         setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), snapBefore]);
         setRedoStack([]);
@@ -3528,10 +3916,19 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
 
   const handleToggleClipMuted = useCallback(
     (clipId: string) => {
-      commitProject((p) => ({
-        ...p,
-        clips: p.clips.map((c) => (c.id === clipId ? { ...c, muted: !c.muted } : c)),
-      }));
+      const multi = selectedClipIdsRef.current;
+      const targetIds = multi.size > 1 && multi.has(clipId) ? new Set(multi) : new Set([clipId]);
+      commitProject((p) => {
+        const anyUnmuted = p.clips.some((c) => targetIds.has(c.id) && !c.muted);
+        return {
+          ...p,
+          clips: p.clips.map((c) =>
+            targetIds.has(c.id)
+              ? { ...c, muted: targetIds.size > 1 ? anyUnmuted : !c.muted }
+              : c
+          ),
+        };
+      });
     },
     [commitProject]
   );
@@ -4001,7 +4398,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
 
         {/* CENTRO: Vista previa + Transformación interactiva + Transporte */}
         <section ref={stageRef} className="ed-stage">
-          <div className="ed-canvas-wrap">
+          <div className={`ed-canvas-wrap ${previewZoom !== "fit" ? "overflow-auto" : ""}`}>
             {project.clips.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-3 px-4 text-center">
                 <CatMascot variant="idle" size={78} interactive={false} />
@@ -4023,7 +4420,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
               </div>
             ) : (
               <div
-                className="relative flex max-h-full max-w-full items-center justify-center"
+                className="relative flex max-h-full max-w-full items-center justify-center transition-transform duration-100"
                 style={{
                   aspectRatio: `${ASPECT_DIMENSIONS[project.aspectRatio].w} / ${ASPECT_DIMENSIONS[project.aspectRatio].h}`,
                   height:
@@ -4034,6 +4431,8 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                     ASPECT_DIMENSIONS[project.aspectRatio].w > ASPECT_DIMENSIONS[project.aspectRatio].h
                       ? "100%"
                       : "auto",
+                  transform: previewZoom === "fit" ? undefined : `scale(${previewZoom})`,
+                  transformOrigin: "center center",
                 }}
               >
                 <canvas
@@ -4042,9 +4441,14 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                   title="Toca para reproducir o pausar"
                   className="ed-preview-canvas h-full w-full cursor-pointer"
                 />
+                {showSafeGrid && (
+                  <div className="ed-safe-grid" aria-hidden="true">
+                    <div className="ed-safe-grid-inner" />
+                  </div>
+                )}
                 {previewSnap.x && <div className="ed-snap-crosshair-v" />}
                 {previewSnap.y && <div className="ed-snap-crosshair-h" />}
-                {/* Marco interactivo para mover y redimensionar vídeo o texto directamente sobre el reproductor */}
+                {/* Marco interactivo para mover, rotar y redimensionar vídeo o texto directamente sobre el reproductor */}
                 {!isPlaying &&
                   (selectedClip?.track === "video" || selectedClip?.track === "text") &&
                   !selectedClip.disabled &&
@@ -4052,7 +4456,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                   playhead <= selectedClip.start + selectedClip.duration && (
                     <div
                       onPointerDown={(e) => startPreviewTransformDrag(e, selectedClip, "move")}
-                      title="Arrastra para mover · Esquina blanca para cambiar tamaño"
+                      title="Arrastra para mover · Tirador superior para rotar · Esquina blanca para escalar"
                       className="absolute cursor-move rounded-[6px] border-2 border-white/85 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
                       style={
                         selectedClip.track === "text"
@@ -4071,22 +4475,30 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                                       : 0.28) *
                                   100
                               }%`,
-                              transform: "translate(-50%, -50%)",
+                              transform: `translate(-50%, -50%) rotate(${selectedClip.rotation ?? 0}deg)`,
                             }
                           : {
                               width: `${Math.min(100, Math.max(18, (selectedClip.scale ?? 1) * 100))}%`,
                               height: `${Math.min(100, Math.max(18, (selectedClip.scale ?? 1) * 100))}%`,
                               left: `${50 + (selectedClip.posX ?? 0) * 100}%`,
                               top: `${50 + (selectedClip.posY ?? 0) * 100}%`,
-                              transform: "translate(-50%, -50%)",
+                              transform: `translate(-50%, -50%) rotate(${selectedClip.rotation ?? 0}deg)`,
                             }
                       }
                     >
                       <span className="pointer-events-none absolute -top-5 left-0 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-white">
                         {selectedClip.track === "text"
-                          ? `Texto · ${Math.round((selectedClip.fontSizePx ?? 64) * (selectedClip.scale ?? 1))}px`
-                          : `V${(selectedClip.trackIndex ?? 0) + 1} · ${Math.round((selectedClip.scale ?? 1) * 100)}%`}
+                          ? `Texto · ${Math.round((selectedClip.fontSizePx ?? 64) * (selectedClip.scale ?? 1))}px${selectedClip.rotation ? ` · ${Math.round(selectedClip.rotation)}°` : ""}`
+                          : `V${(selectedClip.trackIndex ?? 0) + 1} · ${Math.round((selectedClip.scale ?? 1) * 100)}%${selectedClip.rotation ? ` · ${Math.round(selectedClip.rotation)}°` : ""}`}
                       </span>
+                      {/* Tirador de rotación superior */}
+                      <div
+                        onPointerDown={(e) => startPreviewTransformDrag(e, selectedClip, "rotate")}
+                        title="Arrastra para rotar (imán en 0°, ±90°, ±180°)"
+                        className="absolute -top-7 left-1/2 flex h-5 w-5 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border border-black bg-white text-black shadow active:cursor-grabbing"
+                      >
+                        <RotateCw className="h-3 w-3" />
+                      </div>
                       <div
                         onPointerDown={(e) => startPreviewTransformDrag(e, selectedClip, "scale")}
                         title="Arrastra para redimensionar"
@@ -4150,7 +4562,34 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="hidden rounded-full border border-[var(--border)] bg-[var(--group)] px-2 py-0.5 font-mono text-[11px] text-[var(--label-2)] sm:inline-flex">
+              <button
+                type="button"
+                onClick={() => setShowSafeGrid((v) => !v)}
+                title="Rejilla de tercios y zona segura"
+                aria-label="Rejilla de tercios"
+                className={`ed-icon-btn hidden !min-h-[28px] !min-w-[28px] !px-1.5 sm:inline-flex ${
+                  showSafeGrid ? "active" : ""
+                }`}
+              >
+                <Grid3x3 className="h-3.5 w-3.5" />
+              </button>
+              <select
+                aria-label="Zoom del reproductor"
+                title="Zoom de la vista previa"
+                value={String(previewZoom)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPreviewZoom(val === "fit" ? "fit" : (Number(val) as 0.5 | 1 | 1.5 | 2));
+                }}
+                className="hidden h-[28px] cursor-pointer rounded-full border border-[var(--border)] bg-[var(--group)] px-2 font-mono text-[10.5px] font-semibold text-[var(--label-2)] outline-none hover:border-[var(--border-hi)] hover:text-white sm:inline-flex"
+              >
+                <option value="fit">Ajustar</option>
+                <option value="0.5">50%</option>
+                <option value="1">100%</option>
+                <option value="1.5">150%</option>
+                <option value="2">200%</option>
+              </select>
+              <span className="hidden rounded-full border border-[var(--border)] bg-[var(--group)] px-2 py-0.5 font-mono text-[11px] text-[var(--label-2)] md:inline-flex">
                 {project.aspectRatio}
               </span>
               <label
@@ -4184,6 +4623,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         isMobileView={isMobileView}
         headPx={headPx}
         pxPerSec={pxPerSec}
+        timelineHeight={timelineHeight}
         canvasWidthPx={canvasWidthPx}
         rulerBars={rulerBars}
         playhead={playhead}
@@ -4193,22 +4633,28 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         tool={tool}
         magnet={magnet}
         rippleMagnet={rippleMagnet}
+        linkage={linkage}
         hoverScrub={hoverScrub}
         snapGuideSec={snapGuideSec}
+        dropTargetLane={dropTargetLane}
+        dragHud={dragHud}
         isScrubbingPlayhead={isScrubbingPlayhead}
         timelineScrollRef={timelineScrollRef}
         playheadElRef={playheadElRef}
         playheadRef={playheadRef}
+        onChangeTimelineHeight={setTimelineHeight}
         onOpenMediaQuick={handleOpenMediaQuick}
         onChangeTool={setTool}
         onToggleBladeTool={handleToggleBladeTool}
         onSplitAtPlayhead={handleSplitAtPlayhead}
         onOpenDatamoshStudio={handleOpenDatamoshStudio}
+        onAddAdjustmentLayer={handleAddAdjustmentLayer}
         onFreezeFrame={handleFreezeFrame}
         onDuplicateSelected={handleDuplicateSelected}
         onDeleteSelected={handleDeleteSelected}
         onToggleMagnet={handleToggleMagnet}
         onToggleRippleMagnet={handleToggleRippleMagnet}
+        onToggleLinkage={handleToggleLinkage}
         onToggleHoverScrub={handleToggleHoverScrub}
         onAddMarkerAtPlayhead={handleAddMarkerAtPlayhead}
         onRemoveMarker={handleRemoveMarker}
@@ -4218,6 +4664,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         onAddVideoTrackLayer={handleAddVideoTrackLayer}
         onChangePxPerSec={setPxPerSec}
         onSelectClip={handleSelectClip}
+        onSetSelection={handleSetSelection}
         onDropEffect={handleDropEffect}
         onDropText={handleDropText}
         onDropMedia={handleDropMedia}
@@ -4601,6 +5048,14 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
               <button type="button" className="ed-ctx-item" onClick={() => runCtx(handleToggleGroup)}>
                 <span>{ctxClip.groupId ? "Desagrupar" : "Agrupar selección"}</span>
                 <span className="font-mono text-[10px] text-[var(--label-3)]">Ctrl+G</span>
+              </button>
+              <button
+                type="button"
+                className="ed-ctx-item"
+                onClick={() => runCtx(() => handleToggleCompound(Boolean(ctxClip.compoundId)))}
+              >
+                <span>{ctxClip.compoundId ? "Deshacer clip compuesto" : "Crear clip compuesto"}</span>
+                <span className="font-mono text-[10px] text-[var(--label-3)]">Alt+G</span>
               </button>
               <div className="ed-ctx-sep" />
               <button type="button" className="ed-ctx-item danger" onClick={() => runCtx(handleDeleteSelected)}>

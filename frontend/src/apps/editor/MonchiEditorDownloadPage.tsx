@@ -26,9 +26,9 @@ interface ReleaseInfo {
 }
 
 const FALLBACK_RELEASE: ReleaseInfo = {
-  version: "v1.5.2",
+  version: "v1.5.3",
   publishedAt: "",
-  assetName: "MonchiEditor-Setup-v1.5.2.exe",
+  assetName: "MonchiEditor-Setup-v1.5.3.exe",
   sizeMB: null,
   downloadUrl: RELEASES_URL,
   notes: [

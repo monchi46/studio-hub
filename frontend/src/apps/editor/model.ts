@@ -27,7 +27,21 @@ export type EffectKind =
   | "pixel-person"
   | "person-mask"
   | "depth"
-  | "gross-clip";
+  | "gross-clip"
+  | "adjustment";
+
+export type ClipAnimKind =
+  | "none"
+  | "fade"
+  | "slide-up"
+  | "slide-down"
+  | "slide-left"
+  | "slide-right"
+  | "zoom-in"
+  | "zoom-out"
+  | "pop";
+
+export type MaskShape = "none" | "circle" | "rect" | "split-h" | "split-v";
 export type PersonMaskFillKind =
   | "tv-static"
   | "liquid-chrome"
@@ -145,6 +159,8 @@ export interface MediaAsset {
   sizeBytes?: number;
   source?: "device" | "beats" | "pinterest";
   beatMeta?: BeatOverlayMeta;
+  /** Assets internos (como MP4 invertidos de un clip) ocultos en la biblioteca de Medios */
+  internal?: boolean;
 }
 
 export interface BeatOverlayMeta {
@@ -173,6 +189,9 @@ export interface TimelineClip {
   disabled?: boolean;
   /** Agrupación lógica de clips (CapCut Ctrl+G) */
   groupId?: string;
+  /** Clip compuesto (CapCut Alt+G) */
+  compoundId?: string;
+  compoundLabel?: string;
   /** Fotograma congelado (Freeze Frame) */
   isFreezeFrame?: boolean;
   label: string;
@@ -180,7 +199,8 @@ export interface TimelineClip {
   duration: number; // seconds on timeline (after speed)
   trimStart: number; // offset inside source media (seconds)
   sourceDuration: number; // full source media duration
-  speed: 0.5 | 1 | 2;
+  /** Velocidad continua (0.1× .. 10×) */
+  speed: number;
   speedCurve?: SpeedCurvePreset;
   reversed: boolean;
   volume: number; // 0..1.5 (1 = 100%)
@@ -193,6 +213,24 @@ export interface TimelineClip {
   effect: EffectKind;
   transitionIn: TransitionKind;
   motion?: MotionKind;
+  /** Espejo horizontal / vertical */
+  flipX?: boolean;
+  flipY?: boolean;
+  /** Recorte de bordes en porcentaje (0..45) */
+  cropTop?: number;
+  cropBottom?: number;
+  cropLeft?: number;
+  cropRight?: number;
+  /** Animaciones de entrada y salida (vídeo y texto) */
+  animIn?: ClipAnimKind;
+  animInDur?: number;
+  animOut?: ClipAnimKind;
+  animOutDur?: number;
+  /** Máscara geométrica (vídeo) */
+  maskShape?: MaskShape;
+  maskSize?: number; // 10..100
+  maskFeather?: number; // 0..50
+  maskInvert?: boolean;
   /** Transformación interactiva sobre el reproductor (en fracción normalizada del canvas) */
   posX?: number; // -1..1 (0 = centrado)
   posY?: number; // -1..1 (0 = centrado)
@@ -808,10 +846,11 @@ export function getCutPoints(clips: TimelineClip[]): number[] {
   return Array.from(set).sort((a, b) => a - b);
 }
 
-/** Change clip speed while keeping timeline duration consistent with available source length. */
-export function changeClipSpeed(clip: TimelineClip, nextSpeed: 0.5 | 1 | 2): TimelineClip {
-  if (clip.speed === nextSpeed) return clip;
-  const sourceUsed = clip.duration * clip.speed;
+/** Change clip speed (0.1×..10×) while keeping timeline duration consistent with available source length. */
+export function changeClipSpeed(clip: TimelineClip, nextSpeedRaw: number): TimelineClip {
+  const nextSpeed = Math.round(Math.max(0.1, Math.min(10, nextSpeedRaw)) * 100) / 100;
+  if (Math.abs(clip.speed - nextSpeed) < 0.005) return clip;
+  const sourceUsed = clip.duration * (clip.speed || 1);
   const nextDur = Math.max(MIN_CLIP_DUR, sourceUsed / nextSpeed);
   return {
     ...clip,

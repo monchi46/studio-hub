@@ -70,6 +70,9 @@ let moshOrigCanvas: HTMLCanvasElement | null = null;
 let moshOutCanvas: HTMLCanvasElement | null = null;
 let moshMaskCanvas: HTMLCanvasElement | null = null;
 let moshMaskedCanvas: HTMLCanvasElement | null = null;
+let geomLayerCanvas: HTMLCanvasElement | null = null;
+let geomMaskCanvas: HTMLCanvasElement | null = null;
+let grainCanvas: HTMLCanvasElement | null = null;
 
 function ensureScratchCanvas(
   ref: HTMLCanvasElement | null,
@@ -84,6 +87,16 @@ function ensureScratchCanvas(
   return c;
 }
 
+/** Limpia la caché de último fotograma de un clip concreto (al activar/desactivar reversa). */
+export function clearClipFrameCache(clipId: string): void {
+  const c = lastValidFrameCache.get(clipId);
+  if (c) {
+    c.width = 1;
+    c.height = 1;
+    lastValidFrameCache.delete(clipId);
+  }
+}
+
 /** Libera las cachés de lienzos al cerrar o cambiar de proyecto (evita acumulación de RAM). */
 export function clearCanvasRendererCaches(): void {
   for (const c of lastValidFrameCache.values()) {
@@ -91,7 +104,15 @@ export function clearCanvasRendererCaches(): void {
     c.height = 1;
   }
   lastValidFrameCache.clear();
-  for (const c of [moshOrigCanvas, moshOutCanvas, moshMaskCanvas, moshMaskedCanvas]) {
+  for (const c of [
+    moshOrigCanvas,
+    moshOutCanvas,
+    moshMaskCanvas,
+    moshMaskedCanvas,
+    geomLayerCanvas,
+    geomMaskCanvas,
+    grainCanvas,
+  ]) {
     if (c) {
       c.width = 1;
       c.height = 1;
@@ -181,32 +202,182 @@ function drawSourceFit(
   panXFrac = 0,
   offsetXNorm = 0,
   offsetYNorm = 0,
-  rotationDeg = 0
+  rotationDeg = 0,
+  flipX = false,
+  flipY = false,
+  crop?: { top: number; bottom: number; left: number; right: number }
 ): { dx: number; dy: number; dw: number; dh: number } {
   if (srcW <= 0 || srcH <= 0) return { dx: 0, dy: 0, dw: w, dh: h };
+  const cL = Math.max(0, Math.min(45, crop?.left ?? 0)) / 100;
+  const cR = Math.max(0, Math.min(45, crop?.right ?? 0)) / 100;
+  const cT = Math.max(0, Math.min(45, crop?.top ?? 0)) / 100;
+  const cB = Math.max(0, Math.min(45, crop?.bottom ?? 0)) / 100;
+  const sx = srcW * cL;
+  const sy = srcH * cT;
+  const sw = Math.max(2, srcW * (1 - cL - cR));
+  const sh = Math.max(2, srcH * (1 - cT - cB));
+
   const baseScale =
     fitMode === "fill"
-      ? Math.max(w / srcW, h / srcH)
-      : Math.min(w / srcW, h / srcH);
+      ? Math.max(w / sw, h / sh)
+      : Math.min(w / sw, h / sh);
   const scale = baseScale * Math.max(0.12, extraScale);
-  const dw = srcW * scale;
-  const dh = srcH * scale;
+  const dw = sw * scale;
+  const dh = sh * scale;
   const maxPan = Math.max(0, (dw - w) / 2);
   const cx = w / 2 + offsetXNorm * w + panXFrac * maxPan;
   const cy = h / 2 + offsetYNorm * h;
   const dx = cx - dw / 2;
   const dy = cy - dh / 2;
 
-  if (Math.abs(rotationDeg) > 0.1) {
+  if (Math.abs(rotationDeg) > 0.1 || flipX || flipY) {
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate((rotationDeg * Math.PI) / 180);
-    ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+    if (Math.abs(rotationDeg) > 0.1) ctx.rotate((rotationDeg * Math.PI) / 180);
+    if (flipX || flipY) ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+    ctx.drawImage(src, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   } else {
-    ctx.drawImage(src, dx, dy, dw, dh);
+    ctx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
   }
   return { dx, dy, dw, dh };
+}
+
+function evalSingleAnim(
+  kind: string | undefined,
+  p: number
+): { dxNorm: number; dyNorm: number; scaleMult: number; alphaMult: number } {
+  if (!kind || kind === "none" || p >= 1) {
+    return { dxNorm: 0, dyNorm: 0, scaleMult: 1, alphaMult: 1 };
+  }
+  const t = Math.max(0, Math.min(1, p));
+  const ease = 1 - Math.pow(1 - t, 3);
+  switch (kind) {
+    case "fade":
+      return { dxNorm: 0, dyNorm: 0, scaleMult: 1, alphaMult: ease };
+    case "slide-up":
+      return { dxNorm: 0, dyNorm: (1 - ease) * 0.32, scaleMult: 1, alphaMult: Math.min(1, t * 1.8) };
+    case "slide-down":
+      return { dxNorm: 0, dyNorm: -(1 - ease) * 0.32, scaleMult: 1, alphaMult: Math.min(1, t * 1.8) };
+    case "slide-left":
+      return { dxNorm: (1 - ease) * 0.38, dyNorm: 0, scaleMult: 1, alphaMult: Math.min(1, t * 1.8) };
+    case "slide-right":
+      return { dxNorm: -(1 - ease) * 0.38, dyNorm: 0, scaleMult: 1, alphaMult: Math.min(1, t * 1.8) };
+    case "zoom-in":
+      return { dxNorm: 0, dyNorm: 0, scaleMult: 0.65 + 0.35 * ease, alphaMult: Math.min(1, t * 1.6) };
+    case "zoom-out":
+      return { dxNorm: 0, dyNorm: 0, scaleMult: 1.38 - 0.38 * ease, alphaMult: Math.min(1, t * 1.6) };
+    case "pop": {
+      const s =
+        t < 0.7
+          ? 0.4 + 0.72 * (1 - Math.pow(1 - t / 0.7, 3))
+          : 1.12 - 0.12 * ((t - 0.7) / 0.3);
+      return { dxNorm: 0, dyNorm: 0, scaleMult: s, alphaMult: Math.min(1, t * 2.5) };
+    }
+    default:
+      return { dxNorm: 0, dyNorm: 0, scaleMult: 1, alphaMult: 1 };
+  }
+}
+
+function evalClipAnimation(
+  clip: TimelineClip,
+  relTime: number
+): { dxNorm: number; dyNorm: number; scaleMult: number; alphaMult: number } {
+  let dxNorm = 0;
+  let dyNorm = 0;
+  let scaleMult = 1;
+  let alphaMult = 1;
+
+  if (clip.animIn && clip.animIn !== "none") {
+    const dur = Math.max(0.1, Math.min(clip.duration * 0.6, clip.animInDur ?? 0.45));
+    if (relTime < dur) {
+      const a = evalSingleAnim(clip.animIn, relTime / dur);
+      dxNorm += a.dxNorm;
+      dyNorm += a.dyNorm;
+      scaleMult *= a.scaleMult;
+      alphaMult *= a.alphaMult;
+    }
+  }
+  if (clip.animOut && clip.animOut !== "none") {
+    const dur = Math.max(0.1, Math.min(clip.duration * 0.6, clip.animOutDur ?? 0.45));
+    const rem = clip.duration - relTime;
+    if (rem < dur) {
+      const a = evalSingleAnim(clip.animOut, Math.max(0, rem / dur));
+      dxNorm += a.dxNorm;
+      dyNorm += a.dyNorm;
+      scaleMult *= a.scaleMult;
+      alphaMult *= a.alphaMult;
+    }
+  }
+  return { dxNorm, dyNorm, scaleMult, alphaMult };
+}
+
+function applyFilmGrain(ctx: CanvasRenderingContext2D, w: number, h: number, grain: number, seed: number): void {
+  if (grain <= 2) return;
+  const gw = 160;
+  const gh = Math.max(90, Math.round((h / Math.max(1, w)) * gw));
+  grainCanvas = ensureScratchCanvas(grainCanvas, gw, gh);
+  const gctx = grainCanvas.getContext("2d");
+  if (!gctx) return;
+  const img = gctx.createImageData(gw, gh);
+  const d = img.data;
+  let s = ((seed * 9301 + 49297) | 0) & 0x7fffffff;
+  for (let i = 0; i < d.length; i += 4) {
+    s = (s * 1664525 + 1013904223) | 0;
+    const v = (s >>> 24) & 0xff;
+    d[i] = v;
+    d[i + 1] = v;
+    d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  gctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.globalCompositeOperation = "overlay";
+  ctx.globalAlpha = Math.min(0.42, (grain / 100) * 0.38);
+  ctx.drawImage(grainCanvas, 0, 0, w, h);
+  ctx.restore();
+}
+
+function applyGeometricMaskToLayer(
+  layerCtx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  clip: TimelineClip
+): void {
+  const shape = clip.maskShape;
+  if (!shape || shape === "none") return;
+  geomMaskCanvas = ensureScratchCanvas(geomMaskCanvas, w, h);
+  const mctx = geomMaskCanvas.getContext("2d");
+  if (!mctx) return;
+  mctx.save();
+  mctx.clearRect(0, 0, w, h);
+  const sizeFrac = Math.max(0.1, Math.min(1, (clip.maskSize ?? 65) / 100));
+  const featherPx = Math.max(0, Math.min(80, ((clip.maskFeather ?? 8) / 50) * Math.min(w, h) * 0.08));
+  if (featherPx > 0.5) mctx.filter = `blur(${featherPx.toFixed(1)}px)`;
+  mctx.fillStyle = "#ffffff";
+  const cx = w / 2 + (clip.posX ?? 0) * w;
+  const cy = h / 2 + (clip.posY ?? 0) * h;
+  if (shape === "circle") {
+    const r = Math.min(w, h) * 0.5 * sizeFrac;
+    mctx.beginPath();
+    mctx.arc(cx, cy, r, 0, Math.PI * 2);
+    mctx.fill();
+  } else if (shape === "rect") {
+    const rw = w * sizeFrac;
+    const rh = h * sizeFrac;
+    drawRoundedRect(mctx, cx - rw / 2, cy - rh / 2, rw, rh, Math.min(rw, rh) * 0.06);
+    mctx.fill();
+  } else if (shape === "split-h") {
+    mctx.fillRect(0, 0, w, h * sizeFrac);
+  } else if (shape === "split-v") {
+    mctx.fillRect(0, 0, w * sizeFrac, h);
+  }
+  mctx.restore();
+
+  layerCtx.save();
+  layerCtx.globalCompositeOperation = clip.maskInvert ? "destination-out" : "destination-in";
+  layerCtx.drawImage(geomMaskCanvas, 0, 0);
+  layerCtx.restore();
 }
 
 function computeClipTransform(clip: TimelineClip, relTime: number): { scale: number; panX: number } {
@@ -423,6 +594,58 @@ function applyPostEffectFromClip(
 ): void {
   const { intensity, paramB } = evalEffectKeyframes(clip, rel);
   const maskTimeSec = baseSrcTimeSec ?? timeSec;
+
+  // Capa de ajuste de color (aplica color, temperatura, viñeta y grano sobre todo lo que hay debajo)
+  if (clip.effect === "adjustment") {
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
+    const parts: string[] = [];
+    const br = clip.brightness ?? 100;
+    const ct = clip.contrast ?? 100;
+    const st = clip.saturation ?? 100;
+    if (br !== 100) parts.push(`brightness(${(br / 100).toFixed(2)})`);
+    if (ct !== 100) parts.push(`contrast(${(ct / 100).toFixed(2)})`);
+    if (st !== 100) parts.push(`saturate(${(st / 100).toFixed(2)})`);
+    if (parts.length > 0) {
+      ctx.save();
+      ctx.filter = parts.join(" ");
+      ctx.drawImage(ctx.canvas, 0, 0);
+      ctx.restore();
+    }
+    const temp = clip.temperature ?? 0;
+    if (Math.abs(temp) >= 2) {
+      ctx.save();
+      ctx.globalCompositeOperation = "soft-light";
+      ctx.fillStyle =
+        temp > 0
+          ? `rgba(255, 168, 60, ${Math.min(0.45, (temp / 50) * 0.42).toFixed(3)})`
+          : `rgba(56, 160, 255, ${Math.min(0.45, (-temp / 50) * 0.42).toFixed(3)})`;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+    }
+    const vig = clip.vignette ?? 0;
+    if (vig > 2) {
+      ctx.save();
+      const rad = ctx.createRadialGradient(
+        cw * 0.5,
+        ch * 0.5,
+        Math.min(cw, ch) * 0.28,
+        cw * 0.5,
+        ch * 0.5,
+        Math.max(cw, ch) * 0.72
+      );
+      rad.addColorStop(0, "rgba(0,0,0,0)");
+      rad.addColorStop(1, `rgba(0,0,0,${Math.min(0.88, (vig / 100) * 0.85).toFixed(3)})`);
+      ctx.fillStyle = rad;
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.restore();
+    }
+    const grain = clip.grain ?? 0;
+    if (grain > 2) {
+      applyFilmGrain(ctx, cw, ch, grain, Math.round(timeSec * 30));
+    }
+    return;
+  }
 
   // Filtros de color cuando viene de un bloque de la pista de Efectos
   if (clip.track === "effect") {
@@ -767,39 +990,95 @@ export function renderEditorFrame(
     }
 
     if (drawEl && srcW > 0 && srcH > 0) {
-      ctx.save();
-      ctx.globalAlpha = opacity;
-      if (visualClip.blendMode && visualClip.blendMode !== "source-over") {
-        ctx.globalCompositeOperation = visualClip.blendMode;
-      }
+      const anim = evalClipAnimation(visualClip, rel);
+      const effAlpha = Math.max(0, Math.min(1, opacity * anim.alphaMult));
+      const effScale = finalScale * anim.scaleMult;
+      const effPosX = tf.posX + anim.dxNorm;
+      const effPosY = tf.posY + anim.dyNorm;
+      const cropBox =
+        (visualClip.cropTop || visualClip.cropBottom || visualClip.cropLeft || visualClip.cropRight)
+          ? {
+              top: visualClip.cropTop ?? 0,
+              bottom: visualClip.cropBottom ?? 0,
+              left: visualClip.cropLeft ?? 0,
+              right: visualClip.cropRight ?? 0,
+            }
+          : undefined;
+      const hasGeomMask = Boolean(visualClip.maskShape && visualClip.maskShape !== "none");
 
       const isBaseLayer = (visualClip.trackIndex ?? 0) === 0;
-      if (isBaseLayer && visualClip.fitMode === "fit" && visualClip.bgMode === "blur") {
+      let drawRect: { dx: number; dy: number; dw: number; dh: number };
+
+      if (hasGeomMask) {
+        geomLayerCanvas = ensureScratchCanvas(geomLayerCanvas, w, h);
+        const lctx = geomLayerCanvas.getContext("2d")!;
+        lctx.clearRect(0, 0, w, h);
+        lctx.save();
+        if (filter !== "none") lctx.filter = filter;
+        drawRect = drawSourceFit(
+          lctx,
+          drawEl,
+          srcW,
+          srcH,
+          w,
+          h,
+          visualClip.fitMode,
+          effScale,
+          panX,
+          effPosX,
+          effPosY,
+          tf.rotation,
+          Boolean(visualClip.flipX),
+          Boolean(visualClip.flipY),
+          cropBox
+        );
+        lctx.restore();
+        applyGeometricMaskToLayer(lctx, w, h, visualClip);
+
         ctx.save();
-        ctx.globalCompositeOperation = "source-over";
-        ctx.filter = "blur(28px) brightness(0.45)";
-        drawSourceFit(ctx, drawEl, srcW, srcH, w, h, "fill", 1.08, 0);
+        ctx.globalAlpha = effAlpha;
+        if (visualClip.blendMode && visualClip.blendMode !== "source-over") {
+          ctx.globalCompositeOperation = visualClip.blendMode;
+        }
+        ctx.drawImage(geomLayerCanvas, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.globalAlpha = effAlpha;
+        if (visualClip.blendMode && visualClip.blendMode !== "source-over") {
+          ctx.globalCompositeOperation = visualClip.blendMode;
+        }
+
+        if (isBaseLayer && visualClip.fitMode === "fit" && visualClip.bgMode === "blur") {
+          ctx.save();
+          ctx.globalCompositeOperation = "source-over";
+          ctx.filter = "blur(28px) brightness(0.45)";
+          drawSourceFit(ctx, drawEl, srcW, srcH, w, h, "fill", 1.08, 0);
+          ctx.restore();
+        }
+
+        if (filter !== "none") {
+          ctx.filter = filter;
+        }
+        drawRect = drawSourceFit(
+          ctx,
+          drawEl,
+          srcW,
+          srcH,
+          w,
+          h,
+          visualClip.fitMode,
+          effScale,
+          panX,
+          effPosX,
+          effPosY,
+          tf.rotation,
+          Boolean(visualClip.flipX),
+          Boolean(visualClip.flipY),
+          cropBox
+        );
         ctx.restore();
       }
-
-      if (filter !== "none") {
-        ctx.filter = filter;
-      }
-      const drawRect = drawSourceFit(
-        ctx,
-        drawEl,
-        srcW,
-        srcH,
-        w,
-        h,
-        visualClip.fitMode,
-        finalScale,
-        panX,
-        tf.posX,
-        tf.posY,
-        tf.rotation
-      );
-      ctx.restore();
 
       // Temperatura (cálido / frío)
       const temp = visualClip.temperature ?? 0;
@@ -831,6 +1110,12 @@ export function renderEditorFrame(
         ctx.fillStyle = rad;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
+      }
+
+      // Grano fílmico
+      const grain = visualClip.grain ?? 0;
+      if (grain > 2) {
+        applyFilmGrain(ctx, w, h, grain, Math.round(timeSec * 30));
       }
 
       if (isBaseLayer || !primaryMediaId) {
@@ -887,14 +1172,15 @@ export function renderEditorFrame(
     drawWaveformOverlay(ctx, project, timeSec, w, h);
   }
 
-  // Active text clips (con soporte completo de Transform Keyframes: posición, escala, rotación, opacidad)
+  // Active text clips (con Transform Keyframes + Animaciones In/Out)
   for (const tc of textClips) {
     const content = (tc.text ?? tc.label ?? "").trim();
     if (!content) continue;
     const rel = Math.max(0, timeSec - tc.start);
     const tf = evalTransformKeyframes(tc, rel);
-    const alpha = Math.max(0, Math.min(1, computeClipOpacity(tc, rel) * tf.opacity));
-    const scaleFactor = Math.max(0.2, Math.min(4, tf.scale));
+    const anim = evalClipAnimation(tc, rel);
+    const alpha = Math.max(0, Math.min(1, computeClipOpacity(tc, rel) * tf.opacity * anim.alphaMult));
+    const scaleFactor = Math.max(0.2, Math.min(4, tf.scale * anim.scaleMult));
     const basePx =
       typeof tc.fontSizePx === "number" && tc.fontSizePx > 0
         ? Math.round((tc.fontSizePx / 1080) * w * scaleFactor)
@@ -904,7 +1190,7 @@ export function renderEditorFrame(
             ? Math.round(w * 0.042 * scaleFactor)
             : Math.round(w * 0.06 * scaleFactor);
     const sizePx = Math.max(12, basePx);
-    const xPos = Math.round(w / 2 + tf.posX * w);
+    const xPos = Math.round(w / 2 + (tf.posX + anim.dxNorm) * w);
     const legacyY =
       tc.textPos === "top"
         ? Math.round(h * 0.16)
@@ -913,8 +1199,8 @@ export function renderEditorFrame(
           : Math.round(h * 0.78);
     const yPos =
       typeof tc.posY === "number" || (tc.transformKeyframes?.length ?? 0) > 0
-        ? Math.round(h / 2 + tf.posY * h)
-        : legacyY;
+        ? Math.round(h / 2 + (tf.posY + anim.dyNorm) * h)
+        : Math.round(legacyY + anim.dyNorm * h);
     const fontName = tc.fontFamily?.trim() || "UntitledSans";
 
     ctx.save();

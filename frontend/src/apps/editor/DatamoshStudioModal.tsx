@@ -196,7 +196,7 @@ export function DatamoshStudioModal({
     });
 
     for (const m of project.media) {
-      if (m.kind !== "video" && m.kind !== "image") continue;
+      if (m.internal || (m.kind !== "video" && m.kind !== "image")) continue;
       if (seenClipMediaIds.has(m.id)) continue;
       const icon = m.kind === "image" ? "🖼 " : "🎬 ";
       visual.push({
