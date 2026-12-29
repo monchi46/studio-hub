@@ -30,7 +30,11 @@ export interface ExportMp4Options {
   onProgress: (percent: number, stage: string) => void;
 }
 
-export type ExportEngine = "webcodecs" | "mediarecorder-mp4" | "ffmpeg-wasm";
+export type ExportEngine =
+  | "webcodecs"
+  | "webcodecs-video+ffmpeg-audio"
+  | "mediarecorder-mp4"
+  | "ffmpeg-wasm";
 
 export interface Mp4AudioReport {
   ok: boolean;
@@ -610,7 +614,9 @@ export function computeFftBinsAtTime(
 
 interface WebCodecsPlan {
   avcCodec: string;
-  audioConfig: AudioEncoderConfig;
+  /** null en Safari < 26: vídeo por hardware igual, audio por ffmpeg solo-audio. */
+  audioConfig: AudioEncoderConfig | null;
+  hardware: boolean;
 }
 
 async function probeWebCodecsMp4Support(
@@ -621,61 +627,116 @@ async function probeWebCodecsMp4Support(
   fps: number,
   videoBitrate: number
 ): Promise<WebCodecsPlan | null> {
-  // Safari < 26: VideoEncoder sí, AudioEncoder no -> respaldo.
-  if (typeof VideoEncoder === "undefined" || typeof AudioEncoder === "undefined") {
-    return null;
-  }
+  // La parte cara es el vídeo: VideoEncoder existe en Safari >= 16.4 aunque
+  // AudioEncoder no llegara hasta Safari 26. Antes se exigían los dos y en
+  // Safari < 26 se descartaba la ruta hardware entera, cayendo a grabación
+  // en tiempo real o a ffmpeg.wasm (minutos en iPhone).
+  if (typeof VideoEncoder === "undefined") return null;
   try {
-    // Probar EXACTAMENTE la configuración que se va a usar, incluido el
-    // diccionario aac; antes se probaba sin él y configure() podía fallar
-    // (o entregar ADTS) en WebKit pese a que la prueba pasaba.
-    const audioConfigs: AudioEncoderConfig[] = [
-      {
-        codec: "mp4a.40.2",
-        sampleRate,
-        numberOfChannels: channels,
-        bitrate: AUDIO_BITRATE,
-        aac: { format: "aac" },
-      } as AudioEncoderConfig,
-      {
-        codec: "mp4a.40.2",
-        sampleRate,
-        numberOfChannels: channels,
-        bitrate: AUDIO_BITRATE,
-      },
-    ];
     let audioConfig: AudioEncoderConfig | null = null;
-    for (const cfg of audioConfigs) {
-      const sup = await AudioEncoder.isConfigSupported(cfg);
-      if (sup.supported) {
-        audioConfig = cfg;
-        break;
+    if (typeof AudioEncoder !== "undefined") {
+      // Probar EXACTAMENTE la configuración que se va a usar, incluido el
+      // diccionario aac; antes se probaba sin él y configure() podía fallar
+      // (o entregar ADTS) en WebKit pese a que la prueba pasaba.
+      const audioConfigs: AudioEncoderConfig[] = [
+        {
+          codec: "mp4a.40.2",
+          sampleRate,
+          numberOfChannels: channels,
+          bitrate: AUDIO_BITRATE,
+          aac: { format: "aac" },
+        } as AudioEncoderConfig,
+        {
+          codec: "mp4a.40.2",
+          sampleRate,
+          numberOfChannels: channels,
+          bitrate: AUDIO_BITRATE,
+        },
+      ];
+      for (const cfg of audioConfigs) {
+        try {
+          const sup = await AudioEncoder.isConfigSupported(cfg);
+          if (sup.supported) {
+            audioConfig = cfg;
+            break;
+          }
+        } catch {
+          /* probar la siguiente */
+        }
       }
     }
-    if (!audioConfig) return null;
 
-    // 1080x1920@60 supera el nivel 4.0; probar niveles superiores antes
-    // de abandonar WebCodecs (en iPhone el H.264 por hardware importa).
-    for (const codec of [
-      "avc1.640028",
-      "avc1.64002a",
-      "avc1.640032",
-      "avc1.640033",
-      "avc1.4d0028",
-      "avc1.420028",
-    ]) {
-      const videoSup = await VideoEncoder.isConfigSupported({
-        codec,
-        width,
-        height,
-        bitrate: videoBitrate,
-        framerate: fps,
-      });
-      if (videoSup.supported) return { avcCodec: codec, audioConfig };
+    // Main antes que High (más probable VideoToolbox) y nivel suficiente:
+    // 720x1280 y 1080x1920@30 caben en 4.0; @60 exige 4.2.
+    const codecs =
+      fps > 30
+        ? ["avc1.4d002a", "avc1.64002a", "avc1.640032", "avc1.4d0028", "avc1.640028"]
+        : ["avc1.4d0028", "avc1.640028", "avc1.4d002a", "avc1.64002a", "avc1.420028"];
+    // Primero hardware explícito; si el navegador lo rechaza, sin preferencia
+    // (offline por software sigue ganando a grabar en tiempo real).
+    const passes: { hardware: boolean; extra: Partial<VideoEncoderConfig> }[] = [
+      {
+        hardware: true,
+        extra: {
+          hardwareAcceleration: "prefer-hardware",
+          latencyMode: "realtime",
+        } as Partial<VideoEncoderConfig>,
+      },
+      { hardware: false, extra: { latencyMode: "realtime" } as Partial<VideoEncoderConfig> },
+    ];
+    for (const pass of passes) {
+      for (const codec of codecs) {
+        try {
+          const videoSup = await VideoEncoder.isConfigSupported({
+            codec,
+            width,
+            height,
+            bitrate: videoBitrate,
+            framerate: fps,
+            ...pass.extra,
+          } as VideoEncoderConfig);
+          if (videoSup.supported) {
+            return { avcCodec: codec, audioConfig, hardware: pass.hardware };
+          }
+        } catch {
+          /* codec/preferencia no aceptados: probar el siguiente */
+        }
+      }
     }
     return null;
   } catch {
     return null;
+  }
+}
+
+/** Espera a que la cola del encoder baje, por evento dequeue si existe. */
+async function waitEncoderQueue(
+  encoder: VideoEncoder | AudioEncoder,
+  maxQueue: number,
+  label: string,
+  signal?: AbortSignal,
+  getError?: () => Error | null
+): Promise<void> {
+  const startMs = performance.now();
+  while (encoder.encodeQueueSize >= maxQueue) {
+    throwIfAborted(signal);
+    const err = getError?.();
+    if (err) throw err;
+    if (performance.now() - startMs > 15_000) {
+      throw new Error(`${label}: cola bloqueada más de 15 s`);
+    }
+    await new Promise<void>((resolve) => {
+      const enc = encoder as unknown as EventTarget;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        enc.removeEventListener?.("dequeue", finish);
+        resolve();
+      };
+      enc.addEventListener?.("dequeue", finish, { once: true });
+      window.setTimeout(finish, 50);
+    });
   }
 }
 
@@ -691,6 +752,122 @@ function clipWindow(
     );
   }
   return { startOffset, actualDuration };
+}
+
+
+/**
+ * Muxa AAC sobre un MP4 solo-vídeo ya codificado (WebCodecs hardware en
+ * Safari < 26, sin AudioEncoder): ffmpeg.wasm solo codifica el audio y
+ * copia la pista de vídeo (-c:v copy). Sin captura en tiempo real y sin
+ * libx264 en WASM, que era lo que tardaba minutos.
+ */
+async function muxVideoWithFfmpegAudio(
+  videoBlob: Blob,
+  opts: ExportMp4Options,
+  startOffset: number,
+  actualDuration: number,
+  pctFrom: number,
+  pctTo: number
+): Promise<{ blob: Blob; audio: Mp4AudioReport }> {
+  const { audioFile, onProgress } = opts;
+  let ffPct = pctFrom;
+  let ffStage = "Uniendo audio AAC (copia de vídeo)...";
+  const ffBeat = window.setInterval(() => onProgress(ffPct, ffStage), 250);
+  onProgress(ffPct, ffStage);
+  const [{ FFmpeg }, { fetchFile, toBlobURL }] = await Promise.all([
+    import("@ffmpeg/ffmpeg"),
+    import("@ffmpeg/util"),
+  ]);
+  const ffmpeg = new FFmpeg();
+  const ffmpegLog: string[] = [];
+  ffmpeg.on("log", ({ message }) => {
+    ffmpegLog.push(message);
+    if (ffmpegLog.length > 80) ffmpegLog.shift();
+  });
+  ffmpeg.on("progress", ({ progress }) => {
+    const clamped = Math.max(0, Math.min(1, progress || 0));
+    ffPct = pctFrom + clamped * (pctTo - pctFrom);
+    onProgress(ffPct, ffStage);
+  });
+  const onAbort = () => {
+    try { ffmpeg.terminate(); } catch { /* ignorar */ }
+  };
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    throwIfAborted(opts.signal);
+    await withTimeout(
+      (async () => {
+        const [coreURL, wasmURL] = await Promise.all([
+          toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
+          toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
+        ]);
+        await ffmpeg.load({ coreURL, wasmURL });
+      })(),
+      60_000,
+      "ffmpeg.wasm carga (¿red/CDN?)",
+      opts.signal
+    );
+    const audioExt = audioFile.name.split(".").pop()?.toLowerCase() || "mp3";
+    await withTimeout(
+      (async () => {
+        await ffmpeg.writeFile("input_video.mp4", await fetchFile(videoBlob));
+        await ffmpeg.writeFile(`input_audio.${audioExt}`, await fetchFile(audioFile));
+      })(),
+      60_000,
+      "ffmpeg.wasm escritura",
+      opts.signal
+    );
+    const execRet = await withTimeout<number>(
+      ffmpeg.exec([
+        "-i", "input_video.mp4",
+        "-ss", startOffset.toFixed(3),
+        "-t", actualDuration.toFixed(3),
+        "-i", `input_audio.${audioExt}`,
+        "-map", "0:v:0",
+        "-map", "1:a:0",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-ar", "48000",
+        "-ac", "2",
+        "-af", "aresample=async=1000:first_pts=0",
+        "-t", actualDuration.toFixed(3),
+        "-avoid_negative_ts", "make_zero",
+        "-movflags", "+faststart",
+        "output.mp4",
+      ]),
+      Math.max(60_000, actualDuration * 4_000),
+      "ffmpeg.wasm mux de audio",
+      opts.signal
+    );
+    if (execRet !== 0) {
+      throw new Error(
+        `ffmpeg.wasm mux de audio falló (${execRet}): ${ffmpegLog.slice(-3).join(" | ") || "sin log"}`
+      );
+    }
+    const mp4Data = await withTimeout(
+      ffmpeg.readFile("output.mp4"),
+      60_000,
+      "ffmpeg.wasm lectura",
+      opts.signal
+    );
+    const bytes =
+      mp4Data instanceof Uint8Array
+        ? new Uint8Array(mp4Data)
+        : new TextEncoder().encode(mp4Data);
+    const blob = new Blob([bytes], { type: "video/mp4" });
+    const audio = await assertMp4Audio(
+      blob,
+      { sampleRate: 48000, channels: 2, durationSec: actualDuration },
+      false,
+      "WebCodecs vídeo + ffmpeg audio"
+    );
+    return { blob, audio };
+  } finally {
+    window.clearInterval(ffBeat);
+    opts.signal?.removeEventListener("abort", onAbort);
+    ffmpeg.terminate();
+  }
 }
 
 /**
@@ -710,7 +887,7 @@ async function exportWithWebCodecs(
   plan: WebCodecsPlan,
   fps: number,
   videoBitrate: number
-): Promise<{ blob: Blob; audio: Mp4AudioReport }> {
+): Promise<{ blob: Blob; audio: Mp4AudioReport; engine: ExportEngine }> {
   const { canvas, needsFft = true, renderFrame, onProgress } = opts;
   const sampleRate = audioBuffer.sampleRate;
   const numChannels = Math.min(2, audioBuffer.numberOfChannels);
@@ -745,11 +922,17 @@ async function exportWithWebCodecs(
       height: canvas.height,
       frameRate: fps,
     },
-    audio: {
-      codec: "aac",
-      numberOfChannels: numChannels,
-      sampleRate,
-    },
+    // Sin AudioEncoder (Safari < 26) el MP4 sale solo-vídeo y el AAC se
+    // muxa después copiando el vídeo ya codificado (sin x264 en WASM).
+    ...(plan.audioConfig
+      ? {
+          audio: {
+            codec: "aac" as const,
+            numberOfChannels: numChannels,
+            sampleRate,
+          },
+        }
+      : {}),
     fastStart: "in-memory",
     firstTimestampBehavior: "offset",
   });
@@ -788,9 +971,13 @@ async function exportWithWebCodecs(
     height: canvas.height,
     bitrate: videoBitrate,
     framerate: fps,
-  });
+    latencyMode: "realtime",
+    ...(plan.hardware
+      ? { hardwareAcceleration: "prefer-hardware" as const }
+      : {}),
+  } as VideoEncoderConfig);
 
-  const audioEncoder = new AudioEncoder({
+  const audioEncoder = plan.audioConfig ? new AudioEncoder({
     output: (chunk) => {
       try {
         const raw = new Uint8Array(chunk.byteLength);
@@ -814,11 +1001,12 @@ async function exportWithWebCodecs(
         encoderError = e instanceof Error ? e : new Error(String(e));
       }
     },
-    error: (e) => {
-      encoderError = e instanceof Error ? e : new Error(String(e));
-    },
-  });
-  audioEncoder.configure(plan.audioConfig);
+      error: (e) => {
+        encoderError = e instanceof Error ? e : new Error(String(e));
+      },
+    })
+    : null;
+  if (audioEncoder && plan.audioConfig) audioEncoder.configure(plan.audioConfig);
 
   // Audio entrelazado con el vídeo (antes se codificaba TODO el audio sin
   // emitir progreso: la pantalla se quedaba clavada en el 4% del arranque
@@ -827,6 +1015,7 @@ async function exportWithWebCodecs(
   const chunkFrames = 4096;
   let audioOffset = 0;
   const encodeAudioUpTo = async (upToSample: number) => {
+    if (!audioEncoder) return;
     while (audioOffset < Math.min(upToSample, totalSamples)) {
       const offset = audioOffset;
     if (encoderError) throw encoderError;
@@ -854,15 +1043,7 @@ async function exportWithWebCodecs(
     audioEncoder.encode(audioData);
     audioData.close();
 
-    const audioQueueStart = performance.now();
-    while (audioEncoder.encodeQueueSize >= 16) {
-      throwIfAborted(opts.signal);
-      if (encoderError) throw encoderError;
-      if (performance.now() - audioQueueStart > 15_000) {
-        throw new Error("AudioEncoder: cola bloqueada más de 15 s");
-      }
-        await new Promise<void>((resolve) => setTimeout(resolve, 4));
-      }
+      await waitEncoderQueue(audioEncoder, 16, "AudioEncoder", opts.signal, () => encoderError);
       audioOffset += chunkFrames;
     }
   };
@@ -877,11 +1058,12 @@ async function exportWithWebCodecs(
   const fftBins = new Uint8Array(FFT_N >> 1);
   const frameDurationUs = Math.round((1 / fps) * 1_000_000);
   let lastYieldMs = performance.now();
+  const encodeStartMs = performance.now();
 
   for (let f = 0; f < totalFrames; f++) {
     if (opts.signal?.aborted) {
       videoEncoder.close();
-      audioEncoder.close();
+      audioEncoder?.close();
       throw new ExportAbortError();
     }
     if (encoderError) throw encoderError;
@@ -916,57 +1098,70 @@ async function exportWithWebCodecs(
     videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
     frame.close();
 
-    const videoQueueStart = performance.now();
-    while (videoEncoder.encodeQueueSize >= 4) {
-      if (opts.signal?.aborted) {
-        videoEncoder.close();
-        audioEncoder.close();
-        throw new ExportAbortError();
-      }
-      if (encoderError) throw encoderError;
-      if (performance.now() - videoQueueStart > 15_000) {
-        throw new Error("VideoEncoder: cola bloqueada más de 15 s");
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, 6));
-      lastYieldMs = performance.now();
-    }
+    // Cola profunda (10) esperando por dequeue: antes cap a 4 con polling
+    // de 6 ms estrangulaba el encoder hardware.
+    await waitEncoderQueue(videoEncoder, 10, "VideoEncoder", opts.signal, () => encoderError);
 
-    // Progreso fraccionario y frecuente (cada ~50 ms de reloj): antes era
-    // entero y para un clip largo el primer frame daba 0%, retrocediendo
-    // desde el 4% inicial y quedándose ahí visualmente.
-    if (f === totalFrames - 1 || performance.now() - lastYieldMs > 50) {
-      onProgress(4 + ((f + 1) / totalFrames) * 91, `Codificando MP4 (${fps} FPS)...`);
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      lastYieldMs = performance.now();
+    // Progreso frecuente con motor/resolución/ritmo reales: el usuario (y
+    // nosotros) vemos si va por hardware y a cuántos frames/s codifica.
+    const nowMs = performance.now();
+    if (f === totalFrames - 1 || nowMs - lastYieldMs > 100) {
+      const rate = Math.round(((f + 1) / Math.max(0.001, (nowMs - encodeStartMs) / 1000)) * 10) / 10;
+      const pctEnd = plan.audioConfig ? 95 : 78;
+      onProgress(
+        4 + ((f + 1) / totalFrames) * (pctEnd - 4),
+        `WebCodecs ${plan.hardware ? "hardware" : "software"} · ${canvas.width}×${canvas.height} · ${fps} FPS · ${rate} f/s`
+      );
+      if (nowMs - lastYieldMs > 250) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      lastYieldMs = nowMs;
     }
   }
 
   await encodeAudioUpTo(totalSamples);
-  onProgress(96, "Terminando de codificar...");
+  onProgress(plan.audioConfig ? 96 : 79, "Terminando de codificar...");
   await withTimeout(
-    Promise.all([videoEncoder.flush(), audioEncoder.flush()]),
+    Promise.all([
+      videoEncoder.flush(),
+      ...(audioEncoder ? [audioEncoder.flush()] : []),
+    ]),
     30_000,
     "WebCodecs flush",
     opts.signal
   );
   videoEncoder.close();
-  audioEncoder.close();
+  audioEncoder?.close();
   if (encoderError) throw encoderError;
+  muxer.finalize();
+  const videoBlob = new Blob([target.buffer], { type: "video/mp4" });
+
+  if (!plan.audioConfig) {
+    // Safari < 26: AAC con ffmpeg.wasm solo-audio + copia del vídeo ya
+    // codificado por hardware. Nada de captura en tiempo real ni x264.
+    const muxed = await muxVideoWithFfmpegAudio(
+      videoBlob,
+      opts,
+      startOffset,
+      actualDuration,
+      80,
+      98
+    );
+    onProgress(100, "MP4 listo");
+    return { ...muxed, engine: "webcodecs-video+ffmpeg-audio" };
+  }
   if (audioChunkCount === 0) {
     throw new Error("AudioEncoder no generó muestras AAC");
   }
-
   onProgress(98, "Uniendo audio y vídeo...");
-  muxer.finalize();
-  const blob = new Blob([target.buffer], { type: "video/mp4" });
   const audio = await assertMp4Audio(
-    blob,
+    videoBlob,
     { sampleRate, channels: numChannels, durationSec: actualDuration },
     true,
     "WebCodecs"
   );
   onProgress(100, "MP4 listo");
-  return { blob, audio };
+  return { blob: videoBlob, audio, engine: "webcodecs" };
 }
 
 /**
@@ -1097,7 +1292,7 @@ async function exportWithMediaRecorderMp4(
         const elapsed = Math.max(ctxElapsed, wallElapsed);
         onProgress(
           Math.min(97, 4 + (elapsed / actualDuration) * 93),
-          `Grabando MP4 con audio en tiempo real (${fps} FPS)...`
+          `Grabación MP4 nativa · ${canvas.width}×${canvas.height} · ${fps} FPS (tiempo real)...`
         );
         if (needsFft) {
           analyser.getByteFrequencyData(bins);
@@ -1415,14 +1610,24 @@ async function decodeAudioFile(
 
 function mediaRecorderMp4Mime(): string | null {
   if (typeof MediaRecorder === "undefined") return null;
-  return (
-    // Solo con mp4a explícito: "video/mp4" a secas en Chrome graba Opus
-    // y solo se descubre tras grabar el clip entero.
-    [
-      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-      "video/mp4;codecs=avc1,mp4a.40.2",
-    ].find((m) => MediaRecorder.isTypeSupported(m)) ?? null
-  );
+  const explicit = [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=avc1,mp4a.40.2",
+  ].find((m) => MediaRecorder.isTypeSupported(m));
+  if (explicit) return explicit;
+  // Safari puede grabar MP4 H.264+AAC con "video/mp4" a secas aunque
+  // rechace la cadena con codecs; caer a ffmpeg.wasm solo por eso costaba
+  // minutos. En Chrome "video/mp4" graba Opus, así que el mime pelado solo
+  // se acepta en WebKit de Apple y el resultado se valida con
+  // assertMp4Audio antes de entregarlo.
+  const ua = navigator.userAgent || "";
+  const isAppleWebKit =
+    /iPhone|iPad|iPod/.test(ua) ||
+    (navigator.vendor || "").includes("Apple");
+  if (isAppleWebKit && MediaRecorder.isTypeSupported("video/mp4")) {
+    return "video/mp4";
+  }
+  return null;
 }
 
 export async function exportAlwaysMp4(
@@ -1480,17 +1685,17 @@ export async function exportAlwaysMp4(
     });
     throwIfAborted(opts.signal);
     if (plan) {
-      opts.onProgress(4, "Exportando con WebCodecs...");
+      opts.onProgress(4, `WebCodecs ${plan.hardware ? "hardware" : "software"} · ${opts.canvas.width}×${opts.canvas.height} · ${fps} FPS...`);
       try {
-        const { blob, audio } = await exportWithWebCodecs(opts, audioBuffer, plan, fps, videoBitrate);
-        return { blob, engine: "webcodecs", audio, attempts: [] };
+        const { blob, audio, engine } = await exportWithWebCodecs(opts, audioBuffer, plan, fps, videoBitrate);
+        return { blob, engine, audio, attempts: [] };
       } catch (e) {
         if (e instanceof FatalExportError) throw e;
         throw new Error(`WebCodecs falló: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     if (mediaRecorderMp4Mime()) {
-      opts.onProgress(4, "Exportando con grabación MP4 nativa...");
+      opts.onProgress(4, `Grabación MP4 nativa · ${opts.canvas.width}×${opts.canvas.height} · ${fps} FPS...`);
       try {
         const { blob, audio } = await exportWithMediaRecorderMp4(opts, audioBuffer, fps, videoBitrate);
         return { blob, engine: "mediarecorder-mp4", audio, attempts: [] };
@@ -1505,7 +1710,7 @@ export async function exportAlwaysMp4(
 
   // Sin decodificar (p. ej. FLAC en Safari viejo) o sin motores nativos:
   // ffmpeg.wasm desde el archivo original, también como único camino.
-  opts.onProgress(4, "Exportando con ffmpeg.wasm...");
+  opts.onProgress(4, `ffmpeg.wasm (último recurso, lento) · ${opts.canvas.width}×${opts.canvas.height} · ${fps} FPS...`);
   try {
     const { blob, audio } = await exportWithMediaRecorderAndFfmpeg(
       opts,

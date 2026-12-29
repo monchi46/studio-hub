@@ -1,6 +1,7 @@
 {
-  "version": "1.5.5",
+  "version": "1.5.6",
   "changes": [
+    "Visuales: exportacion rapida con codificador por hardware, 720x1280 para historias y cuenta atras por ritmo real",
     "Visuales: la exportación ya no se queda en 4%, progreso y cuenta atrás fluidos, y la marca 808monchi se puede quitar en las 12 plantillas",
     "Zoom en la timeline con Ctrl + Rueda anclado al punto exacto del cursor (estilo CapCut) + Mayús + Rueda para desplazamiento horizontal y regla de tiempo adaptativa",
     "Selección en caja / lazo tipo escritorio de Windows arrastrando en la timeline (mover, duplicar, desactivar, silenciar, pegar atributos y borrar en lote)",
