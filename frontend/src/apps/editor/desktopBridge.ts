@@ -81,22 +81,31 @@ export async function installDesktopUpdate(downloadUrl: string): Promise<string 
   return await inv<string>("install_update", { downloadUrl });
 }
 
-export async function reverseVideoNativeDesktop(blob: Blob): Promise<Blob | null> {
+export async function reverseVideoNativeDesktop(
+  blob: Blob,
+  opts?: { startSec?: number; durationSec?: number; stagedPath?: string | null }
+): Promise<Blob | null> {
   const inv = getTauriInvoke();
   if (!inv) return null;
   const ts = Date.now();
-  let inPath: string | null = null;
+  let ownInPath: string | null = null;
   let outPath: string | null = null;
   try {
-    inPath = await stageBlobToTempFile(blob, `rev_in_${ts}.mp4`);
+    let inPath = opts?.stagedPath ?? null;
+    if (!inPath) {
+      ownInPath = await stageBlobToTempFile(blob, `rev_in_${ts}.mp4`);
+      inPath = ownInPath;
+    }
     const res = await inv<{ outPath: string; sizeBytes: number }>("reverse_video_native", {
       videoPath: inPath,
       videoBase64: null,
+      startSec: opts?.startSec ?? null,
+      durationSec: opts?.durationSec ?? null,
     });
     outPath = res.outPath;
     return await readTempFileToBlob(res.outPath, "video/mp4");
   } finally {
-    await Promise.all([deleteTempFile(inPath), deleteTempFile(outPath)]);
+    await Promise.all([deleteTempFile(ownInPath), deleteTempFile(outPath)]);
   }
 }
 
@@ -433,8 +442,12 @@ export interface DatamoshStudioDesktopParams {
   blobA: Blob;
   stagedPathA?: string | null;
   isImageA?: boolean;
+  clipAStartSec?: number;
+  clipADurationSec?: number;
   blobB?: Blob | null;
   stagedPathB?: string | null;
+  clipBStartSec?: number;
+  clipBDurationSec?: number;
   bloomSubtype?: "glide" | "bloom" | "echo";
   atSec?: number;
   durationSec?: number;
@@ -502,7 +515,11 @@ export async function datamoshStudioNativeDesktop(
           mode: params.mode,
           clipAPath: pathA,
           clipAIsImage: Boolean(params.isImageA),
+          clipAStartSec: params.clipAStartSec ?? null,
+          clipADurationSec: params.clipADurationSec ?? null,
           clipBPath: pathB,
+          clipBStartSec: params.clipBStartSec ?? null,
+          clipBDurationSec: params.clipBDurationSec ?? null,
           bloomSubtype: params.bloomSubtype ?? "bloom",
           atSec: params.atSec ?? 0.5,
           durationSec: params.durationSec ?? 2.0,

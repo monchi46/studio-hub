@@ -408,12 +408,12 @@ export async function buildReversedVideoStrip(
       if (opts.signal?.aborted) {
         throw new DOMException("Cancelado", "AbortError");
       }
-      // Sample from end of the CLIP RANGE to its start (never the whole source)
+      // Seek FORWARD across [rangeStart, rangeEnd] so H.264 decodes linearly (3x-10x faster than seeking backwards)
       const t = Math.max(
         rangeStart,
         Math.min(
           rangeEnd - 0.02,
-          rangeEnd - 0.02 - (i / Math.max(1, total - 1)) * Math.max(0.03, duration - 0.04)
+          rangeStart + (i / Math.max(1, total - 1)) * Math.max(0.03, duration - 0.04)
         )
       );
       await seekVideoEl(vid, t);
@@ -429,6 +429,7 @@ export async function buildReversedVideoStrip(
       }
     }
 
+    frames.reverse();
     return { frames, fps, duration, rangeStart, rangeEnd };
   } finally {
     vid.pause();

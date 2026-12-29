@@ -16,6 +16,8 @@ interface TimelineMoshState {
   prevLuma: Uint8Array | null;
   lastTimeSec: number;
   lastClipId: string;
+  lastStyle: string;
+  lastIntensity: number;
   hasBuffer: boolean;
   frameCount: number;
   cutBoostFrames: number;
@@ -56,6 +58,8 @@ function getOrCreateTimelineState(canvas: HTMLCanvasElement): TimelineMoshState 
     prevLuma: null,
     lastTimeSec: -999,
     lastClipId: "",
+    lastStyle: "",
+    lastIntensity: -1,
     hasBuffer: false,
     frameCount: 0,
     cutBoostFrames: 0,
@@ -120,8 +124,16 @@ export function applyTimelineDatamosh(
 
   const dt = timeSec - st.lastTimeSec;
   const jumped = dt < -0.05 || dt > 0.6;
+  const styleChanged = st.lastStyle !== "" && st.lastStyle !== moshStyle;
+  const intensityChanged = st.lastIntensity >= 0 && Math.abs(st.lastIntensity - intensity) >= 1;
   const freshClip = !st.hasBuffer || jumped || st.lastClipId !== clipId;
-  const pausedSameTime = Math.abs(dt) < 0.0005;
+  const pausedSameTime = Math.abs(dt) < 0.0005 && !styleChanged && !intensityChanged;
+
+  if (styleChanged) {
+    st.lastVectors = null;
+  }
+  st.lastStyle = moshStyle;
+  st.lastIntensity = intensity;
 
   const block = 8;
   const scaleX = st.w / st.workW;
@@ -140,7 +152,7 @@ export function applyTimelineDatamosh(
     return;
   }
 
-  // Si el vídeo está pausado en el mismo instante, mostrar el último buffer moshed sin resetearlo
+  // Si el vídeo está pausado en el mismo instante sin cambios de parámetros, mostrar el último buffer moshed
   if (pausedSameTime && st.hasBuffer && mode === "effect") {
     ctx.save();
     ctx.globalAlpha = 1;

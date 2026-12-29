@@ -165,7 +165,10 @@ export interface TimelineClip {
   mediaId?: string; // undefined for text/effect clips
   /** Referencias para alternar Reversa en escritorio sin duplicar MP4 ni perder el original */
   originalMediaId?: string;
+  originalTrimStart?: number;
+  originalSourceDuration?: number;
   reversedMediaId?: string;
+  reversedRangeKey?: string;
   /** Desactivar temporalmente un clip sin borrarlo (CapCut V) */
   disabled?: boolean;
   /** Agrupación lógica de clips (CapCut Ctrl+G) */
@@ -655,10 +658,15 @@ export function splitClipAt(
     : undefined;
 
   // En reversa web el primer trozo en timeline es la mitad ALTA del rango fuente.
-  const webReversed = c.reversed && !isNativeReversedClip(c);
+  const nativeRev = isNativeReversedClip(c);
+  const webReversed = c.reversed && !nativeRev;
   const left: TimelineClip = {
     ...c,
     trimStart: webReversed ? c.trimStart + (c.duration - rel) * c.speed : c.trimStart,
+    originalTrimStart:
+      nativeRev && c.originalTrimStart !== undefined
+        ? c.originalTrimStart + (c.duration - rel) * c.speed
+        : c.originalTrimStart,
     duration: rel,
     fadeOut: Math.min(c.fadeOut, rel / 2),
     effectKeyframes: leftEffectKfs,
@@ -672,6 +680,7 @@ export function splitClipAt(
     start: cutSec,
     duration: c.duration - rel,
     trimStart: webReversed ? c.trimStart : c.trimStart + rel * c.speed,
+    originalTrimStart: nativeRev ? c.originalTrimStart : c.originalTrimStart,
     fadeIn: 0,
     transitionIn: "none",
     effectKeyframes: rightEffectKfs,
@@ -725,14 +734,19 @@ export function rippleTrimRight(
   if (rel < MIN_CLIP_DUR || removed <= 0.05) return clips;
   return clips.map((c) => {
     if (c.id === clipId) {
+      const nativeRev = isNativeReversedClip(c);
       return {
         ...c,
         duration: rel,
         // Reversa web: quitar el final en timeline deja la mitad alta del rango.
         trimStart:
-          c.reversed && !isNativeReversedClip(c)
+          c.reversed && !nativeRev
             ? c.trimStart + removed * c.speed
             : c.trimStart,
+        originalTrimStart:
+          nativeRev && c.originalTrimStart !== undefined
+            ? c.originalTrimStart + removed * c.speed
+            : c.originalTrimStart,
       };
     }
     if (getClipLane(c) === targetLane && c.start >= target.start + target.duration - 0.01) {

@@ -364,84 +364,129 @@ del \"%~f0\"\r\n",
     .map_err(|e| format!("Error interno instalando actualización: {e}"))?
 }
 
-/// Detecta duración en segundos de un vídeo leyendo el stderr de `ffmpeg -i`.
-fn probe_duration_sec(ffmpeg: &Path, path: &Path) -> Option<f64> {
-    let out = spawn_hidden_cmd(ffmpeg)
+/// Detecta duración en segundos y presencia de pista de audio leyendo el stderr de `ffmpeg -i`.
+fn probe_video_info(ffmpeg: &Path, path: &Path) -> (f64, bool) {
+    let Ok(out) = spawn_hidden_cmd(ffmpeg)
         .args(["-hide_banner", "-i", path.to_str().unwrap_or_default()])
         .output()
-        .ok()?;
+    else {
+        return (0.0, false);
+    };
     let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut dur = 0.0;
+    let mut has_audio = false;
     for line in stderr.lines() {
-        if let Some(idx) = line.find("Duration:") {
-            let rest = line[idx + 9..].trim();
-            let token = rest.split(',').next()?.trim();
-            let parts: Vec<&str> = token.split(':').collect();
-            if parts.len() == 3 {
-                let h: f64 = parts[0].parse().ok()?;
-                let m: f64 = parts[1].parse().ok()?;
-                let s: f64 = parts[2].parse().ok()?;
-                return Some(h * 3600.0 + m * 60.0 + s);
+        if dur <= 0.0 {
+            if let Some(idx) = line.find("Duration:") {
+                let rest = line[idx + 9..].trim();
+                if let Some(token) = rest.split(',').next() {
+                    let parts: Vec<&str> = token.trim().split(':').collect();
+                    if parts.len() == 3 {
+                        if let (Ok(h), Ok(m), Ok(s)) = (
+                            parts[0].parse::<f64>(),
+                            parts[1].parse::<f64>(),
+                            parts[2].parse::<f64>(),
+                        ) {
+                            dur = h * 3600.0 + m * 60.0 + s;
+                        }
+                    }
+                }
             }
         }
+        if line.contains("Audio:") {
+            has_audio = true;
+        }
     }
-    None
+    (dur, has_audio)
 }
 
-fn reverse_single_segment(ffmpeg: &Path, gpu_encoder: &str, src: &Path, dst: &Path) -> bool {
-    let status_av = spawn_hidden_cmd(ffmpeg)
-        .args([
-            "-y",
-            "-i",
-            src.to_str().unwrap_or_default(),
-            "-vf",
-            "reverse",
-            "-af",
-            "areverse",
-            "-c:v",
-            gpu_encoder,
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            dst.to_str().unwrap_or_default(),
-        ])
-        .status();
-    if matches!(status_av, Ok(s) if s.success()) && dst.is_file() {
+fn run_reverse_ffmpeg(
+    ffmpeg: &Path,
+    src: &Path,
+    start_sec: Option<f64>,
+    duration_sec: Option<f64>,
+    encoder: &str,
+    with_audio: bool,
+    dst: &Path,
+) -> bool {
+    let mut args: Vec<String> = vec!["-y".into()];
+    if let Some(ss) = start_sec {
+        if ss > 0.001 {
+            args.push("-ss".into());
+            args.push(format!("{ss:.3}"));
+        }
+    }
+    args.push("-i".into());
+    args.push(src.to_string_lossy().to_string());
+    if let Some(dur) = duration_sec {
+        if dur > 0.01 {
+            args.push("-t".into());
+            args.push(format!("{dur:.3}"));
+        }
+    }
+    args.extend(["-vf".into(), "reverse".into()]);
+    if with_audio {
+        args.extend(["-af".into(), "areverse".into()]);
+    }
+    args.extend(["-c:v".into(), encoder.into()]);
+    if encoder == "libx264" {
+        args.extend(["-preset".into(), "ultrafast".into(), "-crf".into(), "20".into()]);
+    }
+    args.extend(["-pix_fmt".into(), "yuv420p".into()]);
+    if with_audio {
+        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    } else {
+        args.push("-an".into());
+    }
+    args.extend([
+        "-movflags".into(),
+        "+faststart".into(),
+        dst.to_string_lossy().to_string(),
+    ]);
+
+    let status = spawn_hidden_cmd(ffmpeg).args(&args).status();
+    matches!(status, Ok(s) if s.success())
+        && dst.is_file()
+        && fs::metadata(dst).map(|m| m.len() > 256).unwrap_or(false)
+}
+
+fn reverse_single_segment(
+    ffmpeg: &Path,
+    gpu_encoder: &str,
+    src: &Path,
+    start_sec: Option<f64>,
+    duration_sec: Option<f64>,
+    has_audio: bool,
+    dst: &Path,
+) -> bool {
+    if has_audio {
+        if run_reverse_ffmpeg(ffmpeg, src, start_sec, duration_sec, gpu_encoder, true, dst) {
+            return true;
+        }
+        if gpu_encoder != "libx264"
+            && run_reverse_ffmpeg(ffmpeg, src, start_sec, duration_sec, "libx264", true, dst)
+        {
+            return true;
+        }
+    }
+    if run_reverse_ffmpeg(ffmpeg, src, start_sec, duration_sec, gpu_encoder, false, dst) {
         return true;
     }
-    let status_v = spawn_hidden_cmd(ffmpeg)
-        .args([
-            "-y",
-            "-i",
-            src.to_str().unwrap_or_default(),
-            "-vf",
-            "reverse",
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            dst.to_str().unwrap_or_default(),
-        ])
-        .status();
-    matches!(status_v, Ok(s) if s.success()) && dst.is_file()
+    if gpu_encoder != "libx264" {
+        return run_reverse_ffmpeg(ffmpeg, src, start_sec, duration_sec, "libx264", false, dst);
+    }
+    false
 }
 
-/// Invierte un vídeo de forma asíncrona y segura en RAM (troceado en segmentos de 5s si dura >7s).
-/// Acepta archivo temporal staged (`video_path`) o fallback `video_base64` y devuelve un archivo staged.
+/// Invierte únicamente el rango del clip [start_sec, start_sec + duration_sec] de forma asíncrona
+/// y segura en RAM (troceado en segmentos de 5s si el clip dura >7.5s).
 #[tauri::command]
 async fn reverse_video_native(
     app: tauri::AppHandle,
     video_path: Option<String>,
     video_base64: Option<String>,
+    start_sec: Option<f64>,
+    duration_sec: Option<f64>,
 ) -> Result<StagedFileResult, String> {
     let ffmpeg = resolve_ffmpeg_path(&app)
         .ok_or_else(|| "FFmpeg no está disponible en este equipo".to_string())?;
@@ -474,92 +519,96 @@ async fn reverse_video_native(
         let _ = fs::create_dir_all(&staged_dir);
         let final_out = staged_dir.join(format!("rev_{pid}_{ts}.mp4"));
 
-        let dur_sec = probe_duration_sec(&ffmpeg, &tmp_in).unwrap_or(0.0);
+        let (total_dur, has_audio) = probe_video_info(&ffmpeg, &tmp_in);
+        let use_range = start_sec.is_some() || duration_sec.is_some();
+        let raw_start = start_sec.unwrap_or(0.0).max(0.0);
+        let range_start = if total_dur > 0.05 {
+            raw_start.min((total_dur - 0.05).max(0.0))
+        } else {
+            raw_start
+        };
+        let max_avail = if total_dur > 0.05 {
+            (total_dur - range_start).max(0.05)
+        } else {
+            duration_sec.unwrap_or(0.0).max(0.05)
+        };
+        let range_dur = match duration_sec {
+            Some(d) if d > 0.01 => d.min(max_avail).max(0.05),
+            _ => max_avail,
+        };
+
         let mut ok = false;
 
-        if dur_sec > 7.5 {
-            // Reversa por segmentos de 5s para mantener RAM < 450 MB incluso en 1080p de 60s
-            let seg_tpl = job_dir.join("seg_%03d.mp4");
-            let split_st = spawn_hidden_cmd(&ffmpeg)
-                .args([
-                    "-y",
-                    "-i",
-                    tmp_in.to_str().unwrap_or_default(),
-                    "-c",
-                    "copy",
-                    "-f",
-                    "segment",
-                    "-segment_time",
-                    "5",
-                    "-reset_timestamps",
-                    "1",
-                    seg_tpl.to_str().unwrap_or_default(),
-                ])
-                .status();
+        if range_dur > 7.5 {
+            // Reversa por segmentos de 5s solo dentro del rango del clip (RAM < 450 MB)
+            let range_end = range_start + range_dur;
+            let mut rev_segs: Vec<PathBuf> = Vec::new();
+            let mut all_ok = true;
+            let mut cursor = range_start;
+            let mut idx: usize = 0;
 
-            if matches!(split_st, Ok(s) if s.success()) {
-                let mut segs: Vec<PathBuf> = fs::read_dir(&job_dir)
-                    .ok()
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .and_then(|n| n.to_str())
-                            .map(|n| n.starts_with("seg_") && n.ends_with(".mp4"))
-                            .unwrap_or(false)
+            while cursor < range_end - 0.02 {
+                let seg_dur = (range_end - cursor).min(5.0);
+                let dst = job_dir.join(format!("rseg_{:03}.mp4", idx));
+                if !reverse_single_segment(
+                    &ffmpeg,
+                    &caps.gpu_encoder,
+                    &tmp_in,
+                    Some(cursor),
+                    Some(seg_dur),
+                    has_audio,
+                    &dst,
+                ) {
+                    all_ok = false;
+                    break;
+                }
+                rev_segs.push(dst);
+                cursor += seg_dur;
+                idx += 1;
+            }
+
+            if all_ok && !rev_segs.is_empty() {
+                rev_segs.reverse();
+                let list_path = job_dir.join("concat.txt");
+                let list_body: String = rev_segs
+                    .iter()
+                    .map(|p| {
+                        let escaped = p.to_string_lossy().replace('\'', "'\\''");
+                        format!("file '{}'\n", escaped)
                     })
                     .collect();
-                segs.sort();
-
-                if !segs.is_empty() {
-                    let mut rev_segs: Vec<PathBuf> = Vec::with_capacity(segs.len());
-                    let mut all_ok = true;
-                    for (i, seg) in segs.iter().enumerate() {
-                        let dst = job_dir.join(format!("rseg_{:03}.mp4", i));
-                        if !reverse_single_segment(&ffmpeg, &caps.gpu_encoder, seg, &dst) {
-                            all_ok = false;
-                            break;
-                        }
-                        rev_segs.push(dst);
-                    }
-                    if all_ok {
-                        rev_segs.reverse();
-                        let list_path = job_dir.join("concat.txt");
-                        let list_body: String = rev_segs
-                            .iter()
-                            .map(|p| {
-                                let escaped = p.to_string_lossy().replace('\'', "'\\''");
-                                format!("file '{}'\n", escaped)
-                            })
-                            .collect();
-                        if fs::write(&list_path, list_body).is_ok() {
-                            let concat_st = spawn_hidden_cmd(&ffmpeg)
-                                .args([
-                                    "-y",
-                                    "-f",
-                                    "concat",
-                                    "-safe",
-                                    "0",
-                                    "-i",
-                                    list_path.to_str().unwrap_or_default(),
-                                    "-c",
-                                    "copy",
-                                    "-movflags",
-                                    "+faststart",
-                                    final_out.to_str().unwrap_or_default(),
-                                ])
-                                .status();
-                            ok = matches!(concat_st, Ok(s) if s.success()) && final_out.is_file();
-                        }
-                    }
+                if fs::write(&list_path, list_body).is_ok() {
+                    let concat_st = spawn_hidden_cmd(&ffmpeg)
+                        .args([
+                            "-y",
+                            "-f",
+                            "concat",
+                            "-safe",
+                            "0",
+                            "-i",
+                            list_path.to_str().unwrap_or_default(),
+                            "-c",
+                            "copy",
+                            "-movflags",
+                            "+faststart",
+                            final_out.to_str().unwrap_or_default(),
+                        ])
+                        .status();
+                    ok = matches!(concat_st, Ok(s) if s.success()) && final_out.is_file();
                 }
             }
         }
 
         if !ok {
-            ok = reverse_single_segment(&ffmpeg, &caps.gpu_encoder, &tmp_in, &final_out);
+            ok = reverse_single_segment(
+                &ffmpeg,
+                &caps.gpu_encoder,
+                &tmp_in,
+                if use_range { Some(range_start) } else { None },
+                if use_range { Some(range_dur) } else { None },
+                has_audio,
+                &final_out,
+            );
         }
 
         if cleanup_in {
@@ -802,12 +851,20 @@ async fn start_live_datamosh_native(
         .ok_or_else(|| "La cámara no aceptó captura DirectShow (usando modo navegador)".to_string())?;
 
     // 2. Proceso decodificador software low_delay (nunca rechaza P-frames repetidos)
-    // Salida MJPEG escalada a máx 1280px de ancho para no saturar el pipe ni congelar al Estirar
+    // Salida MJPEG escalada a máx 1280px de ancho + filtro anti-verde lut2 ultrarrápido
+    let live_fc = format!(
+        "[0:v]scale='min(1280,iw)':-2,{}[vout]",
+        datamosh::ANTI_GREEN_LUT2_BODY
+    );
     let mut dec_cmd = spawn_hidden_cmd(&ffmpeg);
     dec_cmd.args([
         "-hide_banner",
         "-loglevel",
         "error",
+        "-ec",
+        "favor_inter",
+        "-err_detect",
+        "ignore_err",
         "-flags",
         "low_delay",
         "-fflags",
@@ -816,8 +873,10 @@ async fn start_live_datamosh_native(
         if use_mpeg4 { "m4v" } else { "h264" },
         "-i",
         "pipe:0",
-        "-vf",
-        "scale='min(1280,iw)':-2",
+        "-filter_complex",
+        &live_fc,
+        "-map",
+        "[vout]",
         "-f",
         "image2pipe",
         "-vcodec",
@@ -1524,7 +1583,7 @@ async fn datamosh_packets_native(
         }
 
         let raw_a = fs::read(&m4v_a).map_err(|e| format!("No se pudo leer m4v A: {}", e))?;
-        let (header_a, vops_a) = split_mpeg4_vops(&raw_a);
+        let (header_a, vops_a) = datamosh::split_mpeg4_vops_clean(&raw_a);
         if vops_a.is_empty() {
             let _ = fs::remove_dir_all(&job_dir);
             return Err("No se encontraron paquetes VOP en el vídeo.".to_string());
@@ -1542,7 +1601,7 @@ async fn datamosh_packets_native(
             let m4v_b = job_dir.join("clip_b.m4v");
             fs::write(&in_b, &bytes_b).map_err(|e| format!("Error guardando clip B: {}", e))?;
 
-            // Igualar resolución de clip B a clip A usando scale2ref
+            // Igualar resolución de clip B a clip A usando rw/rh de scale2ref + setsar=1
             let status_b = spawn_hidden_cmd(&ffmpeg)
                 .args([
                     "-y",
@@ -1551,7 +1610,7 @@ async fn datamosh_packets_native(
                     "-i",
                     &in_a.to_string_lossy(),
                     "-filter_complex",
-                    "[0:v][1:v]scale2ref=trunc(iw/2)*2:trunc(ih/2)*2[b][a]",
+                    "[0:v][1:v]scale2ref=trunc(rw/2)*2:trunc(rh/2)*2[b0][a];[b0]setsar=1,format=yuv420p[b]",
                     "-map",
                     "[b]",
                     "-an",
@@ -1559,10 +1618,14 @@ async fn datamosh_packets_native(
                     "30",
                     "-c:v",
                     "mpeg4",
+                    "-pix_fmt",
+                    "yuv420p",
                     "-bf",
                     "0",
                     "-g",
                     "9999",
+                    "-sc_threshold",
+                    "1000000000",
                     "-q:v",
                     "4",
                     "-f",
@@ -1581,7 +1644,7 @@ async fn datamosh_packets_native(
             }
 
             let raw_b = fs::read(&m4v_b).map_err(|e| format!("No se pudo leer m4v B: {}", e))?;
-            let (_header_b, vops_b) = split_mpeg4_vops(&raw_b);
+            let (_header_b, vops_b) = datamosh::split_mpeg4_vops_clean(&raw_b);
 
             // Conservar inicio de clip A (hasta ~18 frames) y luego aplicar solo P-frames de clip B
             let keep_a = vops_a.len().min(18);
@@ -1620,18 +1683,25 @@ async fn datamosh_packets_native(
         fs::write(&mosh_m4v, &out_stream)
             .map_err(|e| format!("No se pudo escribir bitstream moshed: {}", e))?;
 
-        // Re-codificar el bitstream moshed a MP4 H.264 compatible con iPhone y timeline, conservando audio de clip A
+        // Re-codificar el bitstream moshed a MP4 H.264 compatible con iPhone y timeline, con anti-verde
+        let pkt_fc = format!("[0:v]{}[vout]", datamosh::ANTI_GREEN_LUT2_BODY);
         let remux = spawn_hidden_cmd(&ffmpeg)
             .args([
                 "-y",
+                "-ec",
+                "favor_inter",
+                "-err_detect",
+                "ignore_err",
                 "-r",
                 "30",
                 "-i",
                 &mosh_m4v.to_string_lossy(),
                 "-i",
                 &in_a.to_string_lossy(),
+                "-filter_complex",
+                &pkt_fc,
                 "-map",
-                "0:v:0",
+                "[vout]",
                 "-map",
                 "1:a:0?",
                 "-c:v",

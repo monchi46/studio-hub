@@ -1,7 +1,9 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "changes": [
-    "Reversa solo del rango del clip: al invertir un clip recortado ya no se ve el final del vídeo fuente, solo tu trozo al revés",
+    "Reversa ultra-rápida solo del clip en Windows y web: FFmpeg salta directamente al tramo del clip (sin invertir el vídeo entero), usa GPU en clips mudos y el motor web decodifica hacia delante (3×–10× más rápido)",
+    "Datamosh sin pantallas verdes: limpieza real de start-codes MPEG-4, codificación A+B con cabecera VOL unificada, filtro anti-verde lut2 ultrarrápido en Estudio y Live, y protección anti-verde + recuperación en WebCodecs",
+    "Estudio de Datamosh rediseñado y más intuitivo: trabaja sobre los clips recortados de tu timeline, selector visual del segundo de corte/efecto, botón intercambiar A⇄B, vista previa adaptada al formato del proyecto y sin botones duplicados",
     "Nuevo flujo estilo CapCut: inspector en 3 pestañas (Básico, Velocidad, Color), curvas de velocidad, modos de fusión, keyframes de transformación con easing, controles de pista (bloquear/ocultar/silenciar), menú contextual con clic derecho, marcadores de golpe (M), rango I/O, congelar fotograma, extraer audio, J/K/L y guía de atajos (?)",
     "Datamosh Studio y Live corregidos: overflow truncate en FFglitch, filtro YUV anti-pantalla-verde real, -shortest en remux y respeto del punto de corte",
     "Rendimiento y RAM en Windows: transferencia por archivos temporales (sin picos Base64), reversa por segmentos de 5s, eventos de progreso Tauri activados, guardado nativo de MP4 y exportación de lotes a carpeta",

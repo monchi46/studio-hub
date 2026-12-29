@@ -23,7 +23,11 @@ export interface RealDatamoshWebOptions {
   mode: Exclude<DatamoshStudioMode, "vectors">;
   blobA: Blob;
   isImageA?: boolean;
+  clipAStartSec?: number;
+  clipADurationSec?: number;
   blobB?: Blob | null;
+  clipBStartSec?: number;
+  clipBDurationSec?: number;
   bloomSubtype?: DatamoshBloomSubtype;
   atSec?: number;
   durationSec?: number;
@@ -35,6 +39,37 @@ export interface RealDatamoshWebOptions {
   fps?: number;
   onProgress?: (pct: number, stage: string) => void;
   signal?: AbortSignal;
+}
+
+/** Detecta y desatura suavemente bloques verde neón (corrupción NV12/YUV) sin coste si el frame está limpio. */
+function sanitizeGreenCorruption(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const len = d.length;
+  // Muestreo rápido 1 de cada 32 píxeles: si no hay verde neón, salir sin putImageData
+  let foundGreen = false;
+  for (let i = 0; i < len; i += 128) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    if (g > 110 && g > r * 1.55 + 32 && g > b * 1.55 + 32) {
+      foundGreen = true;
+      break;
+    }
+  }
+  if (!foundGreen) return;
+  for (let i = 0; i < len; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    if (g > 95 && g > r * 1.45 + 26 && g > b * 1.45 + 26) {
+      const luma = (r * 77 + g * 150 + b * 29) >> 8;
+      d[i] = (luma * 0.82 + r * 0.18) | 0;
+      d[i + 1] = (luma * 0.82 + g * 0.18) | 0;
+      d[i + 2] = (luma * 0.82 + b * 0.18) | 0;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 interface StoredPacket {
@@ -263,10 +298,20 @@ export async function runRealDatamoshWeb(
   const codec = await pickBaselineCodec(w, h);
   opts.onProgress?.(6, "Codificando Clip A a paquetes H.264 sin B-frames…");
 
-  const cutStartA =
+  const clipATrimStart = Math.max(0, opts.clipAStartSec ?? 0);
+  const clipATrimDur = opts.clipADurationSec && opts.clipADurationSec > 0.1 ? opts.clipADurationSec : undefined;
+  const clipBTrimStart = Math.max(0, opts.clipBStartSec ?? 0);
+  const clipBTrimDur = opts.clipBDurationSec && opts.clipBDurationSec > 0.1 ? opts.clipBDurationSec : undefined;
+
+  const cutRelStartA =
     opts.mode === "cut" && !opts.isImageA
       ? Math.max(0, (opts.atSec ?? 1.5) - 1.5)
       : 0;
+  const startA = clipATrimStart + cutRelStartA;
+  const maxSecA =
+    opts.mode === "cut"
+      ? Math.max(0.4, Math.min(3.0, (opts.atSec ?? 1.5) - cutRelStartA || 1.5))
+      : Math.min(8, clipATrimDur ?? 8);
 
   const resA = await encodeSourceToPackets({
     blob: opts.blobA,
@@ -275,8 +320,8 @@ export async function runRealDatamoshWeb(
     width: w,
     height: h,
     fps,
-    maxSec: opts.mode === "cut" ? Math.max(1.0, Math.min(3.0, (opts.atSec ?? 1.5) - cutStartA || 2.0)) : 8,
-    startSec: cutStartA,
+    maxSec: maxSecA,
+    startSec: startA,
     onStep: (f) => opts.onProgress?.(6 + Math.round(f * 28), "Codificando paquetes de Clip A…"),
     signal: opts.signal,
   });
@@ -288,6 +333,8 @@ export async function runRealDatamoshWeb(
   if (opts.mode === "cut" || opts.mode === "transfer") {
     if (!opts.blobB) throw new Error("Selecciona un Clip B para este modo de Datamosh.");
     opts.onProgress?.(36, "Codificando paquetes P-frame de Clip B…");
+    const wantDurB = Math.max(1.0, Math.min(8, (opts.durationSec ?? 2.5) + 1.0));
+    const maxSecB = clipBTrimDur ? Math.max(0.4, Math.min(wantDurB, clipBTrimDur)) : wantDurB;
     const resB = await encodeSourceToPackets({
       blob: opts.blobB,
       isImage: false,
@@ -295,7 +342,8 @@ export async function runRealDatamoshWeb(
       width: w,
       height: h,
       fps,
-      maxSec: Math.max(1.5, Math.min(8, (opts.durationSec ?? 2.5) + 1.5)),
+      startSec: clipBTrimStart,
+      maxSec: maxSecB,
       onStep: (f) => opts.onProgress?.(36 + Math.round(f * 22), "Codificando paquetes de Clip B…"),
       signal: opts.signal,
     });
@@ -350,7 +398,7 @@ export async function runRealDatamoshWeb(
       1,
       Math.min(Math.max(1, pktsA.length - 2), Math.round((opts.atSec ?? 0.5) * fps))
     );
-    const stretchFrames = Math.max(8, Math.min(120, Math.round((opts.durationSec ?? 1.5) * fps)));
+    const stretchFrames = Math.max(8, Math.min(100, Math.round((opts.durationSec ?? 1.5) * fps)));
 
     for (let i = 0; i < pktsA.length; i++) {
       if (i === 0) {
@@ -384,7 +432,7 @@ export async function runRealDatamoshWeb(
   const bakeCanvas = document.createElement("canvas");
   bakeCanvas.width = w;
   bakeCanvas.height = h;
-  const bakeCtx = bakeCanvas.getContext("2d", { alpha: false })!;
+  const bakeCtx = bakeCanvas.getContext("2d", { alpha: false, willReadFrequently: true })!;
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -417,6 +465,7 @@ export async function runRealDatamoshWeb(
       output: (vf) => {
         try {
           bakeCtx.drawImage(vf, 0, 0, w, h);
+          sanitizeGreenCorruption(bakeCtx, w, h);
           hasDrawnAnyFrame = true;
           const cleanVf = new VideoFrame(bakeCanvas, {
             timestamp: outFrameIndex * frameDurUs,
@@ -435,6 +484,7 @@ export async function runRealDatamoshWeb(
     });
 
   let decoder = makeDecoder();
+  let decoderRecoveries = 0;
 
   try {
     decoder.configure(resA.decoderConfig);
@@ -445,8 +495,26 @@ export async function runRealDatamoshWeb(
 
       // Recuperación automática si un decodificador H.264 estricto cierra tras repetir P-frames
       if (decoder.state !== "configured") {
-        if (hasDrawnAnyFrame) {
-          // Mantener continuidad del último frame decodificado sin truncar el MP4
+        if (decoderRecoveries < 6) {
+          decoderRecoveries++;
+          try {
+            decoder.close();
+          } catch {
+            /* ignore */
+          }
+          decoder = makeDecoder();
+          decoder.configure(resA.decoderConfig);
+          if (pktsA[0]) {
+            decoder.decode(
+              new EncodedVideoChunk({
+                type: "key",
+                timestamp: i * frameDurUs,
+                duration: frameDurUs,
+                data: pktsA[0].data,
+              })
+            );
+          }
+        } else if (hasDrawnAnyFrame) {
           const holdVf = new VideoFrame(bakeCanvas, {
             timestamp: outFrameIndex * frameDurUs,
             duration: frameDurUs,
@@ -456,24 +524,6 @@ export async function runRealDatamoshWeb(
           outFrameIndex++;
           continue;
         }
-        try {
-          decoder.close();
-        } catch {
-          /* ignore */
-        }
-        decoder = makeDecoder();
-        decoder.configure(resA.decoderConfig);
-        if (pktsA[0]) {
-          decoder.decode(
-            new EncodedVideoChunk({
-              type: "key",
-              timestamp: i * frameDurUs,
-              duration: frameDurUs,
-              data: pktsA[0].data,
-            })
-          );
-        }
-        continue;
       }
 
       const pkt = moshedSeq[i];

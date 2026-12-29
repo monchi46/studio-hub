@@ -14,7 +14,6 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { isMonchiEditorDesktop } from "./desktopBridge";
 import {
   BLEND_MODES,
   MOTIONS,
@@ -74,7 +73,7 @@ export interface EditorInspectorProps {
   onExtractAudio: (clip: TimelineClip) => void;
   onToggleDisabled: (clipId: string) => void;
   onOpenDatamoshStudio: () => void;
-  onRunDesktopPacketDatamosh: (mode: "bloom" | "transfer") => void;
+  onRunDesktopPacketDatamosh?: (mode: "bloom" | "transfer") => void;
   onEnsurePersonMasksForActiveVideo: () => void;
   onEnsureDepthForActiveVideo: () => void;
   onUploadPersonMaskMedia: (clipId: string, file: File) => void;
@@ -100,7 +99,6 @@ export const EditorInspector = memo(function EditorInspector({
   onExtractAudio,
   onToggleDisabled,
   onOpenDatamoshStudio,
-  onRunDesktopPacketDatamosh,
   onEnsurePersonMasksForActiveVideo,
   onEnsureDepthForActiveVideo,
   onUploadPersonMaskMedia,
@@ -743,33 +741,6 @@ export const EditorInspector = memo(function EditorInspector({
                       </div>
                     )}
                   </div>
-                )}
-              </div>
-              <div className="border-t border-[var(--border)] pt-2">
-                <span className="mb-1 block text-[10.5px] font-semibold text-[var(--label-2)]">
-                  Paquetes reales (Escritorio Windows)
-                </span>
-                {isMonchiEditorDesktop() ? (
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onRunDesktopPacketDatamosh("bloom")}
-                      className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
-                    >
-                      Bloom paquetes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRunDesktopPacketDatamosh("transfer")}
-                      className="min-h-[30px] rounded-[8px] border border-[var(--border)] bg-[var(--fill)] px-2 text-[10.5px] font-semibold text-white hover:border-[#f5c518] hover:text-[#f5c518]"
-                    >
-                      Transferir A → B
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-[10.5px] leading-snug text-[var(--label-2)]">
-                    El datamosh de paquetes reales y la transferencia de movimiento entre clips usan FFmpeg nativo en la app de Windows.
-                  </p>
                 )}
               </div>
             </div>

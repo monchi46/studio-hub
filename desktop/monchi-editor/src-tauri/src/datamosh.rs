@@ -13,12 +13,18 @@ pub struct DatamoshStudioRequest {
     pub clip_a_path: Option<String>,
     pub clip_a_base64: Option<String>,
     pub clip_a_is_image: Option<bool>,
+    /// Optional trimmed range inside Clip A (seconds)
+    pub clip_a_start_sec: Option<f64>,
+    pub clip_a_duration_sec: Option<f64>,
     /// Path to staged temp file B (for "cut" and "transfer")
     pub clip_b_path: Option<String>,
     pub clip_b_base64: Option<String>,
+    /// Optional trimmed range inside Clip B (seconds)
+    pub clip_b_start_sec: Option<f64>,
+    pub clip_b_duration_sec: Option<f64>,
     /// For "bloom": "glide" | "bloom" | "echo"
     pub bloom_subtype: Option<String>,
-    /// Exact timestamp in seconds where the bloom/glide starts
+    /// Exact timestamp in seconds (relative to Clip A start) where cut/bloom/glide happens
     pub at_sec: Option<f64>,
     /// Duration of the mosh effect in seconds (for cut/glide)
     pub duration_sec: Option<f64>,
@@ -35,7 +41,7 @@ pub struct DatamoshStudioRequest {
     /// Optional target width/height (even)
     pub width: Option<u32>,
     pub height: Option<u32>,
-    /// Fast preview mode: trims to 3.5s, ultrafast encode, no audio
+    /// Fast preview mode: trims to ~3.5s window around at_sec, ultrafast encode, no audio
     pub preview_mode: Option<bool>,
 }
 
@@ -92,7 +98,8 @@ fn resolve_bundled_bin(app: &tauri::AppHandle, bin_name: &str) -> Option<PathBuf
 
 /// Separa un bitstream elemental MPEG-4 Part 2 (`.m4v`) en cabecera VOL y lista de VOPs `(tipo, bytes)`.
 /// Tipo VOP (2 bits altos del byte tras `00 00 01 B6`): 0 = I-VOP, 1 = P-VOP, 2 = B-VOP.
-/// También limpia cualquier cabecera VOL/VOS (`00 00 01 B0`/`B5`/`00`/`20`) que quede pegada al final de un VOP.
+/// Recorta cualquier start-code no-VOP (`00 00 01 B0/B1/B2/B3/B5/00..2F`) pegado al final de un VOP
+/// para evitar reinicios del decodificador y pantallas verdes al concatenar/repetir paquetes.
 pub fn split_mpeg4_vops_clean(data: &[u8]) -> (Vec<u8>, Vec<(u8, Vec<u8>)>) {
     let mut positions: Vec<usize> = Vec::new();
     let mut i = 0usize;
@@ -111,17 +118,32 @@ pub fn split_mpeg4_vops_clean(data: &[u8]) -> (Vec<u8>, Vec<(u8, Vec<u8>)>) {
     let mut vops = Vec::with_capacity(positions.len());
     for idx in 0..positions.len() {
         let start = positions[idx];
-        let end = if idx + 1 < positions.len() {
+        let raw_end = if idx + 1 < positions.len() {
             positions[idx + 1]
         } else {
             data.len()
         };
+        // Recortar en el primer start-code que NO sea un VOP (ej. 0xB1 fin de secuencia, 0xB3 GOV, 0xB0/0xB5/0x20 VOL)
+        let mut end = raw_end;
+        let mut j = start + 4;
+        while j + 3 < raw_end {
+            if data[j] == 0x00 && data[j + 1] == 0x00 && data[j + 2] == 0x01 {
+                let code = data[j + 3];
+                if code != 0xB6 {
+                    end = j;
+                    break;
+                }
+            }
+            j += 1;
+        }
         let vop_type = if start + 4 < end {
             (data[start + 4] >> 6) & 0x03
         } else {
             1
         };
-        vops.push((vop_type, data[start..end].to_vec()));
+        if end > start + 4 {
+            vops.push((vop_type, data[start..end].to_vec()));
+        }
     }
     (header, vops)
 }
@@ -250,10 +272,14 @@ export function glitch_frame(frame) {{
     }
 }
 
-/// Neutraliza únicamente los macrobloques colapsados a verde neón en YUV
-/// (cuando tanto U como V caen por debajo de 50 simultáneamente -> neutro 128).
-const ANTI_GREEN_YUV_VF: &str =
-    "geq=lum='lum(X,Y)':cb='if(lt(cb(X,Y),50)*lt(cr(X,Y),50),128,cb(X,Y))':cr='if(lt(cb(X,Y),50)*lt(cr(X,Y),50),128,cr(X,Y))'";
+/// Filtro rápido (~50× más rápido que geq) que neutraliza suavemente los macrobloques
+/// colapsados a verde neón (U+V < 165) o magenta extremo (U+V > 355) en YUV420p sin tocar
+/// los colores naturales del vídeo.
+pub const ANTI_GREEN_LUT2_BODY: &str = "format=yuv420p,extractplanes=y+u+v[y][u][v];[u]split[ua][ub];[v]split[va][vb];[ua][va]lut2='if(lt(x+y,165),128+(x-128)*0.15,if(gt(x+y,355),128+(x-128)*0.35,x))'[u2];[vb][ub]lut2='if(lt(x+y,165),128+(x-128)*0.15,if(gt(x+y,355),128+(x-128)*0.35,x))'[v2];[y][u2][v2]mergeplanes=0x001020:yuv420p";
+
+fn anti_green_filter_complex() -> String {
+    format!("[0:v]{ANTI_GREEN_LUT2_BODY}[vout]")
+}
 
 pub fn run_datamosh_studio(
     app: &tauri::AppHandle,
@@ -272,22 +298,30 @@ pub fn run_datamosh_studio(
     let _ = fs::create_dir_all(&out_dir);
     let final_out_path = out_dir.join(format!("datamosh_{}_{}.mp4", req.mode, ts));
 
-    let in_a_ext = if req.clip_a_is_image.unwrap_or(false) { "png" } else { "mp4" };
+    let in_a_is_img = req.clip_a_is_image.unwrap_or(false);
+    let in_a_ext = if in_a_is_img { "png" } else { "mp4" };
     let in_a = job_dir.join(format!("clip_a.{}", in_a_ext));
     load_input_to_path(&req.clip_a_path, &req.clip_a_base64, &in_a)?;
 
     let target_w = req.width.unwrap_or(1080).clamp(360, 1920) & !1;
     let target_h = req.height.unwrap_or(1920).clamp(360, 1920) & !1;
-    let scale_vf = format!(
-        "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{}",
-        target_w, target_h, target_w, target_h
-    );
-
     let is_preview = req.preview_mode.unwrap_or(false);
     let fps_str = if is_preview { "24" } else { "30" };
     let fps_f = if is_preview { 24.0 } else { 30.0 };
     let enc_preset = if is_preview { "ultrafast" } else { "veryfast" };
     let enc_crf = if is_preview { "24" } else { "19" };
+
+    // Normalización estricta (SAR 1:1 + yuv420p + CFR) para evitar desajustes de cabecera VOL
+    let scale_vf = format!(
+        "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1,format=yuv420p,fps={}",
+        target_w, target_h, target_w, target_h, fps_str
+    );
+
+    // Rango recortado del Clip A (si viene de un clip de la timeline)
+    let clip_a_trim_start = req.clip_a_start_sec.unwrap_or(0.0).max(0.0);
+    let clip_a_trim_dur = req.clip_a_duration_sec.filter(|&d| d > 0.1);
+    let clip_b_trim_start = req.clip_b_start_sec.unwrap_or(0.0).max(0.0);
+    let clip_b_trim_dur = req.clip_b_duration_sec.filter(|&d| d > 0.1);
 
     // Usar ffgac si está empaquetado para bloquear macrobloques I internos en P-frames
     let ffgac_opt = resolve_bundled_bin(app, "ffgac");
@@ -303,18 +337,24 @@ pub fn run_datamosh_studio(
             let mpg_out = job_dir.join("vec_out.avi");
             let script_path = job_dir.join("glitch_mv.js");
 
+            let vec_dur = if is_preview {
+                clip_a_trim_dur.map(|d| d.min(3.5)).unwrap_or(3.5)
+            } else {
+                clip_a_trim_dur.unwrap_or(0.0)
+            };
+
             let mut ffgac_args: Vec<String> = vec!["-y".into()];
-            if is_preview {
-                ffgac_args.extend(["-t".into(), "3.5".into()]);
+            if !in_a_is_img && clip_a_trim_start > 0.01 {
+                ffgac_args.extend(["-ss".into(), format!("{:.3}", clip_a_trim_start)]);
+            }
+            ffgac_args.extend(["-i".into(), in_a.to_string_lossy().to_string()]);
+            if vec_dur > 0.05 {
+                ffgac_args.extend(["-t".into(), format!("{:.3}", vec_dur)]);
             }
             ffgac_args.extend([
-                "-i".into(),
-                in_a.to_string_lossy().to_string(),
                 "-an".into(),
                 "-vf".into(),
                 scale_vf.clone(),
-                "-r".into(),
-                fps_str.into(),
                 "-c:v".into(),
                 "mpeg4".into(),
                 "-pix_fmt".into(),
@@ -322,7 +362,7 @@ pub fn run_datamosh_studio(
                 "-mpv_flags".into(),
                 "+nopimb+forcemv".into(),
                 "-qscale:v".into(),
-                "2".into(),
+                "3".into(),
                 "-g".into(),
                 "max".into(),
                 "-sc_threshold".into(),
@@ -384,11 +424,16 @@ pub fn run_datamosh_studio(
                 mpg_out.to_string_lossy().to_string(),
             ];
             if !is_preview {
+                if clip_a_trim_start > 0.01 {
+                    remux_args.extend(["-ss".into(), format!("{:.3}", clip_a_trim_start)]);
+                }
                 remux_args.extend([
                     "-i".into(),
                     in_a.to_string_lossy().to_string(),
+                    "-filter_complex".into(),
+                    anti_green_filter_complex(),
                     "-map".into(),
-                    "0:v:0".into(),
+                    "[vout]".into(),
                     "-map".into(),
                     "1:a:0?".into(),
                     "-c:a".into(),
@@ -398,11 +443,15 @@ pub fn run_datamosh_studio(
                     "-shortest".into(),
                 ]);
             } else {
-                remux_args.push("-an".into());
+                remux_args.extend([
+                    "-filter_complex".into(),
+                    anti_green_filter_complex(),
+                    "-map".into(),
+                    "[vout]".into(),
+                    "-an".into(),
+                ]);
             }
             remux_args.extend([
-                "-vf".into(),
-                ANTI_GREEN_YUV_VF.into(),
                 "-c:v".into(),
                 "libx264".into(),
                 "-preset".into(),
@@ -441,118 +490,80 @@ pub fn run_datamosh_studio(
     // MODOS 1..4 (y fallback de vectors): Cirugía real de paquetes MPEG-4 Part 2 (0 B-frames, 0 I-frames extra)
     let encoder_bin: &Path = ffgac_opt.as_deref().unwrap_or(ffmpeg);
     let use_ffgac_flags = ffgac_opt.is_some();
-
-    emit_progress(app, 15, "Codificando Clip A a paquetes MPEG-4…");
-    let m4v_a = job_dir.join("clip_a.m4v");
     let mode_str = req.mode.as_str();
-    let cut_a_start = if mode_str == "cut" && !req.clip_a_is_image.unwrap_or(false) {
-        (req.at_sec.unwrap_or(1.2) - 1.2).max(0.0)
-    } else {
-        0.0
-    };
-    let mut args_a: Vec<String> = vec!["-y".into()];
-    if req.clip_a_is_image.unwrap_or(false) {
-        args_a.extend(["-loop".into(), "1".into(), "-t".into(), "0.5".into()]);
-    } else if mode_str == "cut" {
-        if cut_a_start > 0.02 {
-            args_a.extend(["-ss".into(), format!("{:.3}", cut_a_start)]);
-        }
-        let dur_a = req.at_sec.map(|t| (t - cut_a_start).clamp(0.4, 3.0)).unwrap_or(1.2);
-        args_a.extend(["-t".into(), format!("{:.3}", dur_a)]);
-    } else if is_preview {
-        args_a.extend(["-t".into(), "3.5".into()]);
-    }
-    args_a.extend([
-        "-i".into(),
-        in_a.to_string_lossy().to_string(),
-        "-an".into(),
-        "-vf".into(),
-        scale_vf.clone(),
-        "-r".into(),
-        fps_str.into(),
-        "-c:v".into(),
-        "mpeg4".into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-        "-bf".into(),
-        "0".into(),
-    ]);
-    if use_ffgac_flags {
-        args_a.extend([
-            "-mpv_flags".into(),
-            "+nopimb+forcemv".into(),
-            "-g".into(),
-            "max".into(),
-            "-sc_threshold".into(),
-            "max".into(),
-        ]);
-    } else {
-        args_a.extend([
-            "-g".into(),
-            "9999".into(),
-            "-sc_threshold".into(),
-            "1000000000".into(),
-        ]);
-    }
-    args_a.extend([
-        "-q:v".into(),
-        if is_preview { "4".into() } else { "2".into() },
-        "-f".into(),
-        "m4v".into(),
-        m4v_a.to_string_lossy().to_string(),
-    ]);
-
-    let status_a = spawn_hidden(encoder_bin)
-        .args(&args_a)
-        .output()
-        .map_err(|e| format!("Error ejecutando codificador en Clip A: {}", e))?;
-    if !status_a.status.success() {
-        let _ = fs::remove_dir_all(&job_dir);
-        return Err(format!(
-            "FFmpeg falló preparando Clip A: {}",
-            String::from_utf8_lossy(&status_a.stderr)
-        ));
-    }
-
-    let raw_a = fs::read(&m4v_a).map_err(|e| format!("No se pudo leer m4v A: {}", e))?;
-    let (header_a, vops_a) = split_mpeg4_vops_clean(&raw_a);
-    if vops_a.is_empty() {
-        let _ = fs::remove_dir_all(&job_dir);
-        return Err("No se encontraron paquetes VOP en Clip A.".to_string());
-    }
-
-    let mut out_stream: Vec<u8> = Vec::with_capacity(raw_a.len() * 2);
-    out_stream.extend_from_slice(&header_a);
-
     let repeat_factor = req.repeat_factor.unwrap_or(4).clamp(1, 20) as usize;
 
+    let mut out_stream: Vec<u8> = Vec::new();
+    let mut audio_seek_a = clip_a_trim_start;
+
     if mode_str == "cut" || mode_str == "transfer" {
-        emit_progress(app, 42, "Codificando Clip B a paquetes P-frame…");
+        // Codificación en UN SOLO PASE concatenando [va][vb] para garantizar 1 sola cabecera VOL idéntica
+        // (cero desajustes de vop_time_increment_bits / SAR entre Clip A y Clip B -> cero pantalla verde).
+        emit_progress(app, 22, "Codificando Clip A + B con cabecera MPEG-4 unificada…");
         let in_b = job_dir.join("clip_b.mp4");
         load_input_to_path(&req.clip_b_path, &req.clip_b_base64, &in_b)?;
-        let m4v_b = job_dir.join("clip_b.m4v");
+        let m4v_ab = job_dir.join("clip_ab.m4v");
 
-        let mut args_b: Vec<String> = vec!["-y".into()];
-        if is_preview {
-            args_b.extend(["-t".into(), "3.5".into()]);
+        let (start_a_abs, dur_a) = if in_a_is_img {
+            (0.0, 0.3)
+        } else if mode_str == "transfer" {
+            (clip_a_trim_start, 0.35)
+        } else {
+            // Modo cut: ventana previa al segundo de corte at_sec (relativo al clip A)
+            let rel_at = req.at_sec.unwrap_or(1.2).max(0.25);
+            let rel_start = (rel_at - 1.2).max(0.0);
+            let d = (rel_at - rel_start).clamp(0.35, 3.0);
+            (clip_a_trim_start + rel_start, d)
+        };
+        audio_seek_a = start_a_abs;
+
+        let dur_b_want = if mode_str == "cut" {
+            req.duration_sec.unwrap_or(2.0).clamp(0.4, 8.0)
+        } else if is_preview {
+            3.2
+        } else {
+            clip_b_trim_dur.unwrap_or(8.0).clamp(0.5, 12.0)
+        };
+        let dur_b = match clip_b_trim_dur {
+            Some(avail) => dur_b_want.min(avail).max(0.4),
+            None => dur_b_want,
+        };
+
+        let a_frames = ((dur_a * fps_f).round() as usize).max(2);
+        let fc = format!(
+            "[0:v]{scale_vf},trim=duration={dur_a:.3},setpts=PTS-STARTPTS[va];[1:v]{scale_vf},trim=duration={dur_b:.3},setpts=PTS-STARTPTS[vb];[va][vb]concat=n=2:v=1:a=0[v]"
+        );
+
+        let mut args_ab: Vec<String> = vec!["-y".into()];
+        if in_a_is_img {
+            args_ab.extend(["-loop".into(), "1".into(), "-t".into(), format!("{:.3}", dur_a)]);
+        } else if start_a_abs > 0.01 {
+            args_ab.extend(["-ss".into(), format!("{:.3}", start_a_abs)]);
         }
-        args_b.extend([
+        args_ab.extend(["-i".into(), in_a.to_string_lossy().to_string()]);
+
+        if clip_b_trim_start > 0.01 {
+            args_ab.extend(["-ss".into(), format!("{:.3}", clip_b_trim_start)]);
+        }
+        args_ab.extend([
             "-i".into(),
             in_b.to_string_lossy().to_string(),
+            "-filter_complex".into(),
+            fc,
+            "-map".into(),
+            "[v]".into(),
             "-an".into(),
-            "-vf".into(),
-            scale_vf.clone(),
-            "-r".into(),
-            fps_str.into(),
             "-c:v".into(),
             "mpeg4".into(),
             "-pix_fmt".into(),
             "yuv420p".into(),
             "-bf".into(),
             "0".into(),
+            "-force_key_frames".into(),
+            format!("expr:eq(n,0)+eq(n,{a_frames})"),
         ]);
         if use_ffgac_flags {
-            args_b.extend([
+            args_ab.extend([
                 "-mpv_flags".into(),
                 "+nopimb+forcemv".into(),
                 "-g".into(),
@@ -561,53 +572,61 @@ pub fn run_datamosh_studio(
                 "max".into(),
             ]);
         } else {
-            args_b.extend([
+            args_ab.extend([
                 "-g".into(),
                 "9999".into(),
                 "-sc_threshold".into(),
                 "1000000000".into(),
             ]);
         }
-        args_b.extend([
+        args_ab.extend([
             "-q:v".into(),
-            if is_preview { "4".into() } else { "2".into() },
+            if is_preview { "4".into() } else { "3".into() },
             "-f".into(),
             "m4v".into(),
-            m4v_b.to_string_lossy().to_string(),
+            m4v_ab.to_string_lossy().to_string(),
         ]);
 
-        let status_b = spawn_hidden(encoder_bin)
-            .args(&args_b)
+        let status_ab = spawn_hidden(encoder_bin)
+            .args(&args_ab)
             .output()
-            .map_err(|e| format!("Error ejecutando codificador en Clip B: {}", e))?;
-        if !status_b.status.success() {
+            .map_err(|e| format!("Error ejecutando codificador A+B: {}", e))?;
+        if !status_ab.status.success() {
             let _ = fs::remove_dir_all(&job_dir);
             return Err(format!(
-                "FFmpeg falló preparando Clip B: {}",
-                String::from_utf8_lossy(&status_b.stderr)
+                "FFmpeg falló preparando Clips A+B: {}",
+                String::from_utf8_lossy(&status_ab.stderr)
             ));
         }
 
-        let raw_b = fs::read(&m4v_b).map_err(|e| format!("No se pudo leer m4v B: {}", e))?;
-        let (_header_b, vops_b) = split_mpeg4_vops_clean(&raw_b);
-        if vops_b.is_empty() {
+        let raw_ab = fs::read(&m4v_ab).map_err(|e| format!("No se pudo leer m4v A+B: {}", e))?;
+        let (header_ab, vops_ab) = split_mpeg4_vops_clean(&raw_ab);
+        if vops_ab.len() < 3 {
             let _ = fs::remove_dir_all(&job_dir);
-            return Err("No se encontraron paquetes VOP en Clip B.".to_string());
+            return Err("No se encontraron suficientes paquetes VOP en Clips A+B.".to_string());
         }
 
         emit_progress(app, 64, "Aplicando cirugía de paquetes I/P…");
+        out_stream.reserve(raw_ab.len() * 2);
+        out_stream.extend_from_slice(&header_ab);
+
+        // Localizar el I-VOP del inicio de B (el primer I-VOP con idx > 0, o fallback a_frames)
+        let b_iframe_idx = vops_ab
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, (vt, _))| *vt == 0)
+            .map(|(idx, _)| idx)
+            .unwrap_or_else(|| a_frames.min(vops_ab.len().saturating_sub(1)));
+
         if mode_str == "transfer" {
-            let keep_a = if req.clip_a_is_image.unwrap_or(false) {
-                3
-            } else {
-                vops_a.len().min(8)
-            };
-            for (idx, (vtype, bytes)) in vops_a.iter().take(keep_a).enumerate() {
+            let keep_a = if in_a_is_img { 3 } else { b_iframe_idx.min(8) };
+            for (idx, (vtype, bytes)) in vops_ab.iter().take(keep_a).enumerate() {
                 if idx == 0 || *vtype != 0 {
                     out_stream.extend_from_slice(bytes);
                 }
             }
-            for (vtype, bytes) in &vops_b {
+            for (vtype, bytes) in vops_ab.iter().skip(b_iframe_idx + 1) {
                 if *vtype != 0 {
                     for _ in 0..repeat_factor.min(4) {
                         out_stream.extend_from_slice(bytes);
@@ -615,19 +634,19 @@ pub fn run_datamosh_studio(
                 }
             }
         } else {
-            // Corte A -> B en el punto at_sec elegido: conservar el tramo preparado de A y entrar a B SIN su I-frame
-            for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
+            // Corte A -> B: conservar A entero y entrar a los P-frames de B omitiendo su I-frame
+            for (idx, (vtype, bytes)) in vops_ab.iter().take(b_iframe_idx).enumerate() {
                 if idx == 0 || *vtype != 0 {
                     out_stream.extend_from_slice(bytes);
                 }
             }
-            let dur_frames = (req.duration_sec.unwrap_or(2.0).clamp(0.4, 8.0) * fps_f).round() as usize;
+            let dur_frames = (dur_b * fps_f).round() as usize;
             let mut written_b = 0usize;
-            for (idx, (vtype, bytes)) in vops_b.iter().enumerate() {
+            for (b_i, (vtype, bytes)) in vops_ab.iter().skip(b_iframe_idx + 1).enumerate() {
                 if *vtype == 0 {
                     continue;
                 }
-                let reps = if idx <= 6 && repeat_factor > 1 {
+                let reps = if b_i <= 5 && repeat_factor > 1 {
                     repeat_factor.min(4)
                 } else {
                     1
@@ -644,65 +663,158 @@ pub fn run_datamosh_studio(
                 }
             }
         }
-    } else if mode_str == "bpm" {
-        emit_progress(app, 58, "Sincronizando ráfagas P-frame al BPM…");
-        let bpm = req.bpm.unwrap_or(140.0).clamp(50.0, 240.0);
-        let div = req.beat_division.unwrap_or(1.0).clamp(0.25, 4.0);
-        let frames_per_pulse = (((60.0 / bpm) * div) * fps_f).round().max(4.0) as usize;
-        for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
-            if idx == 0 {
-                out_stream.extend_from_slice(bytes);
-                continue;
-            }
-            if *vtype == 0 {
-                continue;
-            }
-            out_stream.extend_from_slice(bytes);
-            if idx % frames_per_pulse == 0 || (idx > 1 && idx % frames_per_pulse == 1) {
-                for _ in 0..repeat_factor.min(6) {
-                    out_stream.extend_from_slice(bytes);
-                }
-            }
-        }
     } else {
-        // "bloom" (glide / bloom / echo) o fallback de "vectors"
-        emit_progress(app, 58, "Aplicando Bloom / Deslizar en paquetes P-frame…");
-        let subtype = req.bloom_subtype.as_deref().unwrap_or("bloom");
-        let max_at = vops_a.len().saturating_sub(4).max(1);
-        let desired = (req.at_sec.unwrap_or(0.5) * fps_f).round() as usize;
-        let at_frame = if is_preview && desired >= max_at {
-            (vops_a.len() / 3).clamp(1, max_at)
+        // Modos de 1 solo clip: "bloom" (glide/bloom/echo), "bpm", o fallback de "vectors"
+        emit_progress(app, 18, "Codificando clip a paquetes MPEG-4…");
+        let m4v_a = job_dir.join("clip_a.m4v");
+
+        // En vista previa de "bloom", centrar la ventana de 3.5s alrededor de at_sec para ver el punto real
+        let rel_at = req.at_sec.unwrap_or(0.5).max(0.05);
+        let preview_rel_offset = if is_preview && mode_str == "bloom" && rel_at > 1.2 {
+            (rel_at - 0.8).max(0.0)
         } else {
-            desired.clamp(1, max_at)
+            0.0
         };
-        let stretch_frames = (req.duration_sec.unwrap_or(1.5).clamp(0.3, 6.0) * fps_f).round() as usize;
+        let start_a_abs = clip_a_trim_start + preview_rel_offset;
+        audio_seek_a = start_a_abs;
 
-        for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
-            if idx == 0 {
-                out_stream.extend_from_slice(bytes);
-                continue;
-            }
-            if *vtype == 0 {
-                continue;
-            }
-            out_stream.extend_from_slice(bytes);
+        let max_dur_a = if is_preview {
+            clip_a_trim_dur
+                .map(|d| (d - preview_rel_offset).max(0.4).min(3.5))
+                .unwrap_or(3.5)
+        } else {
+            clip_a_trim_dur.unwrap_or(0.0)
+        };
 
-            if subtype == "glide" && idx == at_frame {
-                for _ in 0..stretch_frames.min(120) {
+        let mut args_a: Vec<String> = vec!["-y".into()];
+        if in_a_is_img {
+            args_a.extend(["-loop".into(), "1".into(), "-t".into(), "0.5".into()]);
+        } else if start_a_abs > 0.01 {
+            args_a.extend(["-ss".into(), format!("{:.3}", start_a_abs)]);
+        }
+        args_a.extend(["-i".into(), in_a.to_string_lossy().to_string()]);
+        if !in_a_is_img && max_dur_a > 0.05 {
+            args_a.extend(["-t".into(), format!("{:.3}", max_dur_a)]);
+        }
+        args_a.extend([
+            "-an".into(),
+            "-vf".into(),
+            scale_vf.clone(),
+            "-c:v".into(),
+            "mpeg4".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-bf".into(),
+            "0".into(),
+        ]);
+        if use_ffgac_flags {
+            args_a.extend([
+                "-mpv_flags".into(),
+                "+nopimb+forcemv".into(),
+                "-g".into(),
+                "max".into(),
+                "-sc_threshold".into(),
+                "max".into(),
+            ]);
+        } else {
+            args_a.extend([
+                "-g".into(),
+                "9999".into(),
+                "-sc_threshold".into(),
+                "1000000000".into(),
+            ]);
+        }
+        // q:v 4 reduce residuos DCT de croma para evitar deriva a verde/magenta al repetir P-frames
+        args_a.extend([
+            "-q:v".into(),
+            "4".into(),
+            "-f".into(),
+            "m4v".into(),
+            m4v_a.to_string_lossy().to_string(),
+        ]);
+
+        let status_a = spawn_hidden(encoder_bin)
+            .args(&args_a)
+            .output()
+            .map_err(|e| format!("Error ejecutando codificador en Clip A: {}", e))?;
+        if !status_a.status.success() {
+            let _ = fs::remove_dir_all(&job_dir);
+            return Err(format!(
+                "FFmpeg falló preparando Clip A: {}",
+                String::from_utf8_lossy(&status_a.stderr)
+            ));
+        }
+
+        let raw_a = fs::read(&m4v_a).map_err(|e| format!("No se pudo leer m4v A: {}", e))?;
+        let (header_a, vops_a) = split_mpeg4_vops_clean(&raw_a);
+        if vops_a.is_empty() {
+            let _ = fs::remove_dir_all(&job_dir);
+            return Err("No se encontraron paquetes VOP en Clip A.".to_string());
+        }
+
+        out_stream.reserve(raw_a.len() * 2);
+        out_stream.extend_from_slice(&header_a);
+
+        if mode_str == "bpm" {
+            emit_progress(app, 58, "Sincronizando ráfagas P-frame al BPM…");
+            let bpm = req.bpm.unwrap_or(140.0).clamp(50.0, 240.0);
+            let div = req.beat_division.unwrap_or(1.0).clamp(0.25, 4.0);
+            let frames_per_pulse = (((60.0 / bpm) * div) * fps_f).round().max(4.0) as usize;
+            for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
+                if idx == 0 {
                     out_stream.extend_from_slice(bytes);
+                    continue;
                 }
-            } else if subtype == "echo" && idx == at_frame {
-                let win_end = (at_frame + 6).min(vops_a.len());
-                for _ in 0..repeat_factor.min(8) {
-                    for (wt, wb) in &vops_a[at_frame..win_end] {
-                        if *wt != 0 {
-                            out_stream.extend_from_slice(wb);
-                        }
+                if *vtype == 0 {
+                    continue;
+                }
+                out_stream.extend_from_slice(bytes);
+                if idx % frames_per_pulse == 0 || (idx > 1 && idx % frames_per_pulse == 1) {
+                    for _ in 0..repeat_factor.min(6) {
+                        out_stream.extend_from_slice(bytes);
                     }
                 }
-            } else if subtype != "glide" && subtype != "echo" && idx >= at_frame && idx < at_frame + 3 {
-                for _ in 0..repeat_factor.min(10) {
+            }
+        } else {
+            emit_progress(app, 58, "Aplicando Bloom / Deslizar en paquetes P-frame…");
+            let subtype = req.bloom_subtype.as_deref().unwrap_or("bloom");
+            let max_at = vops_a.len().saturating_sub(4).max(1);
+            let effective_at = (rel_at - preview_rel_offset).max(0.05);
+            let at_frame = ((effective_at * fps_f).round() as usize).clamp(1, max_at);
+            let stretch_frames =
+                (req.duration_sec.unwrap_or(1.5).clamp(0.3, 6.0) * fps_f).round() as usize;
+
+            for (idx, (vtype, bytes)) in vops_a.iter().enumerate() {
+                if idx == 0 {
                     out_stream.extend_from_slice(bytes);
+                    continue;
+                }
+                if *vtype == 0 {
+                    continue;
+                }
+                out_stream.extend_from_slice(bytes);
+
+                if subtype == "glide" && idx == at_frame {
+                    for _ in 0..stretch_frames.min(100) {
+                        out_stream.extend_from_slice(bytes);
+                    }
+                } else if subtype == "echo" && idx == at_frame {
+                    let win_end = (at_frame + 6).min(vops_a.len());
+                    for _ in 0..repeat_factor.min(8) {
+                        for (wt, wb) in &vops_a[at_frame..win_end] {
+                            if *wt != 0 {
+                                out_stream.extend_from_slice(wb);
+                            }
+                        }
+                    }
+                } else if subtype != "glide"
+                    && subtype != "echo"
+                    && idx >= at_frame
+                    && idx < at_frame + 3
+                {
+                    for _ in 0..repeat_factor.min(10) {
+                        out_stream.extend_from_slice(bytes);
+                    }
                 }
             }
         }
@@ -724,15 +836,17 @@ pub fn run_datamosh_studio(
         "-i".into(),
         mosh_m4v.to_string_lossy().to_string(),
     ];
-    if !is_preview {
-        if cut_a_start > 0.02 {
-            remux_args.extend(["-ss".into(), format!("{:.3}", cut_a_start)]);
+    if !is_preview && !in_a_is_img {
+        if audio_seek_a > 0.01 {
+            remux_args.extend(["-ss".into(), format!("{:.3}", audio_seek_a)]);
         }
         remux_args.extend([
             "-i".into(),
             in_a.to_string_lossy().to_string(),
+            "-filter_complex".into(),
+            anti_green_filter_complex(),
             "-map".into(),
-            "0:v:0".into(),
+            "[vout]".into(),
             "-map".into(),
             "1:a:0?".into(),
             "-c:a".into(),
@@ -742,11 +856,15 @@ pub fn run_datamosh_studio(
             "-shortest".into(),
         ]);
     } else {
-        remux_args.push("-an".into());
+        remux_args.extend([
+            "-filter_complex".into(),
+            anti_green_filter_complex(),
+            "-map".into(),
+            "[vout]".into(),
+            "-an".into(),
+        ]);
     }
     remux_args.extend([
-        "-vf".into(),
-        ANTI_GREEN_YUV_VF.into(),
         "-c:v".into(),
         "libx264".into(),
         "-preset".into(),

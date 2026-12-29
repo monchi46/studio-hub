@@ -48,12 +48,14 @@ import {
 } from "./canvasRenderer";
 import {
   datamoshPacketsNativeDesktop,
+  deleteTempFile,
   downloadYoutubeMp4Desktop,
   isMonchiEditorDesktop,
   pickExportFolderDesktop,
   reverseVideoNativeDesktop,
   saveMp4NativeDesktop,
   saveMp4ToFolderDesktop,
+  stageBlobToTempFile,
 } from "./desktopBridge";
 import { EffectPreviewThumb, getEffectDescription } from "./EffectPreviewCard";
 import { ensureGoogleFontLoaded } from "./FontPicker";
@@ -262,6 +264,7 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
   const audioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const reversedAudioBuffersRef = useRef<Map<string, AudioBuffer>>(new Map());
   const reversedStripBuildingRef = useRef<Set<string>>(new Set());
+  const stagedMediaPathsRef = useRef<Map<string, string>>(new Map());
   const sourcesRef = useRef<LoadedVisualSources>({
     images: new Map(),
     videos: new Map(),
@@ -446,6 +449,8 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
       blobsRef.current.clear();
       audioBuffersRef.current.clear();
       reversedAudioBuffersRef.current.clear();
+      for (const p of stagedMediaPathsRef.current.values()) void deleteTempFile(p);
+      stagedMediaPathsRef.current.clear();
       for (const u of objectUrlsRef.current.values()) URL.revokeObjectURL(u);
       objectUrlsRef.current.clear();
       clearCanvasRendererCaches();
@@ -1360,7 +1365,12 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                   ...c,
                   mediaId: c.originalMediaId!,
                   reversed: false,
-                  trimStart: computeMirroredTrim(c),
+                  trimStart:
+                    c.originalTrimStart !== undefined ? c.originalTrimStart : computeMirroredTrim(c),
+                  sourceDuration:
+                    c.originalSourceDuration !== undefined
+                      ? c.originalSourceDuration
+                      : c.sourceDuration,
                 }
               : c
           ),
@@ -1379,8 +1389,16 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
         return;
       }
 
-      // Si ya existe un MP4 invertido cacheado en escritorio para este clip, reutilizarlo al instante
-      if (clip.reversedMediaId && blobsRef.current.has(clip.reversedMediaId)) {
+      const rangeKey = getReversedStripKey(clip);
+      const clipRange = getClipSourceRange(clip);
+
+      // Si ya existe un MP4 invertido cacheado en escritorio para ESTE MISMO rango del clip, reutilizarlo al instante
+      if (
+        clip.reversedMediaId &&
+        clip.reversedRangeKey === rangeKey &&
+        blobsRef.current.has(clip.reversedMediaId)
+      ) {
+        const cachedAsset = proj.media.find((m) => m.id === clip.reversedMediaId);
         commitProject((prev) => ({
           ...prev,
           clips: prev.clips.map((c) =>
@@ -1388,9 +1406,15 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
               ? {
                   ...c,
                   originalMediaId: c.originalMediaId ?? c.mediaId,
+                  originalTrimStart: c.trimStart,
+                  originalSourceDuration: c.sourceDuration,
                   mediaId: c.reversedMediaId!,
                   reversed: true,
-                  trimStart: computeMirroredTrim(c),
+                  trimStart: 0,
+                  sourceDuration: Math.max(
+                    MIN_CLIP_DUR,
+                    cachedAsset?.duration || clipRange.used || c.duration
+                  ),
                 }
               : c
           ),
@@ -1408,18 +1432,28 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
       }
 
       if (asset.kind === "video") {
-        // En la app de escritorio Windows, invertir con FFmpeg nativo (60fps real, audio invertido)
+        // En la app de escritorio Windows, invertir SOLO el rango del clip con FFmpeg nativo
         if (isMonchiEditorDesktop()) {
           const ac = new AbortController();
+          const clipDur = Math.max(0.05, clipRange.end - clipRange.start);
           setBusyTask({
-            title: "Invirtiendo vídeo (FFmpeg)",
-            stage: "Generando clip en reversa a máxima calidad…",
+            title: "Invirtiendo clip (FFmpeg)",
+            stage: `Invirtiendo ${clipDur.toFixed(1)}s del clip…`,
             progress: 35,
             showCat: true,
             abortController: ac,
           });
           try {
-            const revBlob = await reverseVideoNativeDesktop(blob);
+            let stagedPath = stagedMediaPathsRef.current.get(origMediaId) ?? null;
+            if (!stagedPath) {
+              stagedPath = await stageBlobToTempFile(blob, `rev_src_${origMediaId}.mp4`);
+              stagedMediaPathsRef.current.set(origMediaId, stagedPath);
+            }
+            const revBlob = await reverseVideoNativeDesktop(blob, {
+              startSec: clipRange.start,
+              durationSec: clipDur,
+              stagedPath,
+            });
             if (revBlob && !ac.signal.aborted) {
               const { asset: revAsset, audioBuffer } = await probeMediaFile(
                 revBlob,
@@ -1437,26 +1471,30 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
                     ? {
                         ...c,
                         originalMediaId: origMediaId,
+                        originalTrimStart: c.trimStart,
+                        originalSourceDuration: c.sourceDuration,
                         reversedMediaId: revAsset.id,
+                        reversedRangeKey: rangeKey,
                         mediaId: revAsset.id,
                         reversed: true,
-                        trimStart: computeMirroredTrim(c),
+                        trimStart: 0,
+                        sourceDuration: Math.max(MIN_CLIP_DUR, revAsset.duration || clipDur),
                       }
                     : c
                 ),
               }));
               setBusyTask(null);
-              showToast("Vídeo invertido con FFmpeg");
+              showToast("Clip invertido con FFmpeg");
               return;
             }
           } catch {
-            // Si FFmpeg falla por cualquier motivo, cae automáticamente al motor de frames
+            // Si el archivo staged dejó de existir o FFmpeg falló, limpiar caché y caer al motor de frames
+            stagedMediaPathsRef.current.delete(origMediaId);
           }
           setBusyTask(null);
         }
 
-        const stripKey = getReversedStripKey(clip);
-        const clipRange = getClipSourceRange(clip);
+        const stripKey = rangeKey;
         if (!sourcesRef.current.reversedFrames.has(stripKey)) {
           const ac = new AbortController();
           setBusyTask({
