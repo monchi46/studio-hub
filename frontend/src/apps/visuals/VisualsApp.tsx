@@ -88,6 +88,13 @@ interface BeatPresetPayload {
 type FontPresetId = "untitled" | "jetbrains" | "inter" | "space" | "plex" | "serif" | "system";
 type ClipDuration = number;
 type ExportFps = 30 | 60;
+type ExportQuality = "fast" | "high";
+/** 720x1280 = 44% de píxeles que 1080x1920: ~2,25x menos render+encode.
+ *  Instagram recomprime la historia igual; 1080 queda como calidad alta. */
+const EXPORT_SIZES: Record<ExportQuality, { w: number; h: number; label: string }> = {
+  fast: { w: 720, h: 1280, label: "720×1280 rápida" },
+  high: { w: 1080, h: 1920, label: "1080×1920 alta" },
+};
 
 const MIN_CLIP_SEC = 3;
 const MAX_CLIP_SEC = 180;
@@ -141,6 +148,11 @@ export default function VisualsApp() {
   const [startOffset, setStartOffset] = useState(0);
   const [clipDuration, setClipDuration] = useState<ClipDuration>(30);
   const [exportFps, setExportFps] = useState<ExportFps>(30);
+  const [exportQuality, setExportQuality] = useState<ExportQuality>(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches
+      ? "fast"
+      : "high"
+  );
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
   const [customArtist, setCustomArtist] = useState("");
@@ -222,25 +234,34 @@ export default function VisualsApp() {
   const exportAbortRef = useRef<AbortController | null>(null);
   const exportStartMsRef = useRef<number>(0);
   const exportProgressRef = useRef<number>(0);
+  const exportSamplesRef = useRef<{ t: number; pct: number }[]>([]);
 
-  // Cuenta atrás con reloj propio: antes solo se recalculaba cuando llegaba
-  // un aviso de progreso, así que si el motor tardaba (o se atascaba en el
-  // 4%) la cuenta atrás se quedaba muerta. Ahora baja cada 250 ms según el
-  // ritmo medio, y si no hay avance en 8 s lo dice en vez de fingir.
+  // Cuenta atrás por ritmo RECIENTE (ventana 5 s), no extrapolando desde el
+  // arranque: la fórmula anterior (elapsed/pct) incluía el decode y con el
+  // progreso casi parado la estimación crecía sola de 3 a 10 minutos.
   useEffect(() => {
     if (!isExporting) return;
     const id = window.setInterval(() => {
       const pct = exportProgressRef.current;
-      const elapsedMs = performance.now() - exportStartMsRef.current;
+      const now = performance.now();
       if (pct >= 99) {
         setExportEtaLabel("Verificando audio AAC…");
         return;
       }
-      if (pct < 4 || elapsedMs < 800) {
+      const samples = exportSamplesRef.current.filter((x) => now - x.t <= 5000);
+      exportSamplesRef.current = samples;
+      if (pct < 10 || samples.length < 2) {
         setExportEtaLabel("Estimando tiempo restante…");
         return;
       }
-      const remSec = Math.max(1, Math.round(((elapsedMs / pct) * (100 - pct)) / 1000));
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const ratePctPerSec = (last.pct - first.pct) / Math.max(0.001, (last.t - first.t) / 1000);
+      if (!(ratePctPerSec > 0.01)) {
+        setExportEtaLabel("Codificando… (ritmo muy bajo, prueba 720 rápida)");
+        return;
+      }
+      const remSec = Math.min(3599, Math.max(1, Math.round((100 - pct) / ratePctPerSec)));
       const mm = String(Math.floor(remSec / 60)).padStart(2, "0");
       const ss = String(remSec % 60).padStart(2, "0");
       setExportEtaLabel(`${mm}:${ss} restantes`);
@@ -840,14 +861,22 @@ export default function VisualsApp() {
       customBins?: Uint8Array,
       customTimeDomain?: Float32Array,
       customStereo?: StereoFrameWindow,
-      isExportFrame = false
+      isExportFrame = false,
+      targetCanvas?: HTMLCanvasElement
     ) => {
-      const canvas = canvasRef.current;
+      const canvas = targetCanvas ?? canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
       const tpl = getTemplateDef(template);
+      // Las plantillas dibujan en coordenadas 1080x1920; al exportar a
+      // 720x1280 se escala el contexto y el rasterizado es a 720 de verdad
+      // (44% de píxeles), no un 1080 reescalado al final.
+      ctx.save();
+      if (canvas.width !== CANVAS_W || canvas.height !== CANVAS_H) {
+        ctx.setTransform(canvas.width / CANVAS_W, 0, 0, canvas.height / CANVAS_H, 0, 0);
+      }
       renderTemplateToContext(
         tpl,
         ctx,
@@ -860,6 +889,7 @@ export default function VisualsApp() {
         customStereo,
         isExportFrame
       );
+      ctx.restore();
     },
     [isPreviewing, renderTemplateToContext, template]
   );
@@ -1033,6 +1063,7 @@ export default function VisualsApp() {
     setExportNote(null);
     setIsExporting(true);
     exportProgressRef.current = 0;
+    exportSamplesRef.current = [];
     setExportProgress(0);
     setExportEtaLabel("Estimando tiempo restante…");
     setExportStage("Inicializando motor MP4...");
@@ -1040,18 +1071,26 @@ export default function VisualsApp() {
     try {
       const tpl = getTemplateDef(template);
       const needsFft = tpl.needsFft;
+      const size = EXPORT_SIZES[exportQuality];
+      const exportCanvas = document.createElement("canvas");
+      exportCanvas.width = size.w;
+      exportCanvas.height = size.h;
       const videoBitrate =
-        exportFps === 60
-          ? needsFft
-            ? 5_200_000
-            : 4_000_000
-          : needsFft
-            ? 3_400_000
-            : 2_600_000;
+        exportQuality === "fast"
+          ? exportFps === 60
+            ? 2_600_000
+            : 1_900_000
+          : exportFps === 60
+            ? needsFft
+              ? 5_200_000
+              : 4_000_000
+            : needsFft
+              ? 3_400_000
+              : 2_600_000;
 
       const { blob, engine, audio, attempts } = await exportAlwaysMp4(
         {
-          canvas: canvasRef.current,
+          canvas: exportCanvas,
           audioFile,
           startOffset,
           clipDuration,
@@ -1061,9 +1100,10 @@ export default function VisualsApp() {
           needsStereo: tpl.needsStereo,
           signal: controller.signal,
           renderFrame: (elapsed, customBins, customTimeDomain, customStereo) =>
-            drawFrame(elapsed, customBins, customTimeDomain, customStereo, true),
+            drawFrame(elapsed, customBins, customTimeDomain, customStereo, true, exportCanvas),
           onProgress: (pct, stage) => {
             exportProgressRef.current = pct;
+            exportSamplesRef.current.push({ t: performance.now(), pct });
             setExportProgress(pct);
             setExportStage(stage);
           },
@@ -1087,15 +1127,17 @@ export default function VisualsApp() {
       const engineLabel =
         engine === "webcodecs"
           ? "WebCodecs"
-          : engine === "mediarecorder-mp4"
-            ? "grabación MP4 nativa"
-            : "ffmpeg.wasm";
+          : engine === "webcodecs-video+ffmpeg-audio"
+            ? "WebCodecs vídeo + AAC"
+            : engine === "mediarecorder-mp4"
+              ? "grabación MP4 nativa"
+              : "ffmpeg.wasm";
       const audioLabel = audio.ascSampleRate
         ? `audio AAC ${Math.round(audio.ascSampleRate / 100) / 10} kHz ${
             audio.ascChannels === 1 ? "mono" : "estéreo"
           } verificado`
         : "audio AAC verificado";
-      const summary = `MP4 9:16 · ${exportFps} FPS · ${(blob.size / (1024 * 1024)).toFixed(1)} MB · ${engineLabel} · ${audioLabel}`;
+      const summary = `MP4 ${size.w}×${size.h} · ${exportFps} FPS · ${(blob.size / (1024 * 1024)).toFixed(1)} MB · ${engineLabel} · ${audioLabel}`;
 
       if (isMobileRef.current) {
         const mp4File = new File([blob], filename, { type: "video/mp4" });
@@ -1496,6 +1538,8 @@ export default function VisualsApp() {
             onChangeStrokeScale={setStrokeScale}
             exportFps={exportFps}
             onChangeExportFps={setExportFps}
+            exportQuality={exportQuality}
+            onChangeExportQuality={setExportQuality}
             showTimecode={showTimecode}
             onChangeShowTimecode={setShowTimecode}
             showWatermark={showWatermark}
@@ -2082,6 +2126,22 @@ export default function VisualsApp() {
                 </h2>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <OledDisplay className="flex items-center gap-1 p-1">
+                    {(["fast", "high"] as ExportQuality[]).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => setExportQuality(q)}
+                        className={`h-7 rounded-full px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
+                          exportQuality === q
+                            ? "studio-control text-[var(--accent)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {q === "fast" ? "720 rápida" : "1080 alta"}
+                      </button>
+                    ))}
+                  </OledDisplay>
+                  <OledDisplay className="flex items-center gap-1 p-1">
                     {([30, 60] as ExportFps[]).map((fps) => (
                       <button
                         key={fps}
@@ -2175,7 +2235,7 @@ export default function VisualsApp() {
                   <Move className="h-3 w-3" />
                   Mover
                 </button>
-                <span>1080×1920 • {exportFps} FPS</span>
+                <span>{EXPORT_SIZES[exportQuality].label} • {exportFps} FPS</span>
               </div>
 
               <OledDisplay className="relative aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-xl p-1.5">

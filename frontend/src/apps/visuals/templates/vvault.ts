@@ -36,6 +36,39 @@ function getBlurredCoverCanvas(img: HTMLImageElement): HTMLCanvasElement | null 
   }
 }
 
+
+// Sprite de portada escalada/recortada por tamaño (capa estática de export)
+const coverSpriteCache = new Map<string, HTMLCanvasElement>();
+function getCoverSprite(
+  img: HTMLImageElement,
+  w: number,
+  h: number,
+  radius: number
+): HTMLCanvasElement | null {
+  const key = `${img.currentSrc || img.src}|${w}x${h}|${radius}`;
+  const hit = coverSpriteCache.get(key);
+  if (hit) return hit;
+  try {
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, w);
+    c.height = Math.max(1, h);
+    const cx = c.getContext("2d");
+    if (!cx) return null;
+    cx.beginPath();
+    cx.roundRect(0, 0, w, h, radius);
+    cx.clip();
+    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    cx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    if (coverSpriteCache.size > 8) coverSpriteCache.clear();
+    coverSpriteCache.set(key, c);
+    return c;
+  } catch {
+    return null;
+  }
+}
+
 function drawCoverRounded(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | null,
@@ -46,6 +79,15 @@ function drawCoverRounded(
   radius: number,
   fallbackTint: string
 ) {
+  if (img && img.complete && img.naturalWidth > 0) {
+    // Capa estática: portada pre-escalada y recortada una vez por tamaño;
+    // por frame solo un drawImage 1:1 en vez de remuestrear la foto entera.
+    const sprite = getCoverSprite(img, Math.round(w), Math.round(h), radius);
+    if (sprite) {
+      ctx.drawImage(sprite, x, y, w, h);
+      return;
+    }
+  }
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, radius);

@@ -118,6 +118,8 @@ export interface NewVisualScreenProps {
   onChangeStrokeScale: (v: number) => void;
   exportFps: 30 | 60;
   onChangeExportFps: (fps: 30 | 60) => void;
+  exportQuality: "fast" | "high";
+  onChangeExportQuality: (q: "fast" | "high") => void;
   showTimecode: boolean;
   onChangeShowTimecode: (v: boolean) => void;
   showWatermark: boolean;
@@ -314,6 +316,8 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     onChangeStrokeScale,
     exportFps,
     onChangeExportFps,
+    exportQuality,
+    onChangeExportQuality,
     showTimecode,
     onChangeShowTimecode,
     showWatermark,
@@ -1149,7 +1153,29 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                 </div>
 
                 <div>
-                  <span className="mb-1 block text-xs text-white/55">FPS del MP4</span>
+                  <span className="mb-1 block text-xs text-white/55">Calidad MP4</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        ["fast", "720 rápida"],
+                        ["high", "1080 alta"],
+                      ] as const
+                    ).map(([q, label]) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => onChangeExportQuality(q)}
+                        className={`min-h-11 rounded-xl font-mono text-xs font-semibold ${
+                          exportQuality === q
+                            ? "bg-white text-black"
+                            : "bg-[#1C1C1E] text-white/70"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="mb-1 mt-3 block text-xs text-white/55">FPS del MP4</span>
                   <div className="grid grid-cols-2 gap-1.5">
                     {([30, 60] as const).map((fps) => (
                       <button
@@ -1262,8 +1288,11 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                     {Math.round(exportProgress)}%
                   </div>
                   <p className="mt-2 text-sm text-white/60">
-                    {exportEtaLabel || exportStage || "Estimando tiempo restante…"}
+                    {exportEtaLabel || "Estimando tiempo restante…"}
                   </p>
+                  {exportStage && (
+                    <p className="mt-0.5 font-mono text-xs text-white/45">{exportStage}</p>
+                  )}
                   <p className="mt-0.5 text-sm text-white/45">
                     No cierres ni salgas de la app
                   </p>
