@@ -165,8 +165,8 @@ function drawRibbonVariant(
   }
   ctx.restore();
 
-  if (showLooseHandle) {
-    const rawTag = (handle || "[808monchi]").trim();
+  if (showLooseHandle && handle.trim()) {
+    const rawTag = (handle || "").trim();
     const tagLabel =
       rawTag.startsWith("[") && rawTag.endsWith("]")
         ? rawTag

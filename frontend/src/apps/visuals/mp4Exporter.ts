@@ -820,8 +820,15 @@ async function exportWithWebCodecs(
   });
   audioEncoder.configure(plan.audioConfig);
 
+  // Audio entrelazado con el vídeo (antes se codificaba TODO el audio sin
+  // emitir progreso: la pantalla se quedaba clavada en el 4% del arranque
+  // del motor y la cuenta atrás, que solo se movía al llegar progreso,
+  // parecía muerta). Ahora cada frame empuja su trozo de audio.
   const chunkFrames = 4096;
-  for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+  let audioOffset = 0;
+  const encodeAudioUpTo = async (upToSample: number) => {
+    while (audioOffset < Math.min(upToSample, totalSamples)) {
+      const offset = audioOffset;
     if (encoderError) throw encoderError;
     const maxAvail = Math.max(0, audioBuffer.length - (startSample + offset));
     const count = Math.min(chunkFrames, totalSamples - offset, maxAvail);
@@ -854,9 +861,11 @@ async function exportWithWebCodecs(
       if (performance.now() - audioQueueStart > 15_000) {
         throw new Error("AudioEncoder: cola bloqueada más de 15 s");
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, 4));
+        await new Promise<void>((resolve) => setTimeout(resolve, 4));
+      }
+      audioOffset += chunkFrames;
     }
-  }
+  };
 
   const tdWindow = new Float32Array(FFT_N);
   const stereoL = new Float32Array(64);
@@ -899,6 +908,7 @@ async function exportWithWebCodecs(
       stereoWin = { l: stereoL, r: stereoR };
     }
 
+    await encodeAudioUpTo(Math.ceil(((f + 1) / fps) * sampleRate) + chunkFrames);
     await renderFrame(elapsed, bins, tdWindow, stereoWin);
 
     const timestampUs = Math.round((f / fps) * 1_000_000);
@@ -921,13 +931,18 @@ async function exportWithWebCodecs(
       lastYieldMs = performance.now();
     }
 
-    if (f % 4 === 0 || f === totalFrames - 1 || performance.now() - lastYieldMs > 16) {
-      onProgress(Math.round(((f + 1) / totalFrames) * 95), `Codificando MP4 (${fps} FPS)...`);
+    // Progreso fraccionario y frecuente (cada ~50 ms de reloj): antes era
+    // entero y para un clip largo el primer frame daba 0%, retrocediendo
+    // desde el 4% inicial y quedándose ahí visualmente.
+    if (f === totalFrames - 1 || performance.now() - lastYieldMs > 50) {
+      onProgress(4 + ((f + 1) / totalFrames) * 91, `Codificando MP4 (${fps} FPS)...`);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       lastYieldMs = performance.now();
     }
   }
 
+  await encodeAudioUpTo(totalSamples);
+  onProgress(96, "Terminando de codificar...");
   await withTimeout(
     Promise.all([videoEncoder.flush(), audioEncoder.flush()]),
     30_000,
@@ -941,6 +956,7 @@ async function exportWithWebCodecs(
     throw new Error("AudioEncoder no generó muestras AAC");
   }
 
+  onProgress(98, "Uniendo audio y vídeo...");
   muxer.finalize();
   const blob = new Blob([target.buffer], { type: "video/mp4" });
   const audio = await assertMp4Audio(
@@ -1073,10 +1089,14 @@ async function exportWithMediaRecorderMp4(
       };
 
       const scheduler = createSingleScheduler(fps, () => {
-        const elapsed = Math.max(0, ctx.currentTime - startCtxTime);
-        const wallElapsed = (performance.now() - startWallMs) / 1000;
+        const ctxElapsed = Math.max(0, ctx.currentTime - startCtxTime);
+        const wallElapsed = Math.max(0, (performance.now() - startWallMs) / 1000 - 0.05);
+        // El reloj de pared manda en progreso y parada: si iOS congela
+        // ctx.currentTime (interrupción de audio), antes el progreso se
+        // quedaba clavado y no paraba hasta el guard de +15 s.
+        const elapsed = Math.max(ctxElapsed, wallElapsed);
         onProgress(
-          Math.min(97, Math.round((elapsed / actualDuration) * 97)),
+          Math.min(97, 4 + (elapsed / actualDuration) * 93),
           `Grabando MP4 con audio en tiempo real (${fps} FPS)...`
         );
         if (needsFft) {
@@ -1086,7 +1106,7 @@ async function exportWithMediaRecorderMp4(
         } else {
           renderFrame(elapsed);
         }
-        if (elapsed >= actualDuration + 0.15 || wallElapsed > actualDuration + 15) {
+        if (elapsed >= actualDuration + 0.15) {
           if (recorder.state !== "inactive") recorder.stop();
           return false;
         }
@@ -1202,7 +1222,7 @@ async function exportWithMediaRecorderAndFfmpeg(
       // captura no debe quedarse esperando al guard de +15 s.
       const elapsed = Math.max(0, wallElapsed);
       const ratio = Math.min(1, elapsed / actualDuration);
-      onProgress(Math.round(ratio * 60), `Capturando vídeo ${fps} FPS...`);
+      onProgress(4 + ratio * 56, `Capturando vídeo ${fps} FPS...`);
       renderFrame(elapsed);
       if (elapsed >= actualDuration || audioElement.ended || wallElapsed > actualDuration + 15) {
         if (recorder.state !== "inactive") recorder.stop();
@@ -1214,7 +1234,12 @@ async function exportWithMediaRecorderAndFfmpeg(
   });
   canvasStream.getTracks().forEach((t) => t.stop());
 
-  onProgress(65, "Cargando motor de audio y MP4 (ffmpeg.wasm)...");
+  // Latido durante carga/codificación ffmpeg: sin él había huecos de ~6 s
+  // sin ningún aviso y la pantalla parecía clavada.
+  let ffPct = 65;
+  let ffStage = "Cargando motor de audio y MP4 (ffmpeg.wasm)...";
+  const ffBeat = window.setInterval(() => onProgress(ffPct, ffStage), 250);
+  onProgress(ffPct, ffStage);
   const [{ FFmpeg }, { fetchFile, toBlobURL }] = await Promise.all([
     import("@ffmpeg/ffmpeg"),
     import("@ffmpeg/util"),
@@ -1228,7 +1253,9 @@ async function exportWithMediaRecorderAndFfmpeg(
   });
   ffmpeg.on("progress", ({ progress }) => {
     const clamped = Math.max(0, Math.min(1, progress || 0));
-    onProgress(70 + Math.round(clamped * 28), "Uniendo audio y vídeo en MP4...");
+    ffPct = 70 + clamped * 28;
+    ffStage = "Uniendo audio y vídeo en MP4...";
+    onProgress(ffPct, ffStage);
   });
 
   const onFfmpegAbort = () => {
@@ -1362,6 +1389,7 @@ async function exportWithMediaRecorderAndFfmpeg(
     }
     throw lastError ?? new Error("ffmpeg.wasm no produjo MP4");
   } finally {
+    window.clearInterval(ffBeat);
     opts.signal?.removeEventListener("abort", onFfmpegAbort);
     ffmpeg.terminate();
   }
@@ -1403,6 +1431,17 @@ export async function exportAlwaysMp4(
   ensureLiveStream: () => Promise<MediaStream>
 ): Promise<ExportMp4Result> {
   const fps = opts.fps ?? DEFAULT_FPS;
+  // Progreso monótono: ningún motor puede hacerlo retroceder (el primer
+  // frame de WebCodecs daba 0% tras anunciar 4% y parecía atascado).
+  let lastPct = 0;
+  const rawOnProgress = opts.onProgress;
+  opts = {
+    ...opts,
+    onProgress: (pct, stage) => {
+      lastPct = Math.max(lastPct, Math.min(100, pct));
+      rawOnProgress(Math.round(lastPct * 10) / 10, stage);
+    },
+  };
   const videoBitrate = opts.videoBitrate ?? (fps === 60 ? 5_200_000 : 3_200_000);
   void ensureLiveStream;
   throwIfAborted(opts.signal);

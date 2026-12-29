@@ -63,6 +63,7 @@ import {
   formatTimecodeShort,
   getInstagramGlyphImg,
   normalizeInstagramHandle,
+  stripOwnBrandText,
   type ElementOffset,
   type LayoutElementId,
   type LayoutMap,
@@ -220,6 +221,32 @@ export default function VisualsApp() {
   );
   const exportAbortRef = useRef<AbortController | null>(null);
   const exportStartMsRef = useRef<number>(0);
+  const exportProgressRef = useRef<number>(0);
+
+  // Cuenta atrás con reloj propio: antes solo se recalculaba cuando llegaba
+  // un aviso de progreso, así que si el motor tardaba (o se atascaba en el
+  // 4%) la cuenta atrás se quedaba muerta. Ahora baja cada 250 ms según el
+  // ritmo medio, y si no hay avance en 8 s lo dice en vez de fingir.
+  useEffect(() => {
+    if (!isExporting) return;
+    const id = window.setInterval(() => {
+      const pct = exportProgressRef.current;
+      const elapsedMs = performance.now() - exportStartMsRef.current;
+      if (pct >= 99) {
+        setExportEtaLabel("Verificando audio AAC…");
+        return;
+      }
+      if (pct < 4 || elapsedMs < 800) {
+        setExportEtaLabel("Estimando tiempo restante…");
+        return;
+      }
+      const remSec = Math.max(1, Math.round(((elapsedMs / pct) * (100 - pct)) / 1000));
+      const mm = String(Math.floor(remSec / 60)).padStart(2, "0");
+      const ss = String(remSec % 60).padStart(2, "0");
+      setExportEtaLabel(`${mm}:${ss} restantes`);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isExporting]);
 
   // Posiciones personalizadas de los elementos del lienzo 9:16 por plantilla y beat
   const [layoutByKey, setLayoutByKey] = useState<Record<string, LayoutMap>>(() => {
@@ -728,9 +755,22 @@ export default function VisualsApp() {
         isPreviewPaused: isPreviewPausedFlag,
         isExport: isExportFrame,
         title,
-        artist: customArtist.trim() || (effectiveAuthorInstagram ? `@${effectiveAuthorInstagram}` : handle),
+        // Marca apagada también quita al autor como «artista» por defecto
+        // (vvault-01/08, untitled-01 lo pintaban igual); el colaborador ya
+        // sale en su pastilla/marca, no duplicarlo como artista.
+        artist: stripOwnBrandText(
+          customArtist.trim() || (effectiveAuthorInstagram ? `@${effectiveAuthorInstagram}` : handle),
+          showWatermark,
+          [effectiveAuthorInstagram, signatureHandle],
+          ""
+        ),
         projectName: customProjectName.trim() || selectedBeatProject?.title || title,
-        handle,
+        handle: stripOwnBrandText(
+          handle,
+          showWatermark,
+          [effectiveAuthorInstagram, signatureHandle],
+          brandInstagramHandles[0] ?? ""
+        ),
         instagramHandles: brandInstagramHandles,
         showLooseHandle,
         showWatermark,
@@ -782,6 +822,7 @@ export default function VisualsApp() {
       showLooseHandle,
       showTimecode,
       showWatermark,
+      signatureHandle,
       startOffset,
       strokeScale,
       title,
@@ -991,6 +1032,7 @@ export default function VisualsApp() {
     setShareFeedback(null);
     setExportNote(null);
     setIsExporting(true);
+    exportProgressRef.current = 0;
     setExportProgress(0);
     setExportEtaLabel("Estimando tiempo restante…");
     setExportStage("Inicializando motor MP4...");
@@ -1021,17 +1063,9 @@ export default function VisualsApp() {
           renderFrame: (elapsed, customBins, customTimeDomain, customStereo) =>
             drawFrame(elapsed, customBins, customTimeDomain, customStereo, true),
           onProgress: (pct, stage) => {
+            exportProgressRef.current = pct;
             setExportProgress(pct);
             setExportStage(stage);
-            const elapsedMs = performance.now() - exportStartMsRef.current;
-            if (pct >= 4 && pct < 99 && elapsedMs > 500) {
-              const remSec = Math.max(1, Math.round(((elapsedMs / pct) * (100 - pct)) / 1000));
-              const mm = String(Math.floor(remSec / 60)).padStart(2, "0");
-              const ss = String(remSec % 60).padStart(2, "0");
-              setExportEtaLabel(`${mm}:${ss} restantes`);
-            } else if (pct >= 99) {
-              setExportEtaLabel("Verificando audio AAC…");
-            }
           },
         },
         audioElRef.current,

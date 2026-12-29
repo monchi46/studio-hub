@@ -205,7 +205,10 @@ function drawUntitled01(ctx: CanvasRenderingContext2D, state: VisualRenderState)
 
   ctx.fillStyle = "#8E8E93";
   ctx.font = `400 26px ${state.activeFont}`;
-  const sub = `${state.projectName.slice(0, 18)} • ${state.artist.replace(/^@/, "").slice(0, 18)}`;
+  const artistPart = state.artist.replace(/^@/, "").slice(0, 18);
+  const sub = artistPart
+    ? `${state.projectName.slice(0, 18)} • ${artistPart}`
+    : state.projectName.slice(0, 18);
   ctx.fillText(
     sub,
     CANVAS_W / 2 + state.layoutOff("title").x,
@@ -365,7 +368,7 @@ function drawUntitled01(ctx: CanvasRenderingContext2D, state: VisualRenderState)
   if (state.instagramHandles.length > 0) {
     drawInstagramPills(ctx, state.instagramHandles, state.activeFont, false, 1534);
   } else if (state.showWatermark) {
-    drawCompactBrandMark(ctx, state.handle || "808monchi", state.activeFont, "rgba(255,255,255,0.6)", CANVAS_W - 68, 1545);
+    drawCompactBrandMark(ctx, state.handle, state.activeFont, "rgba(255,255,255,0.6)", CANVAS_W - 68, 1545);
   }
 }
 
@@ -419,8 +422,8 @@ function drawUntitled02(ctx: CanvasRenderingContext2D, state: VisualRenderState)
     );
   }
 
-  if (state.showWatermark) {
-    const label = state.instagramHandles[0] || state.handle || "808monchi";
+  if (state.instagramHandles.length > 0 || state.showWatermark) {
+    const label = state.instagramHandles[0] || state.handle;
     const markColor = state.customAccent
       ? `rgba(${state.palette.glowRgb}, 0.72)`
       : darkBg
@@ -468,8 +471,8 @@ function drawUntitled04(ctx: CanvasRenderingContext2D, state: VisualRenderState)
     true
   );
 
-  if (state.showWatermark) {
-    const label = state.instagramHandles[0] || state.handle || "808monchi";
+  if (state.instagramHandles.length > 0 || state.showWatermark) {
+    const label = state.instagramHandles[0] || state.handle;
     const markColor = state.customAccent
       ? `rgba(${state.palette.glowRgb}, 0.68)`
       : darkBg
