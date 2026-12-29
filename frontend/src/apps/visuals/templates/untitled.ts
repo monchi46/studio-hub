@@ -46,28 +46,31 @@ function drawCoverIntoCircle(
   ctx.restore();
 }
 
-/** Dibuja un disco CD iridiscente cuyos reflejos giran estrictamente ligados a la posición. */
-function drawIridescentCd(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  outerR: number,
-  rotationRad: number,
-  coverImg: HTMLImageElement | null,
-  ghostMode: boolean
-) {
+// Caché de sprites offscreen del CD iridiscente (evita 7 gradientes radiales + 15 arcos + clip por frame)
+const CD_SPRITE_CACHE = new Map<string, HTMLCanvasElement>();
+const CD_SPRITE_SIZE = 720;
+
+function getCdSprite(coverImg: HTMLImageElement | null, ghostMode: boolean): HTMLCanvasElement {
+  const key = `${ghostMode ? "ghost" : "solid"}|${coverImg?.currentSrc || coverImg?.src || "none"}`;
+  const existing = CD_SPRITE_CACHE.get(key);
+  if (existing) return existing;
+
+  const sprite = document.createElement("canvas");
+  sprite.width = CD_SPRITE_SIZE;
+  sprite.height = CD_SPRITE_SIZE;
+  const sctx = sprite.getContext("2d")!;
+  const half = CD_SPRITE_SIZE / 2;
+  const outerR = half - 4;
   const innerRingR = outerR * 0.31;
   const holeR = outerR * 0.165;
 
-  ctx.save();
-  // Recorte en anillo (círculo exterior menos agujero central)
-  ctx.beginPath();
-  ctx.arc(cx, cy, outerR, 0, Math.PI * 2, false);
-  ctx.arc(cx, cy, holeR, 0, Math.PI * 2, true);
-  ctx.clip("evenodd");
+  sctx.save();
+  sctx.beginPath();
+  sctx.arc(half, half, outerR, 0, Math.PI * 2, false);
+  sctx.arc(half, half, holeR, 0, Math.PI * 2, true);
+  sctx.clip("evenodd");
 
-  // Base metálica clara
-  const baseGrad = ctx.createRadialGradient(cx, cy, holeR, cx, cy, outerR);
+  const baseGrad = sctx.createRadialGradient(half, half, holeR, half, half, outerR);
   if (ghostMode) {
     baseGrad.addColorStop(0, "rgba(235, 235, 240, 0.55)");
     baseGrad.addColorStop(0.5, "rgba(218, 218, 224, 0.42)");
@@ -78,26 +81,15 @@ function drawIridescentCd(
     baseGrad.addColorStop(0.76, "#A69EC0");
     baseGrad.addColorStop(1, "#7B7496");
   }
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
+  sctx.fillStyle = baseGrad;
+  sctx.fillRect(0, 0, CD_SPRITE_SIZE, CD_SPRITE_SIZE);
 
-  // Portada fundida dentro del CD girando con la posición
   if (coverImg && coverImg.complete && coverImg.naturalWidth > 0) {
-    drawCoverIntoCircle(
-      ctx,
-      coverImg,
-      cx,
-      cy,
-      outerR,
-      rotationRad * 0.6,
-      ghostMode ? 0.24 : 0.42
-    );
+    drawCoverIntoCircle(sctx, coverImg, half, half, outerR, 0, ghostMode ? 0.24 : 0.42);
   }
 
-  // Bandas iridiscentes prismáticas giratorias (sin depender de createConicGradient en motores viejos)
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(rotationRad);
+  sctx.save();
+  sctx.translate(half, half);
   const rays: { ang: number; spread: number; color: string }[] = [
     { ang: -0.65, spread: 0.42, color: ghostMode ? "rgba(180,220,255,0.18)" : "rgba(120,225,255,0.46)" },
     { ang: -0.25, spread: 0.36, color: ghostMode ? "rgba(255,235,160,0.18)" : "rgba(255,230,110,0.48)" },
@@ -108,55 +100,76 @@ function drawIridescentCd(
     { ang: Math.PI + 0.3, spread: 0.34, color: ghostMode ? "rgba(230,165,245,0.14)" : "rgba(220,130,245,0.36)" },
   ];
   for (const ray of rays) {
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, outerR, ray.ang - ray.spread / 2, ray.ang + ray.spread / 2);
-    ctx.closePath();
-    const rg = ctx.createRadialGradient(0, 0, innerRingR, 0, 0, outerR);
+    sctx.beginPath();
+    sctx.moveTo(0, 0);
+    sctx.arc(0, 0, outerR, ray.ang - ray.spread / 2, ray.ang + ray.spread / 2);
+    sctx.closePath();
+    const rg = sctx.createRadialGradient(0, 0, innerRingR, 0, 0, outerR);
     rg.addColorStop(0, "rgba(255,255,255,0)");
     rg.addColorStop(0.55, ray.color);
     rg.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = rg;
-    ctx.fill();
+    sctx.fillStyle = rg;
+    sctx.fill();
   }
 
-  // Brillo especular blanco diagonal
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.arc(0, 0, outerR, -0.06, 0.08);
-  ctx.closePath();
-  ctx.fillStyle = ghostMode ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.42)";
-  ctx.fill();
-  ctx.restore();
+  sctx.beginPath();
+  sctx.moveTo(0, 0);
+  sctx.arc(0, 0, outerR, -0.06, 0.08);
+  sctx.closePath();
+  sctx.fillStyle = ghostMode ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.42)";
+  sctx.fill();
+  sctx.restore();
 
-  // Microsurcos concéntricos
-  ctx.strokeStyle = ghostMode ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.14)";
-  ctx.lineWidth = 1.5;
-  for (let r = innerRingR + 36; r < outerR; r += 44) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
+  sctx.strokeStyle = ghostMode ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.14)";
+  sctx.lineWidth = 1.2;
+  for (let r = innerRingR + 24; r < outerR; r += 26) {
+    sctx.beginPath();
+    sctx.arc(half, half, r, 0, Math.PI * 2);
+    sctx.stroke();
   }
 
-  // Aro plástico translúcido interior
-  ctx.beginPath();
-  ctx.arc(cx, cy, innerRingR, 0, Math.PI * 2);
-  ctx.arc(cx, cy, holeR, 0, Math.PI * 2, true);
-  ctx.fillStyle = ghostMode ? "rgba(255,255,255,0.58)" : "rgba(242,242,247,0.72)";
-  ctx.fill("evenodd");
+  sctx.beginPath();
+  sctx.arc(half, half, innerRingR, 0, Math.PI * 2);
+  sctx.arc(half, half, holeR, 0, Math.PI * 2, true);
+  sctx.fillStyle = ghostMode ? "rgba(255,255,255,0.58)" : "rgba(242,242,247,0.72)";
+  sctx.fill("evenodd");
 
-  ctx.beginPath();
-  ctx.arc(cx, cy, innerRingR, 0, Math.PI * 2);
-  ctx.strokeStyle = ghostMode ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.18)";
-  ctx.lineWidth = 3;
-  ctx.stroke();
+  sctx.beginPath();
+  sctx.arc(half, half, innerRingR, 0, Math.PI * 2);
+  sctx.strokeStyle = ghostMode ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.18)";
+  sctx.lineWidth = 2;
+  sctx.stroke();
 
-  ctx.beginPath();
-  ctx.arc(cx, cy, outerR - 2, 0, Math.PI * 2);
-  ctx.strokeStyle = ghostMode ? "rgba(0,0,0,0.05)" : "rgba(0,0,0,0.22)";
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  sctx.beginPath();
+  sctx.arc(half, half, outerR - 1, 0, Math.PI * 2);
+  sctx.strokeStyle = ghostMode ? "rgba(0,0,0,0.05)" : "rgba(0,0,0,0.22)";
+  sctx.lineWidth = 2.5;
+  sctx.stroke();
+  sctx.restore();
 
+  if (CD_SPRITE_CACHE.size > 6) {
+    const first = CD_SPRITE_CACHE.keys().next().value;
+    if (first) CD_SPRITE_CACHE.delete(first);
+  }
+  CD_SPRITE_CACHE.set(key, sprite);
+  return sprite;
+}
+
+/** Dibuja un disco CD iridiscente rotando un sprite pre-renderizado en GPU (< 0.4 ms/frame). */
+function drawIridescentCd(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  rotationRad: number,
+  coverImg: HTMLImageElement | null,
+  ghostMode: boolean
+) {
+  const sprite = getCdSprite(coverImg, ghostMode);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rotationRad);
+  ctx.drawImage(sprite, -outerR, -outerR, outerR * 2, outerR * 2);
   ctx.restore();
 }
 
@@ -393,6 +406,32 @@ function drawUntitled02(ctx: CanvasRenderingContext2D, state: VisualRenderState)
   }
 }
 
+// Sprite pre-redondeado para la escalera Droste (evita 15 clip + roundRect + downsample de 12MP por frame)
+let drosteTileKey = "";
+let drosteTileCanvas: HTMLCanvasElement | null = null;
+
+function getDrosteTile(img: HTMLImageElement): HTMLCanvasElement {
+  const key = img.currentSrc || img.src || "cover";
+  if (drosteTileCanvas && drosteTileKey === key) return drosteTileCanvas;
+  const c = document.createElement("canvas");
+  c.width = 432;
+  c.height = 528;
+  const cctx = c.getContext("2d")!;
+  cctx.beginPath();
+  cctx.roundRect(0, 0, c.width, c.height, 22);
+  cctx.clip();
+  const s = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight);
+  const dw = img.naturalWidth * s;
+  const dh = img.naturalHeight * s;
+  cctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+  cctx.strokeStyle = "rgba(255,255,255,0.12)";
+  cctx.lineWidth = 3;
+  cctx.stroke();
+  drosteTileKey = key;
+  drosteTileCanvas = c;
+  return c;
+}
+
 // ---------------------------------------------------------------------------
 // 13. Foto zoom / escalera Droste (untitled-03)
 // ---------------------------------------------------------------------------
@@ -403,43 +442,38 @@ function drawUntitled03(ctx: CanvasRenderingContext2D, state: VisualRenderState)
   const curTrackSec = state.startOffset + Math.max(0, state.elapsedSec);
   const totalDur = state.audioDuration > 0 ? state.audioDuration : state.clipDuration;
   const zoomPhase = (curTrackSec * 0.14) % 1;
+  const tile =
+    state.coverImg && state.coverImg.complete && state.coverImg.naturalWidth > 0
+      ? getDrosteTile(state.coverImg)
+      : null;
 
-  // Túnel recursivo Droste (14 capas de portada escaladas en espiral/escalera)
-  const layers = 14;
+  // Túnel recursivo Droste (9 capas GPU sin clip por frame -> 60-120 fps en iPhone)
+  const layers = 9;
   for (let i = layers; i >= 0; i--) {
     const step = i + zoomPhase;
-    const scale = 0.22 * Math.pow(1.24, step);
+    const scale = 0.24 * Math.pow(1.34, step);
     const w = 1080 * scale;
     const h = 1320 * scale;
-    const driftX = (step - 3) * 18;
-    const driftY = (step - 3) * 28;
-    const rot = -0.18 + step * 0.025;
+    const driftX = (step - 2.4) * 24;
+    const driftY = (step - 2.4) * 36;
+    const rot = -0.18 + step * 0.032;
 
     ctx.save();
     ctx.translate(CANVAS_W / 2 + driftX, CANVAS_H * 0.44 + driftY);
     ctx.rotate(rot);
-    ctx.globalAlpha = i === 0 ? 1 : Math.max(0.22, 0.86 - i * 0.045);
+    ctx.globalAlpha = i === 0 ? 1 : Math.max(0.26, 0.88 - i * 0.065);
 
-    ctx.beginPath();
-    ctx.roundRect(-w / 2, -h / 2, w, h, Math.max(10, 26 * scale));
-    ctx.clip();
-
-    if (state.coverImg && state.coverImg.complete && state.coverImg.naturalWidth > 0) {
-      const s = Math.max(w / state.coverImg.naturalWidth, h / state.coverImg.naturalHeight);
-      const dw = state.coverImg.naturalWidth * s;
-      const dh = state.coverImg.naturalHeight * s;
-      ctx.drawImage(state.coverImg, -dw / 2, -dh / 2, dw, dh);
+    if (tile) {
+      ctx.drawImage(tile, -w / 2, -h / 2, w, h);
     } else {
-      const g = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
-      g.addColorStop(0, i % 2 === 0 ? state.palette.bgTint : "#1C1C20");
-      g.addColorStop(1, i % 2 === 0 ? "#242429" : state.palette.accentDim);
-      ctx.fillStyle = g;
-      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = i % 2 === 0 ? state.palette.bgTint : "#1E1E22";
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, Math.max(10, 24 * scale));
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.10)";
+      ctx.lineWidth = Math.max(1.5, 3 * scale);
+      ctx.stroke();
     }
-
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.lineWidth = Math.max(1.5, 3 * scale);
-    ctx.stroke();
     ctx.restore();
   }
 

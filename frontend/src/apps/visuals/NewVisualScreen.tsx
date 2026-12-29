@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Disc3,
@@ -70,7 +70,7 @@ export interface NewVisualScreenProps {
   endSec: number;
   startPct: number;
   windowWidthPct: number;
-  playheadPct: number;
+  playheadRef: React.MutableRefObject<HTMLDivElement | null>;
   scrubberBars: number[];
   decodingPeaks: boolean;
   onSelectClipDuration: (sec: number) => void;
@@ -151,7 +151,7 @@ interface SlideCanvasProps {
   renderTemplateToContext: NewVisualScreenProps["renderTemplateToContext"];
 }
 
-function CarouselSlideCanvas({
+const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
   tpl,
   isActive,
   isNear,
@@ -162,34 +162,47 @@ function CarouselSlideCanvas({
   renderTemplateToContext,
 }: SlideCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderFnRef = useRef(renderTemplateToContext);
+  renderFnRef.current = renderTemplateToContext;
+  const startOffsetRef = useRef(startOffset);
+  startOffsetRef.current = startOffset;
 
-  // Tarjetas vecinas (±1, ±2): un único pintado estático en frame 0 (0 RAF en segundo plano)
+  // Tarjetas vecinas (±1): pintado estático diferido al siguiente RAF para no frenar el swipe táctil
   useEffect(() => {
     if (!isNear || isActive) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.save();
-    ctx.clearRect(0, 0, NEIGHBOR_CANVAS_W, NEIGHBOR_CANVAS_H);
-    ctx.scale(NEIGHBOR_CANVAS_W / CANVAS_W, NEIGHBOR_CANVAS_H / CANVAS_H);
-    renderTemplateToContext(tpl, ctx, CANVAS_W, CANVAS_H, 0, true);
-    ctx.restore();
-  }, [isActive, isNear, renderTemplateToContext, renderVersion, tpl]);
+    let cancelled = false;
+    const id = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d", { alpha: false });
+      if (!ctx) return;
+      ctx.save();
+      ctx.setTransform(NEIGHBOR_CANVAS_W / CANVAS_W, 0, 0, NEIGHBOR_CANVAS_H / CANVAS_H, 0, 0);
+      renderFnRef.current(tpl, ctx, CANVAS_W, CANVAS_H, 0, true);
+      ctx.restore();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(id);
+    };
+  }, [isActive, isNear, renderVersion, tpl]);
 
-  // Tarjeta activa (centrada): 1 único loop RAF a ~30 fps cuando reproduce, o frame inicial en pausa
+  // Tarjeta activa (centrada): 1 único loop RAF a FPS nativos reales (60/120 Hz, sin cap artificial)
   useEffect(() => {
     if (!isActive) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
+
+    const scaleX = ACTIVE_CANVAS_W / CANVAS_W;
+    const scaleY = ACTIVE_CANVAS_H / CANVAS_H;
 
     const paintAt = (elapsed: number, paused: boolean) => {
       ctx.save();
-      ctx.clearRect(0, 0, ACTIVE_CANVAS_W, ACTIVE_CANVAS_H);
-      ctx.scale(ACTIVE_CANVAS_W / CANVAS_W, ACTIVE_CANVAS_H / CANVAS_H);
-      renderTemplateToContext(tpl, ctx, CANVAS_W, CANVAS_H, elapsed, paused);
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+      renderFnRef.current(tpl, ctx, CANVAS_W, CANVAS_H, elapsed, paused);
       ctx.restore();
     };
 
@@ -199,19 +212,15 @@ function CarouselSlideCanvas({
     }
 
     let rafId = 0;
-    let lastDraw = 0;
-    const tick = (now: number) => {
-      if (now - lastDraw >= 32) {
-        lastDraw = now;
-        const audioEl = audioElRef.current;
-        const elapsed = audioEl ? Math.max(0, audioEl.currentTime - startOffset) : 0;
-        paintAt(elapsed, false);
-      }
+    const tick = () => {
+      const audioEl = audioElRef.current;
+      const elapsed = audioEl ? Math.max(0, audioEl.currentTime - startOffsetRef.current) : 0;
+      paintAt(elapsed, false);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [audioElRef, isActive, isPreviewing, renderTemplateToContext, renderVersion, startOffset, tpl]);
+  }, [audioElRef, isActive, isPreviewing, renderVersion, tpl]);
 
   if (!isNear) {
     return <div className="h-full w-full bg-[#121214]" aria-hidden="true" />;
@@ -225,7 +234,7 @@ function CarouselSlideCanvas({
       className="h-full w-full object-cover"
     />
   );
-}
+});
 
 export default function NewVisualScreen(props: NewVisualScreenProps) {
   const {
@@ -248,7 +257,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     endSec,
     startPct,
     windowWidthPct,
-    playheadPct,
+    playheadRef,
     scrubberBars,
     decodingPeaks,
     onSelectClipDuration,
@@ -460,7 +469,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
         >
           {templates.map((tpl, idx) => {
             const isActive = idx === activeIndex;
-            const isNear = Math.abs(idx - activeIndex) <= 2;
+            const isNear = Math.abs(idx - activeIndex) <= 1;
             return (
               <div
                 key={tpl.id}
@@ -662,10 +671,11 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
               >
                 <span className="h-7 w-1 rounded-full bg-white shadow" />
               </div>
-              {/* Playhead amarillo estilo untitled */}
+              {/* Playhead amarillo estilo untitled (actualizado por DOM ref sin re-renders React) */}
               <div
+                ref={playheadRef}
                 className="pointer-events-none absolute inset-y-1 z-10 w-[2.5px] rounded-full bg-[#FFD60A]"
-                style={{ left: `${playheadPct}%` }}
+                style={{ left: `${startPct}%` }}
               />
             </>
           )}

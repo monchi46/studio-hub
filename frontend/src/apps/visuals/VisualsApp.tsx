@@ -174,7 +174,9 @@ export default function VisualsApp() {
     typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
   );
   const [isMuted, setIsMuted] = useState(false);
-  const [previewElapsed, setPreviewElapsed] = useState(0);
+  const mobilePlayheadRef = useRef<HTMLDivElement | null>(null);
+  const audioDurationRef = useRef(audioDuration);
+  audioDurationRef.current = audioDuration;
   const isMobileRef = useRef(isMobile);
   isMobileRef.current = isMobile;
 
@@ -367,6 +369,47 @@ export default function VisualsApp() {
 
   function applyLoadedCover(img: HTMLImageElement, cacheKey: string) {
     setBasePalette(extractCoverPalette(img, cacheKey));
+    // Si la foto es enorme (p.ej. 12MP del carrete del iPhone), pre-escalarla una sola vez
+    // a 840x840 reduce memoria GPU 18x y evita downsampling pesado en cada frame.
+    const maxDim = Math.max(img.naturalWidth, img.naturalHeight);
+    if (maxDim > 960) {
+      try {
+        const target = 840;
+        const c = document.createElement("canvas");
+        c.width = target;
+        c.height = target;
+        const cctx = c.getContext("2d");
+        if (cctx) {
+          const s = Math.max(target / img.naturalWidth, target / img.naturalHeight);
+          const dw = img.naturalWidth * s;
+          const dh = img.naturalHeight * s;
+          cctx.drawImage(img, (target - dw) / 2, (target - dh) / 2, dw, dh);
+          c.toBlob(
+            (blob) => {
+              if (!blob) {
+                setCoverImg(img);
+                return;
+              }
+              const fastUrl = URL.createObjectURL(blob);
+              const fastImg = new Image();
+              fastImg.onload = () => {
+                setCoverImg(fastImg);
+              };
+              fastImg.onerror = () => {
+                URL.revokeObjectURL(fastUrl);
+                setCoverImg(img);
+              };
+              fastImg.src = fastUrl;
+            },
+            "image/jpeg",
+            0.9
+          );
+          return;
+        }
+      } catch {
+        /* fallback a imagen original */
+      }
+    }
     setCoverImg(img);
   }
 
@@ -754,6 +797,14 @@ export default function VisualsApp() {
     }
   }, [drawFrame, isPreviewing]);
 
+  function syncPlayheadDom(elapsedSec: number) {
+    const el = mobilePlayheadRef.current;
+    const total = audioDurationRef.current;
+    if (!el || total <= 0) return;
+    const pct = Math.max(0, Math.min(100, ((startOffsetRef.current + elapsedSec) / total) * 100));
+    el.style.left = `${pct.toFixed(2)}%`;
+  }
+
   function stopPlayback() {
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
@@ -761,7 +812,7 @@ export default function VisualsApp() {
     }
     audioElRef.current?.pause();
     setIsPreviewing(false);
-    setPreviewElapsed(0);
+    syncPlayheadDom(0);
   }
 
   async function togglePreview() {
@@ -780,7 +831,7 @@ export default function VisualsApp() {
     audioElRef.current.currentTime = startOffsetRef.current;
     await audioElRef.current.play();
     setIsPreviewing(true);
-    setPreviewElapsed(0);
+    syncPlayheadDom(0);
 
     const tick = () => {
       if (!audioElRef.current) return;
@@ -789,14 +840,14 @@ export default function VisualsApp() {
         if (isMobileRef.current) {
           audioElRef.current.currentTime = startOffsetRef.current;
           void audioElRef.current.play().catch(() => undefined);
-          setPreviewElapsed(0);
+          syncPlayheadDom(0);
           rafRef.current = requestAnimationFrame(tick);
           return;
         }
         stopPlayback();
         return;
       }
-      setPreviewElapsed(Math.round(elapsed * 20) / 20);
+      syncPlayheadDom(elapsed);
       if (!isMobileRef.current) {
         drawFrameRef.current(elapsed);
       }
@@ -1002,11 +1053,12 @@ export default function VisualsApp() {
     const pointerSec = Math.round(ratio * audioDuration * 2) / 2;
 
     if (mode === "start") {
-      const currentEnd = Math.min(audioDuration, startOffset + clipDuration);
+      const currentEnd = Math.min(audioDuration, startOffsetRef.current + clipDurationRef.current);
       const minStart = Math.max(0, currentEnd - MAX_CLIP_SEC);
       const maxStart = Math.max(0, currentEnd - MIN_CLIP_SEC);
       const nextStart = Math.max(minStart, Math.min(maxStart, pointerSec));
       const nextDur = Math.max(MIN_CLIP_SEC, Math.round((currentEnd - nextStart) * 2) / 2);
+      if (nextStart === startOffsetRef.current && nextDur === clipDurationRef.current) return;
       setStartOffset(nextStart);
       setClipDuration(nextDur);
       if (isPreviewing && audioElRef.current) {
@@ -1016,16 +1068,18 @@ export default function VisualsApp() {
     }
 
     if (mode === "end") {
-      const minEnd = Math.min(audioDuration, startOffset + MIN_CLIP_SEC);
-      const maxEnd = Math.min(audioDuration, startOffset + MAX_CLIP_SEC);
+      const minEnd = Math.min(audioDuration, startOffsetRef.current + MIN_CLIP_SEC);
+      const maxEnd = Math.min(audioDuration, startOffsetRef.current + MAX_CLIP_SEC);
       const nextEnd = Math.max(minEnd, Math.min(maxEnd, pointerSec));
-      const nextDur = Math.max(MIN_CLIP_SEC, Math.round((nextEnd - startOffset) * 2) / 2);
+      const nextDur = Math.max(MIN_CLIP_SEC, Math.round((nextEnd - startOffsetRef.current) * 2) / 2);
+      if (nextDur === clipDurationRef.current) return;
       setClipDuration(nextDur);
       return;
     }
 
-    const maxStart = Math.max(0, audioDuration - Math.min(clipDuration, audioDuration));
+    const maxStart = Math.max(0, audioDuration - Math.min(clipDurationRef.current, audioDuration));
     const next = Math.max(0, Math.min(maxStart, pointerSec));
+    if (next === startOffsetRef.current) return;
     setStartOffset(next);
     if (isPreviewing && audioElRef.current) {
       audioElRef.current.currentTime = next;
@@ -1037,16 +1091,6 @@ export default function VisualsApp() {
   const windowWidthPct =
     audioDuration > 0
       ? Math.min(100 - startPct, ((endSec - startOffset) / audioDuration) * 100)
-      : 0;
-
-  const playheadPct =
-    audioDuration > 0
-      ? Math.min(
-          100,
-          startPct +
-            (windowWidthPct || 100) *
-              Math.min(1, Math.max(0, previewElapsed / Math.max(1, clipDuration)))
-        )
       : 0;
 
   // --- Mover elementos: etiquetas arrastrables sobre el lienzo 9:16 ---
@@ -1304,7 +1348,7 @@ export default function VisualsApp() {
             endSec={endSec}
             startPct={startPct}
             windowWidthPct={windowWidthPct}
-            playheadPct={playheadPct}
+            playheadRef={mobilePlayheadRef}
             scrubberBars={scrubberBars}
             decodingPeaks={decodingPeaks}
             onSelectClipDuration={setClipDuration}

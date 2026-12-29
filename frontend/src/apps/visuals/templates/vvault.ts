@@ -92,6 +92,53 @@ function getCurrentTrackPos(state: VisualRenderState): { cur: number; total: num
   return { cur, total };
 }
 
+// Caché de Path2D para evitar 220 fillRect + resamplePeaks en cada frame (60-120 fps fluidos en iPhone)
+let cachedWavePathKey = "";
+let cachedWavePeaksRef: number[] | null = null;
+let cachedWavePath: Path2D | null = null;
+
+function getOrBuildWavePath(
+  peaksRaw: number[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  barCount: number,
+  minR: number,
+  gap: number
+): Path2D {
+  const key = `${x}|${y}|${w}|${h}|${barCount}|${minR}|${gap}|${peaksRaw.length}`;
+  if (cachedWavePath && cachedWavePeaksRef === peaksRaw && cachedWavePathKey === key) {
+    return cachedWavePath;
+  }
+
+  const peaks =
+    peaksRaw.length > 0
+      ? resamplePeaks(peaksRaw, barCount)
+      : Array.from({ length: barCount }, (_, i) => {
+          const t = i / barCount;
+          return 0.25 + 0.55 * Math.abs(Math.sin(t * 29) * Math.cos(t * 11 + 0.6));
+        });
+
+  const midY = y + h / 2;
+  const halfMax = h * 0.48;
+  const step = w / barCount;
+  const barW = Math.max(1.5, step - gap) + (gap === 0 ? 0.6 : 0);
+
+  const path = new Path2D();
+  for (let i = 0; i < barCount; i++) {
+    const amp = Math.max(minR, peaks[i]);
+    const bh = amp * halfMax * 2;
+    const bx = x + i * step;
+    path.rect(bx, midY - bh / 2, barW, bh);
+  }
+
+  cachedWavePeaksRef = peaksRaw;
+  cachedWavePathKey = key;
+  cachedWavePath = path;
+  return path;
+}
+
 /**
  * Onda continua sólida de alta densidad (estilo exacto vvault-01, vvault-02, vvault-03, vvault-04).
  * Dibuja picos finos arriba/abajo con corte nítido en `progress` y desvanecimiento opcional.
@@ -115,40 +162,24 @@ function drawContinuousBlockWaveform(
   }
 ) {
   const barCount = opts?.bars ?? 180;
-  const peaks =
-    peaksRaw.length > 0
-      ? resamplePeaks(peaksRaw, barCount)
-      : Array.from({ length: barCount }, (_, i) => {
-          const t = i / barCount;
-          return 0.25 + 0.55 * Math.abs(Math.sin(t * 29) * Math.cos(t * 11 + 0.6));
-        });
-
-  const midY = y + h / 2;
-  const halfMax = h * 0.48;
-  const splitX = x + w * progress;
-  const step = w / barCount;
   const gap = opts?.gapPx ?? 0;
-  const barW = Math.max(1.5, step - gap);
   const minR = opts?.minRatio ?? 0.08;
+  const splitX = x + w * progress;
+  const wavePath = getOrBuildWavePath(peaksRaw, x, y, w, h, barCount, minR, gap);
 
-  const drawBarsInClip = (clipX: number, clipW: number, fillStyle: string | CanvasGradient) => {
+  const drawPathInClip = (clipX: number, clipW: number, fillStyle: string | CanvasGradient) => {
     if (clipW <= 0) return;
     ctx.save();
     ctx.beginPath();
     ctx.rect(clipX, y, clipW, h);
     ctx.clip();
     ctx.fillStyle = fillStyle;
-    for (let i = 0; i < barCount; i++) {
-      const amp = Math.max(minR, peaks[i]);
-      const bh = amp * halfMax * 2;
-      const bx = x + i * step;
-      ctx.fillRect(bx, midY - bh / 2, barW + (gap === 0 ? 0.6 : 0), bh);
-    }
+    ctx.fill(wavePath);
     ctx.restore();
   };
 
   // Tramo sonado
-  drawBarsInClip(x, splitX - x, playedColor);
+  drawPathInClip(x, splitX - x, playedColor);
 
   // Tramo por sonar (con desvanecimiento progresivo hacia el fondo si se indica)
   let unplayedStyle: string | CanvasGradient = unplayedColor;
@@ -159,7 +190,7 @@ function drawContinuousBlockWaveform(
     g.addColorStop(1, opts.fadeRightToBg);
     unplayedStyle = g;
   }
-  drawBarsInClip(splitX, x + w - splitX, unplayedStyle);
+  drawPathInClip(splitX, x + w - splitX, unplayedStyle);
 
   // Desvanecimiento suave en ambos extremos (vvault-01)
   if (opts?.fadeBothEdgesBg) {
