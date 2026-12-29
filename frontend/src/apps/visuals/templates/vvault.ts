@@ -277,13 +277,14 @@ function drawFooterBrand(
   state: VisualRenderState,
   opts: { allowPills: boolean; color: string; y?: number }
 ) {
-  if (!state.showWatermark && state.instagramHandles.length === 0) return;
   if (opts.allowPills && state.instagramHandles.length > 0) {
     drawInstagramPills(ctx, state.instagramHandles, state.activeFont, false, opts.y ?? 1525);
     return;
   }
-  if (state.showWatermark) {
-    const label = state.instagramHandles[0] || state.handle || "808monchi";
+  // Marca compacta: con marca encendida, el autor; apagada, solo si queda
+  // colaborador (no se le quita). Sin handles y sin marca, nada.
+  if (state.instagramHandles.length > 0 || state.showWatermark) {
+    const label = state.instagramHandles[0] || state.handle;
     drawCompactBrandMark(ctx, label, state.activeFont, opts.color, CANVAS_W - 64, opts.y ?? 1545);
   }
 }

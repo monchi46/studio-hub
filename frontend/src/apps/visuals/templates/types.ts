@@ -194,6 +194,29 @@ export function drawInstagramPills(
   ctx.restore();
 }
 
+/**
+ * Toggle «Marca 808monchi» apagado: si el texto (artista por defecto o
+ * handle) es la identidad propia, se sustituye por el primer colaborador
+ * que quede o por nada. Un artista personalizado distinto se respeta.
+ * Sin esto, vvault-01/08 y untitled-01 seguían pintando @808monchi como
+ * «artista» aunque la marca estuviera apagada.
+ */
+export function stripOwnBrandText(
+  raw: string,
+  showWatermark: boolean,
+  ownHandles: string[],
+  fallbackHandle: string
+): string {
+  if (showWatermark) return raw;
+  const norm = normalizeInstagramHandle(raw).toLowerCase();
+  if (!norm) return raw;
+  const own = new Set(
+    [...ownHandles, "808monchi"].map((h) => normalizeInstagramHandle(h).toLowerCase())
+  );
+  if (!own.has(norm)) return raw;
+  return fallbackHandle ? `@${fallbackHandle}` : "";
+}
+
 /** Firma propia diminuta para plantillas minimalistas donde no caben pastillas. */
 export function drawCompactBrandMark(
   ctx: CanvasRenderingContext2D,
@@ -203,7 +226,10 @@ export function drawCompactBrandMark(
   x = CANVAS_W - 64,
   y = 1536
 ) {
-  const clean = (label || "808monchi").replace(/^@/, "").trim() || "808monchi";
+  // Sin label no se pinta nada: nunca resucitar «808monchi» por defecto,
+  // o el toggle de marca apagado volvería a mostrarlo.
+  const clean = (label || "").replace(/^@/, "").trim();
+  if (!clean) return;
   ctx.save();
   ctx.textAlign = "right";
   ctx.textBaseline = "alphabetic";
