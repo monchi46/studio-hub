@@ -6,6 +6,11 @@ const FFMPEG_CORE_BASE = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
 /** Muestras PCM por access unit AAC-LC. */
 const AAC_FRAME_SAMPLES = 1024;
 
+export interface StereoFrameWindow {
+  l: Float32Array;
+  r: Float32Array;
+}
+
 export interface ExportMp4Options {
   canvas: HTMLCanvasElement;
   audioFile: File;
@@ -14,10 +19,13 @@ export interface ExportMp4Options {
   fps?: 30 | 60;
   videoBitrate?: number;
   needsFft?: boolean;
+  needsStereo?: boolean;
+  signal?: AbortSignal;
   renderFrame: (
     elapsedSec: number,
     customBins?: Uint8Array,
-    customTimeDomain?: Float32Array
+    customTimeDomain?: Float32Array,
+    customStereo?: StereoFrameWindow
   ) => void | Promise<void>;
   onProgress: (percent: number, stage: string) => void;
 }
@@ -48,6 +56,13 @@ export interface ExportMp4Result {
 
 /** Error que no tiene sentido reintentar con otro motor (p. ej. fuente en silencio). */
 class FatalExportError extends Error {}
+
+export class ExportAbortError extends FatalExportError {
+  constructor() {
+    super("Exportación cancelada");
+    this.name = "ExportAbortError";
+  }
+}
 
 // ---------------------------------------------------------------------------
 // AudioSpecificConfig (ASC) propio: NO confiar en decoderConfig.description
@@ -441,7 +456,7 @@ for (let i = 0; i < FFT_N; i++) {
  * Calcula un espectro de 128 bins (0..255) mediante FFT Radix-2 reutilizando buffers
  * preasignados (cero asignaciones por fotograma).
  */
-function computeFftBinsAtTime(
+export function computeFftBinsAtTime(
   monoPcm: Float32Array,
   sampleRate: number,
   timeSec: number,
@@ -755,6 +770,10 @@ async function exportWithWebCodecs(
   }
 
   const tdWindow = new Float32Array(FFT_N);
+  const stereoL = new Float32Array(64);
+  const stereoR = new Float32Array(64);
+  const ch0Full = audioBuffer.getChannelData(0);
+  const ch1Full = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0Full;
   const fftRe = new Float32Array(FFT_N);
   const fftIm = new Float32Array(FFT_N);
   const fftBins = new Uint8Array(FFT_N >> 1);
@@ -762,6 +781,11 @@ async function exportWithWebCodecs(
   let lastYieldMs = performance.now();
 
   for (let f = 0; f < totalFrames; f++) {
+    if (opts.signal?.aborted) {
+      videoEncoder.close();
+      audioEncoder.close();
+      throw new ExportAbortError();
+    }
     if (encoderError) throw encoderError;
     const elapsed = f / fps;
 
@@ -775,7 +799,18 @@ async function exportWithWebCodecs(
       ? computeFftBinsAtTime(monoSlice, sampleRate, elapsed, fftRe, fftIm, fftBins)
       : undefined;
 
-    await renderFrame(elapsed, bins, tdWindow);
+    let stereoWin: StereoFrameWindow | undefined;
+    if (opts.needsStereo) {
+      const absCenter = startSample + centerIdx;
+      const absStart = Math.max(0, Math.min(ch0Full.length - 64, absCenter - 32));
+      for (let i = 0; i < 64; i++) {
+        stereoL[i] = ch0Full[absStart + i] || 0;
+        stereoR[i] = ch1Full[absStart + i] || 0;
+      }
+      stereoWin = { l: stereoL, r: stereoR };
+    }
+
+    await renderFrame(elapsed, bins, tdWindow, stereoWin);
 
     const timestampUs = Math.round((f / fps) * 1_000_000);
     const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs });
@@ -783,6 +818,11 @@ async function exportWithWebCodecs(
     frame.close();
 
     while (videoEncoder.encodeQueueSize >= 4) {
+      if (opts.signal?.aborted) {
+        videoEncoder.close();
+        audioEncoder.close();
+        throw new ExportAbortError();
+      }
       if (encoderError) throw encoderError;
       await new Promise<void>((resolve) => setTimeout(resolve, 6));
       lastYieldMs = performance.now();
@@ -1204,6 +1244,7 @@ export async function exportAlwaysMp4(
   };
 
   opts.onProgress(2, "Decodificando audio...");
+  if (opts.signal?.aborted) throw new ExportAbortError();
   let audioBuffer: AudioBuffer | null = null;
   try {
     audioBuffer = await decodeAudioFile(opts.audioFile);
@@ -1212,6 +1253,8 @@ export async function exportAlwaysMp4(
     // ffmpeg.wasm desde el archivo original.
     note("decodeAudioData", e);
   }
+
+  if (opts.signal?.aborted) throw new ExportAbortError();
 
   if (audioBuffer) {
     const plan = await probeWebCodecsMp4Support(
@@ -1222,6 +1265,7 @@ export async function exportAlwaysMp4(
       fps,
       videoBitrate
     );
+    if (opts.signal?.aborted) throw new ExportAbortError();
     if (plan) {
       try {
         const { blob, audio } = await exportWithWebCodecs(
@@ -1242,6 +1286,7 @@ export async function exportAlwaysMp4(
       );
     }
 
+    if (opts.signal?.aborted) throw new ExportAbortError();
     try {
       const { blob, audio } = await exportWithMediaRecorderMp4(
         opts,
@@ -1256,6 +1301,7 @@ export async function exportAlwaysMp4(
     }
   }
 
+  if (opts.signal?.aborted) throw new ExportAbortError();
   // ensureLiveStream se mantiene por compatibilidad de la llamada; el
   // respaldo ffmpeg muxa desde el archivo y no necesita el stream en vivo.
   void ensureLiveStream;
