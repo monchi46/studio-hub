@@ -1,6 +1,6 @@
 [package]
 name = "monchi-editor"
-version = "1.5.3"
+version = "1.5.4"
 description = "Monchi Editor — Editor de visuales y efectos tipo TouchDesigner para MonchiHub"
 authors = ["monchi46"]
 edition = "2021"

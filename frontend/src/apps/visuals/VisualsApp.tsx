@@ -224,9 +224,24 @@ export default function VisualsApp() {
   // Posiciones personalizadas de los elementos del lienzo 9:16 por plantilla y beat
   const [layoutByKey, setLayoutByKey] = useState<Record<string, LayoutMap>>(() => {
     try {
-      return JSON.parse(
+      const parsed: unknown = JSON.parse(
         window.localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}"
-      ) as Record<string, LayoutMap>;
+      );
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const clean: Record<string, LayoutMap> = {};
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+        const map: LayoutMap = {};
+        for (const [el, off] of Object.entries(value as Record<string, unknown>)) {
+          if (!off || typeof off !== "object") continue;
+          const { x, y } = off as { x?: unknown; y?: unknown };
+          const nx = typeof x === "number" && Number.isFinite(x) ? Math.max(-500, Math.min(500, x)) : 0;
+          const ny = typeof y === "number" && Number.isFinite(y) ? Math.max(-800, Math.min(800, y)) : 0;
+          map[el as LayoutElementId] = { x: nx, y: ny };
+        }
+        clean[key] = map;
+      }
+      return clean;
     } catch {
       return {};
     }
@@ -618,6 +633,21 @@ export default function VisualsApp() {
     [collaboratorsInstagram, effectiveAuthorInstagram]
   );
 
+  // Toggle «Marca 808monchi»: apagado quita al autor de pastillas/marca en
+  // todas las plantillas (preview y export usan el mismo renderState);
+  // los colaboradores se quedan.
+  const brandInstagramHandles = useMemo(
+    () =>
+      showWatermark
+        ? instagramHandles
+        : instagramHandles.filter(
+            (h) =>
+              h.toLowerCase() !== effectiveAuthorInstagram.toLowerCase() &&
+              h.toLowerCase() !== signatureHandle.toLowerCase()
+          ),
+    [showWatermark, instagramHandles, effectiveAuthorInstagram, signatureHandle]
+  );
+
   const showLooseHandle =
     showWatermark &&
     !(
@@ -701,7 +731,7 @@ export default function VisualsApp() {
         artist: customArtist.trim() || (effectiveAuthorInstagram ? `@${effectiveAuthorInstagram}` : handle),
         projectName: customProjectName.trim() || selectedBeatProject?.title || title,
         handle,
-        instagramHandles,
+        instagramHandles: brandInstagramHandles,
         showLooseHandle,
         showWatermark,
         showTimecode,
@@ -744,7 +774,7 @@ export default function VisualsApp() {
       customProjectName,
       effectiveAuthorInstagram,
       handle,
-      instagramHandles,
+      brandInstagramHandles,
       intensity,
       layoutOff,
       selectedBeatProject?.title,
@@ -801,6 +831,21 @@ export default function VisualsApp() {
     }
   }, [drawFrame, isPreviewing]);
 
+  // Al volver de segundo plano iOS puede haber purgado los canvas: repintar.
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      setRenderVersion((v) => v + 1);
+      if (!isPreviewing) drawFrame(0);
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+    };
+  }, [drawFrame, isPreviewing]);
+
   function syncPlayheadDom(elapsedSec: number) {
     const el = mobilePlayheadRef.current;
     const total = audioDurationRef.current;
@@ -837,6 +882,7 @@ export default function VisualsApp() {
     setIsPreviewing(true);
     syncPlayheadDom(0);
 
+    let lastDrawMs = 0;
     const tick = () => {
       if (!audioElRef.current) return;
       const elapsed = audioElRef.current.currentTime - startOffsetRef.current;
@@ -852,7 +898,10 @@ export default function VisualsApp() {
         return;
       }
       syncPlayheadDom(elapsed);
-      if (!isMobileRef.current) {
+      // Cap a 30 fps: el monitor de escritorio dibuja 1080x1920 por frame.
+      const nowMs = performance.now();
+      if (!isMobileRef.current && nowMs - lastDrawMs >= 1000 / 30) {
+        lastDrawMs = nowMs;
         drawFrameRef.current(elapsed);
       }
       rafRef.current = requestAnimationFrame(tick);
@@ -872,8 +921,9 @@ export default function VisualsApp() {
   }
 
   function cancelExport() {
+    // No anular el ref aquí: el finally de exportReelVideo lo limpia cuando
+    // la cancelación realmente termina en el motor.
     exportAbortRef.current?.abort();
-    exportAbortRef.current = null;
   }
 
   async function shareExportedToInstagram() {
@@ -1345,7 +1395,9 @@ export default function VisualsApp() {
             onTogglePreview={() => void togglePreview()}
             onClose={() => {
               stopPlayback();
-              navigate(-1);
+              // navigate(-1) no hace nada si se entró directo a /visuals
+              // (recarga, PWA o enlace): salir siempre al hub.
+              navigate("/");
             }}
             startOffset={startOffset}
             clipDuration={clipDuration}
@@ -1465,7 +1517,20 @@ export default function VisualsApp() {
                 </p>
               </div>
             </div>
-            <EngineBadge mode="local" />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  stopPlayback();
+                  navigate("/");
+                }}
+                className="yt-pill-btn shrink-0"
+                aria-label="Volver al hub"
+              >
+                ← Hub
+              </button>
+              <EngineBadge mode="local" />
+            </div>
           </header>
 
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
@@ -1953,7 +2018,7 @@ export default function VisualsApp() {
                     </label>
 
                     <label className="flex cursor-pointer items-center justify-between text-xs text-[var(--text-secondary)]">
-                      <span>Mostrar marca de agua</span>
+                      <span>Mostrar marca 808monchi</span>
                       <input
                         type="checkbox"
                         checked={showWatermark}

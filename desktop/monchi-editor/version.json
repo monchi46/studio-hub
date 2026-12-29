@@ -1,6 +1,7 @@
 {
-  "version": "1.5.3",
+  "version": "1.5.4",
   "changes": [
+    "Visuales: al salir y volver los visuales cargan de nuevo, exportación más rápida con un solo motor y errores claros, botón de salir al hub y opción de quitar la marca 808monchi",
     "Zoom en la timeline con Ctrl + Rueda anclado al punto exacto del cursor (estilo CapCut) + Mayús + Rueda para desplazamiento horizontal y regla de tiempo adaptativa",
     "Selección en caja / lazo tipo escritorio de Windows arrastrando en la timeline (mover, duplicar, desactivar, silenciar, pegar atributos y borrar en lote)",
     "Reversa real dentro del propio clip recortado: FFmpeg limita la lectura al tramo exacto del clip (-t antes de -i + trim/atrim), oculta el MP4 interno de la pestaña Medios y actualiza la vista previa al instante",

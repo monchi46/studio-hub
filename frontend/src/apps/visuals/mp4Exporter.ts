@@ -64,6 +64,90 @@ export class ExportAbortError extends FatalExportError {
   }
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new ExportAbortError();
+}
+
+/** Timeout + cancelación para cualquier await que pueda colgar (decode, flush, ffmpeg...). */
+async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  signal?: AbortSignal
+): Promise<T> {
+  throwIfAborted(signal);
+  let timer = 0;
+  let onAbort: (() => void) | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error(`${label}: sin respuesta en ${Math.round(ms / 1000)} s`)),
+          ms
+        );
+        if (signal) {
+          onAbort = () => reject(new ExportAbortError());
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Scheduler único para grabación en tiempo real.
+ * Antes tick se registraba en RAF *y* en setInterval(250ms) y cada tick
+ * creaba otra cadena RAF: a los 30 s había ~121 cadenas renderizando
+ * 1080x1920. Aquí el interval solo actúa de watchdog si RAF se detiene
+ * (segundo plano) y nunca hay más de un tick pendiente; además se capa
+ * el render a los fps pedidos.
+ */
+function createSingleScheduler(fps: number, tick: () => boolean) {
+  let rafId = 0;
+  let intervalId = 0;
+  let pending = false;
+  let stopped = false;
+  let lastRunMs = 0;
+  const minGapMs = 1000 / Math.max(1, fps);
+  const run = () => {
+    pending = false;
+    if (stopped) return;
+    const now = performance.now();
+    if (now - lastRunMs < minGapMs - 1) {
+      schedule();
+      return;
+    }
+    lastRunMs = now;
+    if (tick()) schedule();
+  };
+  const schedule = () => {
+    if (stopped || pending) return;
+    pending = true;
+    rafId = requestAnimationFrame(run);
+  };
+  return {
+    start() {
+      schedule();
+      intervalId = window.setInterval(() => {
+        // Watchdog: solo si RAF lleva >300 ms sin correr (pestaña oculta).
+        if (!stopped && performance.now() - lastRunMs > 300) {
+          pending = false;
+          run();
+        }
+      }, 250);
+    },
+    stop() {
+      stopped = true;
+      cancelAnimationFrame(rafId);
+      window.clearInterval(intervalId);
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // AudioSpecificConfig (ASC) propio: NO confiar en decoderConfig.description
 // ---------------------------------------------------------------------------
@@ -763,8 +847,13 @@ async function exportWithWebCodecs(
     audioEncoder.encode(audioData);
     audioData.close();
 
+    const audioQueueStart = performance.now();
     while (audioEncoder.encodeQueueSize >= 16) {
+      throwIfAborted(opts.signal);
       if (encoderError) throw encoderError;
+      if (performance.now() - audioQueueStart > 15_000) {
+        throw new Error("AudioEncoder: cola bloqueada más de 15 s");
+      }
       await new Promise<void>((resolve) => setTimeout(resolve, 4));
     }
   }
@@ -817,6 +906,7 @@ async function exportWithWebCodecs(
     videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
     frame.close();
 
+    const videoQueueStart = performance.now();
     while (videoEncoder.encodeQueueSize >= 4) {
       if (opts.signal?.aborted) {
         videoEncoder.close();
@@ -824,6 +914,9 @@ async function exportWithWebCodecs(
         throw new ExportAbortError();
       }
       if (encoderError) throw encoderError;
+      if (performance.now() - videoQueueStart > 15_000) {
+        throw new Error("VideoEncoder: cola bloqueada más de 15 s");
+      }
       await new Promise<void>((resolve) => setTimeout(resolve, 6));
       lastYieldMs = performance.now();
     }
@@ -835,7 +928,12 @@ async function exportWithWebCodecs(
     }
   }
 
-  await Promise.all([videoEncoder.flush(), audioEncoder.flush()]);
+  await withTimeout(
+    Promise.all([videoEncoder.flush(), audioEncoder.flush()]),
+    30_000,
+    "WebCodecs flush",
+    opts.signal
+  );
   videoEncoder.close();
   audioEncoder.close();
   if (encoderError) throw encoderError;
@@ -877,11 +975,7 @@ async function exportWithMediaRecorderMp4(
   if (typeof MediaRecorder === "undefined" || !canvas.captureStream) {
     throw new Error("MediaRecorder/captureStream no disponible");
   }
-  const mime = [
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-    "video/mp4;codecs=avc1,mp4a.40.2",
-    "video/mp4",
-  ].find((m) => MediaRecorder.isTypeSupported(m));
+  const mime = mediaRecorderMp4Mime();
   if (!mime) {
     throw new Error("MediaRecorder no ofrece MP4 con AAC en este navegador");
   }
@@ -891,7 +985,12 @@ async function exportWithMediaRecorderMp4(
   const ctx = new AudioContext();
   try {
     if (ctx.state === "suspended") {
-      await ctx.resume().catch(() => undefined);
+      await withTimeout(ctx.resume(), 5_000, "AudioContext resume", opts.signal).catch(
+        (e) => {
+          if (e instanceof ExportAbortError) throw e;
+          return undefined;
+        }
+      );
     }
     if (ctx.state !== "running") {
       throw new Error(
@@ -932,37 +1031,48 @@ async function exportWithMediaRecorderMp4(
         reject(e instanceof Error ? e : new Error(String(e)));
         return;
       }
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-      recorder.onerror = () =>
-        reject(new Error("Fallo durante la grabación MP4 nativa"));
-      recorder.onstop = () =>
-        resolve(new Blob(chunks, { type: recorder.mimeType || mime }));
-
+      let settled = false;
       const bins = new Uint8Array(analyser.frequencyBinCount);
       const td = new Float32Array(FFT_N);
       const startCtxTime = ctx.currentTime + 0.05;
       const startWallMs = performance.now();
-      let stopped = false;
-      let rafId = 0;
-      let intervalId = 0;
 
-      const finish = () => {
-        if (stopped) return;
-        stopped = true;
-        cancelAnimationFrame(rafId);
-        window.clearInterval(intervalId);
-        try {
-          source.stop();
-        } catch {
-          // ya parado
+      const cleanup = () => {
+        scheduler.stop();
+        window.clearTimeout(hardTimeout);
+        opts.signal?.removeEventListener("abort", onAbort);
+        try { source.stop(); } catch { /* ya parado */ }
+      };
+      const fail = (e: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (recorder.state !== "inactive") {
+          recorder.onstop = null;
+          try { recorder.stop(); } catch { /* ignorar */ }
         }
-        if (recorder.state !== "inactive") recorder.stop();
+        reject(e);
+      };
+      const onAbort = () => fail(new ExportAbortError());
+      if (opts.signal?.aborted) { fail(new ExportAbortError()); return; }
+      opts.signal?.addEventListener("abort", onAbort, { once: true });
+      const hardTimeout = window.setTimeout(
+        () => fail(new Error(`Grabación MP4: sin terminar en ${Math.round(actualDuration + 20)} s`)),
+        (actualDuration + 20) * 1000
+      );
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onerror = () => fail(new Error("Fallo durante la grabación MP4 nativa"));
+      recorder.onstop = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(new Blob(chunks, { type: recorder.mimeType || mime }));
       };
 
-      const tick = () => {
-        if (stopped) return;
+      const scheduler = createSingleScheduler(fps, () => {
         const elapsed = Math.max(0, ctx.currentTime - startCtxTime);
         const wallElapsed = (performance.now() - startWallMs) / 1000;
         onProgress(
@@ -976,21 +1086,17 @@ async function exportWithMediaRecorderMp4(
         } else {
           renderFrame(elapsed);
         }
-        // Cola de 0,15 s para que el último frame y el AAC final entren;
-        // el guard de reloj de pared evita quedarse colgado si la pestaña
-        // pasa a segundo plano y rAF se detiene.
         if (elapsed >= actualDuration + 0.15 || wallElapsed > actualDuration + 15) {
-          finish();
-          return;
+          if (recorder.state !== "inactive") recorder.stop();
+          return false;
         }
-        rafId = requestAnimationFrame(tick);
-      };
+        return true;
+      });
 
       renderFrame(0);
       recorder.start(250);
       source.start(startCtxTime, startOffset, actualDuration + 0.2);
-      rafId = requestAnimationFrame(tick);
-      intervalId = window.setInterval(tick, 250);
+      scheduler.start();
     });
 
     combined.getTracks().forEach((t) => t.stop());
@@ -1049,44 +1155,62 @@ async function exportWithMediaRecorderAndFfmpeg(
       : new MediaRecorder(canvasStream, {
           videoBitsPerSecond: videoBitrate,
         });
+    let settled = false;
+    const cleanup = () => {
+      scheduler.stop();
+      window.clearTimeout(hardTimeout);
+      opts.signal?.removeEventListener("abort", onAbort);
+      audioElement.pause();
+    };
+    const fail = (e: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (recorder.state !== "inactive") {
+        recorder.onstop = null;
+        try { recorder.stop(); } catch { /* ignorar */ }
+      }
+      reject(e);
+    };
+    const onAbort = () => fail(new ExportAbortError());
+    if (opts.signal?.aborted) { fail(new ExportAbortError()); return; }
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    const hardTimeout = window.setTimeout(
+      () => fail(new Error(`Captura de vídeo: sin terminar en ${Math.round(actualDuration + 20)} s`)),
+      (actualDuration + 20) * 1000
+    );
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
-    recorder.onerror = () => reject(new Error("Fallo durante la grabación del canvas"));
-    recorder.onstop = () => resolve(new Blob(chunks, { type: recordMime || "video/webm" }));
+    recorder.onerror = () => fail(new Error("Fallo durante la grabación del canvas"));
+    recorder.onstop = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(new Blob(chunks, { type: recordMime || "video/webm" }));
+    };
 
     audioElement.currentTime = startOffset;
     recorder.start(250);
     const startMs = performance.now();
-    // Si iOS bloquea el play() fuera de gesto, el reloj de pared sigue
-    // marcando el ritmo y el audio final sale del archivo, no del elemento.
     void audioElement.play().catch(() => undefined);
 
-    let rafId = 0;
-    let intervalId = 0;
-    let stopped = false;
-    const loop = () => {
-      if (stopped) return;
+    const scheduler = createSingleScheduler(fps, () => {
       const wallElapsed = (performance.now() - startMs) / 1000;
-      const elTime = audioElement.paused
-        ? wallElapsed
-        : audioElement.currentTime - startOffset;
-      const elapsed = Math.max(0, Math.min(elTime, wallElapsed + 0.5));
+      // El reloj de pared manda: el audio final se muxa desde el archivo
+      // por offset, y si el elemento se atasca (autoplay bloqueado) la
+      // captura no debe quedarse esperando al guard de +15 s.
+      const elapsed = Math.max(0, wallElapsed);
       const ratio = Math.min(1, elapsed / actualDuration);
       onProgress(Math.round(ratio * 60), `Capturando vídeo ${fps} FPS...`);
       renderFrame(elapsed);
       if (elapsed >= actualDuration || audioElement.ended || wallElapsed > actualDuration + 15) {
-        stopped = true;
-        audioElement.pause();
-        cancelAnimationFrame(rafId);
-        window.clearInterval(intervalId);
-        recorder.stop();
-        return;
+        if (recorder.state !== "inactive") recorder.stop();
+        return false;
       }
-      rafId = requestAnimationFrame(loop);
-    };
-    rafId = requestAnimationFrame(loop);
-    intervalId = window.setInterval(loop, 250);
+      return true;
+    });
+    scheduler.start();
   });
   canvasStream.getTracks().forEach((t) => t.stop());
 
@@ -1107,27 +1231,39 @@ async function exportWithMediaRecorderAndFfmpeg(
     onProgress(70 + Math.round(clamped * 28), "Uniendo audio y vídeo en MP4...");
   });
 
+  const onFfmpegAbort = () => {
+    try { ffmpeg.terminate(); } catch { /* ignorar */ }
+  };
+  opts.signal?.addEventListener("abort", onFfmpegAbort, { once: true });
   try {
-    await Promise.race([
-      ffmpeg.load({
-        coreURL: await toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
-        wasmURL: await toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error("ffmpeg.wasm no cargó en 60 s (¿red/CDN?)")),
-          60_000
-        )
-      ),
-    ]);
+    throwIfAborted(opts.signal);
+    await withTimeout(
+      (async () => {
+        const [coreURL, wasmURL] = await Promise.all([
+          toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
+          toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
+        ]);
+        await ffmpeg.load({ coreURL, wasmURL });
+      })(),
+      60_000,
+      "ffmpeg.wasm carga (¿red/CDN?)",
+      opts.signal
+    );
 
     const videoExt = recordMime.includes("mp4") ? "mp4" : "webm";
     const audioExt = audioFile.name.split(".").pop()?.toLowerCase() || "mp3";
     const videoInputName = `input_video.${videoExt}`;
     const audioInputName = `input_audio.${audioExt}`;
 
-    await ffmpeg.writeFile(videoInputName, await fetchFile(recordedBlob));
-    await ffmpeg.writeFile(audioInputName, await fetchFile(audioFile));
+    await withTimeout(
+      (async () => {
+        await ffmpeg.writeFile(videoInputName, await fetchFile(recordedBlob));
+        await ffmpeg.writeFile(audioInputName, await fetchFile(audioFile));
+      })(),
+      60_000,
+      "ffmpeg.wasm escritura",
+      opts.signal
+    );
 
     const baseArgs = [
       "-i",
@@ -1187,14 +1323,25 @@ async function exportWithMediaRecorderAndFfmpeg(
     let lastError: Error | null = null;
     for (const args of attempts) {
       await ffmpeg.deleteFile("output.mp4").catch(() => undefined);
-      const execRet = await ffmpeg.exec(args);
+      throwIfAborted(opts.signal);
+      const execRet = await withTimeout<number>(
+        ffmpeg.exec(args),
+        Math.max(120_000, actualDuration * 20_000),
+        "ffmpeg.wasm codificación",
+        opts.signal
+      );
       if (execRet !== 0) {
         lastError = new Error(
           `ffmpeg.wasm falló (${execRet}): ${ffmpegLog.slice(-3).join(" | ") || "sin log"}`
         );
         continue;
       }
-      const mp4Data = await ffmpeg.readFile("output.mp4");
+      const mp4Data = await withTimeout(
+        ffmpeg.readFile("output.mp4"),
+        60_000,
+        "ffmpeg.wasm lectura",
+        opts.signal
+      );
       const bytes =
         mp4Data instanceof Uint8Array
           ? new Uint8Array(mp4Data)
@@ -1215,18 +1362,39 @@ async function exportWithMediaRecorderAndFfmpeg(
     }
     throw lastError ?? new Error("ffmpeg.wasm no produjo MP4");
   } finally {
+    opts.signal?.removeEventListener("abort", onFfmpegAbort);
     ffmpeg.terminate();
   }
 }
 
-async function decodeAudioFile(audioFile: File): Promise<AudioBuffer> {
+async function decodeAudioFile(
+  audioFile: File,
+  signal?: AbortSignal
+): Promise<AudioBuffer> {
   const decodeCtx = new AudioContext();
   try {
-    const rawBuf = await audioFile.arrayBuffer();
-    return await decodeCtx.decodeAudioData(rawBuf);
+    const rawBuf = await withTimeout(audioFile.arrayBuffer(), 30_000, "Lectura del audio", signal);
+    return await withTimeout(
+      decodeCtx.decodeAudioData(rawBuf),
+      30_000,
+      "Decodificación del audio",
+      signal
+    );
   } finally {
     await decodeCtx.close().catch(() => undefined);
   }
+}
+
+function mediaRecorderMp4Mime(): string | null {
+  if (typeof MediaRecorder === "undefined") return null;
+  return (
+    // Solo con mp4a explícito: "video/mp4" a secas en Chrome graba Opus
+    // y solo se descubre tras grabar el clip entero.
+    [
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/mp4;codecs=avc1,mp4a.40.2",
+    ].find((m) => MediaRecorder.isTypeSupported(m)) ?? null
+  );
 }
 
 export async function exportAlwaysMp4(
@@ -1236,75 +1404,69 @@ export async function exportAlwaysMp4(
 ): Promise<ExportMp4Result> {
   const fps = opts.fps ?? DEFAULT_FPS;
   const videoBitrate = opts.videoBitrate ?? (fps === 60 ? 5_200_000 : 3_200_000);
-  const attempts: string[] = [];
-  const note = (engine: string, e: unknown) => {
-    const msg = e instanceof Error ? e.message : String(e);
-    attempts.push(`${engine}: ${msg}`);
-    return msg;
-  };
+  void ensureLiveStream;
+  throwIfAborted(opts.signal);
 
+  // Un solo camino, elegido ANTES de renderizar. Antes un fallo tardío
+  // encadenaba otra exportación completa (WebCodecs -> MediaRecorder ->
+  // ffmpeg) sin avisar: en iPhone parecía que no exportaba nunca.
+  // Ahora, si el motor elegido falla, error claro con el motor y la causa.
   opts.onProgress(2, "Decodificando audio...");
-  if (opts.signal?.aborted) throw new ExportAbortError();
   let audioBuffer: AudioBuffer | null = null;
+  let decodeError: string | null = null;
   try {
-    audioBuffer = await decodeAudioFile(opts.audioFile);
+    audioBuffer = await decodeAudioFile(opts.audioFile, opts.signal);
   } catch (e) {
-    // Sin decodificar (p. ej. FLAC en Safari viejo) aún puede salir por
-    // ffmpeg.wasm desde el archivo original.
-    note("decodeAudioData", e);
+    if (e instanceof FatalExportError) throw e;
+    decodeError = e instanceof Error ? e.message : String(e);
   }
-
-  if (opts.signal?.aborted) throw new ExportAbortError();
+  throwIfAborted(opts.signal);
 
   if (audioBuffer) {
-    const plan = await probeWebCodecsMp4Support(
-      opts.canvas.width,
-      opts.canvas.height,
-      audioBuffer.sampleRate,
-      Math.min(2, audioBuffer.numberOfChannels),
-      fps,
-      videoBitrate
-    );
-    if (opts.signal?.aborted) throw new ExportAbortError();
-    if (plan) {
-      try {
-        const { blob, audio } = await exportWithWebCodecs(
-          opts,
-          audioBuffer,
-          plan,
-          fps,
-          videoBitrate
-        );
-        return { blob, engine: "webcodecs", audio, attempts };
-      } catch (e) {
-        if (e instanceof FatalExportError) throw e;
-        note("WebCodecs", e);
-      }
-    } else {
-      attempts.push(
-        "WebCodecs: sin AudioEncoder AAC utilizable (Safari < 26 o codec no soportado)"
-      );
-    }
-
-    if (opts.signal?.aborted) throw new ExportAbortError();
-    try {
-      const { blob, audio } = await exportWithMediaRecorderMp4(
-        opts,
-        audioBuffer,
+    const plan = await withTimeout(
+      probeWebCodecsMp4Support(
+        opts.canvas.width,
+        opts.canvas.height,
+        audioBuffer.sampleRate,
+        Math.min(2, audioBuffer.numberOfChannels),
         fps,
         videoBitrate
-      );
-      return { blob, engine: "mediarecorder-mp4", audio, attempts };
-    } catch (e) {
+      ),
+      10_000,
+      "Comprobación WebCodecs",
+      opts.signal
+    ).catch((e) => {
       if (e instanceof FatalExportError) throw e;
-      note("MediaRecorder MP4", e);
+      return null;
+    });
+    throwIfAborted(opts.signal);
+    if (plan) {
+      opts.onProgress(4, "Exportando con WebCodecs...");
+      try {
+        const { blob, audio } = await exportWithWebCodecs(opts, audioBuffer, plan, fps, videoBitrate);
+        return { blob, engine: "webcodecs", audio, attempts: [] };
+      } catch (e) {
+        if (e instanceof FatalExportError) throw e;
+        throw new Error(`WebCodecs falló: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (mediaRecorderMp4Mime()) {
+      opts.onProgress(4, "Exportando con grabación MP4 nativa...");
+      try {
+        const { blob, audio } = await exportWithMediaRecorderMp4(opts, audioBuffer, fps, videoBitrate);
+        return { blob, engine: "mediarecorder-mp4", audio, attempts: [] };
+      } catch (e) {
+        if (e instanceof FatalExportError) throw e;
+        throw new Error(
+          `Grabación MP4 nativa falló: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
     }
   }
 
-  if (opts.signal?.aborted) throw new ExportAbortError();
-  // ensureLiveStream se mantiene por compatibilidad de la llamada; el
-  // respaldo ffmpeg muxa desde el archivo y no necesita el stream en vivo.
-  void ensureLiveStream;
+  // Sin decodificar (p. ej. FLAC en Safari viejo) o sin motores nativos:
+  // ffmpeg.wasm desde el archivo original, también como único camino.
+  opts.onProgress(4, "Exportando con ffmpeg.wasm...");
   try {
     const { blob, audio } = await exportWithMediaRecorderAndFfmpeg(
       opts,
@@ -1312,12 +1474,17 @@ export async function exportAlwaysMp4(
       fps,
       videoBitrate
     );
-    return { blob, engine: "ffmpeg-wasm", audio, attempts };
+    return {
+      blob,
+      engine: "ffmpeg-wasm",
+      audio,
+      attempts: decodeError ? [`decodeAudioData: ${decodeError}`] : [],
+    };
   } catch (e) {
     if (e instanceof FatalExportError) throw e;
-    note("ffmpeg.wasm", e);
     throw new Error(
-      `No se pudo exportar con audio. Intentos: ${attempts.join(" · ")}`
+      `ffmpeg.wasm falló: ${e instanceof Error ? e.message : String(e)}` +
+        (decodeError ? ` (audio sin decodificar: ${decodeError})` : "")
     );
   }
 }

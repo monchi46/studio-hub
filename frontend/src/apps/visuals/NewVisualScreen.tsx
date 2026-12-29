@@ -156,6 +156,7 @@ interface SlideCanvasProps {
   startOffset: number;
   audioElRef: React.MutableRefObject<HTMLAudioElement | null>;
   renderVersion: number;
+  repaintNonce: number;
   renderTemplateToContext: NewVisualScreenProps["renderTemplateToContext"];
 }
 
@@ -167,6 +168,7 @@ const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
   startOffset,
   audioElRef,
   renderVersion,
+  repaintNonce,
   renderTemplateToContext,
 }: SlideCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -175,11 +177,12 @@ const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
   const startOffsetRef = useRef(startOffset);
   startOffsetRef.current = startOffset;
 
-  // Tarjetas vecinas (±1): pintado estático diferido al siguiente RAF para no frenar el swipe táctil
+  // Vecinas: pintado estático con debounce. Durante trim/slider renderVersion
+  // cambia muchas veces; coalescer evita repintar vecinas en cada paso.
   useEffect(() => {
     if (!isNear || isActive) return;
     let cancelled = false;
-    const id = requestAnimationFrame(() => {
+    const id = window.setTimeout(() => {
       if (cancelled) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -192,11 +195,11 @@ const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
     });
     return () => {
       cancelled = true;
-      cancelAnimationFrame(id);
+      window.clearTimeout(id);
     };
-  }, [isActive, isNear, renderVersion, tpl]);
+  }, [isActive, isNear, renderVersion, repaintNonce, tpl]);
 
-  // Tarjeta activa (centrada): 1 único loop RAF a FPS nativos reales (60/120 Hz, sin cap artificial)
+  // Tarjeta activa: 1 único loop RAF con cap a 30 fps (suficiente para el visual y mitad/cuarto de trabajo en 60/120 Hz)
   useEffect(() => {
     if (!isActive) return;
     const canvas = canvasRef.current;
@@ -220,15 +223,19 @@ const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
     }
 
     let rafId = 0;
-    const tick = () => {
-      const audioEl = audioElRef.current;
-      const elapsed = audioEl ? Math.max(0, audioEl.currentTime - startOffsetRef.current) : 0;
-      paintAt(elapsed, false);
+    let lastPaintMs = 0;
+    const tick = (nowMs: number) => {
+      if (nowMs - lastPaintMs >= 1000 / 30) {
+        lastPaintMs = nowMs;
+        const audioEl = audioElRef.current;
+        const elapsed = audioEl ? Math.max(0, audioEl.currentTime - startOffsetRef.current) : 0;
+        paintAt(elapsed, false);
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [audioElRef, isActive, isPreviewing, renderVersion, tpl]);
+  }, [audioElRef, isActive, isPreviewing, renderVersion, repaintNonce, tpl]);
 
   if (!isNear) {
     return <div className="h-full w-full bg-[#121214]" aria-hidden="true" />;
@@ -335,6 +342,11 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
   const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
   const scrollTimerRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
+  // iOS puede purgar el backing store de los canvas en segundo plano: al
+  // volver, props iguales no relanzan efectos y las tarjetas quedan negras.
+  // Este nonce fuerza repintado de activa y vecinas al regresar.
+  const [repaintNonce, setRepaintNonce] = useState(0);
+  const activeIndexRef = useRef(0);
 
   const activeIndex = useMemo(() => {
     const idx = templates.findIndex((t) => t.id === activeTemplateId);
@@ -342,6 +354,33 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
   }, [activeTemplateId, templates]);
 
   const activeTemplate = templates[activeIndex] ?? templates[0];
+  activeIndexRef.current = activeIndex;
+
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      setRepaintNonce((v) => v + 1);
+      // Resincronizar scroll <-> índice: si el navegador restauró el scroll
+      // desalineado, la tarjeta visible podría no ser la activa.
+      requestAnimationFrame(() => {
+        const el = slideRefs.current[activeIndexRef.current];
+        if (el) {
+          programmaticScrollRef.current = true;
+          el.scrollIntoView({ behavior: "instant" as ScrollBehavior, inline: "center", block: "nearest" });
+          window.setTimeout(() => { programmaticScrollRef.current = false; }, 120);
+        }
+      });
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    window.addEventListener("focus", onReturn);
+    if (document.fonts?.ready) void document.fonts.ready.then(() => setRepaintNonce((v) => v + 1));
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, []);
 
   // Centrar la plantilla activa inicial al montar
   useEffect(() => {
@@ -485,7 +524,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
         >
           {templates.map((tpl, idx) => {
             const isActive = idx === activeIndex;
-            const isNear = Math.abs(idx - activeIndex) <= 1;
+            const isNear = Math.abs(idx - activeIndex) <= 2;
             return (
               <div
                 key={tpl.id}
@@ -515,6 +554,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                   startOffset={startOffset}
                   audioElRef={audioElRef}
                   renderVersion={renderVersion}
+                  repaintNonce={repaintNonce}
                   renderTemplateToContext={renderTemplateToContext}
                 />
 
@@ -1140,7 +1180,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                   />
                 </label>
                 <label className="flex min-h-11 cursor-pointer items-center justify-between text-xs text-white/85">
-                  <span>Marca de agua</span>
+                  <span>Marca 808monchi</span>
                   <input
                     type="checkbox"
                     checked={showWatermark}
