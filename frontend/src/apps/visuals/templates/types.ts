@@ -71,6 +71,7 @@ export interface VisualRenderState {
   strokeScale: number;
   clipWavePeaks: number[];
   bins: Uint8Array;
+  spectrumBands?: Float32Array;
   timeDomain: Float32Array;
   stereoLeft?: Float32Array;
   stereoRight?: Float32Array;

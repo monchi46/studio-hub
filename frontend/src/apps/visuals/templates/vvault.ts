@@ -9,7 +9,8 @@ import {
   type VisualTemplateDef,
 } from "./types";
 
-// Caché de portada difuminada para vvault-01 (calculada una vez por portada, 0 coste por frame)
+// Caché de sprite difuminado y saturado para fondo vivo estilo Apple Music (vvault-01)
+// Se calcula UNA sola vez por portada (coste ~0.3 ms/frame al animar rotación y deriva)
 let cachedBlurKey = "";
 let cachedBlurCanvas: HTMLCanvasElement | null = null;
 
@@ -18,12 +19,12 @@ function getBlurredCoverCanvas(img: HTMLImageElement): HTMLCanvasElement | null 
   if (cachedBlurCanvas && cachedBlurKey === key) return cachedBlurCanvas;
   try {
     const c = document.createElement("canvas");
-    c.width = 270;
-    c.height = 480;
+    c.width = 220;
+    c.height = 220;
     const ctx = c.getContext("2d");
     if (!ctx) return null;
-    ctx.filter = "blur(26px) saturate(1.15)";
-    const scale = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight) * 1.25;
+    ctx.filter = "blur(20px) saturate(1.85) brightness(1.06)";
+    const scale = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight) * 1.24;
     const dw = img.naturalWidth * scale;
     const dh = img.naturalHeight * scale;
     ctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
@@ -36,6 +37,72 @@ function getBlurredCoverCanvas(img: HTMLImageElement): HTMLCanvasElement | null 
   }
 }
 
+/** Fondo vivo estilo Apple Music Now Playing: 2 capas orgánicas del sprite difuminado en deriva lenta. */
+function drawAppleMusicBackdrop(
+  ctx: CanvasRenderingContext2D,
+  state: VisualRenderState
+) {
+  const t = state.elapsedSec;
+  ctx.fillStyle = "#0B0A0E";
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  const blurred = state.coverImg ? getBlurredCoverCanvas(state.coverImg) : null;
+  if (blurred) {
+    ctx.save();
+    ctx.globalAlpha = 0.88;
+    const baseScale = Math.max(CANVAS_W / blurred.width, CANVAS_H / blurred.height) * 1.18;
+    const bw = blurred.width * baseScale;
+    const bh = blurred.height * baseScale;
+    ctx.drawImage(blurred, (CANVAS_W - bw) / 2, (CANVAS_H - bh) / 2, bw, bh);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = 0.42;
+    ctx.translate(
+      CANVAS_W * 0.42 + Math.sin(t * 0.34) * 130,
+      CANVAS_H * 0.32 + Math.cos(t * 0.27) * 110
+    );
+    ctx.rotate(t * 0.09);
+    const s1 = 1340 + Math.sin(t * 0.22) * 90;
+    ctx.drawImage(blurred, -s1 / 2, -s1 / 2, s1, s1);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = 0.22;
+    ctx.translate(
+      CANVAS_W * 0.62 + Math.cos(t * 0.29) * 120,
+      CANVAS_H * 0.72 + Math.sin(t * 0.31) * 120
+    );
+    ctx.rotate(-t * 0.07 + 1.4);
+    const s2 = 1280 + Math.cos(t * 0.19) * 85;
+    ctx.drawImage(blurred, -s2 / 2, -s2 / 2, s2, s2);
+    ctx.restore();
+    ctx.restore();
+  } else {
+    const g1 = ctx.createRadialGradient(
+      CANVAS_W * 0.35 + Math.sin(t * 0.35) * 110,
+      CANVAS_H * 0.34 + Math.cos(t * 0.28) * 90,
+      40,
+      CANVAS_W * 0.45,
+      CANVAS_H * 0.4,
+      920
+    );
+    g1.addColorStop(0, `rgba(${state.palette.glowRgb}, 0.34)`);
+    g1.addColorStop(0.55, state.palette.bgTint);
+    g1.addColorStop(1, "rgba(10, 10, 14, 0)");
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  }
+
+  const overlay = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+  overlay.addColorStop(0, "rgba(10, 10, 14, 0.32)");
+  overlay.addColorStop(0.42, "rgba(10, 10, 14, 0.42)");
+  overlay.addColorStop(0.75, "rgba(8, 8, 12, 0.68)");
+  overlay.addColorStop(1, "rgba(6, 6, 9, 0.86)");
+  ctx.fillStyle = overlay;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+}
 
 // Sprite de portada escalada/recortada por tamaño (capa estática de export)
 const coverSpriteCache = new Map<string, HTMLCanvasElement>();
@@ -182,8 +249,9 @@ function getOrBuildWavePath(
 }
 
 /**
- * Onda continua sólida de alta densidad (estilo exacto vvault-01, vvault-02, vvault-03, vvault-04).
- * Dibuja picos finos arriba/abajo con corte nítido en `progress` y desvanecimiento opcional.
+ * Onda continua sólida de alta densidad (estilo vvault / Apple Music) con:
+ *  - profundidad vertical sutil opcional en el tramo sonado
+ *  - halo luminoso (playhead bloom) justo donde barre el cabezal en `splitX`
  */
 function drawContinuousBlockWaveform(
   ctx: CanvasRenderingContext2D,
@@ -201,6 +269,12 @@ function drawContinuousBlockWaveform(
     bars?: number;
     minRatio?: number;
     gapPx?: number;
+    playheadGlow?: {
+      rgb: string;
+      radiusX?: number;
+      verticalDepth?: boolean;
+      ambientStrength?: number;
+    };
   }
 ) {
   const barCount = opts?.bars ?? 180;
@@ -208,6 +282,28 @@ function drawContinuousBlockWaveform(
   const minR = opts?.minRatio ?? 0.08;
   const splitX = x + w * progress;
   const wavePath = getOrBuildWavePath(peaksRaw, x, y, w, h, barCount, minR, gap);
+  const glow = opts?.playheadGlow;
+
+  // Halo ambiental sutil detrás del cabezal (ilumina el fondo al barrer la onda)
+  if (glow && progress > 0.005 && progress < 0.995) {
+    const rx = glow.radiusX ?? 105;
+    const ambStrength = glow.ambientStrength ?? 0.20;
+    const midY = y + h / 2;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const amb = ctx.createRadialGradient(splitX, midY, 4, splitX, midY, Math.max(rx * 1.45, h * 0.42));
+    amb.addColorStop(0, `rgba(${glow.rgb}, ${ambStrength})`);
+    amb.addColorStop(0.45, `rgba(${glow.rgb}, ${(ambStrength * 0.35).toFixed(3)})`);
+    amb.addColorStop(1, `rgba(${glow.rgb}, 0)`);
+    ctx.fillStyle = amb;
+    ctx.fillRect(
+      Math.max(0, splitX - rx * 1.9),
+      Math.max(0, y - h * 0.12),
+      rx * 3.8,
+      h * 1.24
+    );
+    ctx.restore();
+  }
 
   const drawPathInClip = (clipX: number, clipW: number, fillStyle: string | CanvasGradient) => {
     if (clipW <= 0) return;
@@ -220,8 +316,18 @@ function drawContinuousBlockWaveform(
     ctx.restore();
   };
 
-  // Tramo sonado
-  drawPathInClip(x, splitX - x, playedColor);
+  // Tramo sonado (con profundidad vertical premium si se activa)
+  let playedStyle: string | CanvasGradient = playedColor;
+  if (glow?.verticalDepth) {
+    const vg = ctx.createLinearGradient(0, y, 0, y + h);
+    vg.addColorStop(0, `rgba(${glow.rgb}, 0.84)`);
+    vg.addColorStop(0.32, playedColor);
+    vg.addColorStop(0.5, playedColor);
+    vg.addColorStop(0.68, playedColor);
+    vg.addColorStop(1, `rgba(${glow.rgb}, 0.84)`);
+    playedStyle = vg;
+  }
+  drawPathInClip(x, splitX - x, playedStyle);
 
   // Tramo por sonar (con desvanecimiento progresivo hacia el fondo si se indica)
   let unplayedStyle: string | CanvasGradient = unplayedColor;
@@ -234,7 +340,39 @@ function drawContinuousBlockWaveform(
   }
   drawPathInClip(splitX, x + w - splitX, unplayedStyle);
 
-  // Desvanecimiento suave en ambos extremos (vvault-01)
+  // Destello luminoso sobre las barras de la onda justo donde pasa el playhead (estilo vvault / Apple Music)
+  if (glow && progress > 0.005 && progress < 0.995) {
+    const rx = glow.radiusX ?? 105;
+    const gLeft = Math.max(x, splitX - rx);
+    const gRight = Math.min(x + w, splitX + rx * 0.52);
+    if (gRight > gLeft) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.beginPath();
+      ctx.rect(gLeft, y, gRight - gLeft, h);
+      ctx.clip();
+
+      const bloomGrad = ctx.createLinearGradient(splitX - rx, 0, splitX + rx * 0.52, 0);
+      bloomGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      bloomGrad.addColorStop(0.42, `rgba(${glow.rgb}, 0.24)`);
+      bloomGrad.addColorStop(0.64, "rgba(255, 255, 255, 0.72)");
+      bloomGrad.addColorStop(0.69, "rgba(255, 255, 255, 0.92)");
+      bloomGrad.addColorStop(0.76, `rgba(${glow.rgb}, 0.34)`);
+      bloomGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = bloomGrad;
+      ctx.fill(wavePath);
+
+      // Filo luminoso nítido justo en el cabezal (recortado limpiamente a la silueta de la onda)
+      ctx.beginPath();
+      ctx.rect(splitX - 2.2, y, 4.4, h);
+      ctx.clip();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+      ctx.fill(wavePath);
+      ctx.restore();
+    }
+  }
+
+  // Desvanecimiento suave en ambos extremos si se pide
   if (opts?.fadeBothEdgesBg) {
     const edgeW = w * 0.12;
     const lg = ctx.createLinearGradient(x, 0, x + edgeW, 0);
@@ -263,7 +401,6 @@ function drawTransportControls(
   ctx.save();
   ctx.fillStyle = color;
 
-  // ⏮ (doble triángulo izquierda)
   const drawPrev = (cx: number) => {
     const s = size * 0.72;
     ctx.beginPath();
@@ -280,7 +417,6 @@ function drawTransportControls(
     ctx.fill();
   };
 
-  // ⏸ (dos barras verticales)
   const drawPause = (cx: number) => {
     const bw = size * 0.24;
     const bh = size * 0.86;
@@ -291,7 +427,6 @@ function drawTransportControls(
     ctx.fill();
   };
 
-  // ⏭ (doble triángulo derecha)
   const drawNext = (cx: number) => {
     const s = size * 0.72;
     ctx.beginPath();
@@ -332,30 +467,55 @@ function drawFooterBrand(
 }
 
 // ---------------------------------------------------------------------------
-// 1. Player con cover (vvault-01) — única en blanco + fondo difuminado portada
+// 1. Player con cover (vvault-01) — estética Apple Music Now Playing
 // ---------------------------------------------------------------------------
 function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
-  const bgBase = state.customBg || "#141110";
-  ctx.fillStyle = bgBase;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-  if (!state.customBg && state.coverImg) {
-    const blurred = getBlurredCoverCanvas(state.coverImg);
-    if (blurred) {
-      ctx.drawImage(blurred, 0, 0, CANVAS_W, CANVAS_H);
-    }
-    const overlay = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-    overlay.addColorStop(0, "rgba(18, 14, 12, 0.52)");
-    overlay.addColorStop(0.55, "rgba(14, 11, 10, 0.72)");
-    overlay.addColorStop(1, "rgba(10, 9, 10, 0.90)");
-    ctx.fillStyle = overlay;
+  if (state.customBg) {
+    ctx.fillStyle = state.customBg;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  } else {
+    drawAppleMusicBackdrop(ctx, state);
   }
 
   const coverSize = 780;
   const cx = (CANVAS_W - coverSize) / 2 + state.layoutOff("cover").x;
-  const cy = 268 + state.layoutOff("cover").y;
+  const cy = 264 + state.layoutOff("cover").y;
+
+  // Halo cromático suave detrás de la portada (profundidad Apple Music)
+  ctx.save();
+  const aura = ctx.createRadialGradient(
+    cx + coverSize / 2,
+    cy + coverSize * 0.54,
+    coverSize * 0.14,
+    cx + coverSize / 2,
+    cy + coverSize * 0.54,
+    coverSize * 0.72
+  );
+  aura.addColorStop(0, `rgba(${state.palette.glowRgb}, 0.28)`);
+  aura.addColorStop(1, `rgba(${state.palette.glowRgb}, 0)`);
+  ctx.fillStyle = aura;
+  ctx.fillRect(cx - 140, cy - 90, coverSize + 280, coverSize + 260);
+
+  // Sombra flotante elevada bajo la portada
+  ctx.shadowColor = "rgba(0, 0, 0, 0.56)";
+  ctx.shadowBlur = 54;
+  ctx.shadowOffsetY = 26;
+  ctx.fillStyle = "#121215";
+  ctx.beginPath();
+  ctx.roundRect(cx, cy, coverSize, coverSize, 34);
+  ctx.fill();
+  ctx.restore();
+
   drawCoverRounded(ctx, state.coverImg, cx, cy, coverSize, coverSize, 34, "#231E1B");
+
+  // Filete de cristal sutil en el borde de la portada
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(cx + 1, cy + 1, coverSize - 2, coverSize - 2, 33);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
 
   ctx.textAlign = "center";
   ctx.fillStyle = "#FFFFFF";
@@ -366,7 +526,7 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     1126 + state.layoutOff("title").y
   );
 
-  ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.62)";
   ctx.font = `400 28px ${state.activeFont}`;
   ctx.fillText(
     state.artist.slice(0, 34),
@@ -377,7 +537,7 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const progress = getClipProgress(state);
   const wx = 110;
   const ww = CANVAS_W - 220;
-  const waveH = Math.round(60 * Math.max(0.55, Math.min(1.45, state.intensity)));
+  const waveH = Math.round(62 * Math.max(0.55, Math.min(1.45, state.intensity)));
   const wy = 1222 + state.layoutOff("wave").y;
   const primaryColor = state.customAccent ? state.palette.accent : "#FFFFFF";
   const dimColor = state.customAccent ? state.palette.accentDim : "rgba(255, 255, 255, 0.24)";
@@ -394,14 +554,19 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     {
       bars: 150,
       minRatio: 0.14,
-      fadeBothEdgesBg: state.customBg || "rgba(14, 12, 11, 0.9)",
+      fadeBothEdgesBg: state.customBg || undefined,
+      playheadGlow: {
+        rgb: state.customAccent ? state.palette.glowRgb : "255, 255, 255",
+        radiusX: 84,
+        ambientStrength: 0.22,
+      },
     }
   );
 
   if (state.showTimecode) {
     const { cur, total } = getCurrentTrackPos(state);
     ctx.font = `500 22px ${state.monoFont}`;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
     ctx.textAlign = "left";
     ctx.fillText(formatTimecodeShort(cur), wx, wy + waveH + 28);
     ctx.textAlign = "right";
@@ -409,16 +574,32 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   }
 
   drawTransportControls(ctx, CANVAS_W / 2, 1396 + state.layoutOff("controls").y, 58, primaryColor, 188);
-  drawFooterBrand(ctx, state, { allowPills: true, color: "rgba(255,255,255,0.45)", y: 1532 });
+  drawFooterBrand(ctx, state, { allowPills: true, color: "rgba(255,255,255,0.48)", y: 1532 });
 }
 
 // ---------------------------------------------------------------------------
-// 2. Waveform gigante (vvault-02)
+// 2. Waveform gigante (vvault-02) — con brillo luminoso en el cabezal
 // ---------------------------------------------------------------------------
 function drawVvault02(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const bg = state.customBg || "#0A0A0C";
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // Profundidad ambiental muy sutil detrás de la onda gigante
+  if (!state.customBg) {
+    const amb = ctx.createRadialGradient(
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.5,
+      60,
+      CANVAS_W * 0.5,
+      CANVAS_H * 0.5,
+      780
+    );
+    amb.addColorStop(0, `rgba(${state.palette.glowRgb}, 0.08)`);
+    amb.addColorStop(1, "rgba(10, 10, 12, 0)");
+    ctx.fillStyle = amb;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  }
 
   const progress = getClipProgress(state);
   const padX = 72;
@@ -439,6 +620,12 @@ function drawVvault02(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
       bars: 220,
       minRatio: 0.06,
       fadeRightToBg: bg,
+      playheadGlow: {
+        rgb: state.palette.glowRgb,
+        radiusX: 118,
+        verticalDepth: true,
+        ambientStrength: 0.24,
+      },
     }
   );
 
@@ -492,7 +679,17 @@ function drawVvault04(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     progress,
     state.palette.accent,
     state.palette.accentDim,
-    { bars: 200, minRatio: 0.08, fadeRightToBg: bg }
+    {
+      bars: 200,
+      minRatio: 0.08,
+      fadeRightToBg: bg,
+      playheadGlow: {
+        rgb: state.palette.glowRgb,
+        radiusX: 98,
+        verticalDepth: true,
+        ambientStrength: 0.22,
+      },
+    }
   );
 
   drawFooterBrand(ctx, state, {
@@ -563,7 +760,7 @@ function drawVvault08(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
 }
 
 // ---------------------------------------------------------------------------
-// 9. Blob / campo estéreo (vvault-09) — reactivo real a PCM L/R + envolvente
+// 5. Blob / campo estéreo (vvault-09) — reactivo real a PCM L/R + envolvente
 // ---------------------------------------------------------------------------
 function drawVvault09(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const bg = state.customBg || "#0A0A0C";
@@ -622,7 +819,6 @@ function drawVvault09(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   for (let i = 0; i <= slices; i++) {
     const t = i / slices; // 0 = base, 1 = punta
     const y = baseY - 12 - t * flameH;
-    // Silueta tipo pluma/llama: estrecha en la base, ancha en el cuerpo, afilada en la punta
     const shape = Math.sin(Math.pow(t, 0.72) * Math.PI);
     const tdIdx = Math.min(td.length - 1, Math.floor(t * (td.length - 1)));
     const sIdx = sL && sR ? Math.min(sL.length - 1, Math.floor(t * (sL.length - 1))) : 0;
@@ -658,13 +854,11 @@ function drawVvault09(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     ctx.closePath();
   };
 
-  // Halo exterior suave
   ctx.save();
   traceFlame(1.22);
   ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.16)`;
   ctx.fill();
 
-  // Cuerpo principal sólido + degradado vertical
   traceFlame(1.0);
   const flameGrad = ctx.createLinearGradient(0, baseY - flameH, 0, baseY);
   flameGrad.addColorStop(0, state.palette.accent);
@@ -685,14 +879,27 @@ function drawVvault09(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   });
 }
 
-// Suavizado temporal tipo analizador de estudio (ataque fluido + caída sedosa, sin jitter)
-const SPECTRUM_PTS = 44;
+// Analizador espectral de estudio: 64 bandas logarítmicas (40 Hz .. 14 kHz) desde FFT-2048
+const SPECTRUM_PTS = 64;
+const SPEC_MIN_HZ = 40;
+const SPEC_MAX_HZ = 14000;
+const SPEC_LOG_SPAN = Math.log(SPEC_MAX_HZ / SPEC_MIN_HZ);
+const FREQ_GUIDES: { hz: number; label: string }[] = [
+  { hz: 50, label: "50" },
+  { hz: 100, label: "100" },
+  { hz: 200, label: "200" },
+  { hz: 500, label: "500" },
+  { hz: 1000, label: "1k" },
+  { hz: 2000, label: "2k" },
+  { hz: 5000, label: "5k" },
+  { hz: 10000, label: "10k" },
+];
 const smoothSpectrum = new Float32Array(SPECTRUM_PTS);
 const spatialSpectrum = new Float32Array(SPECTRUM_PTS);
 let lastSpecTime = -1;
 
 // ---------------------------------------------------------------------------
-// 6. Espectro (vvault-10) — FFT logarítmico PCM suavizado
+// 6. Espectro (vvault-10) — FFT-2048 de alta resolución (64 bandas log exactas)
 // ---------------------------------------------------------------------------
 function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const bg = state.customBg || "#0A0A0C";
@@ -702,40 +909,66 @@ function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const x0 = 64;
   const w = CANVAS_W - 128;
   const baseY = 1350 + state.layoutOff("wave").y;
-  const maxH = 520 * Math.max(0.5, Math.min(1.5, state.intensity));
+  const maxH = 540 * Math.max(0.5, Math.min(1.5, state.intensity));
+
+  const hiRes = state.spectrumBands;
+  let hasHiRes = false;
+  if (hiRes && hiRes.length >= SPECTRUM_PTS) {
+    let sum = 0;
+    for (let i = 0; i < SPECTRUM_PTS; i++) sum += hiRes[i];
+    hasHiRes = sum > 0.25;
+  }
+
   const bins = state.bins;
+  let hasFallbackFft = false;
+  if (!hasHiRes) {
+    let sumBins = 0;
+    for (let i = 0; i < bins.length; i++) sumBins += bins[i];
+    hasFallbackFft = sumBins > 32;
+  }
 
-  let sumBins = 0;
-  for (let i = 0; i < bins.length; i++) sumBins += bins[i];
-  const hasLiveFft = sumBins > 32;
+  // Guías verticales muy sutiles en las frecuencias reales (50..10k Hz)
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.045)";
+  ctx.lineWidth = 1.5;
+  for (const g of FREQ_GUIDES) {
+    const gx = x0 + (Math.log(g.hz / SPEC_MIN_HZ) / SPEC_LOG_SPAN) * w;
+    ctx.beginPath();
+    ctx.moveTo(gx, baseY - maxH * 0.96);
+    ctx.lineTo(gx, baseY);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.beginPath();
+  ctx.moveTo(x0, baseY);
+  ctx.lineTo(x0 + w, baseY);
+  ctx.stroke();
+  ctx.restore();
 
-  // Reiniciar estado suavizado si el tiempo retrocede o hay salto grande (p.ej. inicio de export)
   const dt = state.elapsedSec - lastSpecTime;
   const resetSmooth = lastSpecTime < 0 || dt < -0.02 || dt > 0.35;
   lastSpecTime = state.elapsedSec;
 
-  // Paso 1: muestreo logarítmico suave + ataque/caída exponencial (evita saltos nerviosos)
-  const attack = state.isExport ? 0.24 : 0.16;
-  const release = state.isExport ? 0.10 : 0.065;
+  const attack = state.isExport ? 0.36 : 0.28;
+  const release = state.isExport ? 0.13 : 0.095;
 
   for (let i = 0; i < SPECTRUM_PTS; i++) {
     const t = i / (SPECTRUM_PTS - 1);
     let target = 0;
-    if (hasLiveFft) {
-      // Mapeo logarítmico ~50Hz..10kHz sobre bins [1..92]
+    if (hasHiRes && hiRes) {
+      target = Math.max(0, Math.min(1, hiRes[i]));
+    } else if (hasFallbackFft) {
       const binF = Math.pow(92, t);
       const b0 = Math.max(1, Math.min(bins.length - 1, Math.floor(binF)));
       const b1 = Math.min(bins.length - 1, b0 + 1);
       const frac = binF - Math.floor(binF);
-      const raw = (bins[b0] * (1 - frac) + bins[b1] * frac) / 255;
-      // Compresión musical suave y realce ligero en medios/agudos
-      const tilt = 0.84 + t * 0.28;
-      target = Math.min(1, Math.pow(Math.max(0, raw * tilt), 0.92));
+      target = Math.min(1, (bins[b0] * (1 - frac) + bins[b1] * frac) / 255);
     } else {
       target =
-        0.16 +
-        0.20 * Math.abs(Math.sin(t * 7.5 + state.elapsedSec * 0.9)) +
-        0.10 * Math.abs(Math.cos(t * 15 - state.elapsedSec * 0.6));
+        0.14 +
+        0.24 * Math.exp(-Math.pow((t - 0.12) * 8, 2)) +
+        0.18 * Math.abs(Math.sin(t * 11 + state.elapsedSec * 0.9)) +
+        0.09 * Math.abs(Math.cos(t * 23 - state.elapsedSec * 0.6));
     }
 
     if (resetSmooth) {
@@ -747,25 +980,32 @@ function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     }
   }
 
-  // Paso 2: suavizado espacial gaussiano de 5 puntos (curva orgánica continua)
+  // Suavizado espacial quirúrgico de 3 puntos (conserva picos individuales de 808/bombo/caja/voz/platos)
   for (let i = 0; i < SPECTRUM_PTS; i++) {
-    const vM2 = smoothSpectrum[Math.max(0, i - 2)];
     const vM1 = smoothSpectrum[Math.max(0, i - 1)];
     const v0 = smoothSpectrum[i];
     const vP1 = smoothSpectrum[Math.min(SPECTRUM_PTS - 1, i + 1)];
-    const vP2 = smoothSpectrum[Math.min(SPECTRUM_PTS - 1, i + 2)];
-    spatialSpectrum[i] = vM2 * 0.08 + vM1 * 0.22 + v0 * 0.4 + vP1 * 0.22 + vP2 * 0.08;
+    spatialSpectrum[i] = vM1 * 0.15 + v0 * 0.70 + vP1 * 0.15;
   }
 
   const coords: [number, number][] = [];
   for (let i = 0; i < SPECTRUM_PTS; i++) {
     const t = i / (SPECTRUM_PTS - 1);
     const px = x0 + t * w;
-    const py = baseY - Math.max(14, Math.min(maxH, spatialSpectrum[i] * maxH));
+    const py = baseY - Math.max(10, Math.min(maxH, spatialSpectrum[i] * maxH));
     coords.push([px, py]);
   }
 
-  // Curva suave con relleno degradado oscuro hacia abajo
+  const traceCurve = () => {
+    ctx.moveTo(coords[0][0], coords[0][1]);
+    for (let i = 0; i < coords.length - 1; i++) {
+      const xc = (coords[i][0] + coords[i + 1][0]) / 2;
+      const yc = (coords[i][1] + coords[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(coords[i][0], coords[i][1], xc, yc);
+    }
+    ctx.lineTo(coords[coords.length - 1][0], coords[coords.length - 1][1]);
+  };
+
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(x0, baseY);
@@ -780,39 +1020,42 @@ function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   ctx.closePath();
 
   const fillGrad = ctx.createLinearGradient(0, baseY - maxH, 0, baseY);
-  fillGrad.addColorStop(0, `rgba(${state.palette.glowRgb}, 0.42)`);
-  fillGrad.addColorStop(0.65, `rgba(${state.palette.glowRgb}, 0.14)`);
+  fillGrad.addColorStop(0, `rgba(${state.palette.glowRgb}, 0.50)`);
+  fillGrad.addColorStop(0.55, `rgba(${state.palette.glowRgb}, 0.18)`);
   fillGrad.addColorStop(1, "rgba(10, 10, 12, 0)");
   ctx.fillStyle = fillGrad;
   ctx.fill();
 
-  // Trazo superior nítido en acento
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
   ctx.beginPath();
-  ctx.moveTo(coords[0][0], coords[0][1]);
-  for (let i = 0; i < coords.length - 1; i++) {
-    const xc = (coords[i][0] + coords[i + 1][0]) / 2;
-    const yc = (coords[i][1] + coords[i + 1][1]) / 2;
-    ctx.quadraticCurveTo(coords[i][0], coords[i][1], xc, yc);
-  }
-  ctx.lineTo(coords[coords.length - 1][0], coords[coords.length - 1][1]);
-  ctx.strokeStyle = state.palette.accent;
-  ctx.lineWidth = 3.5 * state.strokeScale;
+  traceCurve();
+  ctx.strokeStyle = `rgba(${state.palette.glowRgb}, 0.30)`;
+  ctx.lineWidth = 10 * state.strokeScale;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
   ctx.stroke();
   ctx.restore();
 
-  // Etiquetas de frecuencia (zona segura)
-  const freqLabels = ["50", "100", "200", "500", "1k", "2k", "5k", "10k"];
-  ctx.save();
-  ctx.font = `500 20px ${state.monoFont}`;
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.52)`;
-  ctx.textAlign = "center";
-  freqLabels.forEach((lbl, idx) => {
-    const fx = x0 + (idx / (freqLabels.length - 1)) * w;
-    ctx.fillText(lbl, fx, baseY + 38);
-  });
+  ctx.beginPath();
+  traceCurve();
+  ctx.strokeStyle = state.palette.accent;
+  ctx.lineWidth = 3.2 * state.strokeScale;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
   ctx.restore();
 
-  // Pastilla ▶ Play SOLO en preview pausado (NUNCA se pinta al reproducir ni en el MP4)
+  ctx.save();
+  ctx.font = `500 20px ${state.monoFont}`;
+  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.58)`;
+  ctx.textAlign = "center";
+  for (const g of FREQ_GUIDES) {
+    const fx = x0 + (Math.log(g.hz / SPEC_MIN_HZ) / SPEC_LOG_SPAN) * w;
+    ctx.fillText(g.label, fx, baseY + 38);
+  }
+  ctx.restore();
+
   if (state.isPreviewPaused && !state.isExport) {
     const pw = 250;
     const ph = 84;

@@ -11,6 +11,8 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Square,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import {
   AlertBanner,
@@ -40,8 +42,18 @@ import {
   sampleTimeDomainAtTime,
 } from "./audioAnalysis";
 import {
+  MINIMAL_COVER_PRESETS,
+  SOLID_COVER_SWATCHES,
+  buildPresetCoverImage,
+  buildSolidColorCoverImage,
+  type MinimalCoverPreset,
+} from "./coverPresets";
+import {
   ExportAbortError,
+  SPECTRUM_BANDS,
+  SPECTRUM_FFT_N,
   computeFftBinsAtTime,
+  computeHighResSpectrumAtTime,
   exportAlwaysMp4,
   type StereoFrameWindow,
 } from "./mp4Exporter";
@@ -148,11 +160,7 @@ export default function VisualsApp() {
   const [startOffset, setStartOffset] = useState(0);
   const [clipDuration, setClipDuration] = useState<ClipDuration>(30);
   const [exportFps, setExportFps] = useState<ExportFps>(30);
-  const [exportQuality, setExportQuality] = useState<ExportQuality>(() =>
-    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches
-      ? "fast"
-      : "high"
-  );
+  const [exportQuality, setExportQuality] = useState<ExportQuality>("high");
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
   const [customArtist, setCustomArtist] = useState("");
@@ -160,7 +168,10 @@ export default function VisualsApp() {
   const [handle, setHandle] = useState("@808monchi");
   const [template, setTemplate] = useState<TemplateId>(DEFAULT_TEMPLATE_ID);
   const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
+  const [desktopCoverMenuOpen, setDesktopCoverMenuOpen] = useState(false);
   const [coverImg, setCoverImg] = useState<HTMLImageElement | null>(null);
+  const [activeCoverId, setActiveCoverId] = useState<string | null>(null);
+  const [presetCoverUrl, setPresetCoverUrl] = useState<string | null>(null);
   const [basePalette, setBasePalette] = useState<CoverPalette>(NEUTRAL_PALETTE);
 
   // Opciones de personalización
@@ -354,6 +365,9 @@ export default function VisualsApp() {
   const decodedMonoPcmRef = useRef<Float32Array | null>(null);
   const fftReRef = useRef<Float32Array>(new Float32Array(256));
   const fftImRef = useRef<Float32Array>(new Float32Array(256));
+  const specReRef = useRef<Float32Array>(new Float32Array(SPECTRUM_FFT_N));
+  const specImRef = useRef<Float32Array>(new Float32Array(SPECTRUM_FFT_N));
+  const liveSpectrumRef = useRef<Float32Array>(new Float32Array(SPECTRUM_BANDS));
   const liveBinsRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(128));
   const liveTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
   const idleTdRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
@@ -373,7 +387,9 @@ export default function VisualsApp() {
       customBins?: Uint8Array,
       customTimeDomain?: Float32Array,
       customStereo?: StereoFrameWindow,
-      isExportFrame?: boolean
+      isExportFrame?: boolean,
+      targetCanvas?: HTMLCanvasElement,
+      customSpectrum?: Float32Array
     ) => void
   >(() => {});
   const startOffsetRef = useRef(startOffset);
@@ -485,6 +501,7 @@ export default function VisualsApp() {
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(imgUrl);
+      setActiveCoverId("upload");
       applyLoadedCover(img, cacheKey);
     };
     img.onerror = () => URL.revokeObjectURL(imgUrl);
@@ -500,6 +517,7 @@ export default function VisualsApp() {
       const img = new Image();
       img.onload = () => {
         URL.revokeObjectURL(objUrl);
+        setActiveCoverId("project");
         applyLoadedCover(img, coverUrl);
       };
       img.onerror = () => URL.revokeObjectURL(objUrl);
@@ -508,10 +526,36 @@ export default function VisualsApp() {
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
+        setActiveCoverId("project");
         applyLoadedCover(img, coverUrl);
       };
       img.src = coverUrl;
     }
+  }, []);
+
+  const handleSelectPresetCover = useCallback((preset: MinimalCoverPreset) => {
+    void buildPresetCoverImage(preset)
+      .then((img) => {
+        setActiveCoverId(`preset:${preset.id}`);
+        applyLoadedCover(img, `preset:${preset.id}`);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const handleSelectSolidCover = useCallback((hex: string) => {
+    const cleanHex = hex.toUpperCase();
+    void buildSolidColorCoverImage(cleanHex)
+      .then((img) => {
+        setActiveCoverId(`solid:${cleanHex}`);
+        applyLoadedCover(img, `solid:${cleanHex}`);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const handleClearCover = useCallback(() => {
+    setCoverImg(null);
+    setActiveCoverId(null);
+    setBasePalette(NEUTRAL_PALETTE);
   }, []);
 
   const loadBeatPreset = useCallback(
@@ -523,6 +567,7 @@ export default function VisualsApp() {
       setPresetCollaborators(preset.collaboratorsInstagram ?? []);
       setPresetBpm(preset.bpm ?? null);
       setPresetKey(preset.musicalKey ?? null);
+      setPresetCoverUrl(preset.coverUrl ?? null);
       try {
         const res = await fetch(preset.audioUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -658,8 +703,14 @@ export default function VisualsApp() {
 
   const selectedBeatProject = beatProjects.find((p) => p.id === selectedProjectId);
   const selectedBeatTrack = projectTracks.find((t) => t.id === selectedTrackId);
+  const projectCoverUrl = selectedBeatProject?.cover_url || presetCoverUrl || null;
   const beatBpm = selectedBeatTrack?.bpm ?? presetBpm ?? null;
   const beatKey = selectedBeatTrack?.musical_key ?? presetKey ?? null;
+
+  const handleUseProjectCover = useCallback(() => {
+    if (!projectCoverUrl) return;
+    void loadRemoteCover(projectCoverUrl);
+  }, [loadRemoteCover, projectCoverUrl]);
 
   const signatureHandle = normalizeInstagramHandle(handle);
   const effectiveAuthorInstagram =
@@ -722,7 +773,8 @@ export default function VisualsApp() {
       customBins?: Uint8Array,
       customTimeDomain?: Float32Array,
       customStereo?: StereoFrameWindow,
-      isExportFrame = false
+      isExportFrame = false,
+      customSpectrum?: Float32Array
     ) => {
       const absSec = startOffset + Math.max(0, timeSec);
       const decoded = decodedAudioRef.current;
@@ -742,7 +794,7 @@ export default function VisualsApp() {
         timeSamples = idle;
       }
 
-      // FFT compartida (computeFftBinsAtTime) para que preview y export coincidan
+      // FFT-256 compartida + analizador espectral FFT-2048 (64 bandas log 40Hz..14kHz)
       let bins: Uint8Array;
       if (customBins) {
         bins = customBins;
@@ -757,6 +809,18 @@ export default function VisualsApp() {
         );
       } else {
         bins = liveBinsRef.current;
+      }
+
+      let spectrumBands: Float32Array | undefined = customSpectrum;
+      if (!spectrumBands && tpl.needsFft && decoded && monoPcm) {
+        spectrumBands = computeHighResSpectrumAtTime(
+          monoPcm,
+          decoded.sampleRate,
+          absSec,
+          specReRef.current,
+          specImRef.current,
+          liveSpectrumRef.current
+        );
       }
 
       // Ventana estéreo L/R para campo estéreo (vvault-09)
@@ -809,6 +873,7 @@ export default function VisualsApp() {
         strokeScale,
         clipWavePeaks,
         bins,
+        spectrumBands,
         timeDomain: timeSamples,
         stereoLeft,
         stereoRight,
@@ -862,7 +927,8 @@ export default function VisualsApp() {
       customTimeDomain?: Float32Array,
       customStereo?: StereoFrameWindow,
       isExportFrame = false,
-      targetCanvas?: HTMLCanvasElement
+      targetCanvas?: HTMLCanvasElement,
+      customSpectrum?: Float32Array
     ) => {
       const canvas = targetCanvas ?? canvasRef.current;
       if (!canvas) return;
@@ -887,7 +953,8 @@ export default function VisualsApp() {
         customBins,
         customTimeDomain,
         customStereo,
-        isExportFrame
+        isExportFrame,
+        customSpectrum
       );
       ctx.restore();
     },
@@ -1075,23 +1142,21 @@ export default function VisualsApp() {
       const exportCanvas = document.createElement("canvas");
       exportCanvas.width = size.w;
       exportCanvas.height = size.h;
+      // Bitrates HD para degradados limpios, halos Apple Music y texto sin artefactos
       const videoBitrate =
         exportQuality === "fast"
           ? exportFps === 60
-            ? 2_600_000
-            : 1_900_000
+            ? 7_500_000
+            : 5_500_000
           : exportFps === 60
-            ? needsFft
-              ? 5_200_000
-              : 4_000_000
-            : needsFft
-              ? 3_400_000
-              : 2_600_000;
+            ? 12_000_000
+            : 8_500_000;
 
       const { blob, engine, audio, attempts } = await exportAlwaysMp4(
         {
           canvas: exportCanvas,
           audioFile,
+          predecodedAudioBuffer: decodedAudioRef.current,
           startOffset,
           clipDuration,
           fps: exportFps,
@@ -1099,8 +1164,16 @@ export default function VisualsApp() {
           needsFft,
           needsStereo: tpl.needsStereo,
           signal: controller.signal,
-          renderFrame: (elapsed, customBins, customTimeDomain, customStereo) =>
-            drawFrame(elapsed, customBins, customTimeDomain, customStereo, true, exportCanvas),
+          renderFrame: (elapsed, customBins, customTimeDomain, customStereo, customSpectrum) =>
+            drawFrame(
+              elapsed,
+              customBins,
+              customTimeDomain,
+              customStereo,
+              true,
+              exportCanvas,
+              customSpectrum
+            ),
           onProgress: (pct, stage) => {
             exportProgressRef.current = pct;
             exportSamplesRef.current.push({ t: performance.now(), pct });
@@ -1514,7 +1587,13 @@ export default function VisualsApp() {
             beatSourceError={beatSourceError}
             onLoadBeatPreset={(preset) => void loadBeatPreset(preset)}
             coverImg={coverImg}
+            activeCoverId={activeCoverId}
+            projectCoverUrl={projectCoverUrl}
             activePalette={activePalette}
+            onSelectPresetCover={handleSelectPresetCover}
+            onSelectSolidCover={handleSelectSolidCover}
+            onUseProjectCover={handleUseProjectCover}
+            onClearCover={handleClearCover}
             title={title}
             onChangeTitle={setTitle}
             artistName={customArtist}
@@ -1633,9 +1712,11 @@ export default function VisualsApp() {
                     </div>
                   </label>
 
-                  <label
-                    htmlFor="visuals-cover-input"
-                    className="oled-well flex cursor-pointer items-center gap-3 rounded-[16px] p-3.5 transition-colors hover:border-[var(--border-strong)]"
+                  <button
+                    type="button"
+                    onClick={() => setDesktopCoverMenuOpen((v) => !v)}
+                    aria-expanded={desktopCoverMenuOpen}
+                    className="oled-well flex cursor-pointer items-center gap-3 rounded-[16px] p-3.5 text-left transition-colors hover:border-[var(--border-strong)]"
                   >
                     <span
                       className="studio-control flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
@@ -1645,20 +1726,124 @@ export default function VisualsApp() {
                     >
                       <ImageIcon className="h-4 w-4" />
                     </span>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-[var(--text-primary)]">
-                        {coverImg ? `Portada (${activePalette.accent})` : "Portada cuadrada (opcional)"}
+                        {coverImg ? `Portada (${activePalette.accent})` : "Portada · elegir o subir"}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
                         {coverImg
                           ? activePalette.mode === "monochrome"
-                            ? "Paleta neutra automática"
-                            : `OKLCH · contraste ${activePalette.contrastOnDark}:1`
-                          : "PNG, JPG o WebP"}
+                            ? "Paleta neutra · clic para cambiar"
+                            : `OKLCH ${activePalette.contrastOnDark}:1 · clic para cambiar`
+                          : "Foto, proyecto, presets o color"}
                       </p>
                     </div>
-                  </label>
+                  </button>
                 </div>
+
+                {desktopCoverMenuOpen && (
+                  <div className="mt-3 space-y-3 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          htmlFor="visuals-cover-input"
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-black transition-opacity hover:opacity-90"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          Subir foto
+                        </label>
+                        {projectCoverUrl && (
+                          <button
+                            type="button"
+                            onClick={handleUseProjectCover}
+                            className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                              activeCoverId === "project"
+                                ? "border-[var(--accent)] bg-[var(--accent)]/12 text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            <img
+                              src={projectCoverUrl}
+                              alt=""
+                              className="h-4 w-4 rounded-sm object-cover"
+                            />
+                            Portada del proyecto
+                          </button>
+                        )}
+                      </div>
+                      {coverImg && (
+                        <button
+                          type="button"
+                          onClick={handleClearCover}
+                          className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-subtle)] px-2.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Quitar
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <span className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
+                        Portadas MonchiBeats
+                      </span>
+                      <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+                        {MINIMAL_COVER_PRESETS.map((preset) => {
+                          const selected = activeCoverId === `preset:${preset.id}`;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleSelectPresetCover(preset)}
+                              className={`flex flex-col items-center gap-1 rounded-xl p-1 transition-all ${
+                                selected
+                                  ? "bg-white/10 ring-2 ring-white"
+                                  : "hover:bg-white/5"
+                              }`}
+                            >
+                              <span
+                                className="aspect-square w-full rounded-lg border border-white/10"
+                                style={{ background: preset.previewBg }}
+                              />
+                              <span className="w-full truncate text-center text-[10px] text-[var(--text-secondary)]">
+                                {preset.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Color plano:
+                      </span>
+                      {SOLID_COVER_SWATCHES.map((sw) => {
+                        const selected = activeCoverId === `solid:${sw.hex.toUpperCase()}`;
+                        return (
+                          <button
+                            key={sw.id}
+                            type="button"
+                            title={sw.label}
+                            aria-label={`Portada color ${sw.label}`}
+                            onClick={() => handleSelectSolidCover(sw.hex)}
+                            style={{ backgroundColor: sw.hex }}
+                            className={`h-6 w-6 rounded-full border-2 transition-transform hover:scale-110 ${
+                              selected ? "scale-110 border-white" : "border-white/25"
+                            }`}
+                          />
+                        );
+                      })}
+                      <input
+                        type="color"
+                        aria-label="Portada de color personalizado"
+                        value={activePalette.accent}
+                        onChange={(e) => handleSelectSolidCover(e.target.value)}
+                        className="h-6 w-7 cursor-pointer rounded border border-[var(--border-subtle)] bg-transparent p-0"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {beatProjects.length > 0 && (
                   <div className="mt-3 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3">

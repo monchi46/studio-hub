@@ -9,6 +9,8 @@ import {
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Trash2,
+  Upload,
   Volume2,
   VolumeX,
   X,
@@ -16,6 +18,11 @@ import {
 import { INSTAGRAM_GLYPH_DATA_URI } from "../../lib/instagramGlyph";
 import { getBeatVersionDownloadUrl } from "../../lib/api";
 import type { BeatProject, BeatTrack } from "../../lib/types";
+import {
+  MINIMAL_COVER_PRESETS,
+  SOLID_COVER_SWATCHES,
+  type MinimalCoverPreset,
+} from "./coverPresets";
 import type { CoverPalette } from "./palette";
 import {
   CANVAS_H,
@@ -92,7 +99,13 @@ export interface NewVisualScreenProps {
 
   // Cover & palette
   coverImg: HTMLImageElement | null;
+  activeCoverId: string | null;
+  projectCoverUrl: string | null;
   activePalette: CoverPalette;
+  onSelectPresetCover: (preset: MinimalCoverPreset) => void;
+  onSelectSolidCover: (hex: string) => void;
+  onUseProjectCover: () => void;
+  onClearCover: () => void;
 
   // Personalization
   title: string;
@@ -292,7 +305,13 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     beatSourceError,
     onLoadBeatPreset,
     coverImg,
+    activeCoverId,
+    projectCoverUrl,
     activePalette,
+    onSelectPresetCover,
+    onSelectSolidCover,
+    onUseProjectCover,
+    onClearCover,
     title,
     onChangeTitle,
     artistName,
@@ -341,7 +360,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     onDownloadExportedMp4,
   } = props;
 
-  const [activeSheet, setActiveSheet] = useState<null | "beat" | "customize">(null);
+  const [activeSheet, setActiveSheet] = useState<null | "beat" | "cover" | "customize">(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
   const scrollTimerRef = useRef<number | null>(null);
@@ -788,9 +807,10 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
             <span className="truncate">{audioFile ? title : "Beat"}</span>
           </button>
 
-          <label
-            htmlFor="visuals-cover-input"
-            className="flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#1C1C1E] px-3.5 text-xs font-semibold text-white/90 active:bg-white/15"
+          <button
+            type="button"
+            onClick={() => setActiveSheet("cover")}
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1C1C1E] px-3.5 text-xs font-semibold text-white/90 active:bg-white/15"
           >
             {coverImg ? (
               <span
@@ -801,7 +821,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/70" />
             )}
             <span className="whitespace-nowrap">Portada</span>
-          </label>
+          </button>
 
           <button
             type="button"
@@ -944,6 +964,155 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                 <Music className="h-4 w-4" />
                 {audioFile ? `Cambiar archivo (${audioFile.name})` : "Subir audio externo (MP3, WAV, FLAC)"}
               </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Minimenú de portada: galería, portada del proyecto, presets MonchiBeats y color plano */}
+      {activeSheet === "cover" && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/45"
+          onClick={() => setActiveSheet(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[60dvh] w-full overflow-y-auto rounded-t-3xl border-t border-white/10 bg-[#141416] px-4 pt-3 pb-[max(20px,env(safe-area-inset-bottom,0px))]"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+            <div className="flex items-center justify-between pb-3">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-sm font-semibold text-white">Portada</h2>
+                {coverImg && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/8 px-2.5 py-0.5 font-mono text-[10px] text-white/70">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-white/30"
+                      style={{ backgroundColor: activePalette.accent }}
+                    />
+                    {activePalette.accent}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {coverImg && (
+                  <button
+                    type="button"
+                    onClick={onClearCover}
+                    aria-label="Quitar portada"
+                    className="flex h-9 items-center gap-1 rounded-full bg-white/10 px-3 text-xs font-medium text-white/75 active:bg-white/20"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Quitar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet(null)}
+                  aria-label="Cerrar selector de portada"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/80"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {/* Subir desde galería + Portada del proyecto de Beats */}
+              <div className="flex flex-wrap gap-2">
+                <label
+                  htmlFor="visuals-cover-input"
+                  onClick={() => setActiveSheet(null)}
+                  className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-white px-3.5 text-xs font-semibold text-black active:scale-[0.99]"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>Subir foto de galería</span>
+                </label>
+
+                {projectCoverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUseProjectCover();
+                      setActiveSheet(null);
+                    }}
+                    className={`flex min-h-11 items-center gap-2 rounded-2xl border px-3 text-xs font-semibold transition-colors ${
+                      activeCoverId === "project"
+                        ? "border-white bg-white/15 text-white"
+                        : "border-white/15 bg-[#1C1C1E] text-white/85 active:bg-white/15"
+                    }`}
+                  >
+                    <img
+                      src={projectCoverUrl}
+                      alt=""
+                      className="h-6 w-6 rounded-md object-cover"
+                    />
+                    <span>Del proyecto</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Portadas minimalistas integradas de MonchiBeats (cero gatos) */}
+              <div>
+                <span className="mb-2 block text-xs font-medium text-white/60">
+                  Portadas MonchiBeats
+                </span>
+                <div className="grid grid-cols-4 gap-2">
+                  {MINIMAL_COVER_PRESETS.map((preset) => {
+                    const selected = activeCoverId === `preset:${preset.id}`;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onSelectPresetCover(preset)}
+                        className={`group flex flex-col items-center gap-1 rounded-2xl p-1 transition-all ${
+                          selected ? "bg-white/12 ring-2 ring-white" : "bg-[#1C1C1E]/70 active:scale-95"
+                        }`}
+                      >
+                        <span
+                          className="aspect-square w-full rounded-xl border border-white/10 shadow-inner"
+                          style={{ background: preset.previewBg }}
+                        />
+                        <span className="w-full truncate text-center text-[10px] font-medium text-white/80">
+                          {preset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Color plano + selector libre (en una sola fila en móvil) */}
+              <div>
+                <span className="mb-2 block text-xs font-medium text-white/60">
+                  Color plano
+                </span>
+                <div className="flex items-center justify-between gap-1.5">
+                  {SOLID_COVER_SWATCHES.map((sw) => {
+                    const selected = activeCoverId === `solid:${sw.hex.toUpperCase()}`;
+                    return (
+                      <button
+                        key={sw.id}
+                        type="button"
+                        aria-label={`Portada color ${sw.label}`}
+                        onClick={() => onSelectSolidCover(sw.hex)}
+                        style={{ backgroundColor: sw.hex }}
+                        className={`h-8 w-8 shrink-0 rounded-full border-2 transition-transform active:scale-90 ${
+                          selected ? "scale-105 border-white" : "border-white/25"
+                        }`}
+                      />
+                    );
+                  })}
+                  <label className="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-white/25 bg-white/10">
+                    <input
+                      type="color"
+                      aria-label="Portada de color personalizado"
+                      value={activePalette.accent}
+                      onChange={(e) => onSelectSolidCover(e.target.value)}
+                      className="h-11 w-11 cursor-pointer border-0 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
         </div>

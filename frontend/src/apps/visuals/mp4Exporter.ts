@@ -14,6 +14,7 @@ export interface StereoFrameWindow {
 export interface ExportMp4Options {
   canvas: HTMLCanvasElement;
   audioFile: File;
+  predecodedAudioBuffer?: AudioBuffer | null;
   startOffset: number;
   clipDuration: number;
   fps?: 30 | 60;
@@ -25,7 +26,8 @@ export interface ExportMp4Options {
     elapsedSec: number,
     customBins?: Uint8Array,
     customTimeDomain?: Float32Array,
-    customStereo?: StereoFrameWindow
+    customStereo?: StereoFrameWindow,
+    customSpectrum?: Float32Array
   ) => void | Promise<void>;
   onProgress: (percent: number, stage: string) => void;
 }
@@ -540,28 +542,33 @@ for (let i = 0; i < FFT_N; i++) {
   HANN_WINDOW[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (FFT_N - 1)));
 }
 
-/**
- * Calcula un espectro de 128 bins (0..255) mediante FFT Radix-2 reutilizando buffers
- * preasignados (cero asignaciones por fotograma).
- */
-export function computeFftBinsAtTime(
-  monoPcm: Float32Array,
-  sampleRate: number,
-  timeSec: number,
-  re: Float32Array,
-  im: Float32Array,
-  binsOut: Uint8Array
-): Uint8Array {
-  const N = FFT_N;
-  const centerIdx = Math.floor(timeSec * sampleRate);
-  const startIdx = Math.max(0, Math.min(monoPcm.length - N, centerIdx - (N >> 1)));
+export const SPECTRUM_FFT_N = 2048;
+export const SPECTRUM_BANDS = 64;
+const HANN_2048 = new Float32Array(SPECTRUM_FFT_N);
+for (let i = 0; i < SPECTRUM_FFT_N; i++) {
+  HANN_2048[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (SPECTRUM_FFT_N - 1)));
+}
 
-  for (let i = 0; i < N; i++) {
-    re[i] = (monoPcm[startIdx + i] || 0) * HANN_WINDOW[i];
-    im[i] = 0;
+let cachedFfmpegBlobUrls: Promise<{ coreURL: string; wasmURL: string }> | null = null;
+async function getCachedFfmpegUrls(): Promise<{ coreURL: string; wasmURL: string }> {
+  if (!cachedFfmpegBlobUrls) {
+    cachedFfmpegBlobUrls = (async () => {
+      const { toBlobURL } = await import("@ffmpeg/util");
+      const [coreURL, wasmURL] = await Promise.all([
+        toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
+        toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
+      ]);
+      return { coreURL, wasmURL };
+    })().catch((err) => {
+      cachedFfmpegBlobUrls = null;
+      throw err;
+    });
   }
+  return cachedFfmpegBlobUrls;
+}
 
-  // Bit-reversal permutation
+/** FFT Cooley-Tukey Radix-2 in-place (cero asignaciones por fotograma). */
+function runRadix2Fft(re: Float32Array, im: Float32Array, N: number) {
   let j = 0;
   for (let i = 0; i < N; i++) {
     if (i < j) {
@@ -577,7 +584,6 @@ export function computeFftBinsAtTime(
     j += m;
   }
 
-  // Cooley-Tukey Radix-2 FFT
   for (let len = 2; len <= N; len <<= 1) {
     const half = len >> 1;
     const ang = (-2 * Math.PI) / len;
@@ -601,6 +607,30 @@ export function computeFftBinsAtTime(
       }
     }
   }
+}
+
+/**
+ * Calcula un espectro de 128 bins (0..255) mediante FFT Radix-2 reutilizando buffers
+ * preasignados (cero asignaciones por fotograma).
+ */
+export function computeFftBinsAtTime(
+  monoPcm: Float32Array,
+  sampleRate: number,
+  timeSec: number,
+  re: Float32Array,
+  im: Float32Array,
+  binsOut: Uint8Array
+): Uint8Array {
+  const N = FFT_N;
+  const centerIdx = Math.floor(timeSec * sampleRate);
+  const startIdx = Math.max(0, Math.min(monoPcm.length - N, centerIdx - (N >> 1)));
+
+  for (let i = 0; i < N; i++) {
+    re[i] = (monoPcm[startIdx + i] || 0) * HANN_WINDOW[i];
+    im[i] = 0;
+  }
+
+  runRadix2Fft(re, im, N);
 
   for (let i = 0; i < N >> 1; i++) {
     const mag = Math.hypot(re[i], im[i]) / (N * 0.25);
@@ -611,6 +641,77 @@ export function computeFftBinsAtTime(
   return binsOut;
 }
 
+/**
+ * Analizador espectral de alta resolución (2048 muestras -> ~21.5 Hz/bin a 44.1 kHz)
+ * con 64 bandas logarítmicas reales entre 40 Hz y 14 kHz (subgraves 808, bombo,
+ * caja, voces y platos separados con precisión de estudio).
+ */
+export function computeHighResSpectrumAtTime(
+  monoPcm: Float32Array,
+  sampleRate: number,
+  timeSec: number,
+  re: Float32Array,
+  im: Float32Array,
+  bandsOut: Float32Array
+): Float32Array {
+  const N = SPECTRUM_FFT_N;
+  const centerIdx = Math.floor(timeSec * sampleRate);
+  const startIdx = Math.max(0, Math.min(monoPcm.length - N, centerIdx - (N >> 1)));
+
+  for (let i = 0; i < N; i++) {
+    re[i] = (monoPcm[startIdx + i] || 0) * HANN_2048[i];
+    im[i] = 0;
+  }
+
+  runRadix2Fft(re, im, N);
+
+  const nyqIdx = (N >> 1) - 1;
+  const fMin = 40;
+  const fMax = Math.min(14000, sampleRate * 0.45);
+  const ratio = fMax / fMin;
+  const numBands = bandsOut.length;
+  const scaleInv = 1 / (N * 0.25);
+
+  for (let b = 0; b < numBands; b++) {
+    const t0 = b / numBands;
+    const t1 = (b + 1) / numBands;
+    const fLo = fMin * Math.pow(ratio, t0);
+    const fHi = fMin * Math.pow(ratio, t1);
+    const exactLo = (fLo * N) / sampleRate;
+    const exactHi = (fHi * N) / sampleRate;
+
+    let mag = 0;
+    if (exactHi - exactLo < 1.15) {
+      const midF = (exactLo + exactHi) * 0.5;
+      const idx0 = Math.max(1, Math.min(nyqIdx, Math.floor(midF)));
+      const idx1 = Math.min(nyqIdx, idx0 + 1);
+      const frac = midF - Math.floor(midF);
+      const m0 = Math.hypot(re[idx0], im[idx0]) * scaleInv;
+      const m1 = Math.hypot(re[idx1], im[idx1]) * scaleInv;
+      mag = m0 * (1 - frac) + m1 * frac;
+    } else {
+      const binLo = Math.max(1, Math.min(nyqIdx, Math.floor(exactLo)));
+      const binHi = Math.max(binLo, Math.min(nyqIdx, Math.ceil(exactHi)));
+      let sumSq = 0;
+      let peak = 0;
+      const count = binHi - binLo + 1;
+      for (let k = binLo; k <= binHi; k++) {
+        const mk = Math.hypot(re[k], im[k]) * scaleInv;
+        sumSq += mk * mk;
+        if (mk > peak) peak = mk;
+      }
+      const rms = Math.sqrt(sumSq / count);
+      mag = rms * 0.42 + peak * 0.58;
+    }
+
+    const db = 20 * Math.log10(Math.max(mag, 1e-5));
+    const tiltDb = (b / Math.max(1, numBands - 1)) * 5.0;
+    const norm = Math.max(0, Math.min(1, (db + tiltDb + 68) / 62));
+    bandsOut[b] = norm;
+  }
+
+  return bandsOut;
+}
 
 interface WebCodecsPlan {
   avcCodec: string;
@@ -627,17 +728,10 @@ async function probeWebCodecsMp4Support(
   fps: number,
   videoBitrate: number
 ): Promise<WebCodecsPlan | null> {
-  // La parte cara es el vídeo: VideoEncoder existe en Safari >= 16.4 aunque
-  // AudioEncoder no llegara hasta Safari 26. Antes se exigían los dos y en
-  // Safari < 26 se descartaba la ruta hardware entera, cayendo a grabación
-  // en tiempo real o a ffmpeg.wasm (minutos en iPhone).
   if (typeof VideoEncoder === "undefined") return null;
   try {
     let audioConfig: AudioEncoderConfig | null = null;
     if (typeof AudioEncoder !== "undefined") {
-      // Probar EXACTAMENTE la configuración que se va a usar, incluido el
-      // diccionario aac; antes se probaba sin él y configure() podía fallar
-      // (o entregar ADTS) en WebKit pese a que la prueba pasaba.
       const audioConfigs: AudioEncoderConfig[] = [
         {
           codec: "mp4a.40.2",
@@ -666,23 +760,28 @@ async function probeWebCodecsMp4Support(
       }
     }
 
-    // Main antes que High (más probable VideoToolbox) y nivel suficiente:
-    // 720x1280 y 1080x1920@30 caben en 4.0; @60 exige 4.2.
+    // High Profile (64002a/640028) primero para degradados limpios y texto nítido,
+    // con fallback a Main (4d002a/4d0028) si VideoToolbox lo prefiere.
     const codecs =
       fps > 30
-        ? ["avc1.4d002a", "avc1.64002a", "avc1.640032", "avc1.4d0028", "avc1.640028"]
-        : ["avc1.4d0028", "avc1.640028", "avc1.4d002a", "avc1.64002a", "avc1.420028"];
-    // Primero hardware explícito; si el navegador lo rechaza, sin preferencia
-    // (offline por software sigue ganando a grabar en tiempo real).
+        ? ["avc1.64002a", "avc1.4d002a", "avc1.640032", "avc1.640028", "avc1.4d0028"]
+        : ["avc1.64002a", "avc1.640028", "avc1.4d0028", "avc1.4d002a", "avc1.420028"];
+    // Hardware acelerado en modo calidad/VBR (sin latencyMode: "realtime" que recorta calidad).
     const passes: { hardware: boolean; extra: Partial<VideoEncoderConfig> }[] = [
       {
         hardware: true,
         extra: {
           hardwareAcceleration: "prefer-hardware",
-          latencyMode: "realtime",
+          bitrateMode: "variable",
         } as Partial<VideoEncoderConfig>,
       },
-      { hardware: false, extra: { latencyMode: "realtime" } as Partial<VideoEncoderConfig> },
+      {
+        hardware: true,
+        extra: {
+          hardwareAcceleration: "prefer-hardware",
+        } as Partial<VideoEncoderConfig>,
+      },
+      { hardware: false, extra: {} },
     ];
     for (const pass of passes) {
       for (const codec of codecs) {
@@ -774,7 +873,7 @@ async function muxVideoWithFfmpegAudio(
   let ffStage = "Uniendo audio AAC (copia de vídeo)...";
   const ffBeat = window.setInterval(() => onProgress(ffPct, ffStage), 250);
   onProgress(ffPct, ffStage);
-  const [{ FFmpeg }, { fetchFile, toBlobURL }] = await Promise.all([
+  const [{ FFmpeg }, { fetchFile }] = await Promise.all([
     import("@ffmpeg/ffmpeg"),
     import("@ffmpeg/util"),
   ]);
@@ -797,10 +896,7 @@ async function muxVideoWithFfmpegAudio(
     throwIfAborted(opts.signal);
     await withTimeout(
       (async () => {
-        const [coreURL, wasmURL] = await Promise.all([
-          toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.js`, "text/javascript"),
-          toBlobURL(`${FFMPEG_CORE_BASE}/ffmpeg-core.wasm`, "application/wasm"),
-        ]);
+        const { coreURL, wasmURL } = await getCachedFfmpegUrls();
         await ffmpeg.load({ coreURL, wasmURL });
       })(),
       60_000,
@@ -971,7 +1067,6 @@ async function exportWithWebCodecs(
     height: canvas.height,
     bitrate: videoBitrate,
     framerate: fps,
-    latencyMode: "realtime",
     ...(plan.hardware
       ? { hardwareAcceleration: "prefer-hardware" as const }
       : {}),
@@ -1008,10 +1103,6 @@ async function exportWithWebCodecs(
     : null;
   if (audioEncoder && plan.audioConfig) audioEncoder.configure(plan.audioConfig);
 
-  // Audio entrelazado con el vídeo (antes se codificaba TODO el audio sin
-  // emitir progreso: la pantalla se quedaba clavada en el 4% del arranque
-  // del motor y la cuenta atrás, que solo se movía al llegar progreso,
-  // parecía muerta). Ahora cada frame empuja su trozo de audio.
   const chunkFrames = 4096;
   let audioOffset = 0;
   const encodeAudioUpTo = async (upToSample: number) => {
@@ -1023,8 +1114,6 @@ async function exportWithWebCodecs(
     const count = Math.min(chunkFrames, totalSamples - offset, maxAvail);
     if (count <= 0) break;
 
-    // Buffer nuevo por chunk: reutilizar el mismo Float32Array mientras el
-    // encoder aún no consumió el AudioData anterior puede codificar ceros.
     const planar = new Float32Array(count * numChannels);
     for (let ch = 0; ch < numChannels; ch++) {
       const src = audioBuffer.getChannelData(ch);
@@ -1056,6 +1145,9 @@ async function exportWithWebCodecs(
   const fftRe = new Float32Array(FFT_N);
   const fftIm = new Float32Array(FFT_N);
   const fftBins = new Uint8Array(FFT_N >> 1);
+  const specRe = needsFft ? new Float32Array(SPECTRUM_FFT_N) : null;
+  const specIm = needsFft ? new Float32Array(SPECTRUM_FFT_N) : null;
+  const specBands = needsFft ? new Float32Array(SPECTRUM_BANDS) : null;
   const frameDurationUs = Math.round((1 / fps) * 1_000_000);
   let lastYieldMs = performance.now();
   const encodeStartMs = performance.now();
@@ -1078,6 +1170,10 @@ async function exportWithWebCodecs(
     const bins = needsFft
       ? computeFftBinsAtTime(monoSlice, sampleRate, elapsed, fftRe, fftIm, fftBins)
       : undefined;
+    const spectrum =
+      needsFft && specRe && specIm && specBands
+        ? computeHighResSpectrumAtTime(monoSlice, sampleRate, elapsed, specRe, specIm, specBands)
+        : undefined;
 
     let stereoWin: StereoFrameWindow | undefined;
     if (opts.needsStereo) {
@@ -1091,19 +1187,15 @@ async function exportWithWebCodecs(
     }
 
     await encodeAudioUpTo(Math.ceil(((f + 1) / fps) * sampleRate) + chunkFrames);
-    await renderFrame(elapsed, bins, tdWindow, stereoWin);
+    await renderFrame(elapsed, bins, tdWindow, stereoWin, spectrum);
 
     const timestampUs = Math.round((f / fps) * 1_000_000);
     const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs });
     videoEncoder.encode(frame, { keyFrame: f % (fps * 2) === 0 });
     frame.close();
 
-    // Cola profunda (10) esperando por dequeue: antes cap a 4 con polling
-    // de 6 ms estrangulaba el encoder hardware.
     await waitEncoderQueue(videoEncoder, 10, "VideoEncoder", opts.signal, () => encoderError);
 
-    // Progreso frecuente con motor/resolución/ritmo reales: el usuario (y
-    // nosotros) vemos si va por hardware y a cuántos frames/s codifica.
     const nowMs = performance.now();
     if (f === totalFrames - 1 || nowMs - lastYieldMs > 100) {
       const rate = Math.round(((f + 1) / Math.max(0.001, (nowMs - encodeStartMs) / 1000)) * 10) / 10;
@@ -1137,8 +1229,6 @@ async function exportWithWebCodecs(
   const videoBlob = new Blob([target.buffer], { type: "video/mp4" });
 
   if (!plan.audioConfig) {
-    // Safari < 26: AAC con ffmpeg.wasm solo-audio + copia del vídeo ya
-    // codificado por hardware. Nada de captura en tiempo real ni x264.
     const muxed = await muxVideoWithFfmpegAudio(
       videoBlob,
       opts,
@@ -1165,16 +1255,10 @@ async function exportWithWebCodecs(
 }
 
 /**
- * Respaldo nativo (clave en iPhone con Safari < 26, sin AudioEncoder):
+ * Respaldo nativo (tiempo real):
  * MediaRecorder de WebKit escribe MP4 H.264+AAC directamente si el stream
- * lleva vídeo del canvas Y audio. Antes el stream de audio se ignoraba
- * (`_audioStream`) y todo dependía de descargar ffmpeg.wasm de un CDN y
- * re-codificar 1080x1920 en WASM dentro de Safari móvil.
- *
- * El audio sale de un AudioBufferSourceNode sobre el buffer ya decodificado
- * (no del <audio>), así no depende de autoplay del elemento ni de que el
- * grafo de previsualización esté suspendido, y el recorte es exacto.
- * Es en tiempo real: dura lo que dure el clip.
+ * lleva vídeo del canvas Y audio. Calcula el espectro 2048-FFT y el campo
+ * estéreo determinísticamente desde el AudioBuffer.
  */
 async function exportWithMediaRecorderMp4(
   opts: ExportMp4Options,
@@ -1191,7 +1275,19 @@ async function exportWithMediaRecorderMp4(
     throw new Error("MediaRecorder no ofrece MP4 con AAC en este navegador");
   }
   const { startOffset, actualDuration } = clipWindow(opts, audioBuffer.duration);
+  const sampleRate = audioBuffer.sampleRate;
   const numChannels = Math.min(2, audioBuffer.numberOfChannels);
+  const startSample = Math.floor(startOffset * sampleRate);
+  const totalSamples = Math.floor(actualDuration * sampleRate);
+  const monoSlice = new Float32Array(totalSamples);
+  for (let ch = 0; ch < numChannels; ch++) {
+    const chData = audioBuffer.getChannelData(ch);
+    for (let i = 0; i < totalSamples; i++) {
+      monoSlice[i] += (chData[startSample + i] || 0) / numChannels;
+    }
+  }
+  const ch0Full = audioBuffer.getChannelData(0);
+  const ch1Full = audioBuffer.numberOfChannels > 1 ? audioBuffer.getChannelData(1) : ch0Full;
 
   const ctx = new AudioContext();
   try {
@@ -1210,14 +1306,11 @@ async function exportWithMediaRecorderMp4(
     }
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = FFT_N;
     const streamDest = ctx.createMediaStreamDestination();
     const silentGain = ctx.createGain();
     silentGain.gain.value = 0;
-    source.connect(analyser);
-    analyser.connect(streamDest);
-    analyser.connect(silentGain);
+    source.connect(streamDest);
+    source.connect(silentGain);
     silentGain.connect(ctx.destination);
 
     const canvasStream = canvas.captureStream(fps);
@@ -1243,8 +1336,15 @@ async function exportWithMediaRecorderMp4(
         return;
       }
       let settled = false;
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      const td = new Float32Array(FFT_N);
+      const tdWindow = new Float32Array(FFT_N);
+      const fftRe = new Float32Array(FFT_N);
+      const fftIm = new Float32Array(FFT_N);
+      const fftBins = new Uint8Array(FFT_N >> 1);
+      const specRe = needsFft ? new Float32Array(SPECTRUM_FFT_N) : null;
+      const specIm = needsFft ? new Float32Array(SPECTRUM_FFT_N) : null;
+      const specBands = needsFft ? new Float32Array(SPECTRUM_BANDS) : null;
+      const stereoL = new Float32Array(64);
+      const stereoR = new Float32Array(64);
       const startCtxTime = ctx.currentTime + 0.05;
       const startWallMs = performance.now();
 
@@ -1283,24 +1383,41 @@ async function exportWithMediaRecorderMp4(
         resolve(new Blob(chunks, { type: recorder.mimeType || mime }));
       };
 
+      const paintElapsed = (elapsed: number) => {
+        const centerIdx = Math.floor(elapsed * sampleRate);
+        const startIdx = Math.max(0, Math.min(monoSlice.length - FFT_N, centerIdx - (FFT_N >> 1)));
+        for (let i = 0; i < FFT_N; i++) {
+          tdWindow[i] = monoSlice[startIdx + i] || 0;
+        }
+        const bins = needsFft
+          ? computeFftBinsAtTime(monoSlice, sampleRate, elapsed, fftRe, fftIm, fftBins)
+          : undefined;
+        const spectrum =
+          needsFft && specRe && specIm && specBands
+            ? computeHighResSpectrumAtTime(monoSlice, sampleRate, elapsed, specRe, specIm, specBands)
+            : undefined;
+        let stereoWin: StereoFrameWindow | undefined;
+        if (opts.needsStereo) {
+          const absCenter = startSample + centerIdx;
+          const absStart = Math.max(0, Math.min(ch0Full.length - 64, absCenter - 32));
+          for (let i = 0; i < 64; i++) {
+            stereoL[i] = ch0Full[absStart + i] || 0;
+            stereoR[i] = ch1Full[absStart + i] || 0;
+          }
+          stereoWin = { l: stereoL, r: stereoR };
+        }
+        renderFrame(elapsed, bins, tdWindow, stereoWin, spectrum);
+      };
+
       const scheduler = createSingleScheduler(fps, () => {
         const ctxElapsed = Math.max(0, ctx.currentTime - startCtxTime);
         const wallElapsed = Math.max(0, (performance.now() - startWallMs) / 1000 - 0.05);
-        // El reloj de pared manda en progreso y parada: si iOS congela
-        // ctx.currentTime (interrupción de audio), antes el progreso se
-        // quedaba clavado y no paraba hasta el guard de +15 s.
         const elapsed = Math.max(ctxElapsed, wallElapsed);
         onProgress(
           Math.min(97, 4 + (elapsed / actualDuration) * 93),
           `Grabación MP4 nativa · ${canvas.width}×${canvas.height} · ${fps} FPS (tiempo real)...`
         );
-        if (needsFft) {
-          analyser.getByteFrequencyData(bins);
-          analyser.getFloatTimeDomainData(td);
-          renderFrame(elapsed, bins, td);
-        } else {
-          renderFrame(elapsed);
-        }
+        paintElapsed(elapsed);
         if (elapsed >= actualDuration + 0.15) {
           if (recorder.state !== "inactive") recorder.stop();
           return false;
@@ -1308,20 +1425,17 @@ async function exportWithMediaRecorderMp4(
         return true;
       });
 
-      renderFrame(0);
+      paintElapsed(0);
       recorder.start(250);
       source.start(startCtxTime, startOffset, actualDuration + 0.2);
       scheduler.start();
     });
 
     combined.getTracks().forEach((t) => t.stop());
-    // Sin fijar sampleRate/canales esperados: el AudioContext puede
-    // remuestrear (44,1<->48 kHz) y el destino suele salir en estéreo.
-    void numChannels;
     const audio = await assertMp4Audio(
       blob,
       { durationSec: actualDuration },
-      false, // MediaRecorder puede declarar duraciones raras; manda el ASC
+      false,
       "MediaRecorder MP4"
     );
     onProgress(100, "MP4 listo");
@@ -1611,8 +1725,10 @@ async function decodeAudioFile(
 function mediaRecorderMp4Mime(): string | null {
   if (typeof MediaRecorder === "undefined") return null;
   const explicit = [
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=avc1.64002a,mp4a.40.2",
+    "video/mp4;codecs=avc1.640028,mp4a.40.2",
     "video/mp4;codecs=avc1,mp4a.40.2",
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
   ].find((m) => MediaRecorder.isTypeSupported(m));
   if (explicit) return explicit;
   // Safari puede grabar MP4 H.264+AAC con "video/mp4" a secas aunque
@@ -1647,7 +1763,7 @@ export async function exportAlwaysMp4(
       rawOnProgress(Math.round(lastPct * 10) / 10, stage);
     },
   };
-  const videoBitrate = opts.videoBitrate ?? (fps === 60 ? 5_200_000 : 3_200_000);
+  const videoBitrate = opts.videoBitrate ?? (fps === 60 ? 12_000_000 : 8_500_000);
   void ensureLiveStream;
   throwIfAborted(opts.signal);
 
@@ -1655,14 +1771,18 @@ export async function exportAlwaysMp4(
   // encadenaba otra exportación completa (WebCodecs -> MediaRecorder ->
   // ffmpeg) sin avisar: en iPhone parecía que no exportaba nunca.
   // Ahora, si el motor elegido falla, error claro con el motor y la causa.
-  opts.onProgress(2, "Decodificando audio...");
-  let audioBuffer: AudioBuffer | null = null;
+  let audioBuffer: AudioBuffer | null = opts.predecodedAudioBuffer ?? null;
   let decodeError: string | null = null;
-  try {
-    audioBuffer = await decodeAudioFile(opts.audioFile, opts.signal);
-  } catch (e) {
-    if (e instanceof FatalExportError) throw e;
-    decodeError = e instanceof Error ? e.message : String(e);
+  if (!audioBuffer) {
+    opts.onProgress(2, "Decodificando audio...");
+    try {
+      audioBuffer = await decodeAudioFile(opts.audioFile, opts.signal);
+    } catch (e) {
+      if (e instanceof FatalExportError) throw e;
+      decodeError = e instanceof Error ? e.message : String(e);
+    }
+  } else {
+    opts.onProgress(3, "Preparando codificador HD...");
   }
   throwIfAborted(opts.signal);
 
