@@ -142,6 +142,8 @@ export default function VisualsApp() {
   const [exportFps, setExportFps] = useState<ExportFps>(30);
 
   const [title, setTitle] = useState("MIDNIGHT SESSION");
+  const [customArtist, setCustomArtist] = useState("");
+  const [customProjectName, setCustomProjectName] = useState("");
   const [handle, setHandle] = useState("@808monchi");
   const [template, setTemplate] = useState<TemplateId>(DEFAULT_TEMPLATE_ID);
   const [desktopSettingsOpen, setDesktopSettingsOpen] = useState(false);
@@ -696,8 +698,8 @@ export default function VisualsApp() {
         isPreviewPaused: isPreviewPausedFlag,
         isExport: isExportFrame,
         title,
-        artist: effectiveAuthorInstagram ? `@${effectiveAuthorInstagram}` : handle,
-        projectName: selectedBeatProject?.title || title,
+        artist: customArtist.trim() || (effectiveAuthorInstagram ? `@${effectiveAuthorInstagram}` : handle),
+        projectName: customProjectName.trim() || selectedBeatProject?.title || title,
         handle,
         instagramHandles,
         showLooseHandle,
@@ -737,7 +739,9 @@ export default function VisualsApp() {
       clipWavePeaks,
       coverImg,
       customAccent,
+      customArtist,
       customBg,
+      customProjectName,
       effectiveAuthorInstagram,
       handle,
       instagramHandles,
@@ -1385,6 +1389,10 @@ export default function VisualsApp() {
             activePalette={activePalette}
             title={title}
             onChangeTitle={setTitle}
+            artistName={customArtist}
+            onChangeArtistName={setCustomArtist}
+            projectName={customProjectName}
+            onChangeProjectName={setCustomProjectName}
             handle={handle}
             onChangeHandle={setHandle}
             fontPreset={fontPreset}
@@ -1396,6 +1404,10 @@ export default function VisualsApp() {
             customBg={customBg}
             bgPresets={BG_PRESETS}
             onChangeCustomBg={setCustomBg}
+            intensity={intensity}
+            onChangeIntensity={setIntensity}
+            strokeScale={strokeScale}
+            onChangeStrokeScale={setStrokeScale}
             exportFps={exportFps}
             onChangeExportFps={setExportFps}
             showTimecode={showTimecode}
@@ -1405,6 +1417,8 @@ export default function VisualsApp() {
             showCoverInWave={showCoverInWave}
             onChangeShowCoverInWave={setShowCoverInWave}
             onResetAdjustments={() => {
+              setCustomArtist("");
+              setCustomProjectName("");
               setCustomAccent("");
               setCustomBg("");
               setIntensity(1.0);
@@ -1740,6 +1754,20 @@ export default function VisualsApp() {
                     label="Título en pantalla"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
+                  />
+                  <Input
+                    id="visuals-artist-input"
+                    label="Artista"
+                    placeholder={effectiveAuthorInstagram ? `@${effectiveAuthorInstagram}` : handle}
+                    value={customArtist}
+                    onChange={(e) => setCustomArtist(e.target.value)}
+                  />
+                  <Input
+                    id="visuals-project-input"
+                    label="Proyecto / álbum"
+                    placeholder={selectedBeatProject?.title || title}
+                    value={customProjectName}
+                    onChange={(e) => setCustomProjectName(e.target.value)}
                   />
                   <Input
                     id="visuals-handle-input"

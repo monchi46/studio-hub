@@ -334,21 +334,24 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const progress = getClipProgress(state);
   const wx = 110;
   const ww = CANVAS_W - 220;
+  const waveH = Math.round(60 * Math.max(0.55, Math.min(1.45, state.intensity)));
   const wy = 1222 + state.layoutOff("wave").y;
+  const primaryColor = state.customAccent ? state.palette.accent : "#FFFFFF";
+  const dimColor = state.customAccent ? state.palette.accentDim : "rgba(255, 255, 255, 0.24)";
   drawContinuousBlockWaveform(
     ctx,
     state.clipWavePeaks,
     wx,
     wy,
     ww,
-    60,
+    waveH,
     progress,
-    "#FFFFFF",
-    "rgba(255, 255, 255, 0.24)",
+    primaryColor,
+    dimColor,
     {
       bars: 150,
       minRatio: 0.14,
-      fadeBothEdgesBg: "rgba(14, 12, 11, 0.9)",
+      fadeBothEdgesBg: state.customBg || "rgba(14, 12, 11, 0.9)",
     }
   );
 
@@ -357,12 +360,12 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     ctx.font = `500 22px ${state.monoFont}`;
     ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
     ctx.textAlign = "left";
-    ctx.fillText(formatTimecodeShort(cur), wx, wy + 88);
+    ctx.fillText(formatTimecodeShort(cur), wx, wy + waveH + 28);
     ctx.textAlign = "right";
-    ctx.fillText(formatTimecodeShort(total), wx + ww, wy + 88);
+    ctx.fillText(formatTimecodeShort(total), wx + ww, wy + waveH + 28);
   }
 
-  drawTransportControls(ctx, CANVAS_W / 2, 1396 + state.layoutOff("controls").y, 58, "#FFFFFF", 188);
+  drawTransportControls(ctx, CANVAS_W / 2, 1396 + state.layoutOff("controls").y, 58, primaryColor, 188);
   drawFooterBrand(ctx, state, { allowPills: true, color: "rgba(255,255,255,0.45)", y: 1532 });
 }
 
@@ -376,8 +379,8 @@ function drawVvault02(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
 
   const progress = getClipProgress(state);
   const padX = 72;
-  const wy = 450 + state.layoutOff("wave").y;
-  const wh = 1020;
+  const wh = Math.round(1020 * Math.max(0.55, Math.min(1.25, state.intensity)));
+  const wy = Math.round((CANVAS_H - wh) / 2) + state.layoutOff("wave").y;
 
   drawContinuousBlockWaveform(
     ctx,
@@ -404,80 +407,7 @@ function drawVvault02(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Player acento (vvault-03)
-// ---------------------------------------------------------------------------
-function drawVvault03(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
-  const bg = state.customBg || "#0B0B0D";
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-  ctx.textAlign = "center";
-  ctx.fillStyle = state.palette.textOnDark;
-  ctx.font = `600 32px ${state.activeFont}`;
-  ctx.fillText(
-    state.title.slice(0, 32),
-    CANVAS_W / 2 + state.layoutOff("title").x,
-    502 + state.layoutOff("title").y
-  );
-
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.62)`;
-  ctx.font = `400 24px ${state.activeFont}`;
-  ctx.fillText(
-    state.artist.slice(0, 34),
-    CANVAS_W / 2 + state.layoutOff("title").x,
-    542 + state.layoutOff("title").y
-  );
-
-  const cs = 500;
-  const cx = (CANVAS_W - cs) / 2 + state.layoutOff("cover").x;
-  const cy = 594 + state.layoutOff("cover").y;
-  drawCoverRounded(ctx, state.coverImg, cx, cy, cs, cs, 24, state.palette.bgTint);
-
-  const progress = getClipProgress(state);
-  const wx = 210;
-  const ww = CANVAS_W - 420;
-  const wy = 1158 + state.layoutOff("wave").y;
-  drawContinuousBlockWaveform(
-    ctx,
-    state.clipWavePeaks,
-    wx,
-    wy,
-    ww,
-    40,
-    progress,
-    state.palette.accent,
-    state.palette.accentDim,
-    { bars: 120, minRatio: 0.16, fadeRightToBg: bg }
-  );
-
-  if (state.showTimecode) {
-    const { cur, total } = getCurrentTrackPos(state);
-    ctx.font = `500 20px ${state.monoFont}`;
-    ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.65)`;
-    ctx.textAlign = "left";
-    ctx.fillText(formatTimecodeShort(cur), wx, wy + 66);
-    ctx.textAlign = "right";
-    ctx.fillText(formatTimecodeShort(total), wx + ww, wy + 66);
-  }
-
-  drawTransportControls(
-    ctx,
-    CANVAS_W / 2,
-    1304 + state.layoutOff("controls").y,
-    44,
-    state.palette.accent,
-    144
-  );
-
-  drawFooterBrand(ctx, state, {
-    allowPills: true,
-    color: `rgba(${state.palette.glowRgb}, 0.65)`,
-    y: 1528,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 4. Cover + waveform (vvault-04)
+// 3. Cover + waveform (vvault-04)
 // ---------------------------------------------------------------------------
 function drawVvault04(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const bg = state.customBg || "#09090B";
@@ -488,7 +418,7 @@ function drawVvault04(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const coverH = 980;
   drawCoverRounded(ctx, state.coverImg, 0, 0, CANVAS_W, coverH, 0, state.palette.bgTint);
 
-  // Transición limpia hacia el fondo negro
+  // Transición limpia hacia el fondo
   const fade = ctx.createLinearGradient(0, coverH - 120, 0, coverH + 10);
   fade.addColorStop(0, "rgba(9,9,11,0)");
   fade.addColorStop(1, bg);
@@ -508,13 +438,14 @@ function drawVvault04(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   }
 
   const progress = getClipProgress(state);
+  const wh = Math.round(315 * Math.max(0.55, Math.min(1.25, state.intensity)));
   drawContinuousBlockWaveform(
     ctx,
     state.clipWavePeaks,
     48,
     1155 + state.layoutOff("wave").y,
     CANVAS_W - 96,
-    315,
+    wh,
     progress,
     state.palette.accent,
     state.palette.accentDim,
@@ -529,170 +460,7 @@ function drawVvault04(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Cover pequeña (vvault-05)
-// ---------------------------------------------------------------------------
-function drawVvault05(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
-  const bg = state.customBg || "#0A0A0C";
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-  const cs = 330;
-  const cx = (CANVAS_W - cs) / 2 + state.layoutOff("cover").x;
-  const cy = 620 + state.layoutOff("cover").y;
-  drawCoverRounded(ctx, state.coverImg, cx, cy, cs, cs, 20, state.palette.bgTint);
-
-  const { total } = getCurrentTrackPos(state);
-  ctx.textAlign = "center";
-  ctx.fillStyle = state.palette.textOnDark;
-  ctx.font = `600 30px ${state.activeFont}`;
-  ctx.fillText(
-    state.title.slice(0, 30),
-    CANVAS_W / 2 + state.layoutOff("title").x,
-    1022 + state.layoutOff("title").y
-  );
-
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.62)`;
-  ctx.font = `400 24px ${state.activeFont}`;
-  ctx.fillText(
-    `${state.artist.slice(0, 22)}  ·  ${formatTimecodeShort(total)}`,
-    CANVAS_W / 2 + state.layoutOff("title").x,
-    1066 + state.layoutOff("title").y
-  );
-
-  const progress = getClipProgress(state);
-  const bw = 380;
-  const bh = 42;
-  const bx = (CANVAS_W - bw) / 2;
-  const by = 1110 + state.layoutOff("wave").y;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(bx, by, bw, bh, 5);
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.22)`;
-  ctx.fill();
-  ctx.clip();
-  ctx.fillStyle = state.palette.accent;
-  ctx.fillRect(bx, by, bw * progress, bh);
-  ctx.restore();
-
-  drawFooterBrand(ctx, state, {
-    allowPills: true,
-    color: `rgba(${state.palette.glowRgb}, 0.65)`,
-    y: 1528,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 6. Barra ancha (vvault-06)
-// ---------------------------------------------------------------------------
-function drawVvault06(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
-  const bg = state.customBg || "#0A0A0C";
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-  ctx.textAlign = "center";
-  ctx.fillStyle = state.palette.textOnDark;
-  ctx.font = `600 28px ${state.activeFont}`;
-  ctx.fillText(
-    state.title.toUpperCase().slice(0, 32),
-    CANVAS_W / 2 + state.layoutOff("title").x,
-    846 + state.layoutOff("title").y
-  );
-
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.56)`;
-  ctx.font = `400 22px ${state.activeFont}`;
-  ctx.fillText(
-    state.artist.slice(0, 30),
-    CANVAS_W / 2 + state.layoutOff("title").x,
-    886 + state.layoutOff("title").y
-  );
-
-  const progress = getClipProgress(state);
-  const bw = 780;
-  const bh = 74;
-  const bx = (CANVAS_W - bw) / 2;
-  const by = 924 + state.layoutOff("wave").y;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(bx, by, bw, bh, 6);
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.24)`;
-  ctx.fill();
-  ctx.clip();
-  ctx.fillStyle = state.palette.accent;
-  ctx.fillRect(bx, by, bw * progress, bh);
-  ctx.restore();
-
-  if (state.showTimecode) {
-    const { cur, total } = getCurrentTrackPos(state);
-    ctx.font = `500 22px ${state.monoFont}`;
-    ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.65)`;
-    ctx.textAlign = "left";
-    ctx.fillText(formatTimecodeShort(cur), bx, by + bh + 34);
-    ctx.textAlign = "right";
-    ctx.fillText(formatTimecodeShort(total), bx + bw, by + bh + 34);
-  }
-
-  drawFooterBrand(ctx, state, {
-    allowPills: false,
-    color: `rgba(${state.palette.glowRgb}, 0.65)`,
-    y: 1545,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 7. Timer (vvault-07)
-// ---------------------------------------------------------------------------
-function drawVvault07(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
-  const bg = state.customBg || "#0A0A0C";
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-  const { cur, total } = getCurrentTrackPos(state);
-  const progress = getClipProgress(state);
-
-  ctx.textAlign = "center";
-  ctx.fillStyle = state.palette.textOnDark;
-  ctx.font = `300 224px ${state.activeFont}`;
-  ctx.fillText(
-    formatTimecodeShort(cur),
-    CANVAS_W / 2 + state.layoutOff("timecode").x,
-    936 + state.layoutOff("timecode").y
-  );
-
-  const bw = 620;
-  const bh = 38;
-  const bx = (CANVAS_W - bw) / 2;
-  const by = 1004 + state.layoutOff("wave").y;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(bx, by, bw, bh, 5);
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.22)`;
-  ctx.fill();
-  ctx.clip();
-  ctx.fillStyle = state.palette.accent;
-  ctx.fillRect(bx, by, bw * progress, bh);
-  ctx.restore();
-
-  ctx.textAlign = "center";
-  ctx.fillStyle = `rgba(${state.palette.glowRgb}, 0.62)`;
-  ctx.font = `400 26px ${state.monoFont}`;
-  ctx.fillText(
-    `de ${formatTimecodeShort(total)}`,
-    CANVAS_W / 2 + state.layoutOff("timecode").x,
-    by + bh + 44
-  );
-
-  drawFooterBrand(ctx, state, {
-    allowPills: false,
-    color: `rgba(${state.palette.glowRgb}, 0.65)`,
-    y: 1545,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 8. Mini-pill (vvault-08)
+// 4. Mini-pill (vvault-08)
 // ---------------------------------------------------------------------------
 function drawVvault08(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const bg = state.customBg || "#0A0A0C";
@@ -874,8 +642,14 @@ function drawVvault09(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   });
 }
 
+// Suavizado temporal tipo analizador de estudio (ataque fluido + caída sedosa, sin jitter)
+const SPECTRUM_PTS = 44;
+const smoothSpectrum = new Float32Array(SPECTRUM_PTS);
+const spatialSpectrum = new Float32Array(SPECTRUM_PTS);
+let lastSpecTime = -1;
+
 // ---------------------------------------------------------------------------
-// 10. Espectro + Play (vvault-10) — FFT logarítmico PCM real
+// 6. Espectro (vvault-10) — FFT logarítmico PCM suavizado
 // ---------------------------------------------------------------------------
 function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const bg = state.customBg || "#0A0A0C";
@@ -885,39 +659,66 @@ function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   const x0 = 64;
   const w = CANVAS_W - 128;
   const baseY = 1350 + state.layoutOff("wave").y;
-  const maxH = 540 * state.intensity;
-  const pts = 56;
+  const maxH = 520 * Math.max(0.5, Math.min(1.5, state.intensity));
   const bins = state.bins;
 
-  // Muestreo logarítmico sobre los 128 bins FFT reales
   let sumBins = 0;
   for (let i = 0; i < bins.length; i++) sumBins += bins[i];
   const hasLiveFft = sumBins > 32;
 
-  const coords: [number, number][] = [];
-  for (let i = 0; i < pts; i++) {
-    const t = i / (pts - 1);
-    let val = 0;
+  // Reiniciar estado suavizado si el tiempo retrocede o hay salto grande (p.ej. inicio de export)
+  const dt = state.elapsedSec - lastSpecTime;
+  const resetSmooth = lastSpecTime < 0 || dt < -0.02 || dt > 0.35;
+  lastSpecTime = state.elapsedSec;
+
+  // Paso 1: muestreo logarítmico suave + ataque/caída exponencial (evita saltos nerviosos)
+  const attack = state.isExport ? 0.24 : 0.16;
+  const release = state.isExport ? 0.10 : 0.065;
+
+  for (let i = 0; i < SPECTRUM_PTS; i++) {
+    const t = i / (SPECTRUM_PTS - 1);
+    let target = 0;
     if (hasLiveFft) {
-      // Mapeo logarítmico ~50Hz..10kHz sobre bins [1..96]
-      const binF = Math.pow(96, t);
+      // Mapeo logarítmico ~50Hz..10kHz sobre bins [1..92]
+      const binF = Math.pow(92, t);
       const b0 = Math.max(1, Math.min(bins.length - 1, Math.floor(binF)));
       const b1 = Math.min(bins.length - 1, b0 + 1);
       const frac = binF - Math.floor(binF);
       const raw = (bins[b0] * (1 - frac) + bins[b1] * frac) / 255;
-      // Leve suavizado con vecinos
-      const prev = bins[Math.max(1, b0 - 1)] / 255;
-      const next = bins[Math.min(bins.length - 1, b0 + 1)] / 255;
-      val = raw * 0.6 + (prev + next) * 0.2;
+      // Compresión musical suave y realce ligero en medios/agudos
+      const tilt = 0.84 + t * 0.28;
+      target = Math.min(1, Math.pow(Math.max(0, raw * tilt), 0.92));
     } else {
-      // Curva de reposo orgánica cuando aún no se ha cargado audio
-      val =
+      target =
         0.16 +
-        0.22 * Math.abs(Math.sin(t * 9.5 + state.elapsedSec * 1.4)) +
-        0.12 * Math.abs(Math.cos(t * 21 - state.elapsedSec * 0.9));
+        0.20 * Math.abs(Math.sin(t * 7.5 + state.elapsedSec * 0.9)) +
+        0.10 * Math.abs(Math.cos(t * 15 - state.elapsedSec * 0.6));
     }
+
+    if (resetSmooth) {
+      smoothSpectrum[i] = target;
+    } else {
+      const prev = smoothSpectrum[i];
+      const coef = target > prev ? attack : release;
+      smoothSpectrum[i] = prev + (target - prev) * coef;
+    }
+  }
+
+  // Paso 2: suavizado espacial gaussiano de 5 puntos (curva orgánica continua)
+  for (let i = 0; i < SPECTRUM_PTS; i++) {
+    const vM2 = smoothSpectrum[Math.max(0, i - 2)];
+    const vM1 = smoothSpectrum[Math.max(0, i - 1)];
+    const v0 = smoothSpectrum[i];
+    const vP1 = smoothSpectrum[Math.min(SPECTRUM_PTS - 1, i + 1)];
+    const vP2 = smoothSpectrum[Math.min(SPECTRUM_PTS - 1, i + 2)];
+    spatialSpectrum[i] = vM2 * 0.08 + vM1 * 0.22 + v0 * 0.4 + vP1 * 0.22 + vP2 * 0.08;
+  }
+
+  const coords: [number, number][] = [];
+  for (let i = 0; i < SPECTRUM_PTS; i++) {
+    const t = i / (SPECTRUM_PTS - 1);
     const px = x0 + t * w;
-    const py = baseY - Math.max(12, Math.min(maxH, val * maxH));
+    const py = baseY - Math.max(14, Math.min(maxH, spatialSpectrum[i] * maxH));
     coords.push([px, py]);
   }
 
@@ -983,7 +784,6 @@ function drawVvault10(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Triángulo Play blanco
     ctx.fillStyle = "#FFFFFF";
     ctx.beginPath();
     ctx.moveTo(px + 64, py + ph / 2 - 13);
@@ -1039,23 +839,6 @@ export const VVAULT_TEMPLATES: VisualTemplateDef[] = [
     draw: drawVvault02,
   },
   {
-    id: "vvault-03",
-    group: "vvault",
-    label: "Player acento",
-    isLight: false,
-    needsFft: false,
-    needsStereo: false,
-    usesCoverAccent: true,
-    supportsCollabPills: true,
-    anchors: {
-      title: { x: 540, y: 502 },
-      cover: { x: 540, y: 844 },
-      wave: { x: 540, y: 1178 },
-      controls: { x: 540, y: 1304 },
-    },
-    draw: drawVvault03,
-  },
-  {
     id: "vvault-04",
     group: "vvault",
     label: "Cover + waveform",
@@ -1069,52 +852,6 @@ export const VVAULT_TEMPLATES: VisualTemplateDef[] = [
       wave: { x: 540, y: 1312 },
     },
     draw: drawVvault04,
-  },
-  {
-    id: "vvault-05",
-    group: "vvault",
-    label: "Cover pequeña",
-    isLight: false,
-    needsFft: false,
-    needsStereo: false,
-    usesCoverAccent: true,
-    supportsCollabPills: true,
-    anchors: {
-      cover: { x: 540, y: 785 },
-      title: { x: 540, y: 1022 },
-      wave: { x: 540, y: 1130 },
-    },
-    draw: drawVvault05,
-  },
-  {
-    id: "vvault-06",
-    group: "vvault",
-    label: "Barra ancha",
-    isLight: false,
-    needsFft: false,
-    needsStereo: false,
-    usesCoverAccent: true,
-    supportsCollabPills: false,
-    anchors: {
-      title: { x: 540, y: 846 },
-      wave: { x: 540, y: 960 },
-    },
-    draw: drawVvault06,
-  },
-  {
-    id: "vvault-07",
-    group: "vvault",
-    label: "Timer",
-    isLight: false,
-    needsFft: false,
-    needsStereo: false,
-    usesCoverAccent: true,
-    supportsCollabPills: false,
-    anchors: {
-      timecode: { x: 540, y: 936 },
-      wave: { x: 540, y: 1024 },
-    },
-    draw: drawVvault07,
   },
   {
     id: "vvault-08",

@@ -97,6 +97,10 @@ export interface NewVisualScreenProps {
   // Personalization
   title: string;
   onChangeTitle: (v: string) => void;
+  artistName: string;
+  onChangeArtistName: (v: string) => void;
+  projectName: string;
+  onChangeProjectName: (v: string) => void;
   handle: string;
   onChangeHandle: (v: string) => void;
   fontPreset: string;
@@ -108,6 +112,10 @@ export interface NewVisualScreenProps {
   customBg: string;
   bgPresets: { id: string; label: string; hex: string }[];
   onChangeCustomBg: (hex: string) => void;
+  intensity: number;
+  onChangeIntensity: (v: number) => void;
+  strokeScale: number;
+  onChangeStrokeScale: (v: number) => void;
   exportFps: 30 | 60;
   onChangeExportFps: (fps: 30 | 60) => void;
   showTimecode: boolean;
@@ -278,6 +286,10 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     activePalette,
     title,
     onChangeTitle,
+    artistName,
+    onChangeArtistName,
+    projectName,
+    onChangeProjectName,
     handle,
     onChangeHandle,
     fontPreset,
@@ -289,6 +301,10 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     customBg,
     bgPresets,
     onChangeCustomBg,
+    intensity,
+    onChangeIntensity,
+    strokeScale,
+    onChangeStrokeScale,
     exportFps,
     onChangeExportFps,
     showTimecode,
@@ -938,6 +954,32 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                   />
                 </div>
                 <div>
+                  <label htmlFor="nv-artist" className="mb-1 block text-xs text-white/55">
+                    Artista
+                  </label>
+                  <input
+                    id="nv-artist"
+                    type="text"
+                    value={artistName}
+                    onChange={(e) => onChangeArtistName(e.target.value)}
+                    placeholder="@808monchi"
+                    className="min-h-11 w-full rounded-xl border border-white/10 bg-[#1C1C1E] px-3 text-sm text-white outline-none focus:border-white/35"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="nv-project" className="mb-1 block text-xs text-white/55">
+                    Proyecto / álbum
+                  </label>
+                  <input
+                    id="nv-project"
+                    type="text"
+                    value={projectName}
+                    onChange={(e) => onChangeProjectName(e.target.value)}
+                    placeholder={title}
+                    className="min-h-11 w-full rounded-xl border border-white/10 bg-[#1C1C1E] px-3 text-sm text-white outline-none focus:border-white/35"
+                  />
+                </div>
+                <div>
                   <label htmlFor="nv-handle" className="mb-1 block text-xs text-white/55">
                     Firma / @
                   </label>
@@ -1002,6 +1044,48 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                       {preset.hex ? "·" : "Auto"}
                     </button>
                   ))}
+                  <input
+                    type="color"
+                    aria-label="Color de fondo personalizado"
+                    value={customBg || "#121215"}
+                    onChange={(e) => onChangeCustomBg(e.target.value)}
+                    className="h-9 w-9 cursor-pointer rounded-full border border-white/20 bg-transparent p-0.5"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between text-xs text-white/65">
+                    <span>Reactividad</span>
+                    <span className="font-mono text-white/80 tabular-nums">{intensity.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Reactividad"
+                    min={0.4}
+                    max={1.8}
+                    step={0.1}
+                    value={intensity}
+                    onChange={(e) => onChangeIntensity(Number(e.target.value))}
+                    className="mt-1 h-9 w-full cursor-pointer accent-white"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-xs text-white/65">
+                    <span>Grosor</span>
+                    <span className="font-mono text-white/80 tabular-nums">{strokeScale.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Grosor de trazo"
+                    min={0.6}
+                    max={1.6}
+                    step={0.1}
+                    value={strokeScale}
+                    onChange={(e) => onChangeStrokeScale(Number(e.target.value))}
+                    className="mt-1 h-9 w-full cursor-pointer accent-white"
+                  />
                 </div>
               </div>
 
