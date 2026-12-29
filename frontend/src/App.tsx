@@ -516,7 +516,10 @@ export function App() {
           />
           <Route
             path="/splice/radar"
-            element={renderProtected(<RadarView initialDemoMode={isDemoSession} />, "radar")}
+            element={renderProtected(
+              <RadarView initialDemoMode={isDemoSession} isAdmin={user?.role === "admin"} />,
+              "radar"
+            )}
           />
           <Route path="/visuals" element={renderProtected(<VisualsApp />, "visuals")} />
           <Route path="/editor" element={renderProtected(<EditorProjectsPage />, "editor")} />

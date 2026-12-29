@@ -68,6 +68,58 @@ def save_config(cfg: dict[str, Any]) -> None:
     tmp.replace(p)
 
 
+def _token_fallback_path() -> Path:
+    return data_dir() / "session.dat"
+
+
+def _dpapi_protect(raw: bytes) -> bytes | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        in_blob = DATA_BLOB(len(raw), ctypes.create_string_buffer(raw, len(raw)))
+        out_blob = DATA_BLOB()
+        if not ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(in_blob), "MonchiSync", None, None, None, 0, ctypes.byref(out_blob)
+        ):
+            return None
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return None
+
+
+def _dpapi_unprotect(enc: bytes) -> bytes | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        in_blob = DATA_BLOB(len(enc), ctypes.create_string_buffer(enc, len(enc)))
+        out_blob = DATA_BLOB()
+        if not ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)
+        ):
+            return None
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return None
+
+
 def get_token() -> str:
     try:
         import keyring
@@ -77,20 +129,52 @@ def get_token() -> str:
             return str(val).strip()
     except Exception:
         pass
+    p = _token_fallback_path()
+    if p.is_file():
+        try:
+            raw = p.read_bytes()
+            dec = _dpapi_unprotect(raw)
+            if dec:
+                return dec.decode("utf-8").strip()
+            if sys.platform != "win32":
+                return raw.decode("utf-8").strip()
+        except Exception:
+            pass
     return ""
 
 
 def set_token(token: str) -> None:
+    saved_keyring = False
     try:
         import keyring
 
         if token:
             keyring.set_password(SERVICE_NAME, TOKEN_ACCOUNT, token)
+            saved_keyring = True
         else:
             try:
                 keyring.delete_password(SERVICE_NAME, TOKEN_ACCOUNT)
             except Exception:
                 pass
+    except Exception:
+        pass
+
+    p = _token_fallback_path()
+    if not token:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return
+
+    # Guardar siempre copia cifrada con Windows DPAPI como respaldo seguro si keyring falla
+    try:
+        raw = token.strip().encode("utf-8")
+        enc = _dpapi_protect(raw)
+        if enc is not None:
+            p.write_bytes(enc)
+        elif not saved_keyring and sys.platform != "win32":
+            p.write_bytes(raw)
     except Exception:
         pass
 

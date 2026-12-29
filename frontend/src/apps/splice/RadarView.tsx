@@ -9,6 +9,7 @@ import {
   Globe,
   Radar,
   RefreshCw,
+  Send,
   Sparkles,
 } from "lucide-react";
 import {
@@ -26,6 +27,7 @@ import {
   dismissRadarItem,
   fetchRadarItems,
   fetchRadarSources,
+  fetchRadarTelegramStatus,
   fetchRecommendedRadarItems,
   ingestBrowserRadarItems,
   resolveRadarDownload,
@@ -45,9 +47,11 @@ import {
   searchWordPressFromBrowser,
   sourcePriority,
 } from "../../lib/redditBrowserClient";
-import type { RadarItem, RadarSourceStat } from "../../lib/types";
+import type { RadarItem, RadarSourceStat, RadarTelegramStatus } from "../../lib/types";
+import { RadarTelegramModal } from "./RadarTelegramModal";
 
 const DEFAULT_SOURCES = [
+  "Telegram",
   "r/Drumkits",
   "r/kitsupplyyy",
   "r/tradingdrumkits",
@@ -181,7 +185,13 @@ function mergeRadarLists(
   return out;
 }
 
-export default function RadarView({ initialDemoMode = false }: { initialDemoMode?: boolean }) {
+export default function RadarView({
+  initialDemoMode = false,
+  isAdmin = false,
+}: {
+  initialDemoMode?: boolean;
+  isAdmin?: boolean;
+}) {
   const [items, setItems] = useState<RadarItem[]>([]);
   const [recommended, setRecommended] = useState<RadarItem[]>([]);
   const [sources, setSources] = useState<RadarSourceStat[]>(() =>
@@ -206,6 +216,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [liveSearchInfo, setLiveSearchInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [telegramModalOpen, setTelegramModalOpen] = useState(false);
+  const [telegramStatus, setTelegramStatus] = useState<RadarTelegramStatus | null>(null);
   // Descarga directa por tarjeta: ids resolviendo ahora mismo y
   // enlaces ya resueltos (url + host para la etiqueta del botón).
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
@@ -214,6 +226,20 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
   >({});
   const didInitialBrowserBoost = useRef(false);
   const loadSeqRef = useRef(0);
+
+  const loadTelegramStatus = useCallback(async () => {
+    if (demoMode) return;
+    try {
+      const st = await fetchRadarTelegramStatus();
+      setTelegramStatus(st);
+    } catch {
+      // Silencioso si el backend no responde
+    }
+  }, [demoMode]);
+
+  useEffect(() => {
+    void loadTelegramStatus();
+  }, [loadTelegramStatus]);
 
   const loadSources = useCallback(async () => {
     if (demoMode) {
@@ -581,8 +607,8 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
             <div className="yt-eyebrow">Descubrimiento sin ruido</div>
             <h1 className="yt-h1 mt-1">Radar de Packs</h1>
             <p className="yt-sub mt-1">
-              Últimos posts de r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats con búsqueda
-              unificada y descarga directa.
+              Últimos posts de Telegram, r/Drumkits, r/kitsupplyyy, AudioTools y Kits4Beats con
+              búsqueda unificada y descarga directa.
             </p>
           </div>
         </div>
@@ -594,6 +620,20 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               Feed Demo
             </TagBadge>
           )}
+          <Button
+            id="radar-telegram-btn"
+            variant={telegramStatus?.connected ? "primary" : "secondary"}
+            size="sm"
+            leftIcon={<Send className="h-3.5 w-3.5" />}
+            onClick={() => setTelegramModalOpen(true)}
+          >
+            Telegram
+            {telegramStatus?.groups_count
+              ? ` (${telegramStatus.groups_count})`
+              : telegramStatus?.connected
+                ? " · ON"
+                : ""}
+          </Button>
           <Button
             id="radar-saved-filter-btn"
             variant={savedOnly ? "primary" : "secondary"}
@@ -672,7 +712,7 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
               id="radar-search-input"
               value={query}
               onChange={setQuery}
-              placeholder="Buscar en los Reddits, AudioTools y Kits4Beats (ej: serum, vital, 808, kontakt)..."
+              placeholder="Buscar en Telegram, Reddits, AudioTools y Kits4Beats (ej: carti, serum, vital, 808)..."
             />
             {liveSearchInfo && (
               <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-[var(--label-2)]">
@@ -947,6 +987,19 @@ export default function RadarView({ initialDemoMode = false }: { initialDemoMode
           ))}
         </section>
       )}
+
+      <RadarTelegramModal
+        open={telegramModalOpen}
+        onClose={() => setTelegramModalOpen(false)}
+        status={telegramStatus}
+        isAdmin={isAdmin}
+        demoMode={demoMode}
+        onRefreshStatus={loadTelegramStatus}
+        onAfterSync={async () => {
+          await loadSources();
+          await loadRadar();
+        }}
+      />
     </main>
   );
 }

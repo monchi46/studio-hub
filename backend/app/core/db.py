@@ -150,6 +150,32 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_splice_radar_title_tsv
                 ON splice.radar_items USING GIN (to_tsvector('simple', title));
+            CREATE TABLE IF NOT EXISTS splice.telegram_sessions (
+                user_id UUID PRIMARY KEY REFERENCES core.users(id) ON DELETE CASCADE,
+                session_encrypted TEXT NOT NULL,
+                phone_hint TEXT,
+                telegram_username TEXT,
+                telegram_name TEXT,
+                is_shared_indexer BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS splice.radar_telegram_groups (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                invite_url TEXT NOT NULL UNIQUE,
+                username TEXT,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'drumkit',
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                added_by UUID REFERENCES core.users(id) ON DELETE SET NULL,
+                last_synced_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS splice.radar_telegram_config (
+                id INTEGER PRIMARY KEY DEFAULT 1,
+                addlist_url TEXT,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
             """
         )
 

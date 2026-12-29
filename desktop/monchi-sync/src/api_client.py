@@ -56,6 +56,14 @@ class MonchiHubClient:
         url = f"{self.api_url}{path}"
         last_err = ""
         for attempt in range(1, retries + 1):
+            if files:
+                for val in files.values():
+                    fh = val[1] if isinstance(val, tuple) and len(val) >= 2 else val
+                    if hasattr(fh, "seek"):
+                        try:
+                            fh.seek(0)
+                        except Exception:
+                            pass
             try:
                 resp = requests.request(
                     method,

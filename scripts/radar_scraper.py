@@ -20,6 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core.radar_fetcher import fetch_all_radar_items  # noqa: E402
+from app.core.telegram_radar import fetch_telegram_groups_recent  # noqa: E402
 
 
 def main() -> int:
@@ -29,6 +30,29 @@ def main() -> int:
         return 1
 
     all_items = asyncio.run(fetch_all_radar_items())
+
+    # Also index enabled public Telegram channels configured by admin
+    tg_groups: list[dict] = []
+    try:
+        with psycopg.connect(database_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT invite_url, username, title, category FROM splice.radar_telegram_groups WHERE enabled = TRUE AND username IS NOT NULL"
+                )
+                for row in cur.fetchall():
+                    tg_groups.append(
+                        {"invite_url": row[0], "username": row[1], "title": row[2], "category": row[3]}
+                    )
+    except Exception:
+        tg_groups = []
+
+    if tg_groups:
+        try:
+            tg_items = asyncio.run(fetch_telegram_groups_recent(tg_groups, shared_session_str=None, limit_per_group=20))
+            all_items.extend(tg_items)
+        except Exception as exc:
+            print(f"[WARN] Telegram public scrape failed: {exc}", file=sys.stderr)
+
     if not all_items:
         print("[INFO] No items fetched from sources.")
         return 0
@@ -50,6 +74,8 @@ def main() -> int:
                     item,
                 )
                 inserted += cur.rowcount
+            if tg_groups:
+                cur.execute("UPDATE splice.radar_telegram_groups SET last_synced_at = NOW() WHERE enabled = TRUE AND username IS NOT NULL")
         conn.commit()
 
     print(f"[OK] Fetched {len(all_items)} items, upserted {inserted} radar items.")

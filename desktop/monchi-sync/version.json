@@ -1,10 +1,11 @@
 {
-  "version": "1.1.1",
-  "date": "2026-12-25",
+  "version": "1.1.2",
+  "date": "2026-12-29",
   "changes": [
-    "Nuevo botón «Copiar MP3 / WAV» para copiar el archivo del beat al portapapeles de Windows y pegarlo directo en Discord, WhatsApp o Telegram.",
-    "Rediseño completo estilo YT to MP3 sin barra blanca de Windows, esquinas redondeadas nativas y gatito animado.",
-    "Nuevo campo para añadir el @ de Instagram del productor (se guarda directamente en el beat).",
-    "Eliminado el campo de notas y botón simplificado a «Subir»."
+    "Nuevo botón «Actualizar» dentro de MonchiSync (y en el menú de la bandeja) para comprobar e instalar nuevas versiones en 1 clic.",
+    "Arreglada la persistencia de sesión en Windows: respaldo cifrado con Windows DPAPI cuando falla keyring en ejecutables compilados.",
+    "Arreglado el reintento de subida de beats (rebobinado del archivo para no subir 0 bytes cuando Render está despertando).",
+    "Arreglado el detector de fin de render de FL Studio en Windows (no salta antes de tiempo mientras el archivo sigue bloqueado) y compatibilidad con pywebview 6 para elegir carpeta/archivo.",
+    "Instancia única en Windows: abrir MonchiSync de nuevo abre Configuración en lugar de duplicar el icono y los popups."
   ]
 }

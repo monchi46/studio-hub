@@ -75,6 +75,38 @@ export interface RadarSourceStat {
   count: number;
 }
 
+export interface RadarTelegramGroup {
+  id: string;
+  invite_url: string;
+  username: string | null;
+  title: string;
+  category: string;
+  is_public: boolean;
+  last_synced_at: string | null;
+}
+
+export interface RadarTelegramStatus {
+  configured: boolean;
+  connected: boolean;
+  phone_hint: string | null;
+  telegram_username: string | null;
+  telegram_name: string | null;
+  is_shared_indexer: boolean;
+  has_shared_indexer: boolean;
+  addlist_url: string;
+  groups_count: number;
+  public_groups_count: number;
+  groups: RadarTelegramGroup[];
+}
+
+export interface RadarTelegramJoinResult {
+  joined: string[];
+  already_joined: string[];
+  failed: Array<{ title: string; reason: string }>;
+  remaining: number;
+  flood_wait_seconds: number;
+}
+
 export interface AccessRequestItem {
   id: string;
   email: string;

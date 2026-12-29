@@ -21,6 +21,7 @@ from app.core.audio_processor import (
     transcode_to_opus_preview,
 )
 from app.core.auth import get_current_user, get_current_user_for_stream
+from app.core.config import get_settings
 from app.core.db import get_db_pool
 from app.core.radar_fetcher import (
     ALL_RADAR_SOURCE_NAMES,
@@ -41,6 +42,18 @@ from app.core.radar_fetcher import (
 )
 from app.core.storage_b2 import b2_storage
 from app.core.storage_drive import drive_storage
+from app.core.telegram_radar import (
+    TELETHON_AVAILABLE,
+    decrypt_telegram_session,
+    encrypt_telegram_session,
+    fetch_public_channel_web,
+    fetch_telegram_groups_recent,
+    join_telegram_groups_safe,
+    parse_telegram_groups_txt,
+    search_telegram_with_session,
+    start_telegram_login,
+    verify_telegram_login,
+)
 
 router = APIRouter(prefix="/api/splice", tags=["splice"])
 
@@ -753,7 +766,9 @@ async def list_radar_items(
             conditions.append("d.radar_item_id IS NULL")
         if saved_only:
             conditions.append("sv.radar_item_id IS NOT NULL")
-        if source != "all":
+        if source == "Telegram":
+            conditions.append("r.source LIKE 'TG · %'")
+        elif source != "all":
             params.append(source)
             conditions.append(f"r.source = ${len(params)}")
         if category != "all":
@@ -830,7 +845,10 @@ async def list_radar_sources(user: dict = Depends(get_current_user)):
             user_id,
         )
     counts = {r["source"]: r["count"] for r in rows}
-    sources = [{"source": name, "count": counts.get(name, 0)} for name in ALL_RADAR_SOURCE_NAMES]
+    tg_count = sum(cnt for src, cnt in counts.items() if src.startswith("TG · "))
+    sources = [{"source": "Telegram", "count": tg_count}] + [
+        {"source": name, "count": counts.get(name, 0)} for name in ALL_RADAR_SOURCE_NAMES
+    ]
     return {"sources": sources}
 
 
@@ -894,14 +912,66 @@ async def ingest_browser_radar_items(
     return {"ingested": len(normalized), "inserted": inserted}
 
 
+async def _load_telegram_context(conn: Any, user_id: str) -> tuple[list[dict[str, Any]], str | None, str | None]:
+    """Loads enabled community Telegram groups, optional shared indexer session, and optional personal user session."""
+    group_rows = await conn.fetch(
+        """
+        SELECT id::text, invite_url, username, title, category
+        FROM splice.radar_telegram_groups
+        WHERE enabled = TRUE
+        ORDER BY created_at DESC
+        """
+    )
+    groups = [dict(r) for r in group_rows]
+
+    shared_session: str | None = None
+    user_session: str | None = None
+    try:
+        shared_enc = await conn.fetchval(
+            "SELECT session_encrypted FROM splice.telegram_sessions WHERE is_shared_indexer = TRUE ORDER BY updated_at DESC LIMIT 1"
+        )
+        if shared_enc:
+            shared_session = decrypt_telegram_session(shared_enc)
+    except Exception:
+        shared_session = None
+
+    try:
+        user_enc = await conn.fetchval(
+            "SELECT session_encrypted FROM splice.telegram_sessions WHERE user_id = $1::uuid",
+            user_id,
+        )
+        if user_enc:
+            user_session = decrypt_telegram_session(user_enc)
+    except Exception:
+        user_session = None
+
+    return groups, shared_session, user_session
+
+
 @router.post("/radar/sync")
-async def sync_radar_live(_user: dict = Depends(get_current_user)):
+async def sync_radar_live(user: dict = Depends(get_current_user)):
     """
     Sincronización en vivo bajo demanda desde el botón del Radar.
-    Consulta todas las fuentes Reddit + RSS y guarda novedades en Neon.
+    Consulta todas las fuentes Reddit + RSS + grupos de Telegram configurados y guarda novedades en Neon.
     """
     global _last_radar_auto_sync
-    all_items = await fetch_all_radar_items(limit_per_sub=40)
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        tg_groups, shared_session, _ = await _load_telegram_context(conn, user["sub"])
+
+    reddit_task = fetch_all_radar_items(limit_per_sub=40)
+    tg_task = (
+        fetch_telegram_groups_recent(tg_groups, shared_session_str=shared_session, limit_per_group=20)
+        if tg_groups
+        else asyncio.sleep(0, result=[])
+    )
+    reddit_items, tg_items = await asyncio.gather(reddit_task, tg_task, return_exceptions=True)
+    all_items: list[dict[str, Any]] = []
+    if isinstance(reddit_items, list):
+        all_items.extend(reddit_items)
+    if isinstance(tg_items, list):
+        all_items.extend(tg_items)
+
     if not all_items:
         return {"fetched": 0, "inserted": 0, "by_source": {}}
 
@@ -909,9 +979,10 @@ async def sync_radar_live(_user: dict = Depends(get_current_user)):
     for it in all_items:
         by_source[it["source"]] = by_source.get(it["source"], 0) + 1
 
-    pool = get_db_pool()
     async with pool.acquire() as conn:
         inserted = await _upsert_radar_items(conn, all_items)
+        if tg_groups:
+            await conn.execute("UPDATE splice.radar_telegram_groups SET last_synced_at = NOW() WHERE enabled = TRUE")
     _last_radar_auto_sync = time.monotonic()
 
     return {"fetched": len(all_items), "inserted": inserted, "by_source": by_source}
@@ -929,37 +1000,101 @@ async def search_radar_sources_live(
     user: dict = Depends(get_current_user),
 ):
     """
-    Busca en vivo en las fuentes configuradas (Reddit + AudioTools + Kits4Beats),
-    guarda los resultados nuevos en Neon y devuelve todos los resultados combinados.
+    Busca en vivo en las fuentes configuradas (Reddit + AudioTools + Kits4Beats + Telegram),
+    guarda los resultados públicos nuevos en Neon y devuelve todos los resultados combinados
+    (incluyendo los grupos privados del usuario si tiene Telegram enlazado).
     """
     clean_q = q.strip()
+    user_id = user["sub"]
     if source == "all" and not saved_only:
         background_tasks.add_task(_background_radar_full_search, clean_q, source)
-    # Cache de consultas en Neon (6 h): si ya se busco hace poco, Neon
-    # responde al instante y no se golpean las fuentes otra vez.
+
     cache_key = f"{source}|{category}|{clean_q.lower()}"
     cache_fresh = False
-    try:
-        pool0 = get_db_pool()
-        async with pool0.acquire() as conn0:
-            age = await conn0.fetchval(
-                "SELECT EXTRACT(EPOCH FROM (NOW() - updated_at)) FROM splice.radar_query_cache WHERE query_key = $1",
-                cache_key)
-        cache_fresh = age is not None and float(age) < 21600
-    except Exception:
-        cache_fresh = False
-    # Plazo duro: la búsqueda en vivo nunca cuelga la petición; si se
-    # pasa, se responde con lo ya guardado en Neon.
-    try:
-        live_items = [] if cache_fresh else await asyncio.wait_for(
-            search_all_radar_sources(clean_q, target_source=source, limit_per_source=25),
-            timeout=5.5,
-        )
-    except Exception:
-        live_items = []
+    tg_groups: list[dict[str, Any]] = []
+    shared_tg_session: str | None = None
+    user_tg_session: str | None = None
 
     pool = get_db_pool()
-    user_id = user["sub"]
+    try:
+        async with pool.acquire() as conn0:
+            age = await conn0.fetchval(
+                "SELECT EXTRACT(EPOCH FROM (NOW() - updated_at)) FROM splice.radar_query_cache WHERE query_key = $1",
+                cache_key,
+            )
+            cache_fresh = age is not None and float(age) < 21600
+            if source in ("all", "Telegram"):
+                tg_groups, shared_tg_session, user_tg_session = await _load_telegram_context(conn0, user_id)
+    except Exception:
+        cache_fresh = False
+
+    async def _search_tg_shared() -> list[dict[str, Any]]:
+        if source not in ("all", "Telegram") or not tg_groups:
+            return []
+        found: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        pub_groups = [g for g in tg_groups if g.get("username")]
+        if pub_groups:
+            batches = await asyncio.gather(
+                *[
+                    fetch_public_channel_web(
+                        g["username"], g["title"], g.get("category", "drumkit"), query=clean_q, limit=12
+                    )
+                    for g in pub_groups[:15]
+                ],
+                return_exceptions=True,
+            )
+            for b in batches:
+                if isinstance(b, list):
+                    for it in b:
+                        if it["url"] not in seen:
+                            seen.add(it["url"])
+                            found.append(it)
+        if shared_tg_session:
+            try:
+                mt_items = await search_telegram_with_session(
+                    shared_tg_session, clean_q, tg_groups, include_user_dialogs=False, limit_per_chat=10, max_total=35
+                )
+                for it in mt_items:
+                    if it["url"] not in seen:
+                        seen.add(it["url"])
+                        found.append(it)
+            except Exception:
+                pass
+        return found
+
+    async def _search_tg_personal() -> list[dict[str, Any]]:
+        if source not in ("all", "Telegram") or not user_tg_session:
+            return []
+        try:
+            return await search_telegram_with_session(
+                user_tg_session, clean_q, tg_groups, include_user_dialogs=True, limit_per_chat=10, max_total=30
+            )
+        except Exception:
+            return []
+
+    reddit_live_task = (
+        asyncio.sleep(0, result=[])
+        if (cache_fresh or source == "Telegram")
+        else search_all_radar_sources(clean_q, target_source=source, limit_per_source=25)
+    )
+    tg_shared_task = asyncio.sleep(0, result=[]) if cache_fresh else _search_tg_shared()
+    tg_personal_task = _search_tg_personal()
+
+    try:
+        reddit_live, tg_shared_live, tg_personal_live = await asyncio.wait_for(
+            asyncio.gather(reddit_live_task, tg_shared_task, tg_personal_task, return_exceptions=True),
+            timeout=6.5,
+        )
+    except Exception:
+        reddit_live, tg_shared_live, tg_personal_live = [], [], []
+
+    live_items: list[dict[str, Any]] = []
+    if isinstance(reddit_live, list):
+        live_items.extend(reddit_live)
+    if isinstance(tg_shared_live, list):
+        live_items.extend(tg_shared_live)
+    personal_items: list[dict[str, Any]] = tg_personal_live if isinstance(tg_personal_live, list) else []
 
     async with pool.acquire() as conn:
         if live_items:
@@ -969,7 +1104,9 @@ async def search_radar_sources_live(
                 "INSERT INTO splice.radar_query_cache (query_key, result_count, updated_at) "
                 "VALUES ($1, $2, NOW()) ON CONFLICT (query_key) DO UPDATE "
                 "SET result_count = EXCLUDED.result_count, updated_at = NOW()",
-                cache_key, len(live_items))
+                cache_key,
+                len(live_items),
+            )
         except Exception:
             pass
 
@@ -984,7 +1121,9 @@ async def search_radar_sources_live(
             conditions.append("d.radar_item_id IS NULL")
         if saved_only:
             conditions.append("sv.radar_item_id IS NOT NULL")
-        if source != "all":
+        if source == "Telegram":
+            conditions.append("r.source LIKE 'TG · %'")
+        elif source != "all":
             params.append(source)
             conditions.append(f"r.source = ${len(params)}")
         if category != "all":
@@ -994,23 +1133,17 @@ async def search_radar_sources_live(
         first_token_idx = len(params) + 1
         token_conditions = _radar_token_conditions(params, clean_q)
         token_sql = " AND ".join(token_conditions) if token_conditions else "1=1"
-        # Sin bypass por URL en vivo: los resultados en vivo ya vienen
-        # filtrados por relevancia y el bypass metía coincidencias solo
-        # por cuerpo de texto (p. ej. "vital para..." en AudioTools).
         conditions.append(f"({token_sql})")
 
         where_sql = " AND ".join(conditions)
         params.append(500)
         title_boost = f"(CASE WHEN r.title ILIKE ${first_token_idx} THEN 0 ELSE 1 END)," if first_token_idx else ""
-        # Fuentes principales primero también en SQL: con LIMIT 500, un
-        # orden solo por fecha podía dejar fuera Kits4Beats/Drumkits
-        # antiguos si había cientos de LoopKits recientes.
         source_boost = (
-            "(CASE r.source "
-            "WHEN 'r/Drumkits' THEN 0 WHEN 'r/kitsupplyyy' THEN 1 "
-            "WHEN 'Kits4Beats' THEN 2 WHEN 'AudioTools' THEN 3 "
-            "WHEN 'r/tradingdrumkits' THEN 4 WHEN 'r/freedrumkits' THEN 5 "
-            "WHEN 'r/LoopKits' THEN 6 ELSE 7 END),"
+            "(CASE WHEN r.source LIKE 'TG · %' THEN 1 "
+            "WHEN r.source = 'r/Drumkits' THEN 0 WHEN r.source = 'r/kitsupplyyy' THEN 1 "
+            "WHEN r.source = 'Kits4Beats' THEN 2 WHEN r.source = 'AudioTools' THEN 3 "
+            "WHEN r.source = 'r/tradingdrumkits' THEN 4 WHEN r.source = 'r/freedrumkits' THEN 5 "
+            "WHEN r.source = 'r/LoopKits' THEN 6 ELSE 7 END),"
         )
 
         rows = await conn.fetch(
@@ -1032,10 +1165,39 @@ async def search_radar_sources_live(
         )
 
     items = _radar_rows_relevant_deduped(rows, clean_q, limit)
+
+    # Merge user's private Telegram group results (never leaked to shared DB)
+    if personal_items and not saved_only:
+        existing_urls = {it["url"] for it in items}
+        for idx, p_it in enumerate(personal_items):
+            if p_it["url"] in existing_urls:
+                continue
+            if category != "all" and p_it.get("category") != category:
+                continue
+            existing_urls.add(p_it["url"])
+            pub = p_it.get("published_at")
+            items.insert(
+                0,
+                {
+                    "id": f"tg-personal-{idx}-{abs(hash(p_it['url'])) % 100000}",
+                    "title": p_it["title"],
+                    "source": p_it["source"],
+                    "category": p_it.get("category", "drumkit"),
+                    "url": p_it["url"],
+                    "author": p_it.get("author"),
+                    "thumbnail_url": p_it.get("thumbnail_url"),
+                    "summary": p_it.get("summary"),
+                    "published_at": pub.isoformat() if hasattr(pub, "isoformat") else str(pub or ""),
+                    "is_dismissed": False,
+                    "is_saved": False,
+                },
+            )
+        items = items[:limit]
+
     return {
         "items": items,
         "count": len(items),
-        "live_fetched": len(live_items),
+        "live_fetched": len(live_items) + len(personal_items),
     }
 
 
@@ -1209,3 +1371,288 @@ async def restore_radar_item(item_id: str, user: dict = Depends(get_current_user
             item_id,
         )
     return {"ok": True, "id": item_id, "is_dismissed": False}
+
+
+# ─── Radar × Telegram (cuenta personal opcional + grupos comunitarios .txt + addlist + indexador compartido) ───
+
+
+class TelegramAuthStartRequest(BaseModel):
+    phone: str = Field(..., min_length=6, max_length=32)
+
+
+class TelegramAuthVerifyRequest(BaseModel):
+    code: str = Field(default="", max_length=16)
+    password: str | None = Field(default=None, max_length=128)
+
+
+class TelegramGroupsImportRequest(BaseModel):
+    text: str = Field(default="", max_length=60000)
+    default_category: str = Field(default="drumkit", max_length=30)
+    addlist_url: str | None = Field(default=None, max_length=300)
+
+
+class TelegramSharedIndexerRequest(BaseModel):
+    enabled: bool = True
+
+
+class TelegramJoinCommunityRequest(BaseModel):
+    max_batch: int = Field(default=6, ge=1, le=12)
+
+
+@router.get("/radar/telegram/status")
+async def get_radar_telegram_status(user: dict = Depends(get_current_user)):
+    settings = get_settings()
+    pool = get_db_pool()
+    user_id = user["sub"]
+    async with pool.acquire() as conn:
+        sess = await conn.fetchrow(
+            """
+            SELECT phone_hint, telegram_username, telegram_name, is_shared_indexer, updated_at
+            FROM splice.telegram_sessions
+            WHERE user_id = $1::uuid
+            """,
+            user_id,
+        )
+        has_shared = bool(
+            await conn.fetchval(
+                "SELECT 1 FROM splice.telegram_sessions WHERE is_shared_indexer = TRUE LIMIT 1"
+            )
+        )
+        addlist_url = await conn.fetchval(
+            "SELECT addlist_url FROM splice.radar_telegram_config WHERE id = 1"
+        )
+        group_rows = await conn.fetch(
+            """
+            SELECT id::text, invite_url, username, title, category, enabled, last_synced_at
+            FROM splice.radar_telegram_groups
+            WHERE enabled = TRUE
+            ORDER BY created_at DESC
+            """
+        )
+
+    groups = [
+        {
+            "id": r["id"],
+            "invite_url": r["invite_url"],
+            "username": r["username"],
+            "title": r["title"],
+            "category": r["category"],
+            "is_public": bool(r["username"]),
+            "last_synced_at": r["last_synced_at"].isoformat() if r["last_synced_at"] else None,
+        }
+        for r in group_rows
+    ]
+    return {
+        "configured": bool(settings.is_telegram_configured and TELETHON_AVAILABLE),
+        "connected": bool(sess),
+        "phone_hint": sess["phone_hint"] if sess else None,
+        "telegram_username": sess["telegram_username"] if sess else None,
+        "telegram_name": sess["telegram_name"] if sess else None,
+        "is_shared_indexer": bool(sess["is_shared_indexer"]) if sess else False,
+        "has_shared_indexer": has_shared,
+        "addlist_url": addlist_url or "",
+        "groups_count": len(groups),
+        "public_groups_count": sum(1 for g in groups if g["is_public"]),
+        "groups": groups,
+    }
+
+
+@router.post("/radar/telegram/auth/start")
+async def radar_telegram_auth_start(
+    payload: TelegramAuthStartRequest,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        return await start_telegram_login(user["sub"], payload.phone)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@router.post("/radar/telegram/auth/verify")
+async def radar_telegram_auth_verify(
+    payload: TelegramAuthVerifyRequest,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        res = await verify_telegram_login(user["sub"], payload.code, payload.password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+    if res.get("status") == "needs_2fa":
+        return res
+
+    encrypted = encrypt_telegram_session(res["session_str"])
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO splice.telegram_sessions
+                (user_id, session_encrypted, phone_hint, telegram_username, telegram_name, updated_at)
+            VALUES ($1::uuid, $2, $3, $4, $5, NOW())
+            ON CONFLICT (user_id) DO UPDATE SET
+                session_encrypted = EXCLUDED.session_encrypted,
+                phone_hint = EXCLUDED.phone_hint,
+                telegram_username = EXCLUDED.telegram_username,
+                telegram_name = EXCLUDED.telegram_name,
+                updated_at = NOW()
+            """,
+            user["sub"],
+            encrypted,
+            res["phone_hint"],
+            res.get("telegram_username"),
+            res.get("telegram_name"),
+        )
+    return {
+        "status": "connected",
+        "phone_hint": res["phone_hint"],
+        "telegram_username": res.get("telegram_username"),
+        "telegram_name": res.get("telegram_name"),
+    }
+
+
+@router.delete("/radar/telegram/auth")
+async def radar_telegram_auth_disconnect(user: dict = Depends(get_current_user)):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "DELETE FROM splice.telegram_sessions WHERE user_id = $1::uuid",
+            user["sub"],
+        )
+    return {"ok": True, "connected": False}
+
+
+@router.post("/radar/telegram/join-community")
+async def radar_telegram_join_community(
+    payload: TelegramJoinCommunityRequest,
+    user: dict = Depends(get_current_user),
+):
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        groups, _, user_session = await _load_telegram_context(conn, user["sub"])
+    if not user_session:
+        raise HTTPException(
+            status_code=400,
+            detail="Conecta primero tu cuenta de Telegram para auto-unirte a los grupos, o usa el botón de carpeta/enlaces.",
+        )
+    if not groups:
+        return {"joined": [], "already_joined": [], "failed": [], "remaining": 0, "flood_wait_seconds": 0}
+    try:
+        return await join_telegram_groups_safe(user_session, groups, max_batch=payload.max_batch)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@router.post("/radar/telegram/groups/import")
+async def radar_telegram_import_groups(
+    payload: TelegramGroupsImportRequest,
+    user: dict = Depends(get_current_user),
+):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo el administrador puede gestionar la lista de grupos.")
+
+    parsed = parse_telegram_groups_txt(payload.text, payload.default_category) if payload.text.strip() else []
+    pool = get_db_pool()
+    inserted = 0
+    async with pool.acquire() as conn:
+        if payload.addlist_url is not None:
+            clean_addlist = payload.addlist_url.strip()
+            if clean_addlist and not clean_addlist.startswith("http"):
+                clean_addlist = f"https://{clean_addlist}"
+            await conn.execute(
+                """
+                INSERT INTO splice.radar_telegram_config (id, addlist_url, updated_at)
+                VALUES (1, $1, NOW())
+                ON CONFLICT (id) DO UPDATE SET addlist_url = EXCLUDED.addlist_url, updated_at = NOW()
+                """,
+                clean_addlist or None,
+            )
+
+        for g in parsed:
+            res = await conn.execute(
+                """
+                INSERT INTO splice.radar_telegram_groups
+                    (invite_url, username, title, category, enabled, added_by)
+                VALUES ($1, $2, $3, $4, TRUE, $5::uuid)
+                ON CONFLICT (invite_url) DO UPDATE SET
+                    username = COALESCE(EXCLUDED.username, splice.radar_telegram_groups.username),
+                    title = EXCLUDED.title,
+                    category = EXCLUDED.category,
+                    enabled = TRUE
+                """,
+                g["invite_url"],
+                g["username"],
+                g["title"],
+                g["category"],
+                user["sub"],
+            )
+            if res:
+                inserted += 1
+
+        total = await conn.fetchval(
+            "SELECT COUNT(*)::int FROM splice.radar_telegram_groups WHERE enabled = TRUE"
+        )
+    return {"parsed": len(parsed), "upserted": inserted, "total_groups": total}
+
+
+@router.delete("/radar/telegram/groups/{group_id}")
+async def radar_telegram_delete_group(
+    group_id: str,
+    user: dict = Depends(get_current_user),
+):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo el administrador puede eliminar grupos.")
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM splice.radar_telegram_groups WHERE id = $1::uuid", group_id)
+    return {"ok": True, "id": group_id}
+
+
+@router.post("/radar/telegram/shared-indexer")
+async def radar_telegram_toggle_shared_indexer(
+    payload: TelegramSharedIndexerRequest,
+    user: dict = Depends(get_current_user),
+):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo el administrador puede activar el indexador compartido.")
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        exists = await conn.fetchval(
+            "SELECT 1 FROM splice.telegram_sessions WHERE user_id = $1::uuid",
+            user["sub"],
+        )
+        if not exists:
+            raise HTTPException(
+                status_code=400,
+                detail="Primero conecta tu cuenta de Telegram para usarla como indexador compartido.",
+            )
+        await conn.execute(
+            "UPDATE splice.telegram_sessions SET is_shared_indexer = $2, updated_at = NOW() WHERE user_id = $1::uuid",
+            user["sub"],
+            bool(payload.enabled),
+        )
+    return {"ok": True, "is_shared_indexer": bool(payload.enabled)}
+
+
+@router.post("/radar/telegram/sync")
+async def radar_telegram_sync_now(user: dict = Depends(get_current_user)):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo el administrador puede forzar la sincronización de Telegram.")
+    pool = get_db_pool()
+    async with pool.acquire() as conn:
+        groups, shared_session, user_session = await _load_telegram_context(conn, user["sub"])
+    if not groups:
+        return {"fetched": 0, "inserted": 0}
+    items = await fetch_telegram_groups_recent(
+        groups, shared_session_str=shared_session or user_session, limit_per_group=25
+    )
+    inserted = 0
+    if items:
+        async with pool.acquire() as conn:
+            inserted = await _upsert_radar_items(conn, items)
+            await conn.execute("UPDATE splice.radar_telegram_groups SET last_synced_at = NOW() WHERE enabled = TRUE")
+    return {"fetched": len(items), "inserted": inserted}
+

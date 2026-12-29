@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     google_refresh_token: str = ""
     google_drive_root_folder: str = "monchihub"
 
+    # Telegram MTProto (my.telegram.org) para búsqueda y unión a grupos en Radar
+    telegram_api_id: int = 0
+    telegram_api_hash: str = ""
+    telegram_session_key: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
@@ -50,6 +55,10 @@ class Settings(BaseSettings):
     @property
     def is_drive_configured(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret and self.google_refresh_token)
+
+    @property
+    def is_telegram_configured(self) -> bool:
+        return bool(self.telegram_api_id and self.telegram_api_hash)
 
 
 @lru_cache

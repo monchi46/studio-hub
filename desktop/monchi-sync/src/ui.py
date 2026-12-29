@@ -360,6 +360,8 @@ class _SettingsBridge:
         self.window: Any = None
 
     def get_init_data(self) -> dict[str, Any]:
+        from .updater import get_current_version
+
         cfg = load_config()
         return {
             "cat_data_uri": _cat_data_uri(),
@@ -367,7 +369,27 @@ class _SettingsBridge:
             "watch_folder": str(cfg.get("watch_folder") or ""),
             "auto_start": bool(cfg.get("auto_start", True)),
             "has_token": bool(get_token()),
+            "version": get_current_version(),
         }
+
+    def check_update(self) -> dict[str, Any]:
+        from .updater import check_for_updates
+
+        try:
+            res = check_for_updates()
+            return {"ok": True, **res}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def install_update(self, download_url: str) -> dict[str, Any]:
+        from .updater import download_and_launch_installer
+
+        try:
+            download_and_launch_installer(download_url)
+            self.close()
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def login(self, username: str, password: str) -> dict[str, Any]:
         try:
@@ -382,8 +404,11 @@ class _SettingsBridge:
             return ""
         try:
             import webview
+
+            fd = getattr(webview, "FileDialog", None)
+            dialog_type = getattr(fd, "FOLDER", None) if fd is not None else getattr(webview, "FOLDER_DIALOG", 20)
             initial = current if current and Path(current).is_dir() else str(Path.home())
-            res = self.window.create_file_dialog(webview.FOLDER_DIALOG, directory=initial)
+            res = self.window.create_file_dialog(dialog_type, directory=initial)
             if res and len(res) > 0:
                 return str(res[0])
         except Exception:
@@ -394,16 +419,20 @@ class _SettingsBridge:
         if not self.window:
             return
         try:
+            import uuid
             import webview
+
+            fd = getattr(webview, "FileDialog", None)
+            dialog_type = getattr(fd, "OPEN", None) if fd is not None else getattr(webview, "OPEN_DIALOG", 10)
             res = self.window.create_file_dialog(
-                webview.OPEN_DIALOG,
+                dialog_type,
                 file_types=("Audio (*.wav;*.mp3;*.flac;*.aiff;*.m4a)",),
             )
             if res and len(res) > 0:
                 p = Path(str(res[0]))
                 if p.is_file():
                     payload = {"stem": p.stem, "folder": str(p.parent), "files": [str(p)]}
-                    tmp = Path(tempfile.gettempdir()) / f"monchisync_manual_{p.stem[:24]}.json"
+                    tmp = Path(tempfile.gettempdir()) / f"monchisync_manual_{uuid.uuid4().hex[:10]}.json"
                     tmp.write_text(json.dumps(payload), encoding="utf-8")
                     _spawn_self("--popup", str(tmp))
         except Exception:

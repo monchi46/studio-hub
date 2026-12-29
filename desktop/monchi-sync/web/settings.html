@@ -234,6 +234,46 @@
       padding: 0 20px;
     }
     .btn-primary:hover { background: #e5e5ea; }
+    .hdr-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ver-badge {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 650;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--fill);
+      border: 1px solid var(--border);
+      color: var(--label-2);
+    }
+    .btn-update {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 650;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--group);
+      color: var(--label-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+      transition: background 0.16s var(--ease), color 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .btn-update:hover { background: var(--fill-2); color: var(--text); border-color: var(--border-hi); }
+    .btn-update.has-upd {
+      background: var(--ok-bg);
+      border-color: rgba(143, 214, 164, 0.45);
+      color: var(--ok);
+    }
+    .btn-update.has-upd:hover { background: rgba(143, 214, 164, 0.22); }
+    .btn-update:disabled { opacity: 0.6; cursor: wait; }
   </style>
 </head>
 <body>
@@ -242,10 +282,16 @@
       <div class="hdr-drag pywebview-drag-region">
         <div class="cat-box"><img id="catImg" alt="Monchi" /></div>
         <div>
-          <div class="hdr-title">MonchiSync</div>
+          <div class="hdr-title-row">
+            <div class="hdr-title">MonchiSync</div>
+            <span class="ver-badge" id="verBadge">v1.1.2</span>
+          </div>
           <div class="hdr-sub">Exporta en FL Studio → sube a MonchiHub al instante</div>
         </div>
       </div>
+      <button type="button" class="btn-update" id="updateBtn" title="Comprobar e instalar actualizaciones">
+        <span id="updateLbl">Actualizar</span>
+      </button>
       <button class="close-btn" id="closeBtn" title="Cerrar" aria-label="Cerrar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
           <path d="M18 6 6 18M6 6l12 12" />
@@ -293,6 +339,8 @@
   <script>
     const $ = (id) => document.getElementById(id);
     const api = () => (window.pywebview && window.pywebview.api) || null;
+    let pendingUpdateUrl = "";
+    let pendingUpdateVer = "";
 
     function setAccStatus(text, cls = "") {
       const p = $("accPill");
@@ -300,18 +348,70 @@
       p.className = "pill-status" + (cls ? " " + cls : "");
     }
 
+    async function checkUpdate(silent = true) {
+      const a = api();
+      if (!a || !a.check_update) return;
+      const btn = $("updateBtn");
+      const lbl = $("updateLbl");
+      if (!silent) {
+        btn.disabled = true;
+        lbl.textContent = "Buscando…";
+      }
+      try {
+        const res = await a.check_update();
+        if (res && res.ok && res.has_update && res.download_url) {
+          pendingUpdateUrl = res.download_url;
+          pendingUpdateVer = res.latest_version || "";
+          btn.classList.add("has-upd");
+          lbl.textContent = `Actualizar v${pendingUpdateVer}`;
+        } else if (!silent) {
+          lbl.textContent = "Al día ✓";
+          setTimeout(() => {
+            if (!pendingUpdateUrl) lbl.textContent = "Actualizar";
+          }, 2600);
+        }
+      } catch {
+        if (!silent) {
+          lbl.textContent = "Sin conexión";
+          setTimeout(() => {
+            if (!pendingUpdateUrl) lbl.textContent = "Actualizar";
+          }, 2400);
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     async function boot() {
       const a = api();
       if (!a) return;
       const d = await a.get_init_data();
       if (d.cat_data_uri) $("catImg").src = d.cat_data_uri;
+      if (d.version) $("verBadge").textContent = `v${d.version}`;
       $("userInp").value = d.username || "";
       $("folderInp").value = d.watch_folder || "";
       $("autoStartChk").checked = Boolean(d.auto_start);
       if (d.has_token && d.username) {
         setAccStatus(`Conectado · @${d.username}`, "ok");
       }
+      void checkUpdate(true);
     }
+
+    $("updateBtn").onclick = async () => {
+      const a = api();
+      if (!a) return;
+      if (pendingUpdateUrl) {
+        $("updateBtn").disabled = true;
+        $("updateLbl").textContent = "Descargando…";
+        const res = await a.install_update(pendingUpdateUrl);
+        if (!res || !res.ok) {
+          $("updateBtn").disabled = false;
+          $("updateLbl").textContent = "Error · Reintentar";
+        }
+        return;
+      }
+      await checkUpdate(false);
+    };
 
     $("closeBtn").onclick = () => api() && api().close();
     $("pickFolderBtn").onclick = async () => {

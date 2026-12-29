@@ -700,6 +700,14 @@
       checkExistingVersion();
     }
 
+    let titleVerTimer = null;
+    $("titleInp").addEventListener("input", () => {
+      if (titleVerTimer) clearTimeout(titleVerTimer);
+      titleVerTimer = setTimeout(() => {
+        checkExistingVersion();
+      }, 350);
+    });
+
     $("projBtn").onclick = (e) => {
       e.stopPropagation();
       if (!state.projects.length) return;

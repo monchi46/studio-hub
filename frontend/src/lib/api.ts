@@ -433,7 +433,9 @@ export async function resolveRadarDownload(
   item: Pick<RadarItem, "id" | "url" | "source" | "title">
 ): Promise<RadarDownloadResolution> {
   const isSyntheticId =
-    item.id.startsWith("live-reddit-") || item.id.startsWith("radar-demo-");
+    item.id.startsWith("live-reddit-") ||
+    item.id.startsWith("radar-demo-") ||
+    item.id.startsWith("tg-personal-");
   return apiFetch(
     "/api/splice/radar/resolve-download",
     {
@@ -447,6 +449,79 @@ export async function resolveRadarDownload(
     },
     8000
   );
+}
+
+export async function fetchRadarTelegramStatus(): Promise<import("./types").RadarTelegramStatus> {
+  return apiFetch("/api/splice/radar/telegram/status");
+}
+
+export async function startRadarTelegramAuth(
+  phone: string
+): Promise<{ status: string; phone_hint: string; phone_code_hash: string }> {
+  return apiFetch("/api/splice/radar/telegram/auth/start", {
+    method: "POST",
+    body: JSON.stringify({ phone }),
+  });
+}
+
+export async function verifyRadarTelegramAuth(
+  code: string,
+  password?: string
+): Promise<{
+  status: "connected" | "needs_2fa";
+  phone_hint?: string;
+  telegram_username?: string | null;
+  telegram_name?: string | null;
+}> {
+  return apiFetch("/api/splice/radar/telegram/auth/verify", {
+    method: "POST",
+    body: JSON.stringify({ code, ...(password ? { password } : {}) }),
+  });
+}
+
+export async function disconnectRadarTelegram(): Promise<{ ok: boolean; connected: boolean }> {
+  return apiFetch("/api/splice/radar/telegram/auth", { method: "DELETE" });
+}
+
+export async function joinRadarTelegramCommunity(
+  maxBatch = 6
+): Promise<import("./types").RadarTelegramJoinResult> {
+  return apiFetch(
+    "/api/splice/radar/telegram/join-community",
+    {
+      method: "POST",
+      body: JSON.stringify({ max_batch: maxBatch }),
+    },
+    90000
+  );
+}
+
+export async function importRadarTelegramGroups(payload: {
+  text: string;
+  default_category?: string;
+  addlist_url?: string;
+}): Promise<{ parsed: number; upserted: number; total_groups: number }> {
+  return apiFetch("/api/splice/radar/telegram/groups/import", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteRadarTelegramGroup(groupId: string): Promise<{ ok: boolean; id: string }> {
+  return apiFetch(`/api/splice/radar/telegram/groups/${groupId}`, { method: "DELETE" });
+}
+
+export async function toggleRadarTelegramSharedIndexer(
+  enabled: boolean
+): Promise<{ ok: boolean; is_shared_indexer: boolean }> {
+  return apiFetch("/api/splice/radar/telegram/shared-indexer", {
+    method: "POST",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function syncRadarTelegramNow(): Promise<{ fetched: number; inserted: number }> {
+  return apiFetch("/api/splice/radar/telegram/sync", { method: "POST" }, 45000);
 }
 
 export async function fetchRecommendedRadarItems(

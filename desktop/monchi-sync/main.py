@@ -150,6 +150,7 @@ class MonchiSyncTray:
 
         menu = pystray.Menu(
             pystray.MenuItem("Abrir configuración", lambda _i, _m: self._open_settings(), default=True),
+            pystray.MenuItem("Buscar actualizaciones", lambda _i, _m: self._open_settings()),
             pystray.MenuItem(
                 "Pausar vigilancia",
                 lambda _i, _m: self._toggle_pause(),
@@ -187,6 +188,30 @@ def _run_popup_from_arg(json_path: str) -> None:
     run_export_popup_window(exp)
 
 
+_SINGLE_INSTANCE_MUTEX: Any = None
+
+
+def _acquire_single_instance() -> bool:
+    """Evita iconos y vigilantes duplicados si el usuario abre MonchiSync dos veces."""
+    global _SINGLE_INSTANCE_MUTEX
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        handle = k32.CreateMutexW(None, False, "Local\\MonchiSync_SingleInstance_Mutex")
+        ERROR_ALREADY_EXISTS = 183
+        if k32.GetLastError() == ERROR_ALREADY_EXISTS:
+            return False
+        _SINGLE_INSTANCE_MUTEX = handle
+    except Exception:
+        pass
+    return True
+
+
 def main() -> None:
     if "--settings" in sys.argv:
         run_settings_window()
@@ -198,6 +223,12 @@ def main() -> None:
         return
 
     start_in_tray = "--tray" in sys.argv
+    if not _acquire_single_instance():
+        # Ya está corriendo en la bandeja: simplemente abrir la ventana de configuración
+        if not start_in_tray:
+            _spawn_self("--settings")
+        return
+
     app = MonchiSyncTray(start_in_tray=start_in_tray)
     app.run()
 

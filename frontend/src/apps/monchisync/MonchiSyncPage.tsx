@@ -13,9 +13,9 @@ import {
 import { CatMascot } from "../../core/ui";
 import { useIsMobile } from "../../core/useIsMobile";
 
-const RELEASES_API = "https://api.github.com/repos/monchi46/studio-hub/releases?per_page=20";
+const RELEASES_API = "https://api.github.com/repos/monchi46/studio-hub/releases?per_page=100";
 const RELEASES_URL = "https://github.com/monchi46/studio-hub/releases";
-const FALLBACK_TAG = "monchi-sync-v1.1.1";
+const FALLBACK_TAG = "monchi-sync-v1.1.2";
 
 interface ReleaseInfo {
   version: string;
@@ -27,16 +27,16 @@ interface ReleaseInfo {
 }
 
 const FALLBACK_RELEASE: ReleaseInfo = {
-  version: "v1.1.1",
+  version: "v1.1.2",
   publishedAt: "",
-  assetName: "MonchiSync-Setup-v1.1.1.exe",
+  assetName: "MonchiSync-Setup-v1.1.2.exe",
   sizeMB: null,
-  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiSync-Setup-v1.1.1.exe`,
+  downloadUrl: `https://github.com/monchi46/studio-hub/releases/download/${FALLBACK_TAG}/MonchiSync-Setup-v1.1.2.exe`,
   notes: [
+    "Botón «Actualizar» integrado en Configuración y en la bandeja para instalar nuevas versiones en 1 clic.",
+    "Sesión persistente con respaldo cifrado Windows DPAPI, reintentos de subida fiables y detección de fin de render de FL Studio corregida.",
     "Botón «Copiar MP3 / WAV» para pegar el archivo del beat directamente en Discord, WhatsApp o Telegram.",
-    "Rediseño completo sin barra blanca de Windows, con estética y tipografía idénticas a YT to MP3.",
-    "Campo para añadir el @ de Instagram del productor directamente al subir el beat.",
-    "Vigilante ultraligero en la bandeja de Windows (~0 % CPU) con pre-despertar de Render.",
+    "Instancia única en Windows (sin iconos ni popups duplicados) y selector de carpeta compatible con pywebview 6.",
   ],
 };
 

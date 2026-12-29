@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Callable
@@ -50,10 +51,12 @@ def _is_file_unlocked_and_nonempty(path: Path) -> tuple[bool, int]:
         with open(path, "rb+") as fh:
             fh.seek(0)
         return True, st.st_size
-    except OSError:
-        # En Linux o archivos solo lectura probar solo lectura si lleva estable
+    except PermissionError:
+        # En Windows, PermissionError con rb+ significa que FL Studio sigue escribiendo el archivo
         try:
             st = path.stat()
+            if sys.platform == "win32":
+                return False, st.st_size
             if st.st_size < 16_384:
                 return False, st.st_size
             with open(path, "rb") as fh:
@@ -61,6 +64,8 @@ def _is_file_unlocked_and_nonempty(path: Path) -> tuple[bool, int]:
             return True, st.st_size
         except OSError:
             return False, 0
+    except OSError:
+        return False, 0
 
 
 class ExportWatcher:
