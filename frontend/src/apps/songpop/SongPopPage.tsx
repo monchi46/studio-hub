@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Flame,
   Headphones,
+  Infinity as InfinityIcon,
   Link2,
   Loader2,
   Music2,
@@ -16,6 +17,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Shuffle,
   SkipForward,
   Sparkles,
   Trophy,
@@ -31,8 +33,10 @@ import {
   fetchSongPopLeaderboard,
   loadLocalDailyResult,
   loadLocalStats,
+  loadMinYearPreference,
   loadRecentPlaylists,
   saveLocalDailyResult,
+  saveMinYearPreference,
   saveRecentPlaylist,
   searchSongPopTracks,
   startCategorySession,
@@ -69,6 +73,7 @@ interface ActiveSession {
   categoryId?: string;
   spotifyUrl?: string;
   sourceMode?: "artists" | "playlist";
+  minYear?: number | null;
   playlist?: SongPopPlaylistInfo;
   dayKey?: string;
   tracks: SongPopTrack[];
@@ -79,11 +84,35 @@ interface ActiveSession {
   sessionRounds: number;
 }
 
+const YEAR_PRESETS: Array<{ label: string; value: number | null }> = [
+  { label: "Cualquiera", value: null },
+  { label: "2025+", value: 2025 },
+  { label: "2024+", value: 2024 },
+  { label: "2022+", value: 2022 },
+  { label: "2020+", value: 2020 },
+  { label: "2018+", value: 2018 },
+  { label: "2015+", value: 2015 },
+  { label: "2010+", value: 2010 },
+];
+
+const SELECTABLE_YEARS: number[] = Array.from(
+  { length: new Date().getFullYear() - 1989 },
+  (_, i) => new Date().getFullYear() - i
+);
+
 const FALLBACK_CATEGORIES: SongPopCategory[] = [
+  {
+    id: "under-es",
+    name: "Under Español",
+    subtitle: "Gloosito, Mda, 8belial, Disobey, El Bugg, Lilkovo, superreservao, l0rna…",
+    badge: "UNDER ES",
+    accent: "#a855f7",
+    artist_count: 49,
+  },
   {
     id: "urbano-es",
     name: "Urbano España",
-    subtitle: "Quevedo, Morad, C. Tangana, Cruz Cafuné, Saiko, Bad Gyal...",
+    subtitle: "Quevedo, Saiko, C. Tangana, Morad, Rels B, Dellafuente…",
     badge: "ES",
     accent: "#f59e0b",
     artist_count: 20,
@@ -91,42 +120,42 @@ const FALLBACK_CATEGORIES: SongPopCategory[] = [
   {
     id: "hiphop-en",
     name: "Hip Hop Inglés",
-    subtitle: "Kendrick, Drake, Travis Scott, Kanye, Playboi Carti, Future...",
+    subtitle: "Kendrick, Travis Scott, Drake, Kanye, Future, Playboi Carti…",
     badge: "US",
-    accent: "#60a5fa",
+    accent: "#ef4444",
     artist_count: 20,
   },
   {
     id: "reggaeton",
     name: "Reggaetón & Latin",
-    subtitle: "Bad Bunny, Feid, Rauw Alejandro, Karol G, Myke Towers, Mora...",
-    badge: "LAT",
-    accent: "#f43f5e",
-    artist_count: 16,
+    subtitle: "Bad Bunny, Feid, Rauw Alejandro, Myke Towers, Eladio, Duki…",
+    badge: "LATAM",
+    accent: "#10b981",
+    artist_count: 20,
   },
   {
     id: "uk-drill",
     name: "UK Rap & Drill",
-    subtitle: "Central Cee, Dave, Stormzy, Skepta, Fred again.., AJ Tracey...",
+    subtitle: "Central Cee, Dave, Stormzy, Skepta, Headie One, J Hus…",
     badge: "UK",
-    accent: "#a78bfa",
-    artist_count: 11,
+    accent: "#38bdf8",
+    artist_count: 16,
   },
   {
     id: "rnb-soul",
     name: "R&B & Neo-Soul",
-    subtitle: "Frank Ocean, SZA, The Weeknd, Brent Faiyaz, Bryson Tiller...",
+    subtitle: "The Weeknd, Frank Ocean, SZA, Brent Faiyaz, Kali Uchis…",
     badge: "R&B",
     accent: "#ec4899",
-    artist_count: 12,
+    artist_count: 16,
   },
   {
     id: "pop-global",
     name: "Hits & Electrónica",
-    subtitle: "Daft Punk, Dua Lipa, Billie Eilish, Kaytranada, Tame Impala...",
-    badge: "POP",
+    subtitle: "Daft Punk, Fred again.., Billie Eilish, Dua Lipa, Tame Impala…",
+    badge: "GLOBAL",
     accent: "#34d399",
-    artist_count: 13,
+    artist_count: 16,
   },
 ];
 
@@ -168,12 +197,19 @@ export default function SongPopPage() {
   const [leaderboardTab, setLeaderboardTab] = useState<"daily" | "overall">("daily");
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
 
-  // --- Spotify input state ---
+  // --- Spotify input & global release-year filter ---
   const [spotifyUrl, setSpotifyUrl] = useState("");
   const [spotifySourceMode, setSpotifySourceMode] = useState<"artists" | "playlist">("artists");
+  const [minYear, setMinYear] = useState<number | null>(() => loadMinYearPreference());
   const [recentPlaylists, setRecentPlaylists] = useState<RecentSpotifyPlaylist[]>(() =>
     loadRecentPlaylists()
   );
+
+  const handleChangeMinYear = (year: number | null) => {
+    setMinYear(year);
+    saveMinYearPreference(year);
+    if (lobbyError) setLobbyError(null);
+  };
 
   // --- Launch loading / errors ---
   const [launchingId, setLaunchingId] = useState<string | null>(null);
@@ -461,17 +497,18 @@ export default function SongPopPage() {
     setElapsedSec(0);
   }, []);
 
-  const handleStartCategory = async (cat: SongPopCategory) => {
+  const handleStartCategory = async (cat: Pick<SongPopCategory, "id" | "name">) => {
     setLobbyError(null);
     setLaunchingId(`cat:${cat.id}`);
     try {
-      const res = await startCategorySession(cat.id, [], 12);
+      const res = await startCategorySession(cat.id, [], 12, minYear);
       playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
       resetRoundState();
       setSession({
         mode: "category",
         label: res.label || cat.name,
         categoryId: cat.id,
+        minYear,
         tracks: res.tracks,
         suggestions: res.suggestions,
         trackIndex: 0,
@@ -509,7 +546,7 @@ export default function SongPopPage() {
 
     setLaunchingId("spotify");
     try {
-      const res = await startSpotifySession(targetUrl, targetMode, [], 12);
+      const res = await startSpotifySession(targetUrl, targetMode, [], 12, minYear);
       playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
       if (res.playlist) {
         const updated = saveRecentPlaylist({
@@ -528,6 +565,7 @@ export default function SongPopPage() {
         label: res.playlist?.name || res.label || "Playlist de Spotify",
         spotifyUrl: targetUrl,
         sourceMode: targetMode,
+        minYear,
         playlist: res.playlist,
         tracks: res.tracks,
         suggestions: res.suggestions,
@@ -717,9 +755,39 @@ export default function SongPopPage() {
   };
 
   const handleNextTrack = async () => {
-    if (!session || session.mode === "daily") return;
+    if (!session) return;
     stopAudio(true);
     setRoundBanner(null);
+
+    // Desde el Reto Diario, "Seguir jugando (Infinito)" arranca Mix Infinito con el filtro de año activo
+    if (session.mode === "daily") {
+      setLoadingNextBatch(true);
+      try {
+        const exclude = [currentTrack?.id].filter(Boolean) as string[];
+        const res = await startCategorySession("mix-all", exclude, 12, minYear);
+        playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
+        resetRoundState();
+        setSession({
+          mode: "category",
+          label: res.label || "Mix Infinito (Todo)",
+          categoryId: "mix-all",
+          minYear,
+          tracks: res.tracks,
+          suggestions: res.suggestions,
+          trackIndex: 0,
+          sessionScore: session.sessionScore,
+          sessionWins: session.sessionWins,
+          sessionRounds: session.sessionRounds,
+        });
+      } catch (err) {
+        setRoundBanner(
+          err instanceof Error ? err.message : "No se pudieron cargar más canciones ahora mismo."
+        );
+      } finally {
+        setLoadingNextBatch(false);
+      }
+      return;
+    }
 
     const nextIdx = session.trackIndex + 1;
     if (nextIdx < session.tracks.length) {
@@ -730,25 +798,31 @@ export default function SongPopPage() {
       return;
     }
 
-    // Pedir nueva tanda sin repetir las canciones ya jugadas
+    // Pedir nueva tanda sin fin (con rotación automática si ya se escuchó todo el catálogo)
     setLoadingNextBatch(true);
     try {
-      const exclude = [...playedIdsRef.current];
+      const exclude = [...playedIdsRef.current].slice(-180);
       const res =
         session.mode === "category" && session.categoryId
-          ? await startCategorySession(session.categoryId, exclude, 12)
+          ? await startCategorySession(session.categoryId, exclude, 12, session.minYear ?? null)
           : await startSpotifySession(
               session.spotifyUrl || "",
               session.sourceMode || "artists",
               exclude,
-              12
+              12,
+              session.minYear ?? null
             );
 
       if (res.tracks.length === 0) {
-        setRoundBanner("¡Ya has jugado todas las canciones disponibles de esta selección!");
+        setRoundBanner("No se pudieron cargar más canciones ahora mismo. Pulsa de nuevo para reintentar.");
         return;
       }
-      playedIdsRef.current.add(res.tracks[0].id);
+      // Si el backend dio la vuelta a la rotación, limpiar el histórico conservando la canción entrante
+      if (playedIdsRef.current.has(res.tracks[0].id)) {
+        playedIdsRef.current = new Set([res.tracks[0].id]);
+      } else {
+        playedIdsRef.current.add(res.tracks[0].id);
+      }
       resetRoundState();
       setSession((prev) =>
         prev
@@ -887,9 +961,20 @@ export default function SongPopPage() {
                     {session.sourceMode === "playlist" ? "Playlist" : "Sus artistas"}
                   </span>
                 )}
-                {session.mode === "daily" && (
+                {session.mode === "daily" ? (
                   <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
                     Diario
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--fill)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--label-2)]">
+                    <InfinityIcon className="h-3 w-3" />
+                    Ilimitado
+                  </span>
+                )}
+                {session.minYear && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/[0.08] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--text)] tabular-nums">
+                    <Calendar className="h-3 w-3" />
+                    {session.minYear}+
                   </span>
                 )}
               </div>
@@ -1093,6 +1178,7 @@ export default function SongPopPage() {
                 <p className="truncate text-[14px] font-medium text-[var(--label-2)]">
                   {currentTrack.artist}
                   {currentTrack.album ? ` · ${currentTrack.album}` : ""}
+                  {currentTrack.release_year ? ` · ${currentTrack.release_year}` : ""}
                 </p>
               </div>
             </div>
@@ -1110,15 +1196,27 @@ export default function SongPopPage() {
                   Siguiente canción
                 </Button>
               ) : (
-                <Button
-                  variant="primary"
-                  size="md"
-                  onClick={handleBackToLobby}
-                  rightIcon={<Trophy className="h-4 w-4" />}
-                  className="flex-1 sm:flex-none"
-                >
-                  Ver Ranking Diario
-                </Button>
+                <>
+                  <Button
+                    variant="primary"
+                    size="md"
+                    loading={loadingNextBatch}
+                    onClick={() => void handleNextTrack()}
+                    leftIcon={<InfinityIcon className="h-4 w-4" />}
+                    rightIcon={<ArrowRight className="h-4 w-4" />}
+                    className="flex-1 sm:flex-none"
+                  >
+                    Seguir jugando (Infinito)
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={handleBackToLobby}
+                    leftIcon={<Trophy className="h-4 w-4" />}
+                  >
+                    Ranking Diario
+                  </Button>
+                </>
               )}
 
               <Button
@@ -1385,6 +1483,64 @@ export default function SongPopPage() {
 
       {lobbyError && <AlertBanner tone="error">{lobbyError}</AlertBanner>}
 
+      {/* Filtro global de fecha límite (aplica a categorías, artistas y playlists de Spotify) */}
+      <SurfaceCard padding="sm" className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-[var(--label-2)]" />
+            <span className="text-[13px] font-semibold text-[var(--text)]">
+              Fecha límite de temas
+            </span>
+            <span className="hidden text-[12px] text-[var(--label-3)] sm:inline">
+              · Evita canciones antiguas en categorías, artistas y playlists
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="songpop-min-year-select" className="sr-only">
+              Año mínimo de lanzamiento
+            </label>
+            <select
+              id="songpop-min-year-select"
+              value={minYear ?? ""}
+              onChange={(e) => {
+                const v = e.target.value;
+                handleChangeMinYear(v ? Number(v) : null);
+              }}
+              className="min-h-[34px] rounded-full border border-[var(--border)] bg-[#101012] px-3 font-mono text-[12px] text-[var(--text)] tabular-nums focus:border-[var(--border-hi)] focus:outline-none"
+            >
+              <option value="">Todos los años</option>
+              {SELECTABLE_YEARS.map((y) => (
+                <option key={y} value={y}>
+                  Desde {y}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Atajos de año mínimo">
+          {YEAR_PRESETS.map((preset) => {
+            const active = minYear === preset.value;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleChangeMinYear(preset.value)}
+                className={`min-h-[34px] rounded-full border px-3 font-mono text-[12px] font-semibold tabular-nums transition-colors ${
+                  active
+                    ? "border-white bg-white text-black"
+                    : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </SurfaceCard>
+
       {/* Bloque principal: Reto Diario + Spotify Playlist */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Reto Diario */}
@@ -1578,8 +1734,10 @@ export default function SongPopPage() {
       {/* Categorías curadas */}
       <section className="space-y-3">
         <div className="yt-group-label">
-          <span>Categorías</span>
-          <span className="yt-hint">Partidas infinitas · 6 intentos por tema</span>
+          <span>Categorías · Modo Ilimitado</span>
+          <span className="yt-hint">
+            {minYear ? `Solo temas desde ${minYear}` : "Todos los años"} · 6 intentos
+          </span>
         </div>
 
         {loadingLobby && categories.length === 0 ? (
@@ -1626,11 +1784,46 @@ export default function SongPopPage() {
 
                   <div className="flex items-center justify-between font-mono text-[11px] text-[var(--label-3)]">
                     <span>{cat.badge}</span>
-                    <span>{cat.artist_count} artistas</span>
+                    <span>{cat.artist_count} artistas · ∞</span>
                   </div>
                 </button>
               );
             })}
+
+            {/* Mix Infinito: mezcla todas las categorías sin fin */}
+            <button
+              type="button"
+              disabled={Boolean(launchingId)}
+              onClick={() =>
+                void handleStartCategory({ id: "mix-all", name: "Mix Infinito (Todo)" })
+              }
+              className="group flex min-h-[116px] flex-col justify-between gap-3 rounded-[20px] border border-white/20 bg-white/[0.04] p-4 text-left transition-all duration-150 hover:border-white/40 hover:bg-white/[0.08] active:scale-[0.99] disabled:opacity-60"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shuffle className="h-4 w-4 shrink-0 text-[var(--text)]" />
+                  <span className="text-[15.5px] font-[700] tracking-[-0.015em] text-[var(--text)]">
+                    Mix Infinito
+                  </span>
+                </div>
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-black transition-transform group-hover:scale-105">
+                  {launchingId === "cat:mix-all" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                  )}
+                </span>
+              </div>
+
+              <p className="line-clamp-2 text-[12.5px] leading-snug text-[var(--label-2)]">
+                Mezcla aleatoria sin fin con todos los estilos y artistas de MonchiPop.
+              </p>
+
+              <div className="flex items-center justify-between font-mono text-[11px] text-[var(--label-3)]">
+                <span>ALL · ∞</span>
+                <span>Ilimitado</span>
+              </div>
+            </button>
           </div>
         )}
       </section>

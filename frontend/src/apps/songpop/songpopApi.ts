@@ -19,6 +19,7 @@ export interface SongPopTrack {
   artist: string;
   artists: string[];
   album: string;
+  release_year?: number | null;
   cover_url: string;
   preview_url: string;
   external_url: string;
@@ -64,6 +65,7 @@ export interface SongPopSessionResponse {
   category_id?: string;
   source_mode?: "artists" | "playlist";
   label: string;
+  min_year?: number | null;
   playlist?: SongPopPlaylistInfo;
   tracks: SongPopTrack[];
   suggestions: SongPopSuggestion[];
@@ -151,15 +153,21 @@ export function fetchSongPopCategories(): Promise<SongPopCategoriesResponse> {
 export function startCategorySession(
   categoryId: string,
   excludeIds: string[] = [],
-  count = 12
+  count = 12,
+  minYear: number | null = null
 ): Promise<SongPopSessionResponse> {
   return songpopFetch<SongPopSessionResponse>(
     "/api/songpop/session/category",
     {
       method: "POST",
-      body: JSON.stringify({ category_id: categoryId, count, exclude_ids: excludeIds }),
+      body: JSON.stringify({
+        category_id: categoryId,
+        count,
+        exclude_ids: excludeIds,
+        min_year: minYear,
+      }),
     },
-    25_000
+    30_000
   );
 }
 
@@ -167,7 +175,8 @@ export function startSpotifySession(
   url: string,
   sourceMode: "artists" | "playlist",
   excludeIds: string[] = [],
-  count = 12
+  count = 12,
+  minYear: number | null = null
 ): Promise<SongPopSessionResponse> {
   return songpopFetch<SongPopSessionResponse>(
     "/api/songpop/session/spotify",
@@ -178,9 +187,10 @@ export function startSpotifySession(
         source_mode: sourceMode,
         count,
         exclude_ids: excludeIds,
+        min_year: minYear,
       }),
     },
-    30_000
+    35_000
   );
 }
 
@@ -295,6 +305,31 @@ export function saveLocalDailyResult(
     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     parsed[dayKey] = result;
     localStorage.setItem(LOCAL_DAILY_KEY, JSON.stringify(parsed));
+  } catch {
+    /* ignore */
+  }
+}
+
+const MIN_YEAR_KEY = "monchihub_songpop_min_year_v1";
+
+export function loadMinYearPreference(): number | null {
+  try {
+    const raw = localStorage.getItem(MIN_YEAR_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 1960 && n <= 2035 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMinYearPreference(year: number | null): void {
+  try {
+    if (year === null) {
+      localStorage.removeItem(MIN_YEAR_KEY);
+    } else {
+      localStorage.setItem(MIN_YEAR_KEY, String(year));
+    }
   } catch {
     /* ignore */
   }
