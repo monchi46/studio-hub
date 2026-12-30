@@ -4,11 +4,11 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app.apps import admin_router, auth_router, beats_router, splice_router
+from app.apps import admin_router, auth_router, beats_router, songpop_router, splice_router
 from app.core.auth import ensure_default_admin
 from app.core.config import get_settings
 from app.core.db import (
@@ -16,6 +16,7 @@ from app.core.db import (
     close_db_pool,
     ensure_beats_schema,
     ensure_core_schema,
+    ensure_songpop_schema,
     ensure_splice_schema,
     get_db_pool,
     init_db_pool,
@@ -33,7 +34,8 @@ async def lifespan(_app: FastAPI):
         await ensure_default_admin(pool)
         await ensure_splice_schema(pool)
         await ensure_beats_schema(pool)
-    except RuntimeError:
+        await ensure_songpop_schema(pool)
+    except (RuntimeError, HTTPException):
         pass
     if b2_storage.enabled:
         asyncio.create_task(asyncio.to_thread(b2_storage.ensure_bucket_cors))
@@ -87,3 +89,4 @@ app.include_router(auth_router.router)
 app.include_router(splice_router.router)
 app.include_router(beats_router.router)
 app.include_router(admin_router.router)
+app.include_router(songpop_router.router)

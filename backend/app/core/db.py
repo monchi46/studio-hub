@@ -51,7 +51,7 @@ async def check_db_health() -> bool:
         return False
 
 
-VALID_HUB_APPS = ("splice", "radar", "beats", "visuals", "editor", "rekordbox", "monchisync", "desktop", "digicam")
+VALID_HUB_APPS = ("splice", "radar", "beats", "visuals", "editor", "rekordbox", "monchisync", "desktop", "digicam", "songpop")
 
 
 async def ensure_core_schema(pool: asyncpg.Pool) -> None:
@@ -274,5 +274,42 @@ async def ensure_beats_schema(pool: asyncpg.Pool) -> None:
             CREATE INDEX IF NOT EXISTS idx_beats_tracks_project_pos ON beats.tracks (project_id, position ASC);
             CREATE INDEX IF NOT EXISTS idx_beats_versions_track_num ON beats.track_versions (track_id, version_number DESC);
             CREATE INDEX IF NOT EXISTS idx_beats_comments_track_ts ON beats.comments (track_id, created_at ASC);
+            """
+        )
+
+
+async def ensure_songpop_schema(pool: asyncpg.Pool) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            CREATE SCHEMA IF NOT EXISTS songpop;
+
+            CREATE TABLE IF NOT EXISTS songpop.user_stats (
+                user_id UUID PRIMARY KEY REFERENCES core.users(id) ON DELETE CASCADE,
+                username TEXT NOT NULL,
+                total_points INTEGER NOT NULL DEFAULT 0,
+                games_played INTEGER NOT NULL DEFAULT 0,
+                games_won INTEGER NOT NULL DEFAULT 0,
+                current_streak INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS songpop.daily_results (
+                day_key TEXT NOT NULL,
+                user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
+                username TEXT NOT NULL,
+                won BOOLEAN NOT NULL,
+                attempts INTEGER NOT NULL,
+                score INTEGER NOT NULL DEFAULT 0,
+                guesses_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (day_key, user_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_songpop_stats_points
+                ON songpop.user_stats (total_points DESC, best_streak DESC);
+            CREATE INDEX IF NOT EXISTS idx_songpop_daily_rank
+                ON songpop.daily_results (day_key, won DESC, attempts ASC, score DESC, created_at ASC);
             """
         )

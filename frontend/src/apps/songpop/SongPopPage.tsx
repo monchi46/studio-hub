@@ -1,0 +1,1780 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Check,
+  Copy,
+  Disc3,
+  ExternalLink,
+  Flame,
+  Headphones,
+  Link2,
+  Loader2,
+  Music2,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  SkipForward,
+  Sparkles,
+  Trophy,
+  Users,
+  Volume2,
+  X,
+} from "lucide-react";
+import { AlertBanner, Button, CatMascot, OledDisplay, Skeleton, SurfaceCard } from "../../core/ui";
+import { getToken } from "../../lib/api";
+import {
+  fetchDailyChallenge,
+  fetchSongPopCategories,
+  fetchSongPopLeaderboard,
+  loadLocalDailyResult,
+  loadLocalStats,
+  loadRecentPlaylists,
+  saveLocalDailyResult,
+  saveRecentPlaylist,
+  searchSongPopTracks,
+  startCategorySession,
+  startSpotifySession,
+  submitSongPopResult,
+  updateLocalStats,
+  type RecentSpotifyPlaylist,
+  type SongPopCategory,
+  type SongPopDailyResponse,
+  type SongPopLeaderboardResponse,
+  type SongPopPlaylistInfo,
+  type SongPopSuggestion,
+  type SongPopTrack,
+  type SongPopUserStats,
+} from "./songpopApi";
+import {
+  buildShareText,
+  evaluateGuess,
+  filterSuggestions,
+  isLikelySpotifyUrl,
+  MAX_ATTEMPTS,
+  MAX_SNIPPET_SEC,
+  scoreForAttempt,
+  SNIPPET_STEPS,
+  type GuessEntry,
+} from "./songpopUtils";
+
+type GameMode = "category" | "spotify" | "daily";
+type RoundStatus = "playing" | "won" | "lost";
+
+interface ActiveSession {
+  mode: GameMode;
+  label: string;
+  categoryId?: string;
+  spotifyUrl?: string;
+  sourceMode?: "artists" | "playlist";
+  playlist?: SongPopPlaylistInfo;
+  dayKey?: string;
+  tracks: SongPopTrack[];
+  suggestions: SongPopSuggestion[];
+  trackIndex: number;
+  sessionScore: number;
+  sessionWins: number;
+  sessionRounds: number;
+}
+
+const FALLBACK_CATEGORIES: SongPopCategory[] = [
+  {
+    id: "urbano-es",
+    name: "Urbano España",
+    subtitle: "Quevedo, Morad, C. Tangana, Cruz Cafuné, Saiko, Bad Gyal...",
+    badge: "ES",
+    accent: "#f59e0b",
+    artist_count: 20,
+  },
+  {
+    id: "hiphop-en",
+    name: "Hip Hop Inglés",
+    subtitle: "Kendrick, Drake, Travis Scott, Kanye, Playboi Carti, Future...",
+    badge: "US",
+    accent: "#60a5fa",
+    artist_count: 20,
+  },
+  {
+    id: "reggaeton",
+    name: "Reggaetón & Latin",
+    subtitle: "Bad Bunny, Feid, Rauw Alejandro, Karol G, Myke Towers, Mora...",
+    badge: "LAT",
+    accent: "#f43f5e",
+    artist_count: 16,
+  },
+  {
+    id: "uk-drill",
+    name: "UK Rap & Drill",
+    subtitle: "Central Cee, Dave, Stormzy, Skepta, Fred again.., AJ Tracey...",
+    badge: "UK",
+    accent: "#a78bfa",
+    artist_count: 11,
+  },
+  {
+    id: "rnb-soul",
+    name: "R&B & Neo-Soul",
+    subtitle: "Frank Ocean, SZA, The Weeknd, Brent Faiyaz, Bryson Tiller...",
+    badge: "R&B",
+    accent: "#ec4899",
+    artist_count: 12,
+  },
+  {
+    id: "pop-global",
+    name: "Hits & Electrónica",
+    subtitle: "Daft Punk, Dua Lipa, Billie Eilish, Kaytranada, Tame Impala...",
+    badge: "POP",
+    accent: "#34d399",
+    artist_count: 13,
+  },
+];
+
+function formatSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (sec < 10 && sec > 0) {
+    return `${mins}:${rem.toFixed(1).padStart(4, "0")}`;
+  }
+  return `${mins}:${Math.floor(rem).toString().padStart(2, "0")}`;
+}
+
+function formatDayLabel(dayKey: string): string {
+  if (!dayKey) return "Hoy";
+  const parts = dayKey.split("-");
+  if (parts.length !== 3) return dayKey;
+  const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  if (Number.isNaN(d.getTime())) return dayKey;
+  return new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short" }).format(d);
+}
+
+function SpotifyMark({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M12 1.5C6.201 1.5 1.5 6.201 1.5 12S6.201 22.5 12 22.5 22.5 17.799 22.5 12 17.799 1.5 12 1.5zm4.815 15.146a.748.748 0 0 1-1.03.248c-2.82-1.723-6.371-2.113-10.553-1.158a.75.75 0 0 1-.334-1.462c4.576-1.046 8.502-.596 11.669 1.342a.75.75 0 0 1 .248 1.03zm1.468-3.266a.937.937 0 0 1-1.288.308c-3.228-1.984-8.15-2.559-11.969-1.4a.938.938 0 1 1-.544-1.795c4.362-1.324 9.784-.682 13.493 1.599a.937.937 0 0 1 .308 1.288zm.126-3.4c-3.872-2.3-10.26-2.512-13.956-1.39a1.125 1.125 0 0 1-.653-2.153c4.243-1.288 11.296-1.04 15.754 1.606a1.125 1.125 0 0 1-1.145 1.937z" />
+    </svg>
+  );
+}
+
+export default function SongPopPage() {
+  // --- Lobby state ---
+  const [categories, setCategories] = useState<SongPopCategory[]>(FALLBACK_CATEGORIES);
+  const [loadingLobby, setLoadingLobby] = useState(true);
+  const [dailyDate, setDailyDate] = useState("");
+  const [dailyCompleted, setDailyCompleted] = useState(false);
+  const [myStats, setMyStats] = useState<SongPopUserStats>(() => loadLocalStats());
+  const [leaderboard, setLeaderboard] = useState<SongPopLeaderboardResponse | null>(null);
+  const [leaderboardTab, setLeaderboardTab] = useState<"daily" | "overall">("daily");
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+
+  // --- Spotify input state ---
+  const [spotifyUrl, setSpotifyUrl] = useState("");
+  const [spotifySourceMode, setSpotifySourceMode] = useState<"artists" | "playlist">("artists");
+  const [recentPlaylists, setRecentPlaylists] = useState<RecentSpotifyPlaylist[]>(() =>
+    loadRecentPlaylists()
+  );
+
+  // --- Launch loading / errors ---
+  const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+
+  // --- Active game state ---
+  const [session, setSession] = useState<ActiveSession | null>(null);
+  const [guesses, setGuesses] = useState<GuessEntry[]>([]);
+  const [roundStatus, setRoundStatus] = useState<RoundStatus>("playing");
+  const [lastAwardedScore, setLastAwardedScore] = useState(0);
+  const [loadingNextBatch, setLoadingNextBatch] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [roundBanner, setRoundBanner] = useState<string | null>(null);
+  const playedIdsRef = useRef<Set<string>>(new Set());
+
+  // --- Autocomplete input state ---
+  const [query, setQuery] = useState("");
+  const [selectedSuggestion, setSelectedSuggestion] = useState<SongPopSuggestion | null>(null);
+  const [remoteSuggestions, setRemoteSuggestions] = useState<SongPopSuggestion[]>([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(-1);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // --- Audio playback state ---
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [previewDuration, setPreviewDuration] = useState(30);
+
+  const currentTrack: SongPopTrack | null = useMemo(() => {
+    if (!session) return null;
+    return session.tracks[session.trackIndex] ?? null;
+  }, [session]);
+
+  const attemptIndex = Math.min(guesses.length, MAX_ATTEMPTS - 1);
+  const unlockedLimitSec =
+    roundStatus === "playing" ? SNIPPET_STEPS[attemptIndex] : Math.max(previewDuration, 29);
+
+  // --- Load lobby metadata + leaderboard ---
+  const refreshLobbyData = useCallback(async () => {
+    setLoadingLobby(true);
+    setLoadingLeaderboard(true);
+    try {
+      const [catRes, lbRes] = await Promise.allSettled([
+        fetchSongPopCategories(),
+        fetchSongPopLeaderboard(),
+      ]);
+
+      if (catRes.status === "fulfilled") {
+        if (catRes.value.categories.length > 0) {
+          setCategories(catRes.value.categories);
+        }
+        setDailyDate(catRes.value.daily_date);
+        const localDaily = loadLocalDailyResult(catRes.value.daily_date);
+        setDailyCompleted(Boolean(catRes.value.daily_completed || localDaily));
+        if (catRes.value.my_stats) {
+          setMyStats(catRes.value.my_stats);
+        }
+      }
+
+      if (lbRes.status === "fulfilled") {
+        setLeaderboard(lbRes.value);
+        if (lbRes.value.me) {
+          setMyStats({
+            total_points: lbRes.value.me.total_points,
+            games_played: lbRes.value.me.games_played,
+            games_won: lbRes.value.me.games_won,
+            current_streak: lbRes.value.me.current_streak,
+            best_streak: lbRes.value.me.best_streak,
+          });
+        }
+      }
+    } finally {
+      setLoadingLobby(false);
+      setLoadingLeaderboard(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLobbyData();
+  }, [refreshLobbyData]);
+
+  const inSession = Boolean(session);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [inSession]);
+
+  // --- Audio helpers ---
+  const stopAudio = useCallback((resetTime = true) => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      if (resetTime) {
+        try {
+          audio.currentTime = 0;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    setIsPlaying(false);
+    if (resetTime) setElapsedSec(0);
+  }, []);
+
+  const startPlayback = useCallback(
+    async (limitOverride?: number) => {
+      const audio = audioRef.current;
+      if (!audio || !currentTrack?.preview_url) return;
+      setAudioError(null);
+
+      const limit = limitOverride ?? unlockedLimitSec;
+      try {
+        if (audio.src !== currentTrack.preview_url) {
+          setAudioLoading(true);
+          audio.src = currentTrack.preview_url;
+          audio.load();
+        }
+        if (audio.currentTime >= limit - 0.05 || roundStatus === "playing") {
+          audio.currentTime = 0;
+          setElapsedSec(0);
+        }
+        await audio.play();
+        setIsPlaying(true);
+        setAudioLoading(false);
+      } catch (err) {
+        setIsPlaying(false);
+        setAudioLoading(false);
+        const msg = err instanceof Error ? err.message : "";
+        if (!msg.toLowerCase().includes("abort")) {
+          setAudioError("No se pudo reproducir el fragmento. Pulsa reintentar o cambia de canción.");
+        }
+      }
+    },
+    [currentTrack, unlockedLimitSec, roundStatus]
+  );
+
+  const togglePlayback = useCallback(() => {
+    if (isPlaying) {
+      stopAudio(false);
+    } else {
+      void startPlayback();
+    }
+  }, [isPlaying, stopAudio, startPlayback]);
+
+  // Smooth rAF playhead monitor & snippet cutoff
+  useEffect(() => {
+    if (!isPlaying) return;
+    const tick = () => {
+      const audio = audioRef.current;
+      if (!audio || audio.paused) {
+        setIsPlaying(false);
+        return;
+      }
+      const cur = audio.currentTime || 0;
+      if (roundStatus === "playing" && cur >= unlockedLimitSec) {
+        audio.pause();
+        audio.currentTime = 0;
+        setElapsedSec(unlockedLimitSec);
+        setIsPlaying(false);
+        return;
+      }
+      setElapsedSec(cur);
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isPlaying, unlockedLimitSec, roundStatus]);
+
+  // Load new track into <audio> whenever currentTrack changes
+  useEffect(() => {
+    stopAudio(true);
+    setAudioError(null);
+    setPreviewDuration(30);
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (currentTrack?.preview_url) {
+      audio.src = currentTrack.preview_url;
+      audio.load();
+    } else {
+      audio.removeAttribute("src");
+    }
+  }, [currentTrack?.id, currentTrack?.preview_url, stopAudio]);
+
+  // Cleanup audio on unmount
+  useEffect(() => {
+    return () => stopAudio(true);
+  }, [stopAudio]);
+
+  // Spacebar shortcut for play/pause when not typing
+  useEffect(() => {
+    if (!session) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || target?.isContentEditable) {
+        return;
+      }
+      e.preventDefault();
+      togglePlayback();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [session, togglePlayback]);
+
+  // Close autocomplete dropdown on outside click
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, []);
+
+  // Debounced live Deezer search for autocomplete
+  useEffect(() => {
+    if (!session || roundStatus !== "playing") {
+      setRemoteSuggestions([]);
+      setSearchingRemote(false);
+      return;
+    }
+    const trimmed = query.trim();
+    if (trimmed.length < 2 || selectedSuggestion) {
+      setRemoteSuggestions([]);
+      setSearchingRemote(false);
+      return;
+    }
+
+    const ctrl = new AbortController();
+    setSearchingRemote(true);
+    const timer = window.setTimeout(() => {
+      void searchSongPopTracks(trimmed, ctrl.signal)
+        .then((res) => {
+          if (!ctrl.signal.aborted) {
+            setRemoteSuggestions(res.items || []);
+          }
+        })
+        .catch(() => {
+          /* ignore abort / transient network */
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setSearchingRemote(false);
+        });
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query, selectedSuggestion, session, roundStatus]);
+
+  const filteredSuggestions = useMemo(() => {
+    if (!session || selectedSuggestion) return [];
+    return filterSuggestions(query, session.suggestions, remoteSuggestions);
+  }, [query, session, remoteSuggestions, selectedSuggestion]);
+
+  // --- Start sessions ---
+  const resetRoundState = useCallback(() => {
+    setGuesses([]);
+    setRoundStatus("playing");
+    setLastAwardedScore(0);
+    setQuery("");
+    setSelectedSuggestion(null);
+    setRemoteSuggestions([]);
+    setDropdownOpen(false);
+    setHighlightedIdx(-1);
+    setCopiedShare(false);
+    setRoundBanner(null);
+    setElapsedSec(0);
+  }, []);
+
+  const handleStartCategory = async (cat: SongPopCategory) => {
+    setLobbyError(null);
+    setLaunchingId(`cat:${cat.id}`);
+    try {
+      const res = await startCategorySession(cat.id, [], 12);
+      playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
+      resetRoundState();
+      setSession({
+        mode: "category",
+        label: res.label || cat.name,
+        categoryId: cat.id,
+        tracks: res.tracks,
+        suggestions: res.suggestions,
+        trackIndex: 0,
+        sessionScore: 0,
+        sessionWins: 0,
+        sessionRounds: 0,
+      });
+    } catch (err) {
+      setLobbyError(
+        err instanceof Error ? err.message : "No se pudo cargar esa categoría ahora mismo."
+      );
+    } finally {
+      setLaunchingId(null);
+    }
+  };
+
+  const handleStartSpotify = async (
+    urlOverride?: string,
+    modeOverride?: "artists" | "playlist"
+  ) => {
+    const targetUrl = (urlOverride ?? spotifyUrl).trim();
+    const targetMode = modeOverride ?? spotifySourceMode;
+    setLobbyError(null);
+
+    if (!targetUrl) {
+      setLobbyError("Pega un enlace de una playlist, álbum o artista público de Spotify.");
+      return;
+    }
+    if (!isLikelySpotifyUrl(targetUrl)) {
+      setLobbyError(
+        "Ese enlace no parece de Spotify. Copia el enlace de compartir (open.spotify.com/playlist/...)."
+      );
+      return;
+    }
+
+    setLaunchingId("spotify");
+    try {
+      const res = await startSpotifySession(targetUrl, targetMode, [], 12);
+      playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
+      if (res.playlist) {
+        const updated = saveRecentPlaylist({
+          url: targetUrl,
+          name: res.playlist.name,
+          owner: res.playlist.owner,
+          cover_url: res.playlist.cover_url,
+          artist_count: res.playlist.artist_count,
+          source_mode: targetMode,
+        });
+        setRecentPlaylists(updated);
+      }
+      resetRoundState();
+      setSession({
+        mode: "spotify",
+        label: res.playlist?.name || res.label || "Playlist de Spotify",
+        spotifyUrl: targetUrl,
+        sourceMode: targetMode,
+        playlist: res.playlist,
+        tracks: res.tracks,
+        suggestions: res.suggestions,
+        trackIndex: 0,
+        sessionScore: 0,
+        sessionWins: 0,
+        sessionRounds: 0,
+      });
+    } catch (err) {
+      setLobbyError(
+        err instanceof Error
+          ? err.message
+          : "No pudimos leer esa playlist de Spotify. Comprueba que sea pública."
+      );
+    } finally {
+      setLaunchingId(null);
+    }
+  };
+
+  const handleStartDaily = async () => {
+    setLobbyError(null);
+    setLaunchingId("daily");
+    try {
+      const res: SongPopDailyResponse = await fetchDailyChallenge();
+      const existingResult = res.my_result ?? loadLocalDailyResult(res.day_key);
+      resetRoundState();
+      setSession({
+        mode: "daily",
+        label: `Reto Diario · ${formatDayLabel(res.day_key)}`,
+        dayKey: res.day_key,
+        tracks: [res.track],
+        suggestions: res.suggestions,
+        trackIndex: 0,
+        sessionScore: existingResult?.score ?? 0,
+        sessionWins: existingResult?.won ? 1 : 0,
+        sessionRounds: existingResult ? 1 : 0,
+      });
+
+      if (existingResult) {
+        const reconstructed: GuessEntry[] = (existingResult.guesses || []).map((g, i, arr) => {
+          const isLastWin = existingResult.won && i === arr.length - 1;
+          if (g === "SKIP") return { outcome: "skipped", label: "Saltado" };
+          return {
+            outcome: isLastWin ? "correct" : "wrong",
+            label: g,
+          };
+        });
+        setGuesses(reconstructed);
+        setRoundStatus(existingResult.won ? "won" : "lost");
+        setLastAwardedScore(existingResult.score);
+        setDailyCompleted(true);
+      }
+    } catch (err) {
+      setLobbyError(
+        err instanceof Error ? err.message : "No se pudo cargar el Reto Diario ahora mismo."
+      );
+    } finally {
+      setLaunchingId(null);
+    }
+  };
+
+  // --- Finish round & record score ---
+  const finalizeRound = useCallback(
+    (won: boolean, finalGuesses: GuessEntry[]) => {
+      if (!session) return;
+      const attemptsUsed = finalGuesses.length;
+      const score = won ? scoreForAttempt(attemptsUsed - 1, myStats.current_streak) : 0;
+
+      setRoundStatus(won ? "won" : "lost");
+      setLastAwardedScore(score);
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              sessionScore: prev.sessionScore + score,
+              sessionWins: prev.sessionWins + (won ? 1 : 0),
+              sessionRounds: prev.sessionRounds + 1,
+            }
+          : null
+      );
+
+      // Actualización optimista local (también respalda modo Demo)
+      const optimisticStats = updateLocalStats(won, score);
+      setMyStats(optimisticStats);
+
+      const guessLabels = finalGuesses.map((g) =>
+        g.outcome === "skipped" ? "SKIP" : g.label
+      );
+
+      if (session.mode === "daily" && session.dayKey) {
+        setDailyCompleted(true);
+        saveLocalDailyResult(session.dayKey, {
+          won,
+          attempts: attemptsUsed,
+          score,
+          guesses: guessLabels,
+        });
+      }
+
+      if (getToken()) {
+        void submitSongPopResult({
+          mode: session.mode,
+          category_id: session.categoryId ?? null,
+          won,
+          attempts: attemptsUsed,
+          score,
+          guesses: guessLabels,
+          day_key: session.dayKey,
+        })
+          .then((res) => {
+            if (res.stats) setMyStats(res.stats);
+            if (session.mode === "daily") {
+              void fetchSongPopLeaderboard()
+                .then((lb) => setLeaderboard(lb))
+                .catch(() => undefined);
+            }
+          })
+          .catch(() => {
+            /* En modo offline ya tenemos los stats locales */
+          });
+      }
+    },
+    [session, myStats.current_streak]
+  );
+
+  // --- Gameplay actions ---
+  const handleSubmitGuess = (overrideSuggestion?: SongPopSuggestion) => {
+    if (!currentTrack || roundStatus !== "playing") return;
+
+    const chosen = overrideSuggestion ?? selectedSuggestion;
+    const trimmed = query.trim();
+    if (!chosen && !trimmed) return;
+
+    const outcome = chosen
+      ? evaluateGuess({ title: chosen.title, artist: chosen.artist }, currentTrack)
+      : evaluateGuess(trimmed, currentTrack);
+
+    const label = chosen ? `${chosen.artist} — ${chosen.title}` : trimmed;
+    const nextEntry: GuessEntry = {
+      outcome,
+      label,
+      artist: chosen?.artist,
+      title: chosen?.title,
+    };
+
+    const nextGuesses = [...guesses, nextEntry];
+    setGuesses(nextGuesses);
+    setQuery("");
+    setSelectedSuggestion(null);
+    setRemoteSuggestions([]);
+    setDropdownOpen(false);
+    setHighlightedIdx(-1);
+
+    if (outcome === "correct") {
+      finalizeRound(true, nextGuesses);
+      return;
+    }
+
+    if (nextGuesses.length >= MAX_ATTEMPTS) {
+      finalizeRound(false, nextGuesses);
+      return;
+    }
+
+    // Desbloquea el siguiente tramo y reproduce automáticamente desde el inicio
+    const nextLimit = SNIPPET_STEPS[nextGuesses.length];
+    void startPlayback(nextLimit);
+  };
+
+  const handleSkipAttempt = () => {
+    if (!currentTrack || roundStatus !== "playing") return;
+    const nextGuesses: GuessEntry[] = [
+      ...guesses,
+      { outcome: "skipped", label: "Saltado" },
+    ];
+    setGuesses(nextGuesses);
+    setQuery("");
+    setSelectedSuggestion(null);
+    setDropdownOpen(false);
+    setHighlightedIdx(-1);
+
+    if (nextGuesses.length >= MAX_ATTEMPTS) {
+      finalizeRound(false, nextGuesses);
+      return;
+    }
+    const nextLimit = SNIPPET_STEPS[nextGuesses.length];
+    void startPlayback(nextLimit);
+  };
+
+  const handleNextTrack = async () => {
+    if (!session || session.mode === "daily") return;
+    stopAudio(true);
+    setRoundBanner(null);
+
+    const nextIdx = session.trackIndex + 1;
+    if (nextIdx < session.tracks.length) {
+      const nextTrack = session.tracks[nextIdx];
+      if (nextTrack) playedIdsRef.current.add(nextTrack.id);
+      resetRoundState();
+      setSession((prev) => (prev ? { ...prev, trackIndex: nextIdx } : null));
+      return;
+    }
+
+    // Pedir nueva tanda sin repetir las canciones ya jugadas
+    setLoadingNextBatch(true);
+    try {
+      const exclude = [...playedIdsRef.current];
+      const res =
+        session.mode === "category" && session.categoryId
+          ? await startCategorySession(session.categoryId, exclude, 12)
+          : await startSpotifySession(
+              session.spotifyUrl || "",
+              session.sourceMode || "artists",
+              exclude,
+              12
+            );
+
+      if (res.tracks.length === 0) {
+        setRoundBanner("¡Ya has jugado todas las canciones disponibles de esta selección!");
+        return;
+      }
+      playedIdsRef.current.add(res.tracks[0].id);
+      resetRoundState();
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: res.tracks,
+              suggestions: res.suggestions.length > 0 ? res.suggestions : prev.suggestions,
+              trackIndex: 0,
+            }
+          : null
+      );
+    } catch (err) {
+      setRoundBanner(
+        err instanceof Error ? err.message : "No se pudieron cargar más canciones ahora mismo."
+      );
+    } finally {
+      setLoadingNextBatch(false);
+    }
+  };
+
+  const handleBackToLobby = () => {
+    stopAudio(true);
+    setSession(null);
+    resetRoundState();
+    void refreshLobbyData();
+  };
+
+  const handleCopyShare = async () => {
+    if (!session) return;
+    const text = buildShareText(
+      session.label,
+      guesses,
+      roundStatus === "won",
+      session.mode === "daily" ? session.dayKey : undefined
+    );
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 2000);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handlePickSuggestion = (item: SongPopSuggestion) => {
+    setSelectedSuggestion(item);
+    setQuery(`${item.artist} — ${item.title}`);
+    setDropdownOpen(false);
+    setHighlightedIdx(-1);
+    searchInputRef.current?.focus();
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" && dropdownOpen && filteredSuggestions.length > 0) {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev + 1) % filteredSuggestions.length);
+    } else if (e.key === "ArrowUp" && dropdownOpen && filteredSuggestions.length > 0) {
+      e.preventDefault();
+      setHighlightedIdx((prev) =>
+        prev <= 0 ? filteredSuggestions.length - 1 : prev - 1
+      );
+    } else if (e.key === "Escape") {
+      setDropdownOpen(false);
+      setHighlightedIdx(-1);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (dropdownOpen && highlightedIdx >= 0 && filteredSuggestions[highlightedIdx]) {
+        handlePickSuggestion(filteredSuggestions[highlightedIdx]);
+      } else if (selectedSuggestion || query.trim()) {
+        handleSubmitGuess();
+      }
+    }
+  };
+
+  const nextExtraSec =
+    guesses.length < MAX_ATTEMPTS - 1
+      ? SNIPPET_STEPS[guesses.length + 1] - SNIPPET_STEPS[guesses.length]
+      : 0;
+
+  // --- Shared hidden audio element ---
+  const audioElement = (
+    <audio
+      ref={audioRef}
+      preload="auto"
+      onLoadedMetadata={(e) => {
+        const dur = e.currentTarget.duration;
+        if (Number.isFinite(dur) && dur > 0) setPreviewDuration(dur);
+      }}
+      onEnded={() => {
+        setIsPlaying(false);
+        setElapsedSec(0);
+      }}
+      onError={() => {
+        if (!currentTrack?.preview_url) return;
+        setIsPlaying(false);
+        setAudioLoading(false);
+        setAudioError("El audio de esta canción no respondió. Puedes reintentar o pasar a la siguiente.");
+      }}
+    />
+  );
+
+  // ============================================================================
+  // VISTA DE PARTIDA (GAMEPLAY ARENA)
+  // ============================================================================
+  if (session && currentTrack) {
+    const progressRatio =
+      roundStatus === "playing"
+        ? Math.min(1, elapsedSec / MAX_SNIPPET_SEC)
+        : Math.min(1, elapsedSec / Math.max(previewDuration, 1));
+    const unlockedRatio =
+      roundStatus === "playing" ? Math.min(1, unlockedLimitSec / MAX_SNIPPET_SEC) : 1;
+
+    return (
+      <main className="yt-enter yt-safe-x mx-auto w-full max-w-[760px] space-y-4 px-4 pt-3 pb-10 sm:px-6">
+        {audioElement}
+
+        {/* Barra superior de partida */}
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleBackToLobby}
+              leftIcon={<ArrowLeft className="h-4 w-4" />}
+            >
+              Lobby
+            </Button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate text-[14px] font-[680] tracking-[-0.01em] text-[var(--text)]">
+                  {session.label}
+                </span>
+                {session.mode === "spotify" && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#1db954]/15 px-2 py-0.5 text-[11px] font-semibold text-[#1ed760]">
+                    <SpotifyMark className="h-3 w-3" />
+                    {session.sourceMode === "playlist" ? "Playlist" : "Sus artistas"}
+                  </span>
+                )}
+                {session.mode === "daily" && (
+                  <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
+                    Diario
+                  </span>
+                )}
+              </div>
+              {session.playlist?.sample_artists && session.playlist.sample_artists.length > 0 && (
+                <p className="truncate text-[11.5px] text-[var(--label-3)]">
+                  {session.playlist.artist_count} artistas · {session.playlist.sample_artists.slice(0, 4).join(", ")}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--group)] px-2.5 py-1 text-[var(--text)]">
+              <Flame className="h-3.5 w-3.5 text-[#f59e0b]" />
+              {myStats.current_streak}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--group)] px-2.5 py-1 text-[var(--label-2)]">
+              <Trophy className="h-3.5 w-3.5 text-[var(--text)]" />
+              {session.sessionScore} pts
+            </span>
+          </div>
+        </header>
+
+        {roundBanner && <AlertBanner tone="warning">{roundBanner}</AlertBanner>}
+
+        {/* Consola de audio OLED */}
+        <SurfaceCard padding="md" className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-2 w-2 rounded-full bg-[var(--ok)]" />
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--label-2)]">
+                {roundStatus === "playing"
+                  ? `Intento ${guesses.length + 1} de ${MAX_ATTEMPTS} · ${unlockedLimitSec}s desbloqueados`
+                  : "Fragmento completo (30s)"}
+              </span>
+            </div>
+            <span className="font-mono text-[12px] text-[var(--label-2)] tabular-nums">
+              {formatSeconds(elapsedSec)} / {formatSeconds(unlockedLimitSec)}
+            </span>
+          </div>
+
+          <OledDisplay className="p-4">
+            {/* Barra segmentada 1s · 2s · 4s · 7s · 11s · 16s */}
+            {roundStatus === "playing" ? (
+              <div className="space-y-2">
+                <div className="relative h-7 w-full overflow-hidden rounded-[9px] border border-white/[0.08] bg-[#18181b]">
+                  {/* Zona desbloqueada */}
+                  <div
+                    className="absolute inset-y-0 left-0 bg-white/[0.11] transition-[width] duration-300 ease-out"
+                    style={{ width: `${unlockedRatio * 100}%` }}
+                  />
+                  {/* Progreso de reproducción actual */}
+                  <div
+                    className="absolute inset-y-0 left-0 bg-white transition-[width] duration-75 ease-linear"
+                    style={{ width: `${progressRatio * 100}%` }}
+                  />
+                  {/* Marcas de los 6 segmentos */}
+                  {SNIPPET_STEPS.slice(0, -1).map((step) => (
+                    <span
+                      key={step}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 w-px bg-black/70"
+                      style={{ left: `${(step / MAX_SNIPPET_SEC) * 100}%` }}
+                    />
+                  ))}
+                </div>
+                <div className="relative h-4 font-mono text-[10px] text-[var(--label-3)] tabular-nums">
+                  {SNIPPET_STEPS.map((step, idx) => {
+                    const isUnlocked = idx <= attemptIndex;
+                    const leftPct = Math.max(4, Math.min(96, (step / MAX_SNIPPET_SEC) * 100));
+                    return (
+                      <span
+                        key={step}
+                        className={`absolute -translate-x-1/2 transition-colors ${
+                          isUnlocked ? "font-semibold text-[var(--text)]" : "text-[var(--label-3)]"
+                        }`}
+                        style={{
+                          left: `${leftPct}%`,
+                        }}
+                      >
+                        {step}s
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              /* Barra completa de 30s al revelar */
+              <div className="space-y-2">
+                <div
+                  role="progressbar"
+                  aria-valuenow={Math.round(elapsedSec)}
+                  aria-valuemax={Math.round(previewDuration)}
+                  className="relative h-3 w-full overflow-hidden rounded-full bg-white/[0.10]"
+                >
+                  <div
+                    className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-75 ${
+                      roundStatus === "won" ? "bg-[var(--ok)]" : "bg-white"
+                    }`}
+                    style={{ width: `${progressRatio * 100}%` }}
+                  />
+                </div>
+                <div className="flex justify-between font-mono text-[10px] text-[var(--label-3)] tabular-nums">
+                  <span>0:00</span>
+                  <span>{formatSeconds(previewDuration)}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Botón central de Play / Pause */}
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={togglePlayback}
+                disabled={audioLoading}
+                aria-label={isPlaying ? "Pausar fragmento" : "Reproducir fragmento"}
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-[#ffffff] text-[#000000] transition-transform duration-150 hover:scale-[1.03] hover:bg-[#e5e5ea] active:scale-[0.96] disabled:opacity-50"
+              >
+                {audioLoading ? (
+                  <Loader2 className="h-7 w-7 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="h-7 w-7 fill-current" />
+                ) : (
+                  <Play className="ml-0.5 h-7 w-7 fill-current" />
+                )}
+              </button>
+              <span className="flex items-center gap-1.5 text-[12px] text-[var(--label-2)]">
+                <Volume2 className="h-3.5 w-3.5" />
+                {isPlaying
+                  ? "Escuchando..."
+                  : roundStatus === "playing"
+                    ? `Pulsa Play para oír ${unlockedLimitSec}s · Espacio`
+                    : "Escucha el fragmento completo"}
+              </span>
+            </div>
+          </OledDisplay>
+
+          {audioError && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[rgba(255,138,128,0.28)] bg-[rgba(255,138,128,0.10)] px-3.5 py-2.5 text-[12.5px] text-[var(--err)]">
+              <span>{audioError}</span>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => void startPlayback()}>
+                  Reintentar
+                </Button>
+                {session.mode !== "daily" && (
+                  <Button size="sm" variant="ghost" onClick={() => void handleNextTrack()}>
+                    Otra canción
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SurfaceCard>
+
+        {/* Tarjeta de revelación (cuando acaba la ronda) */}
+        {roundStatus !== "playing" && (
+          <SurfaceCard
+            padding="md"
+            className={`yt-enter space-y-4 ${
+              roundStatus === "won"
+                ? "border-[rgba(143,214,164,0.35)]"
+                : "border-[rgba(255,138,128,0.28)]"
+            }`}
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              {currentTrack.cover_url ? (
+                <img
+                  src={currentTrack.cover_url}
+                  alt={`Portada de ${currentTrack.title}`}
+                  className="h-24 w-24 shrink-0 rounded-[14px] border border-[var(--border)] object-cover"
+                />
+              ) : (
+                <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-[14px] border border-[var(--border)] bg-[var(--fill)]">
+                  <Disc3 className="h-9 w-9 text-[var(--label-2)]" />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                      roundStatus === "won"
+                        ? "bg-[rgba(143,214,164,0.16)] text-[var(--ok)]"
+                        : "bg-[rgba(255,138,128,0.16)] text-[var(--err)]"
+                    }`}
+                  >
+                    {roundStatus === "won"
+                      ? `¡Acertada en ${guesses.length}/${MAX_ATTEMPTS}!`
+                      : "Se acabaron los intentos"}
+                  </span>
+                  {roundStatus === "won" && lastAwardedScore > 0 && (
+                    <span className="font-mono text-[12px] font-semibold text-[var(--ok)] tabular-nums">
+                      +{lastAwardedScore} pts
+                    </span>
+                  )}
+                </div>
+
+                <h2 className="truncate text-[20px] font-[740] tracking-[-0.02em] text-[var(--text)]">
+                  {currentTrack.title}
+                </h2>
+                <p className="truncate text-[14px] font-medium text-[var(--label-2)]">
+                  {currentTrack.artist}
+                  {currentTrack.album ? ` · ${currentTrack.album}` : ""}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {session.mode !== "daily" ? (
+                <Button
+                  variant="primary"
+                  size="md"
+                  loading={loadingNextBatch}
+                  onClick={() => void handleNextTrack()}
+                  rightIcon={<ArrowRight className="h-4 w-4" />}
+                  className="flex-1 sm:flex-none"
+                >
+                  Siguiente canción
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={handleBackToLobby}
+                  rightIcon={<Trophy className="h-4 w-4" />}
+                  className="flex-1 sm:flex-none"
+                >
+                  Ver Ranking Diario
+                </Button>
+              )}
+
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => void handleCopyShare()}
+                leftIcon={copiedShare ? <Check className="h-4 w-4 text-[var(--ok)]" /> : <Copy className="h-4 w-4" />}
+              >
+                {copiedShare ? "Copiado" : "Compartir"}
+              </Button>
+
+              {currentTrack.external_url && (
+                <a
+                  href={currentTrack.external_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--fill)] px-3.5 text-[13px] font-medium text-[var(--label-2)] transition-colors hover:border-[var(--border-hi)] hover:text-[var(--text)] md:min-h-[38px]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {currentTrack.source === "spotify" ? "Spotify" : "Deezer"}
+                </a>
+              )}
+            </div>
+          </SurfaceCard>
+        )}
+
+        {/* Buscador con autocompletado (solo mientras la ronda está activa) */}
+        {roundStatus === "playing" && (
+          <SurfaceCard padding="md" className="space-y-3">
+            <div ref={searchWrapRef} className="relative">
+              <label htmlFor="songpop-guess-input" className="sr-only">
+                Escribe el título o artista de la canción
+              </label>
+              <div className="relative flex items-center">
+                <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[var(--label-3)]" />
+                <input
+                  id="songpop-guess-input"
+                  ref={searchInputRef}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  role="combobox"
+                  aria-expanded={dropdownOpen && filteredSuggestions.length > 0}
+                  aria-autocomplete="list"
+                  aria-controls="songpop-suggestions-list"
+                  placeholder="Busca por canción o artista..."
+                  value={query}
+                  onFocus={() => {
+                    if (query.trim().length > 0 && !selectedSuggestion) setDropdownOpen(true);
+                  }}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setSelectedSuggestion(null);
+                    setDropdownOpen(true);
+                    setHighlightedIdx(-1);
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  className="min-h-[46px] w-full rounded-[14px] border border-[var(--border)] bg-[#101012] py-2.5 pr-10 pl-10 text-[14.5px] text-[var(--text)] placeholder:text-[var(--label-3)] transition-colors focus:border-[var(--border-hi)] focus:outline-none"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Limpiar búsqueda"
+                    onClick={() => {
+                      setQuery("");
+                      setSelectedSuggestion(null);
+                      setDropdownOpen(false);
+                      searchInputRef.current?.focus();
+                    }}
+                    className="absolute right-2.5 flex h-8 w-8 items-center justify-center rounded-full text-[var(--label-3)] hover:bg-[var(--fill)] hover:text-[var(--text)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Lista de autocompletado */}
+              {dropdownOpen && !selectedSuggestion && query.trim().length > 0 && (
+                <div
+                  id="songpop-suggestions-list"
+                  role="listbox"
+                  className="absolute right-0 left-0 z-30 mt-1.5 max-h-[300px] overflow-y-auto rounded-[16px] border border-[var(--border-hi)] bg-[#141416] p-1.5 shadow-2xl"
+                >
+                  {filteredSuggestions.length > 0 ? (
+                    filteredSuggestions.map((item, idx) => {
+                      const isHi = idx === highlightedIdx;
+                      return (
+                        <button
+                          key={`${item.id}-${idx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isHi}
+                          onMouseEnter={() => setHighlightedIdx(idx)}
+                          onClick={() => handlePickSuggestion(item)}
+                          className={`flex min-h-[48px] w-full items-center gap-3 rounded-[11px] px-2.5 py-2 text-left transition-colors ${
+                            isHi ? "bg-white/[0.12] text-[var(--text)]" : "hover:bg-white/[0.06]"
+                          }`}
+                        >
+                          {item.cover_url ? (
+                            <img
+                              src={item.cover_url}
+                              alt=""
+                              loading="lazy"
+                              className="h-9 w-9 shrink-0 rounded-[8px] object-cover"
+                            />
+                          ) : (
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill)] text-[var(--label-3)]">
+                              <Music2 className="h-4 w-4" />
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13.5px] font-semibold text-[var(--text)]">
+                              {item.title}
+                            </span>
+                            <span className="block truncate text-[12px] text-[var(--label-2)]">
+                              {item.artist}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="flex items-center justify-between px-3 py-3 text-[12.5px] text-[var(--label-2)]">
+                      <span>
+                        {searchingRemote
+                          ? "Buscando canciones..."
+                          : "Sin coincidencias exactas — puedes enviar tu texto igualmente"}
+                      </span>
+                      {searchingRemote && <Loader2 className="h-4 w-4 animate-spin" />}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Acciones: Adivinar / Saltar */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button
+                variant="primary"
+                size="md"
+                disabled={!selectedSuggestion && !query.trim()}
+                onClick={() => handleSubmitGuess()}
+                className="flex-1"
+              >
+                Adivinar
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={handleSkipAttempt}
+                leftIcon={<SkipForward className="h-4 w-4" />}
+                className="sm:w-auto"
+              >
+                {guesses.length < MAX_ATTEMPTS - 1
+                  ? `Saltar (+${nextExtraSec}s)`
+                  : "Rendirse"}
+              </Button>
+            </div>
+          </SurfaceCard>
+        )}
+
+        {/* 6 Ranuras de intentos */}
+        <SurfaceCard padding="sm" className="space-y-1.5">
+          {Array.from({ length: MAX_ATTEMPTS }, (_, idx) => {
+            const entry = guesses[idx];
+            const isActive = roundStatus === "playing" && idx === guesses.length;
+            const stepSec = SNIPPET_STEPS[idx];
+
+            let rowStyle =
+              "border-[var(--separator)] bg-[#141416] text-[var(--label-3)]";
+            let badgeText = `${stepSec}s`;
+            let badgeStyle = "bg-[var(--fill)] text-[var(--label-3)]";
+
+            if (isActive) {
+              rowStyle = "border-white/30 bg-[#1f1f22] text-[var(--text)]";
+              badgeStyle = "bg-white text-black";
+            } else if (entry?.outcome === "correct") {
+              rowStyle =
+                "border-[rgba(143,214,164,0.4)] bg-[rgba(143,214,164,0.12)] text-[var(--ok)]";
+              badgeText = "Correcto";
+              badgeStyle = "bg-[rgba(143,214,164,0.22)] text-[var(--ok)]";
+            } else if (entry?.outcome === "artist_match") {
+              rowStyle =
+                "border-[rgba(212,184,138,0.4)] bg-[rgba(212,184,138,0.12)] text-[var(--warn)]";
+              badgeText = "Artista correcto";
+              badgeStyle = "bg-[rgba(212,184,138,0.22)] text-[var(--warn)]";
+            } else if (entry?.outcome === "wrong") {
+              rowStyle =
+                "border-[rgba(255,138,128,0.3)] bg-[rgba(255,138,128,0.09)] text-[var(--err)]";
+              badgeText = "Fallado";
+              badgeStyle = "bg-[rgba(255,138,128,0.18)] text-[var(--err)]";
+            } else if (entry?.outcome === "skipped") {
+              rowStyle =
+                "border-[var(--separator)] bg-[#161618] text-[var(--label-2)]";
+              badgeText = "Saltado";
+              badgeStyle = "bg-[var(--fill)] text-[var(--label-2)]";
+            }
+
+            return (
+              <div
+                key={idx}
+                className={`flex min-h-[42px] items-center justify-between gap-3 rounded-[12px] border px-3 py-2 text-[13px] transition-colors ${rowStyle}`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="font-mono text-[11px] font-semibold opacity-65 tabular-nums">
+                    {idx + 1}
+                  </span>
+                  <span className="truncate font-medium">
+                    {entry ? entry.label : isActive ? "Tu turno — escucha y escribe" : "—"}
+                  </span>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums ${badgeStyle}`}
+                >
+                  {badgeText}
+                </span>
+              </div>
+            );
+          })}
+        </SurfaceCard>
+      </main>
+    );
+  }
+
+  // ============================================================================
+  // VISTA DE LOBBY
+  // ============================================================================
+  return (
+    <main className="yt-enter yt-safe-x mx-auto w-full max-w-[1040px] space-y-6 px-4 pt-3 pb-12 sm:px-6">
+      {audioElement}
+
+      {/* Cabecera */}
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <CatMascot variant="cascos" size={58} className="shrink-0" />
+          <div>
+            <div className="yt-eyebrow">MonchiHub · Juego Musical</div>
+            <h1 className="yt-h1 mt-0.5">MonchiPop</h1>
+            <p className="yt-sub mt-1">
+              Adivina el tema en 6 fragmentos (1s a 16s). Categorías, Reto Diario o tu playlist de Spotify.
+            </p>
+          </div>
+        </div>
+
+        {/* Estadísticas personales compactas */}
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] tabular-nums">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--group)] px-3 py-1.5">
+            <Flame className="h-3.5 w-3.5 text-[#f59e0b]" />
+            <span className="text-[var(--label-2)]">Racha</span>
+            <strong className="text-[var(--text)]">{myStats.current_streak}</strong>
+          </div>
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--group)] px-3 py-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-[var(--label-2)]" />
+            <span className="text-[var(--label-2)]">Mejor</span>
+            <strong className="text-[var(--text)]">{myStats.best_streak}</strong>
+          </div>
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--group)] px-3 py-1.5">
+            <Trophy className="h-3.5 w-3.5 text-[var(--text)]" />
+            <strong className="text-[var(--text)]">{myStats.total_points}</strong>
+            <span className="text-[var(--label-3)]">pts</span>
+          </div>
+        </div>
+      </header>
+
+      {lobbyError && <AlertBanner tone="error">{lobbyError}</AlertBanner>}
+
+      {/* Bloque principal: Reto Diario + Spotify Playlist */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Reto Diario */}
+        <SurfaceCard padding="md" className="flex flex-col justify-between gap-4 lg:col-span-5">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--fill)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--text)]">
+                <Calendar className="h-3.5 w-3.5" />
+                Reto Diario · {formatDayLabel(dailyDate)}
+              </span>
+              {dailyCompleted ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(143,214,164,0.16)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ok)]">
+                  <Check className="h-3 w-3" />
+                  Completado
+                </span>
+              ) : (
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-black">
+                  Disponible
+                </span>
+              )}
+            </div>
+
+            <div>
+              <h2 className="text-[19px] font-[720] tracking-[-0.02em] text-[var(--text)]">
+                La canción del día
+              </h2>
+              <p className="mt-1 text-[13.5px] leading-relaxed text-[var(--label-2)]">
+                El mismo temazo para todo MonchiHub. Tienes 6 intentos empezando en 1 segundo para entrar en el ranking de hoy.
+              </p>
+            </div>
+          </div>
+
+          <Button
+            variant={dailyCompleted ? "secondary" : "primary"}
+            size="lg"
+            loading={launchingId === "daily"}
+            onClick={() => void handleStartDaily()}
+            leftIcon={<Headphones className="h-4 w-4" />}
+            rightIcon={<ArrowRight className="h-4 w-4" />}
+            className="w-full"
+          >
+            {dailyCompleted ? "Ver mi resultado de hoy" : "Jugar Reto Diario"}
+          </Button>
+        </SurfaceCard>
+
+        {/* Tu Playlist de Spotify */}
+        <SurfaceCard padding="md" className="flex flex-col justify-between gap-4 lg:col-span-7">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1db954]/15 text-[#1ed760]">
+                  <SpotifyMark className="h-4 w-4" />
+                </span>
+                <h2 className="text-[18px] font-[720] tracking-[-0.02em] text-[var(--text)]">
+                  Juega con tu playlist de Spotify
+                </h2>
+              </div>
+              <span className="font-mono text-[11px] text-[var(--label-3)]">
+                Sin iniciar sesión
+              </span>
+            </div>
+
+            <p className="text-[13px] leading-relaxed text-[var(--label-2)]">
+              Pega el enlace de cualquier playlist, álbum o artista público. Sacamos los artistas y montamos la partida al instante.
+            </p>
+
+            {/* Input de URL + botón Jugar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleStartSpotify();
+              }}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
+              <div className="relative flex-1">
+                <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--label-3)]" />
+                <input
+                  type="url"
+                  inputMode="url"
+                  aria-label="Enlace de playlist de Spotify"
+                  placeholder="https://open.spotify.com/playlist/..."
+                  value={spotifyUrl}
+                  onChange={(e) => {
+                    setSpotifyUrl(e.target.value);
+                    if (lobbyError) setLobbyError(null);
+                  }}
+                  className="min-h-[44px] w-full rounded-full border border-[var(--border)] bg-[#101012] py-2 pr-4 pl-10 text-[13.5px] text-[var(--text)] placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)] focus:outline-none"
+                />
+              </div>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={launchingId === "spotify"}
+                rightIcon={<Play className="h-3.5 w-3.5 fill-current" />}
+                className="shrink-0"
+              >
+                Jugar
+              </Button>
+            </form>
+
+            {/* Selector de fuente: Temas de esos artistas (defecto) vs Solo la playlist */}
+            <div
+              role="radiogroup"
+              aria-label="Origen de las canciones de Spotify"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={spotifySourceMode === "artists"}
+                onClick={() => setSpotifySourceMode("artists")}
+                className={`flex min-h-[48px] items-start gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${
+                  spotifySourceMode === "artists"
+                    ? "border-white/40 bg-white/[0.08] text-[var(--text)]"
+                    : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border)]"
+                }`}
+              >
+                <Users className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-[12.5px] font-semibold">
+                    Temas de sus artistas
+                  </span>
+                  <span className="block text-[11px] text-[var(--label-3)]">
+                    Más canciones de los artistas de tu lista
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={spotifySourceMode === "playlist"}
+                onClick={() => setSpotifySourceMode("playlist")}
+                className={`flex min-h-[48px] items-start gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${
+                  spotifySourceMode === "playlist"
+                    ? "border-white/40 bg-white/[0.08] text-[var(--text)]"
+                    : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border)]"
+                }`}
+              >
+                <Music2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-[12.5px] font-semibold">
+                    Solo la playlist
+                  </span>
+                  <span className="block text-[11px] text-[var(--label-3)]">
+                    Únicamente los temas exactos de la lista
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Playlists recientes */}
+          {recentPlaylists.length > 0 && (
+            <div className="space-y-1.5 border-t border-[var(--separator)] pt-3">
+              <div className="font-mono text-[10.5px] uppercase tracking-[0.05em] text-[var(--label-3)]">
+                Recientes
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {recentPlaylists.map((pl) => (
+                  <button
+                    key={pl.url}
+                    type="button"
+                    disabled={Boolean(launchingId)}
+                    onClick={() => {
+                      setSpotifyUrl(pl.url);
+                      setSpotifySourceMode(pl.source_mode);
+                      void handleStartSpotify(pl.url, pl.source_mode);
+                    }}
+                    className="inline-flex max-w-[240px] items-center gap-2 rounded-full border border-[var(--border)] bg-[#141416] py-1 pr-3 pl-1.5 text-[12px] text-[var(--label-2)] transition-colors hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+                  >
+                    {pl.cover_url ? (
+                      <img
+                        src={pl.cover_url}
+                        alt=""
+                        className="h-5 w-5 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <SpotifyMark className="ml-1 h-3.5 w-3.5 shrink-0 text-[#1ed760]" />
+                    )}
+                    <span className="truncate font-medium">{pl.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </SurfaceCard>
+      </section>
+
+      {/* Categorías curadas */}
+      <section className="space-y-3">
+        <div className="yt-group-label">
+          <span>Categorías</span>
+          <span className="yt-hint">Partidas infinitas · 6 intentos por tema</span>
+        </div>
+
+        {loadingLobby && categories.length === 0 ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, i) => (
+              <Skeleton key={i} className="h-[116px] w-full rounded-[20px]" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {categories.map((cat) => {
+              const isBusy = launchingId === `cat:${cat.id}`;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  disabled={Boolean(launchingId)}
+                  onClick={() => void handleStartCategory(cat)}
+                  className="group flex min-h-[116px] flex-col justify-between gap-3 rounded-[20px] border border-[var(--border)] bg-[var(--group)] p-4 text-left transition-all duration-150 hover:border-[var(--border-hi)] hover:bg-[var(--group-2)] active:scale-[0.99] disabled:opacity-60"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: cat.accent }}
+                      />
+                      <span className="text-[15.5px] font-[700] tracking-[-0.015em] text-[var(--text)]">
+                        {cat.name}
+                      </span>
+                    </div>
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--label-2)] transition-colors group-hover:bg-white group-hover:text-black">
+                      {isBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                      )}
+                    </span>
+                  </div>
+
+                  <p className="line-clamp-2 text-[12.5px] leading-snug text-[var(--label-2)]">
+                    {cat.subtitle}
+                  </p>
+
+                  <div className="flex items-center justify-between font-mono text-[11px] text-[var(--label-3)]">
+                    <span>{cat.badge}</span>
+                    <span>{cat.artist_count} artistas</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Ranking de MonchiHub */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="yt-group-label">
+            <span>Ranking de MonchiHub</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--group)] p-0.5">
+              <button
+                type="button"
+                onClick={() => setLeaderboardTab("daily")}
+                className={`min-h-[32px] rounded-full px-3 text-[12px] font-semibold transition-colors ${
+                  leaderboardTab === "daily"
+                    ? "bg-white text-black"
+                    : "text-[var(--label-2)] hover:text-[var(--text)]"
+                }`}
+              >
+                Reto Diario
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeaderboardTab("overall")}
+                className={`min-h-[32px] rounded-full px-3 text-[12px] font-semibold transition-colors ${
+                  leaderboardTab === "overall"
+                    ? "bg-white text-black"
+                    : "text-[var(--label-2)] hover:text-[var(--text)]"
+                }`}
+              >
+                Global
+              </button>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Actualizar ranking"
+              onClick={() => void refreshLobbyData()}
+              disabled={loadingLeaderboard}
+            >
+              <RefreshCw className={`h-4 w-4 ${loadingLeaderboard ? "animate-spin" : ""}`} />
+            </Button>
+          </div>
+        </div>
+
+        <SurfaceCard padding="none" className="overflow-hidden">
+          {loadingLeaderboard && !leaderboard ? (
+            <div className="space-y-2 p-4">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : leaderboardTab === "daily" ? (
+            leaderboard && leaderboard.daily.length > 0 ? (
+              <ul className="divide-y divide-[var(--separator)]">
+                {leaderboard.daily.map((row) => (
+                  <li
+                    key={`${row.user_id}-${row.rank}`}
+                    className="flex items-center justify-between gap-3 px-4 py-3 text-[13.5px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-[12px] font-bold tabular-nums ${
+                          row.rank === 1
+                            ? "bg-white text-black"
+                            : "bg-[var(--fill)] text-[var(--label-2)]"
+                        }`}
+                      >
+                        {row.rank}
+                      </span>
+                      <span className="truncate font-semibold text-[var(--text)]">
+                        @{row.username}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          row.won
+                            ? "bg-[rgba(143,214,164,0.16)] text-[var(--ok)]"
+                            : "bg-[rgba(255,138,128,0.16)] text-[var(--err)]"
+                        }`}
+                      >
+                        {row.won ? `${row.attempts}/6` : "X/6"}
+                      </span>
+                      <strong className="w-16 text-right text-[var(--text)]">
+                        {row.score} pts
+                      </strong>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="px-4 py-8 text-center text-[13px] text-[var(--label-2)]">
+                Todavía nadie ha completado el Reto Diario de hoy. ¡Sé el primero!
+              </div>
+            )
+          ) : leaderboard && leaderboard.overall.length > 0 ? (
+            <ul className="divide-y divide-[var(--separator)]">
+              {leaderboard.overall.map((row) => (
+                <li
+                  key={`${row.user_id}-${row.rank}`}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-[13.5px]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-[12px] font-bold tabular-nums ${
+                        row.rank === 1
+                          ? "bg-white text-black"
+                          : "bg-[var(--fill)] text-[var(--label-2)]"
+                      }`}
+                    >
+                      {row.rank}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="block truncate font-semibold text-[var(--text)]">
+                        @{row.username}
+                      </span>
+                      <span className="block font-mono text-[11px] text-[var(--label-3)] tabular-nums">
+                        {row.games_won}/{row.games_played} acertadas · mejor racha {row.best_streak}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">
+                    <span className="inline-flex items-center gap-1 text-[var(--label-2)]">
+                      <Flame className="h-3.5 w-3.5 text-[#f59e0b]" />
+                      {row.current_streak}
+                    </span>
+                    <strong className="w-20 text-right text-[var(--text)]">
+                      {row.total_points} pts
+                    </strong>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="px-4 py-8 text-center text-[13px] text-[var(--label-2)]">
+              Aún no hay puntuaciones registradas en el ranking global.
+            </div>
+          )}
+        </SurfaceCard>
+      </section>
+    </main>
+  );
+}

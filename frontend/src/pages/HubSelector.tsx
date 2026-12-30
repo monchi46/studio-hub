@@ -8,6 +8,7 @@ import {
   Download,
   Film,
   FolderSync,
+  Headphones,
   Music2,
   Radar,
 } from "lucide-react";
@@ -192,6 +193,32 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       { h0: "50%", h1: "76%" },
       { h0: "64%", h1: "92%", hi: true },
       { h0: "56%", h1: "82%" },
+    ],
+  },
+  {
+    id: "songpop",
+    title: "MonchiPop",
+    shortTitle: "MonchiPop",
+    devTitle: "MonchiPop (Spotify)",
+    badge: "Spotify · Diario",
+    badgeTone: "ok",
+    description:
+      "Adivina el tema desde 1 segundo con categorías, Reto Diario y tus propias playlists de Spotify.",
+    devDescription:
+      "Heardle/SongPop 1s-16s con parser público de playlists de Spotify, previews Deezer y ranking diario.",
+    to: "/songpop",
+    icon: Headphones,
+    mascot: "cascos",
+    vizType: "bars",
+    vizCap: "1s → 16s · Playlists Spotify",
+    bars: [
+      { h0: "32%", h1: "64%" },
+      { h0: "54%", h1: "88%", hi: true },
+      { h0: "72%", h1: "100%", hi: true },
+      { h0: "44%", h1: "76%" },
+      { h0: "62%", h1: "94%", hi: true },
+      { h0: "48%", h1: "80%" },
+      { h0: "68%", h1: "96%", hi: true },
     ],
   },
   {

@@ -1,0 +1,301 @@
+import { getToken } from "../../lib/api";
+
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:7860").replace(/\/$/, "");
+
+export interface SongPopCategory {
+  id: string;
+  name: string;
+  subtitle: string;
+  badge: string;
+  accent: string;
+  artist_count: number;
+}
+
+export interface SongPopTrack {
+  id: string;
+  deezer_id?: string | null;
+  title: string;
+  short_title?: string;
+  artist: string;
+  artists: string[];
+  album: string;
+  cover_url: string;
+  preview_url: string;
+  external_url: string;
+  source: "deezer" | "spotify";
+}
+
+export interface SongPopSuggestion {
+  id: string;
+  title: string;
+  artist: string;
+  cover_url?: string;
+}
+
+export interface SongPopUserStats {
+  total_points: number;
+  games_played: number;
+  games_won: number;
+  current_streak: number;
+  best_streak: number;
+}
+
+export interface SongPopCategoriesResponse {
+  daily_date: string;
+  daily_completed: boolean;
+  categories: SongPopCategory[];
+  my_stats: SongPopUserStats | null;
+}
+
+export interface SongPopPlaylistInfo {
+  id: string;
+  kind: "playlist" | "album" | "artist";
+  name: string;
+  owner: string;
+  cover_url: string;
+  source_url: string;
+  track_count: number;
+  artist_count: number;
+  sample_artists: string[];
+}
+
+export interface SongPopSessionResponse {
+  mode: "category" | "spotify";
+  category_id?: string;
+  source_mode?: "artists" | "playlist";
+  label: string;
+  playlist?: SongPopPlaylistInfo;
+  tracks: SongPopTrack[];
+  suggestions: SongPopSuggestion[];
+}
+
+export interface SongPopDailyResponse {
+  day_key: string;
+  track: SongPopTrack;
+  suggestions: SongPopSuggestion[];
+  already_played: boolean;
+  my_result: {
+    won: boolean;
+    attempts: number;
+    score: number;
+    guesses: string[];
+  } | null;
+}
+
+export interface SongPopDailyLeaderboardRow {
+  rank: number;
+  user_id: string;
+  username: string;
+  won: boolean;
+  attempts: number;
+  score: number;
+}
+
+export interface SongPopOverallLeaderboardRow {
+  rank: number;
+  user_id: string;
+  username: string;
+  total_points: number;
+  games_played: number;
+  games_won: number;
+  current_streak: number;
+  best_streak: number;
+}
+
+export interface SongPopLeaderboardResponse {
+  daily_date: string;
+  daily: SongPopDailyLeaderboardRow[];
+  overall: SongPopOverallLeaderboardRow[];
+  me: (SongPopUserStats & { user_id: string; username: string }) | null;
+}
+
+export interface RecentSpotifyPlaylist {
+  url: string;
+  name: string;
+  owner: string;
+  cover_url: string;
+  artist_count: number;
+  source_mode: "artists" | "playlist";
+}
+
+async function songpopFetch<T>(path: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      signal: init.signal ?? ctrl.signal,
+    });
+    if (!resp.ok) {
+      const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(errBody.detail || `Error HTTP ${resp.status}`);
+    }
+    return (await resp.json()) as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function fetchSongPopCategories(): Promise<SongPopCategoriesResponse> {
+  return songpopFetch<SongPopCategoriesResponse>("/api/songpop/categories", {}, 15_000);
+}
+
+export function startCategorySession(
+  categoryId: string,
+  excludeIds: string[] = [],
+  count = 12
+): Promise<SongPopSessionResponse> {
+  return songpopFetch<SongPopSessionResponse>(
+    "/api/songpop/session/category",
+    {
+      method: "POST",
+      body: JSON.stringify({ category_id: categoryId, count, exclude_ids: excludeIds }),
+    },
+    25_000
+  );
+}
+
+export function startSpotifySession(
+  url: string,
+  sourceMode: "artists" | "playlist",
+  excludeIds: string[] = [],
+  count = 12
+): Promise<SongPopSessionResponse> {
+  return songpopFetch<SongPopSessionResponse>(
+    "/api/songpop/session/spotify",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        url: url.trim(),
+        source_mode: sourceMode,
+        count,
+        exclude_ids: excludeIds,
+      }),
+    },
+    30_000
+  );
+}
+
+export function fetchDailyChallenge(): Promise<SongPopDailyResponse> {
+  return songpopFetch<SongPopDailyResponse>("/api/songpop/daily", {}, 20_000);
+}
+
+export function searchSongPopTracks(
+  query: string,
+  signal?: AbortSignal
+): Promise<{ items: SongPopSuggestion[] }> {
+  const q = encodeURIComponent(query.trim());
+  return songpopFetch<{ items: SongPopSuggestion[] }>(
+    `/api/songpop/search?q=${q}`,
+    { signal },
+    8_000
+  );
+}
+
+export function submitSongPopResult(payload: {
+  mode: "daily" | "category" | "spotify";
+  category_id?: string | null;
+  won: boolean;
+  attempts: number;
+  score: number;
+  guesses: string[];
+  day_key?: string;
+}): Promise<{ saved: boolean; daily_recorded?: boolean; stats: SongPopUserStats | null }> {
+  return songpopFetch("/api/songpop/result", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchSongPopLeaderboard(): Promise<SongPopLeaderboardResponse> {
+  return songpopFetch<SongPopLeaderboardResponse>("/api/songpop/leaderboard", {}, 15_000);
+}
+
+// --- Persistencia local (playlists recientes + respaldo offline/demo) ---
+
+const RECENT_PLAYLISTS_KEY = "monchihub_songpop_recent_playlists_v1";
+const LOCAL_STATS_KEY = "monchihub_songpop_local_stats_v1";
+const LOCAL_DAILY_KEY = "monchihub_songpop_local_daily_v1";
+
+export function loadRecentPlaylists(): RecentSpotifyPlaylist[] {
+  try {
+    const raw = localStorage.getItem(RECENT_PLAYLISTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentPlaylist(entry: RecentSpotifyPlaylist): RecentSpotifyPlaylist[] {
+  const existing = loadRecentPlaylists().filter((p) => p.url !== entry.url);
+  const next = [entry, ...existing].slice(0, 6);
+  try {
+    localStorage.setItem(RECENT_PLAYLISTS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+  return next;
+}
+
+export function loadLocalStats(): SongPopUserStats {
+  try {
+    const raw = localStorage.getItem(LOCAL_STATS_KEY);
+    if (raw) return JSON.parse(raw) as SongPopUserStats;
+  } catch {
+    /* ignore */
+  }
+  return { total_points: 0, games_played: 0, games_won: 0, current_streak: 0, best_streak: 0 };
+}
+
+export function updateLocalStats(won: boolean, score: number): SongPopUserStats {
+  const cur = loadLocalStats();
+  const nextStreak = won ? cur.current_streak + 1 : 0;
+  const next: SongPopUserStats = {
+    total_points: cur.total_points + (won ? score : 0),
+    games_played: cur.games_played + 1,
+    games_won: cur.games_won + (won ? 1 : 0),
+    current_streak: nextStreak,
+    best_streak: Math.max(cur.best_streak, nextStreak),
+  };
+  try {
+    localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+  return next;
+}
+
+export function loadLocalDailyResult(dayKey: string): SongPopDailyResponse["my_result"] {
+  try {
+    const raw = localStorage.getItem(LOCAL_DAILY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, SongPopDailyResponse["my_result"]>;
+    return parsed[dayKey] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalDailyResult(
+  dayKey: string,
+  result: NonNullable<SongPopDailyResponse["my_result"]>
+): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_DAILY_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    parsed[dayKey] = result;
+    localStorage.setItem(LOCAL_DAILY_KEY, JSON.stringify(parsed));
+  } catch {
+    /* ignore */
+  }
+}

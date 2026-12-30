@@ -24,6 +24,7 @@ const EditorWorkspacePage = lazy(() => import("./apps/editor/EditorWorkspacePage
 const YtToMp3Page = lazy(() => import("./apps/ytmp3/YtToMp3Page"));
 const MonchiSyncPage = lazy(() => import("./apps/monchisync/MonchiSyncPage"));
 const DigicamPage = lazy(() => import("./apps/digicam/DigicamPage"));
+const SongPopPage = lazy(() => import("./apps/songpop/SongPopPage"));
 const MonchiEditorDownloadPage = lazy(() => import("./apps/editor/MonchiEditorDownloadPage"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
 const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
@@ -148,6 +149,7 @@ function getAppSection(pathname: string): string {
   if (pathname.startsWith("/splice")) return "splice";
   if (pathname.startsWith("/visuals")) return "visuals";
   if (pathname.startsWith("/editor")) return "editor";
+  if (pathname.startsWith("/songpop")) return "songpop";
   if (pathname.startsWith("/rekordbox") || pathname.startsWith("/yt-to-mp3")) return "rekordbox";
   if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/s/")) return "share";
@@ -534,6 +536,7 @@ export function App() {
           <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
           <Route path="/monchi-sync" element={renderProtected(<MonchiSyncPage />, "monchisync")} />
           <Route path="/digicam" element={renderProtected(<DigicamPage />, "digicam")} />
+          <Route path="/songpop" element={renderProtected(<SongPopPage />, "songpop")} />
           <Route path="/monchi-editor" element={renderProtected(<MonchiEditorDownloadPage />, "editor")} />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
           <Route

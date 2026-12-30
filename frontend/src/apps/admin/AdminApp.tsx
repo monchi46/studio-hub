@@ -82,6 +82,7 @@ const HUB_APP_CONTROLS = [
   { id: "editor", label: "Editor de Vídeos", desc: "Editor tipo CapCut en el navegador con exportación MP4" },
   { id: "rekordbox", label: "Pioneer USB Sync", desc: "Preparador de USB Rekordbox, Beatgrid y Hot Cues" },
   { id: "digicam", label: "Digicam", desc: "Looks digicam para foto y vídeo con stickers, en el navegador" },
+  { id: "songpop", label: "MonchiPop", desc: "Juego de adivinar canciones por fragmentos con categorías, Reto Diario y playlists de Spotify" },
   { id: "monchisync", label: "MonchiSync (FL Studio)", desc: "App de bandeja de Windows para subir exports de FL Studio a Mis Beats" },
   { id: "desktop", label: "App de Escritorio", desc: "Enlace de descarga de la app Tauri" },
 ];
