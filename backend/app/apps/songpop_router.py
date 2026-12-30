@@ -35,8 +35,9 @@ HTTP_HEADERS = {
 _ARTIST_TRACKS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _PLAYLIST_META_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _DAILY_TRACK_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-# Caché permanente en memoria para años de lanzamiento de álbumes de Deezer (no caducan)
+# Caché permanente en memoria para años de lanzamiento y productores (no caducan)
 _ALBUM_YEAR_CACHE: dict[str, int | None] = {}
+_PRODUCER_CREDITS_CACHE: dict[str, list[str]] = {}
 _ARTIST_TTL_SEC = 600.0
 _PLAYLIST_TTL_SEC = 480.0
 _DAILY_TTL_SEC = 600.0
@@ -511,6 +512,7 @@ def _deezer_track_to_item(
         "id": f"dz:{dz_id}" if dz_id else f"dz:{_normalize_text(artist_name)}:{_normalize_text(title)}",
         "deezer_id": dz_id or None,
         "album_id": album_id or None,
+        "rank": int(raw.get("rank") or 0),
         "title": full_title,
         "short_title": title,
         "artist": artist_name,
@@ -563,16 +565,34 @@ async def _attach_release_years(
             t["release_year"] = _ALBUM_YEAR_CACHE.get(t["album_id"])
 
 
+def _apply_difficulty_filter(
+    tracks: list[dict[str, Any]],
+    difficulty: Literal["hits", "normal", "ball_knowledge"],
+) -> list[dict[str, Any]]:
+    """Filtra por popularidad real (rank de Deezer): hits (más conocidos), normal (todo) o ball_knowledge (deep cuts)."""
+    if not tracks or difficulty == "normal" or len(tracks) <= 2:
+        return tracks
+    ranked = sorted(tracks, key=lambda t: int(t.get("rank") or 0), reverse=True)
+    if difficulty == "hits":
+        keep = max(3, min(6, (len(ranked) + 1) // 2))
+        return ranked[:keep]
+    # ball_knowledge: descartar los hits más mainstream y quedarse con los menos conocidos / deep cuts
+    drop_top = min(5, max(1, len(ranked) // 3))
+    deep_cuts = ranked[drop_top:]
+    return deep_cuts if len(deep_cuts) >= 2 else ranked[1:]
+
+
 async def _fetch_deezer_artist_tracks(
     client: httpx.AsyncClient,
     artist_name: str,
     limit: int = 15,
     min_year: int | None = None,
     artist_id_override: int | None = None,
+    difficulty: Literal["hits", "normal", "ball_knowledge"] = "normal",
 ) -> list[dict[str, Any]]:
     norm_key = _normalize_text(artist_name)
     cache_id = f"id:{artist_id_override}" if artist_id_override else norm_key
-    cache_key = f"{cache_id}::y{min_year or 0}"
+    cache_key = f"{cache_id}::y{min_year or 0}::d{difficulty}"
     now = time.monotonic()
     cached = _ARTIST_TRACKS_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _ARTIST_TTL_SEC:
@@ -599,16 +619,21 @@ async def _fetch_deezer_artist_tracks(
 
         albums_data: list[dict[str, Any]] = []
         if artist_id is not None:
-            # Si hay filtro de año, pedimos top y albums a la vez para rellenar años en 1 sola llamada
-            if min_year is not None:
+            top_limit = (
+                max(limit, 35)
+                if difficulty == "ball_knowledge"
+                else (min(limit, 12) if difficulty == "hits" and min_year is None else max(limit, 20))
+            )
+            # Pedir /albums en paralelo si hay filtro de año o si es Ball Knowledge (para sacar deep cuts de discos)
+            if min_year is not None or difficulty == "ball_knowledge":
                 top_res, alb_res = await asyncio.gather(
-                    _deezer_get_json(client, f"/artist/{artist_id}/top", {"limit": max(limit, 20)}),
+                    _deezer_get_json(client, f"/artist/{artist_id}/top", {"limit": top_limit}),
                     _deezer_get_json(client, f"/artist/{artist_id}/albums", {"limit": 25}),
                 )
                 albums_data = alb_res.get("data") or []
             else:
                 top_res = await _deezer_get_json(
-                    client, f"/artist/{artist_id}/top", {"limit": max(limit, 15)}
+                    client, f"/artist/{artist_id}/top", {"limit": top_limit}
                 )
 
             for alb in albums_data:
@@ -622,9 +647,7 @@ async def _fetch_deezer_artist_tracks(
                 if item:
                     tracks.append(item)
 
-            # Si es artista underground con pocos temas en /top (o min_year filtró casi todo),
-            # sacamos temas directamente desde sus álbumes/singles más recientes.
-            need_album_tracks = len(tracks) < 4
+            need_album_tracks = len(tracks) < 4 or difficulty == "ball_knowledge"
             if not need_album_tracks and min_year is not None:
                 await _attach_release_years(client, tracks)
                 recent_in_top = [
@@ -650,13 +673,21 @@ async def _fetch_deezer_artist_tracks(
                     if min_year is not None and (yr is None or yr < min_year):
                         continue
                     eligible_albums.append((yr or 0, alb))
-                eligible_albums.sort(key=lambda pair: pair[0], reverse=True)
+                if difficulty == "ball_knowledge" and len(eligible_albums) > 3:
+                    # En Ball Knowledge variar entre discos/EPs para encontrar cortes profundos
+                    random.shuffle(eligible_albums)
+                else:
+                    eligible_albums.sort(key=lambda pair: pair[0], reverse=True)
 
                 for yr, alb in eligible_albums[:3]:
                     alb_id = alb.get("id")
                     if not alb_id:
                         continue
-                    tr_res = await _deezer_get_json(client, f"/album/{alb_id}/tracks", {"limit": 8})
+                    tr_res = await _deezer_get_json(
+                        client,
+                        f"/album/{alb_id}/tracks",
+                        {"limit": 12 if difficulty == "ball_knowledge" else 8},
+                    )
                     for raw in tr_res.get("data") or []:
                         item = _deezer_track_to_item(
                             raw,
@@ -684,10 +715,10 @@ async def _fetch_deezer_artist_tracks(
     except Exception:
         return []
 
-    deduped = _dedupe_tracks(tracks)
+    deduped = _apply_difficulty_filter(_dedupe_tracks(tracks), difficulty)
     if deduped:
         _ARTIST_TRACKS_CACHE[cache_key] = (now, deduped)
-        if len(_ARTIST_TRACKS_CACHE) > 360:
+        if len(_ARTIST_TRACKS_CACHE) > 420:
             oldest = sorted(_ARTIST_TRACKS_CACHE.items(), key=lambda kv: kv[1][0])[:80]
             for k, _ in oldest:
                 _ARTIST_TRACKS_CACHE.pop(k, None)
@@ -747,7 +778,7 @@ def _dedupe_tracks(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _strip_internal_fields(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{k: v for k, v in t.items() if k != "album_id"} for t in tracks]
+    return [{k: v for k, v in t.items() if k not in ("album_id", "rank")} for t in tracks]
 
 
 def _build_suggestions(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -971,11 +1002,15 @@ async def _parse_spotify_public_url(
     return result
 
 
+DifficultyMode = Literal["hits", "normal", "ball_knowledge"]
+
+
 class CategorySessionRequest(BaseModel):
     category_id: str = Field(min_length=1, max_length=64)
     count: int = Field(default=12, ge=3, le=30)
     exclude_ids: list[str] = Field(default_factory=list, max_length=250)
     min_year: int | None = Field(default=None, ge=1960, le=2035)
+    difficulty: DifficultyMode = "normal"
 
 
 class SpotifySessionRequest(BaseModel):
@@ -984,6 +1019,7 @@ class SpotifySessionRequest(BaseModel):
     count: int = Field(default=12, ge=3, le=30)
     exclude_ids: list[str] = Field(default_factory=list, max_length=250)
     min_year: int | None = Field(default=None, ge=1960, le=2035)
+    difficulty: DifficultyMode = "normal"
 
 
 class CustomArtistInput(BaseModel):
@@ -996,6 +1032,7 @@ class ArtistsSessionRequest(BaseModel):
     count: int = Field(default=12, ge=3, le=30)
     exclude_ids: list[str] = Field(default_factory=list, max_length=250)
     min_year: int | None = Field(default=None, ge=1960, le=2035)
+    difficulty: DifficultyMode = "normal"
 
 
 class GameResultRequest(BaseModel):
@@ -1079,11 +1116,15 @@ async def create_category_session(payload: CategorySessionRequest):
     selected_artists = artists[: min(12, len(artists))]
 
     sem = asyncio.Semaphore(5)
-    async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=12.0) as client:
+    async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=14.0) as client:
         async def _load(name: str):
             async with sem:
                 return await _fetch_deezer_artist_tracks(
-                    client, name, limit=12, min_year=payload.min_year
+                    client,
+                    name,
+                    limit=12,
+                    min_year=payload.min_year,
+                    difficulty=payload.difficulty,
                 )
 
         batches = await asyncio.gather(*(_load(a) for a in selected_artists))
@@ -1119,6 +1160,7 @@ async def create_category_session(payload: CategorySessionRequest):
         "category_id": payload.category_id,
         "label": label,
         "min_year": payload.min_year,
+        "difficulty": payload.difficulty,
         "tracks": _strip_internal_fields(picked),
         "suggestions": _build_suggestions(all_tracks),
     }
@@ -1145,28 +1187,30 @@ async def create_spotify_session(payload: SpotifySessionRequest):
             async def _load_artist(name: str):
                 async with sem:
                     return await _fetch_deezer_artist_tracks(
-                        client, name, limit=15, min_year=payload.min_year
+                        client,
+                        name,
+                        limit=15,
+                        min_year=payload.min_year,
+                        difficulty=payload.difficulty,
                     )
 
             batches = await asyncio.gather(*(_load_artist(a) for a in chosen_artists))
             artist_tracks = _dedupe_tracks([t for batch in batches for t in batch])
 
-            # Solo mezclar pistas directas de Spotify si no hay filtro min_year (o si tienen año válido)
-            if payload.min_year is None:
+            # Solo mezclar pistas directas de Spotify si es modo Normal y sin filtro estricto
+            if payload.min_year is None and payload.difficulty == "normal":
                 direct_sp = [t for t in playlist_tracks if t.get("preview_url")]
             else:
-                direct_sp = [
-                    t
-                    for t in playlist_tracks
-                    if t.get("preview_url")
-                    and t.get("release_year") is not None
-                    and t["release_year"] >= payload.min_year
-                ]
+                direct_sp = []
             all_tracks = _dedupe_tracks(artist_tracks + direct_sp)
         else:
             candidates = list(playlist_tracks)
             random.shuffle(candidates)
-            slice_limit = 32 if payload.min_year is not None else max(payload.count + 8, 18)
+            slice_limit = (
+                32
+                if (payload.min_year is not None or payload.difficulty != "normal")
+                else max(payload.count + 8, 18)
+            )
             slice_for_round = candidates[: min(slice_limit, len(candidates))]
 
             async def _enrich(sp_track: dict[str, Any]) -> dict[str, Any] | None:
@@ -1195,6 +1239,10 @@ async def create_spotify_session(payload: SpotifySessionRequest):
                     for t in all_tracks
                     if t.get("release_year") is not None and t["release_year"] >= payload.min_year
                 ]
+            if payload.difficulty != "normal" and len(all_tracks) >= 6:
+                ranked = sorted(all_tracks, key=lambda t: int(t.get("rank") or 0), reverse=True)
+                mid = max(4, len(ranked) // 2)
+                all_tracks = ranked[:mid] if payload.difficulty == "hits" else ranked[len(ranked) - mid :]
 
         if not all_tracks:
             if payload.min_year is not None:
@@ -1221,6 +1269,7 @@ async def create_spotify_session(payload: SpotifySessionRequest):
         "source_mode": payload.source_mode,
         "label": sp["name"],
         "min_year": payload.min_year,
+        "difficulty": payload.difficulty,
         "playlist": {
             "id": sp["id"],
             "kind": sp["kind"],
@@ -1348,6 +1397,7 @@ async def create_artists_session(payload: ArtistsSessionRequest):
                     limit=per_artist_limit,
                     min_year=payload.min_year,
                     artist_id_override=a.deezer_id,
+                    difficulty=payload.difficulty,
                 )
 
         batches = await asyncio.gather(*(_load(a) for a in dedup_artists))
@@ -1383,10 +1433,208 @@ async def create_artists_session(payload: ArtistsSessionRequest):
         "mode": "artists",
         "label": label,
         "min_year": payload.min_year,
+        "difficulty": payload.difficulty,
         "selected_artists": [{"name": a.name, "deezer_id": a.deezer_id} for a in dedup_artists],
         "tracks": _strip_internal_fields(picked),
         "suggestions": _build_suggestions(all_tracks),
     }
+
+
+def _walk_yt_video_renderers(obj: Any, out: list[tuple[str, str, str, str]]) -> None:
+    if isinstance(obj, dict):
+        vr = obj.get("videoRenderer")
+        if isinstance(vr, dict):
+            vid = vr.get("videoId")
+            title = "".join(r.get("text", "") for r in (vr.get("title") or {}).get("runs") or [])
+            owner = "".join(r.get("text", "") for r in (vr.get("ownerText") or {}).get("runs") or [])
+            meta_snips = vr.get("detailedMetadataSnippets") or []
+            snippet = ""
+            if meta_snips and isinstance(meta_snips[0], dict):
+                snippet = "".join(
+                    r.get("text", "")
+                    for r in (meta_snips[0].get("snippetText") or {}).get("runs") or []
+                )
+            if vid:
+                out.append((vid, title, owner, snippet))
+        for v in obj.values():
+            _walk_yt_video_renderers(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _walk_yt_video_renderers(v, out)
+
+
+def _extract_yt_description(obj: Any) -> str:
+    if isinstance(obj, dict):
+        for key in ("attributedDescriptionBodyText", "attributedDescription"):
+            block = obj.get(key)
+            if isinstance(block, dict) and block.get("content"):
+                return str(block["content"])
+        for v in obj.values():
+            res = _extract_yt_description(v)
+            if res:
+                return res
+    elif isinstance(obj, list):
+        for v in obj:
+            res = _extract_yt_description(v)
+            if res:
+                return res
+    return ""
+
+
+def _parse_producers_from_text(desc: str, vtitle: str, is_topic: bool) -> list[str]:
+    prods: list[str] = []
+    seen_norm: set[str] = set()
+
+    def _add(name: str) -> None:
+        cleaned = name.strip(" @.,;-()\r\n")
+        if not (2 <= len(cleaned) <= 45) or cleaned.isdigit() or cleaned.lower().startswith("http"):
+            return
+        n = _normalize_text(cleaned)
+        if n and n not in seen_norm:
+            seen_norm.add(n)
+            prods.append(cleaned)
+
+    in_video_section = False
+    for raw_ln in desc.splitlines():
+        ln = raw_ln.strip()
+        if not is_topic and re.match(
+            r"^(?:video|videoclip|film|directed|director|visuals|c[áa]mara|edici[óo]n|producci[óo]n\s+audiovisual)\b",
+            ln,
+            re.I,
+        ):
+            in_video_section = True
+            continue
+        if in_video_section and not ln:
+            in_video_section = False
+            continue
+        if in_video_section:
+            continue
+
+        pm = re.match(
+            r"^(?:Music\s*Producer|Producer|Co-Producer|Productor(?:es)?(?:\s*musical(?:es)?)?|Produced\s*by|Producido\s*por|Prod\.?|Beat(?:maker)?(?:\s*by)?)\s*[:\-]\s*(.+)$",
+            ln,
+            re.I,
+        )
+        if pm:
+            val = pm.group(1).strip()
+            val = re.split(
+                r"(?:https?://|\||•|\bmix\b|\bmaster\b|\bmezcla\b|\bvideo\b)",
+                val,
+                maxsplit=1,
+                flags=re.I,
+            )[0].strip(" .,;-")
+            for p in re.split(r"\s*(?:,|&|\by\b|/|\+|×)\s*", val, flags=re.I):
+                _add(p)
+
+    if not prods:
+        for src in (vtitle, desc[:450]):
+            im = re.search(
+                r"(?:\(\s*|\b)(?:prod\.?\s*(?:by)?|producido\s*por)\s*[:.]?\s*([^)\n\r\|•]{2,55})",
+                src,
+                re.I,
+            )
+            if im:
+                val = im.group(1).strip(" .,;-)")
+                for p in re.split(r"\s*(?:,|&|\by\b|/|\+)\s*", val, flags=re.I):
+                    _add(p)
+                if prods:
+                    break
+    return prods[:6]
+
+
+@router.get("/credits")
+async def get_track_credits(
+    artist: str = Query(min_length=1, max_length=120),
+    title: str = Query(min_length=1, max_length=160),
+):
+    """Obtiene los productores reales de una canción (YouTube Topic oficial + canal del artista) con caché."""
+    clean_title = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", title).strip() or title.strip()
+    primary_artist = artist.split(",")[0].strip() or artist.strip()
+    cache_key = f"{_normalize_text(primary_artist)}::{_normalize_text(clean_title)}"
+    if cache_key in _PRODUCER_CREDITS_CACHE:
+        return {"producers": _PRODUCER_CREDITS_CACHE[cache_key]}
+
+    ctx = {"client": {"clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US"}}
+    na = _normalize_text(primary_artist)
+    nt = _normalize_text(clean_title)
+    producers: list[str] = []
+
+    try:
+        async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=8.0) as client:
+            r = await client.post(
+                "https://www.youtube.com/youtubei/v1/search",
+                json={"context": ctx, "query": f"{primary_artist} {clean_title} audio"},
+            )
+            vids: list[tuple[str, str, str, str]] = []
+            if r.status_code == 200:
+                _walk_yt_video_renderers(r.json(), vids)
+
+            if not any("provided to youtube" in s.lower() or "topic" in o.lower() for _, _, o, s in vids[:8]):
+                r2 = await client.post(
+                    "https://www.youtube.com/youtubei/v1/search",
+                    json={"context": ctx, "query": f'"{clean_title}" "{primary_artist}" "Provided to YouTube"'},
+                )
+                if r2.status_code == 200:
+                    _walk_yt_video_renderers(r2.json(), vids)
+
+            scored: list[tuple[int, str, str, str]] = []
+            seen: set[str] = set()
+            for vid, vt, owner, snip in vids:
+                if vid in seen:
+                    continue
+                seen.add(vid)
+                vtl = vt.lower()
+                if any(
+                    bad in vtl
+                    for bad in (
+                        "remix ia",
+                        "type beat",
+                        "flp",
+                        "karaoke",
+                        "instrumental",
+                        "cover",
+                        "slowed",
+                        "nightcore",
+                        "reaction",
+                        "live",
+                        "en vivo",
+                    )
+                ):
+                    continue
+                no = _normalize_text(owner)
+                nt_v = _normalize_text(vt)
+                if nt and nt not in nt_v and not any(w in nt_v for w in nt.split() if len(w) >= 3):
+                    continue
+                score = 0
+                if "provided to youtube" in snip.lower() or "topic" in owner.lower():
+                    score += 10
+                if na and (na in no or no in na):
+                    score += 5
+                if score == 0:
+                    continue
+                scored.append((score, vid, vt, owner))
+
+            scored.sort(key=lambda x: x[0], reverse=True)
+            for _, vid, vt, _owner in scored[:3]:
+                nr = await client.post(
+                    "https://www.youtube.com/youtubei/v1/next",
+                    json={"context": ctx, "videoId": vid},
+                )
+                if nr.status_code != 200:
+                    continue
+                desc = _extract_yt_description(nr.json())
+                is_topic = "Provided to YouTube" in desc or "Auto-generated by YouTube" in desc
+                found = _parse_producers_from_text(desc, vt, is_topic)
+                if found:
+                    producers = found
+                    break
+    except Exception:
+        producers = []
+
+    if len(_PRODUCER_CREDITS_CACHE) > 800:
+        _PRODUCER_CREDITS_CACHE.clear()
+    _PRODUCER_CREDITS_CACHE[cache_key] = producers
+    return {"producers": producers}
 
 
 @router.get("/artists/search")

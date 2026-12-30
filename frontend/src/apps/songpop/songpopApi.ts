@@ -74,12 +74,15 @@ export interface SongPopPlaylistInfo {
   sample_artists: string[];
 }
 
+export type SongPopDifficulty = "hits" | "normal" | "ball_knowledge";
+
 export interface SongPopSessionResponse {
   mode: "category" | "spotify" | "artists";
   category_id?: string;
   source_mode?: "artists" | "playlist";
   label: string;
   min_year?: number | null;
+  difficulty?: SongPopDifficulty;
   selected_artists?: CustomArtistSelection[];
   playlist?: SongPopPlaylistInfo;
   tracks: SongPopTrack[];
@@ -175,7 +178,8 @@ export function startCategorySession(
   categoryId: string,
   excludeIds: string[] = [],
   count = 12,
-  minYear: number | null = null
+  minYear: number | null = null,
+  difficulty: SongPopDifficulty = "normal"
 ): Promise<SongPopSessionResponse> {
   return songpopFetch<SongPopSessionResponse>(
     "/api/songpop/session/category",
@@ -186,6 +190,7 @@ export function startCategorySession(
         count,
         exclude_ids: excludeIds,
         min_year: minYear,
+        difficulty,
       }),
     },
     30_000
@@ -197,7 +202,8 @@ export function startSpotifySession(
   sourceMode: "artists" | "playlist",
   excludeIds: string[] = [],
   count = 12,
-  minYear: number | null = null
+  minYear: number | null = null,
+  difficulty: SongPopDifficulty = "normal"
 ): Promise<SongPopSessionResponse> {
   return songpopFetch<SongPopSessionResponse>(
     "/api/songpop/session/spotify",
@@ -209,6 +215,7 @@ export function startSpotifySession(
         count,
         exclude_ids: excludeIds,
         min_year: minYear,
+        difficulty,
       }),
     },
     35_000
@@ -219,7 +226,8 @@ export function startArtistsSession(
   artists: CustomArtistSelection[],
   excludeIds: string[] = [],
   count = 12,
-  minYear: number | null = null
+  minYear: number | null = null,
+  difficulty: SongPopDifficulty = "normal"
 ): Promise<SongPopSessionResponse> {
   return songpopFetch<SongPopSessionResponse>(
     "/api/songpop/session/artists",
@@ -230,9 +238,23 @@ export function startArtistsSession(
         count,
         exclude_ids: excludeIds,
         min_year: minYear,
+        difficulty,
       }),
     },
     35_000
+  );
+}
+
+export function fetchSongPopCredits(
+  artist: string,
+  title: string,
+  signal?: AbortSignal
+): Promise<{ producers: string[] }> {
+  const params = new URLSearchParams({ artist: artist.trim(), title: title.trim() });
+  return songpopFetch<{ producers: string[] }>(
+    `/api/songpop/credits?${params.toString()}`,
+    { signal },
+    10_000
   );
 }
 
@@ -419,4 +441,24 @@ export function saveRecentArtistMix(
     /* ignore */
   }
   return next;
+}
+
+const DIFFICULTY_KEY = "monchihub_songpop_difficulty_v1";
+
+export function loadDifficultyPreference(): SongPopDifficulty {
+  try {
+    const raw = localStorage.getItem(DIFFICULTY_KEY);
+    if (raw === "hits" || raw === "normal" || raw === "ball_knowledge") return raw;
+  } catch {
+    /* ignore */
+  }
+  return "normal";
+}
+
+export function saveDifficultyPreference(diff: SongPopDifficulty): void {
+  try {
+    localStorage.setItem(DIFFICULTY_KEY, diff);
+  } catch {
+    /* ignore */
+  }
 }
