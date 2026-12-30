@@ -7,14 +7,17 @@ import {
   Copy,
   Disc3,
   ExternalLink,
+  Flag,
   Flame,
   Headphones,
   Infinity as InfinityIcon,
+  Lightbulb,
   Link2,
   Loader2,
   Music2,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   Search,
   Shuffle,
@@ -34,16 +37,23 @@ import {
   loadLocalDailyResult,
   loadLocalStats,
   loadMinYearPreference,
+  loadRecentArtistMixes,
   loadRecentPlaylists,
   saveLocalDailyResult,
   saveMinYearPreference,
+  saveRecentArtistMix,
   saveRecentPlaylist,
+  searchSongPopArtists,
   searchSongPopTracks,
+  startArtistsSession,
   startCategorySession,
   startSpotifySession,
   submitSongPopResult,
   updateLocalStats,
+  type CustomArtistSelection,
+  type RecentArtistMix,
   type RecentSpotifyPlaylist,
+  type SongPopArtistResult,
   type SongPopCategory,
   type SongPopDailyResponse,
   type SongPopLeaderboardResponse,
@@ -53,6 +63,7 @@ import {
   type SongPopUserStats,
 } from "./songpopApi";
 import {
+  buildProgressiveHints,
   buildShareText,
   evaluateGuess,
   filterSuggestions,
@@ -64,7 +75,7 @@ import {
   type GuessEntry,
 } from "./songpopUtils";
 
-type GameMode = "category" | "spotify" | "daily";
+type GameMode = "category" | "spotify" | "artists" | "daily";
 type RoundStatus = "playing" | "won" | "lost";
 
 interface ActiveSession {
@@ -73,6 +84,7 @@ interface ActiveSession {
   categoryId?: string;
   spotifyUrl?: string;
   sourceMode?: "artists" | "playlist";
+  selectedArtists?: CustomArtistSelection[];
   minYear?: number | null;
   playlist?: SongPopPlaylistInfo;
   dayKey?: string;
@@ -197,13 +209,25 @@ export default function SongPopPage() {
   const [leaderboardTab, setLeaderboardTab] = useState<"daily" | "overall">("daily");
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
 
-  // --- Spotify input & global release-year filter ---
+  // --- Spotify / Custom Artists input & global release-year filter ---
+  const [customModeTab, setCustomModeTab] = useState<"spotify" | "artists">("spotify");
   const [spotifyUrl, setSpotifyUrl] = useState("");
   const [spotifySourceMode, setSpotifySourceMode] = useState<"artists" | "playlist">("artists");
   const [minYear, setMinYear] = useState<number | null>(() => loadMinYearPreference());
   const [recentPlaylists, setRecentPlaylists] = useState<RecentSpotifyPlaylist[]>(() =>
     loadRecentPlaylists()
   );
+
+  // --- Custom multi-artist builder state ---
+  const [artistQuery, setArtistQuery] = useState("");
+  const [artistResults, setArtistResults] = useState<SongPopArtistResult[]>([]);
+  const [searchingArtists, setSearchingArtists] = useState(false);
+  const [artistDropdownOpen, setArtistDropdownOpen] = useState(false);
+  const [selectedCustomArtists, setSelectedCustomArtists] = useState<CustomArtistSelection[]>([]);
+  const [recentArtistMixes, setRecentArtistMixes] = useState<RecentArtistMix[]>(() =>
+    loadRecentArtistMixes()
+  );
+  const artistSearchWrapRef = useRef<HTMLDivElement>(null);
 
   const handleChangeMinYear = (year: number | null) => {
     setMinYear(year);
@@ -252,6 +276,19 @@ export default function SongPopPage() {
   const attemptIndex = Math.min(guesses.length, MAX_ATTEMPTS - 1);
   const unlockedLimitSec =
     roundStatus === "playing" ? SNIPPET_STEPS[attemptIndex] : Math.max(previewDuration, 29);
+
+  const skipCount = useMemo(
+    () => guesses.filter((g) => g.outcome === "skipped").length,
+    [guesses]
+  );
+  const artistAlreadyKnown = useMemo(
+    () => guesses.some((g) => g.outcome === "artist_match"),
+    [guesses]
+  );
+  const progressiveHints = useMemo(() => {
+    if (!currentTrack || skipCount <= 0) return [];
+    return buildProgressiveHints(currentTrack, skipCount, artistAlreadyKnown);
+  }, [currentTrack, skipCount, artistAlreadyKnown]);
 
   // --- Load lobby metadata + leaderboard ---
   const refreshLobbyData = useCallback(async () => {
@@ -429,16 +466,55 @@ export default function SongPopPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [session, togglePlayback]);
 
-  // Close autocomplete dropdown on outside click
+  // Close autocomplete dropdowns on outside click
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
       }
+      if (artistSearchWrapRef.current && !artistSearchWrapRef.current.contains(e.target as Node)) {
+        setArtistDropdownOpen(false);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, []);
+
+  // Debounced live artist search in Lobby ("Por artistas")
+  useEffect(() => {
+    if (session || customModeTab !== "artists") {
+      setArtistResults([]);
+      setSearchingArtists(false);
+      return;
+    }
+    const trimmed = artistQuery.trim();
+    if (trimmed.length < 2) {
+      setArtistResults([]);
+      setSearchingArtists(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setSearchingArtists(true);
+    const timer = window.setTimeout(() => {
+      void searchSongPopArtists(trimmed, ctrl.signal)
+        .then((res) => {
+          if (!ctrl.signal.aborted) {
+            setArtistResults(res.items || []);
+          }
+        })
+        .catch(() => {
+          /* ignore abort */
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setSearchingArtists(false);
+        });
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [artistQuery, customModeTab, session]);
 
   // Debounced live Deezer search for autocomplete
   useEffect(() => {
@@ -691,6 +767,69 @@ export default function SongPopPage() {
     [session, myStats.current_streak]
   );
 
+  const handleAddCustomArtist = (artist: CustomArtistSelection) => {
+    setLobbyError(null);
+    setSelectedCustomArtists((prev) => {
+      const exists = prev.some((p) =>
+        artist.deezer_id && p.deezer_id
+          ? p.deezer_id === artist.deezer_id
+          : p.name.toLowerCase().trim() === artist.name.toLowerCase().trim()
+      );
+      if (exists || prev.length >= 15) return prev;
+      return [...prev, artist];
+    });
+    setArtistQuery("");
+    setArtistResults([]);
+    setArtistDropdownOpen(false);
+  };
+
+  const handleRemoveCustomArtist = (artist: CustomArtistSelection) => {
+    setSelectedCustomArtists((prev) =>
+      prev.filter((p) =>
+        artist.deezer_id && p.deezer_id
+          ? p.deezer_id !== artist.deezer_id
+          : p.name.toLowerCase().trim() !== artist.name.toLowerCase().trim()
+      )
+    );
+  };
+
+  const handleStartArtists = async (artistsOverride?: CustomArtistSelection[]) => {
+    const list = artistsOverride ?? selectedCustomArtists;
+    setLobbyError(null);
+    if (!list.length) {
+      setLobbyError("Busca y añade al menos 1 artista para crear tu lista.");
+      return;
+    }
+    setLaunchingId("artists");
+    try {
+      const res = await startArtistsSession(list, [], 12, minYear);
+      playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
+      const updatedMixes = saveRecentArtistMix(list, res.label);
+      setRecentArtistMixes(updatedMixes);
+      resetRoundState();
+      setSession({
+        mode: "artists",
+        label: res.label,
+        selectedArtists: list,
+        minYear,
+        tracks: res.tracks,
+        suggestions: res.suggestions,
+        trackIndex: 0,
+        sessionScore: 0,
+        sessionWins: 0,
+        sessionRounds: 0,
+      });
+    } catch (err) {
+      setLobbyError(
+        err instanceof Error
+          ? err.message
+          : "No se pudieron cargar temas para los artistas seleccionados."
+      );
+    } finally {
+      setLaunchingId(null);
+    }
+  };
+
   // --- Gameplay actions ---
   const handleSubmitGuess = (overrideSuggestion?: SongPopSuggestion) => {
     if (!currentTrack || roundStatus !== "playing") return;
@@ -700,10 +839,17 @@ export default function SongPopPage() {
     if (!chosen && !trimmed) return;
 
     const outcome = chosen
-      ? evaluateGuess({ title: chosen.title, artist: chosen.artist }, currentTrack)
+      ? evaluateGuess(
+          { title: chosen.title, artist: chosen.artist, artists: chosen.artists },
+          currentTrack
+        )
       : evaluateGuess(trimmed, currentTrack);
 
-    const label = chosen ? `${chosen.artist} — ${chosen.title}` : trimmed;
+    const artistLabel =
+      chosen?.artists && chosen.artists.length > 1
+        ? chosen.artists.join(", ")
+        : chosen?.artist;
+    const label = chosen ? `${artistLabel} — ${chosen.title}` : trimmed;
     const nextEntry: GuessEntry = {
       outcome,
       label,
@@ -752,6 +898,21 @@ export default function SongPopPage() {
     }
     const nextLimit = SNIPPET_STEPS[nextGuesses.length];
     void startPlayback(nextLimit);
+  };
+
+  const handleGiveUp = () => {
+    if (!currentTrack || roundStatus !== "playing") return;
+    const nextGuesses: GuessEntry[] = [
+      ...guesses,
+      { outcome: "gave_up", label: "Ni idea" },
+    ];
+    setGuesses(nextGuesses);
+    setQuery("");
+    setSelectedSuggestion(null);
+    setRemoteSuggestions([]);
+    setDropdownOpen(false);
+    setHighlightedIdx(-1);
+    finalizeRound(false, nextGuesses);
   };
 
   const handleNextTrack = async () => {
@@ -805,13 +966,15 @@ export default function SongPopPage() {
       const res =
         session.mode === "category" && session.categoryId
           ? await startCategorySession(session.categoryId, exclude, 12, session.minYear ?? null)
-          : await startSpotifySession(
-              session.spotifyUrl || "",
-              session.sourceMode || "artists",
-              exclude,
-              12,
-              session.minYear ?? null
-            );
+          : session.mode === "artists" && session.selectedArtists?.length
+            ? await startArtistsSession(session.selectedArtists, exclude, 12, session.minYear ?? null)
+            : await startSpotifySession(
+                session.spotifyUrl || "",
+                session.sourceMode || "artists",
+                exclude,
+                12,
+                session.minYear ?? null
+              );
 
       if (res.tracks.length === 0) {
         setRoundBanner("No se pudieron cargar más canciones ahora mismo. Pulsa de nuevo para reintentar.");
@@ -1129,6 +1292,37 @@ export default function SongPopPage() {
           )}
         </SurfaceCard>
 
+        {/* Pistas progresivas desbloqueadas por cada skip */}
+        {roundStatus === "playing" && progressiveHints.length > 0 && (
+          <SurfaceCard
+            padding="sm"
+            className="yt-enter space-y-2 border-[rgba(212,184,138,0.3)] bg-[#191816]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--warn)]">
+                <Lightbulb className="h-3.5 w-3.5 shrink-0" />
+                <span>Pistas desbloqueadas ({progressiveHints.length}/5)</span>
+              </div>
+              <span className="font-mono text-[10.5px] text-[var(--label-3)]">
+                +1 pista en cada salto
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {progressiveHints.map((hint) => (
+                <div
+                  key={hint.level}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-[10px] border border-[rgba(212,184,138,0.22)] bg-black/35 px-2.5 py-1.5 text-[12px]"
+                >
+                  <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-[var(--warn)]">
+                    {hint.label}
+                  </span>
+                  <span className="truncate font-medium text-[var(--text)]">{hint.value}</span>
+                </div>
+              ))}
+            </div>
+          </SurfaceCard>
+        )}
+
         {/* Tarjeta de revelación (cuando acaba la ronda) */}
         {roundStatus !== "playing" && (
           <SurfaceCard
@@ -1163,7 +1357,9 @@ export default function SongPopPage() {
                   >
                     {roundStatus === "won"
                       ? `¡Acertada en ${guesses.length}/${MAX_ATTEMPTS}!`
-                      : "Se acabaron los intentos"}
+                      : guesses[guesses.length - 1]?.outcome === "gave_up"
+                        ? "Te rendiste · Ni idea"
+                        : "Se acabaron los intentos"}
                   </span>
                   {roundStatus === "won" && lastAwardedScore > 0 && (
                     <span className="font-mono text-[12px] font-semibold text-[var(--ok)] tabular-nums">
@@ -1176,7 +1372,9 @@ export default function SongPopPage() {
                   {currentTrack.title}
                 </h2>
                 <p className="truncate text-[14px] font-medium text-[var(--label-2)]">
-                  {currentTrack.artist}
+                  {currentTrack.artists && currentTrack.artists.length > 1
+                    ? currentTrack.artists.join(", ")
+                    : currentTrack.artist}
                   {currentTrack.album ? ` · ${currentTrack.album}` : ""}
                   {currentTrack.release_year ? ` · ${currentTrack.release_year}` : ""}
                 </p>
@@ -1248,7 +1446,7 @@ export default function SongPopPage() {
           <SurfaceCard padding="md" className="space-y-3">
             <div ref={searchWrapRef} className="relative">
               <label htmlFor="songpop-guess-input" className="sr-only">
-                Escribe el título o artista de la canción
+                Escribe el título, artista o colaboración de la canción
               </label>
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[var(--label-3)]" />
@@ -1262,7 +1460,7 @@ export default function SongPopPage() {
                   aria-expanded={dropdownOpen && filteredSuggestions.length > 0}
                   aria-autocomplete="list"
                   aria-controls="songpop-suggestions-list"
-                  placeholder="Busca por canción o artista..."
+                  placeholder="Busca por canción, artista o colaboración..."
                   value={query}
                   onFocus={() => {
                     if (query.trim().length > 0 && !selectedSuggestion) setDropdownOpen(true);
@@ -1303,6 +1501,10 @@ export default function SongPopPage() {
                   {filteredSuggestions.length > 0 ? (
                     filteredSuggestions.map((item, idx) => {
                       const isHi = idx === highlightedIdx;
+                      const artistsDisplay =
+                        item.artists && item.artists.length > 1
+                          ? item.artists.join(", ")
+                          : item.artist;
                       return (
                         <button
                           key={`${item.id}-${idx}`}
@@ -1332,7 +1534,7 @@ export default function SongPopPage() {
                               {item.title}
                             </span>
                             <span className="block truncate text-[12px] text-[var(--label-2)]">
-                              {item.artist}
+                              {artistsDisplay}
                             </span>
                           </span>
                         </button>
@@ -1352,7 +1554,7 @@ export default function SongPopPage() {
               )}
             </div>
 
-            {/* Acciones: Adivinar / Saltar */}
+            {/* Acciones: Adivinar / Saltar (+pista) / Ni idea */}
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button
                 variant="primary"
@@ -1363,17 +1565,28 @@ export default function SongPopPage() {
               >
                 Adivinar
               </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={handleSkipAttempt}
-                leftIcon={<SkipForward className="h-4 w-4" />}
-                className="sm:w-auto"
-              >
-                {guesses.length < MAX_ATTEMPTS - 1
-                  ? `Saltar (+${nextExtraSec}s)`
-                  : "Rendirse"}
-              </Button>
+              <div className="flex gap-2">
+                {guesses.length < MAX_ATTEMPTS - 1 && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={handleSkipAttempt}
+                    leftIcon={<SkipForward className="h-4 w-4" />}
+                    className="flex-1 sm:flex-none"
+                  >
+                    Saltar (+{nextExtraSec}s · pista)
+                  </Button>
+                )}
+                <Button
+                  variant="danger"
+                  size="md"
+                  onClick={handleGiveUp}
+                  leftIcon={<Flag className="h-4 w-4" />}
+                  className={guesses.length < MAX_ATTEMPTS - 1 ? "shrink-0" : "flex-1 sm:flex-none"}
+                >
+                  Ni idea
+                </Button>
+              </div>
             </div>
           </SurfaceCard>
         )}
@@ -1408,6 +1621,11 @@ export default function SongPopPage() {
                 "border-[rgba(255,138,128,0.3)] bg-[rgba(255,138,128,0.09)] text-[var(--err)]";
               badgeText = "Fallado";
               badgeStyle = "bg-[rgba(255,138,128,0.18)] text-[var(--err)]";
+            } else if (entry?.outcome === "gave_up") {
+              rowStyle =
+                "border-[rgba(255,138,128,0.25)] bg-[rgba(255,138,128,0.07)] text-[var(--err)]";
+              badgeText = "Ni idea";
+              badgeStyle = "bg-[rgba(255,138,128,0.16)] text-[var(--err)]";
             } else if (entry?.outcome === "skipped") {
               rowStyle =
                 "border-[var(--separator)] bg-[#161618] text-[var(--label-2)]";
@@ -1586,119 +1804,353 @@ export default function SongPopPage() {
           </Button>
         </SurfaceCard>
 
-        {/* Tu Playlist de Spotify */}
+        {/* Partida personalizada: Link de Spotify o Elegir artistas */}
         <SurfaceCard padding="md" className="flex flex-col justify-between gap-4 lg:col-span-7">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1db954]/15 text-[#1ed760]">
-                  <SpotifyMark className="h-4 w-4" />
-                </span>
+                {customModeTab === "spotify" ? (
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1db954]/15 text-[#1ed760]">
+                    <SpotifyMark className="h-4 w-4" />
+                  </span>
+                ) : (
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-[var(--text)]">
+                    <Users className="h-4 w-4" />
+                  </span>
+                )}
                 <h2 className="text-[18px] font-[720] tracking-[-0.02em] text-[var(--text)]">
-                  Juega con tu playlist de Spotify
+                  {customModeTab === "spotify"
+                    ? "Tu playlist de Spotify"
+                    : "Crea tu lista por artistas"}
                 </h2>
               </div>
-              <span className="font-mono text-[11px] text-[var(--label-3)]">
-                Sin iniciar sesión
-              </span>
-            </div>
 
-            <p className="text-[13px] leading-relaxed text-[var(--label-2)]">
-              Pega el enlace de cualquier playlist, álbum o artista público. Sacamos los artistas y montamos la partida al instante.
-            </p>
-
-            {/* Input de URL + botón Jugar */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleStartSpotify();
-              }}
-              className="flex flex-col gap-2 sm:flex-row"
-            >
-              <div className="relative flex-1">
-                <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--label-3)]" />
-                <input
-                  type="url"
-                  inputMode="url"
-                  aria-label="Enlace de playlist de Spotify"
-                  placeholder="https://open.spotify.com/playlist/..."
-                  value={spotifyUrl}
-                  onChange={(e) => {
-                    setSpotifyUrl(e.target.value);
+              {/* Pestañas: Link de Spotify | Por artistas */}
+              <div
+                role="tablist"
+                aria-label="Modo de partida personalizada"
+                className="inline-flex rounded-full border border-[var(--border)] bg-[#101012] p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={customModeTab === "spotify"}
+                  onClick={() => {
+                    setCustomModeTab("spotify");
                     if (lobbyError) setLobbyError(null);
                   }}
-                  className="min-h-[44px] w-full rounded-full border border-[var(--border)] bg-[#101012] py-2 pr-4 pl-10 text-[13.5px] text-[var(--text)] placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)] focus:outline-none"
-                />
+                  className={`min-h-[32px] rounded-full px-3 text-[12px] font-semibold transition-colors ${
+                    customModeTab === "spotify"
+                      ? "bg-white text-black"
+                      : "text-[var(--label-2)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  Link Spotify
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={customModeTab === "artists"}
+                  onClick={() => {
+                    setCustomModeTab("artists");
+                    if (lobbyError) setLobbyError(null);
+                  }}
+                  className={`min-h-[32px] rounded-full px-3 text-[12px] font-semibold transition-colors ${
+                    customModeTab === "artists"
+                      ? "bg-white text-black"
+                      : "text-[var(--label-2)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  Por artistas
+                </button>
               </div>
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                loading={launchingId === "spotify"}
-                rightIcon={<Play className="h-3.5 w-3.5 fill-current" />}
-                className="shrink-0"
-              >
-                Jugar
-              </Button>
-            </form>
-
-            {/* Selector de fuente: Temas de esos artistas (defecto) vs Solo la playlist */}
-            <div
-              role="radiogroup"
-              aria-label="Origen de las canciones de Spotify"
-              className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={spotifySourceMode === "artists"}
-                onClick={() => setSpotifySourceMode("artists")}
-                className={`flex min-h-[48px] items-start gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${
-                  spotifySourceMode === "artists"
-                    ? "border-white/40 bg-white/[0.08] text-[var(--text)]"
-                    : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border)]"
-                }`}
-              >
-                <Users className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block text-[12.5px] font-semibold">
-                    Temas de sus artistas
-                  </span>
-                  <span className="block text-[11px] text-[var(--label-3)]">
-                    Más canciones de los artistas de tu lista
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="radio"
-                aria-checked={spotifySourceMode === "playlist"}
-                onClick={() => setSpotifySourceMode("playlist")}
-                className={`flex min-h-[48px] items-start gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${
-                  spotifySourceMode === "playlist"
-                    ? "border-white/40 bg-white/[0.08] text-[var(--text)]"
-                    : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border)]"
-                }`}
-              >
-                <Music2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0">
-                  <span className="block text-[12.5px] font-semibold">
-                    Solo la playlist
-                  </span>
-                  <span className="block text-[11px] text-[var(--label-3)]">
-                    Únicamente los temas exactos de la lista
-                  </span>
-                </span>
-              </button>
             </div>
+
+            {customModeTab === "spotify" ? (
+              <>
+                <p className="text-[13px] leading-relaxed text-[var(--label-2)]">
+                  Pega el enlace de cualquier playlist, álbum o artista público sin iniciar sesión.
+                </p>
+
+                {/* Input de URL + botón Jugar */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleStartSpotify();
+                  }}
+                  className="flex flex-col gap-2 sm:flex-row"
+                >
+                  <div className="relative flex-1">
+                    <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--label-3)]" />
+                    <input
+                      type="url"
+                      inputMode="url"
+                      aria-label="Enlace de playlist de Spotify"
+                      placeholder="https://open.spotify.com/playlist/..."
+                      value={spotifyUrl}
+                      onChange={(e) => {
+                        setSpotifyUrl(e.target.value);
+                        if (lobbyError) setLobbyError(null);
+                      }}
+                      className="min-h-[44px] w-full rounded-full border border-[var(--border)] bg-[#101012] py-2 pr-4 pl-10 text-[13.5px] text-[var(--text)] placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)] focus:outline-none"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    loading={launchingId === "spotify"}
+                    rightIcon={<Play className="h-3.5 w-3.5 fill-current" />}
+                    className="shrink-0"
+                  >
+                    Jugar
+                  </Button>
+                </form>
+
+                {/* Selector de fuente: Temas de esos artistas (defecto) vs Solo la playlist */}
+                <div
+                  role="radiogroup"
+                  aria-label="Origen de las canciones de Spotify"
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={spotifySourceMode === "artists"}
+                    onClick={() => setSpotifySourceMode("artists")}
+                    className={`flex min-h-[48px] items-start gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${
+                      spotifySourceMode === "artists"
+                        ? "border-white/40 bg-white/[0.08] text-[var(--text)]"
+                        : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border)]"
+                    }`}
+                  >
+                    <Users className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[12.5px] font-semibold">
+                        Temas de sus artistas
+                      </span>
+                      <span className="block text-[11px] text-[var(--label-3)]">
+                        Más canciones de los artistas de tu lista
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={spotifySourceMode === "playlist"}
+                    onClick={() => setSpotifySourceMode("playlist")}
+                    className={`flex min-h-[48px] items-start gap-2.5 rounded-[14px] border px-3 py-2.5 text-left transition-colors ${
+                      spotifySourceMode === "playlist"
+                        ? "border-white/40 bg-white/[0.08] text-[var(--text)]"
+                        : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border)]"
+                    }`}
+                  >
+                    <Music2 className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-[12.5px] font-semibold">
+                        Solo la playlist
+                      </span>
+                      <span className="block text-[11px] text-[var(--label-3)]">
+                        Únicamente los temas exactos de la lista
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-[13px] leading-relaxed text-[var(--label-2)]">
+                  Busca 1 artista o mezcla varios (hasta 15) para jugar sin límite con sus canciones.
+                </p>
+
+                {/* Buscador de artistas en vivo */}
+                <div ref={artistSearchWrapRef} className="relative">
+                  <div className="relative flex items-center">
+                    <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-[var(--label-3)]" />
+                    <input
+                      id="songpop-artist-picker-input"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label="Buscar artista para añadir a tu lista"
+                      placeholder="Busca un artista (ej. Gloosito, Quevedo, Drake)..."
+                      value={artistQuery}
+                      onFocus={() => {
+                        if (artistQuery.trim().length >= 2) setArtistDropdownOpen(true);
+                      }}
+                      onChange={(e) => {
+                        setArtistQuery(e.target.value);
+                        setArtistDropdownOpen(true);
+                        if (lobbyError) setLobbyError(null);
+                      }}
+                      className="min-h-[44px] w-full rounded-full border border-[var(--border)] bg-[#101012] py-2 pr-10 pl-10 text-[13.5px] text-[var(--text)] placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)] focus:outline-none"
+                    />
+                    {searchingArtists ? (
+                      <Loader2 className="absolute right-3.5 h-4 w-4 animate-spin text-[var(--label-3)]" />
+                    ) : artistQuery ? (
+                      <button
+                        type="button"
+                        aria-label="Limpiar búsqueda de artista"
+                        onClick={() => {
+                          setArtistQuery("");
+                          setArtistResults([]);
+                          setArtistDropdownOpen(false);
+                        }}
+                        className="absolute right-2 flex h-8 w-8 items-center justify-center rounded-full text-[var(--label-3)] hover:bg-[var(--fill)] hover:text-[var(--text)]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {/* Resultados de artistas */}
+                  {artistDropdownOpen && artistQuery.trim().length >= 2 && (
+                    <div
+                      id="songpop-artist-results"
+                      role="listbox"
+                      className="absolute right-0 left-0 z-30 mt-1.5 max-h-[260px] overflow-y-auto rounded-[16px] border border-[var(--border-hi)] bg-[#141416] p-1.5 shadow-2xl"
+                    >
+                      {artistResults.length > 0 ? (
+                        artistResults.map((a) => {
+                          const alreadyAdded = selectedCustomArtists.some(
+                            (sel) => sel.deezer_id === a.deezer_id
+                          );
+                          return (
+                            <button
+                              key={a.deezer_id}
+                              type="button"
+                              role="option"
+                              aria-selected={alreadyAdded}
+                              disabled={alreadyAdded}
+                              onClick={() =>
+                                handleAddCustomArtist({
+                                  name: a.name,
+                                  deezer_id: a.deezer_id,
+                                  picture_url: a.picture_url,
+                                })
+                              }
+                              className="flex min-h-[46px] w-full items-center justify-between gap-3 rounded-[11px] px-2.5 py-1.5 text-left transition-colors hover:bg-white/[0.08] disabled:opacity-50"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                {a.picture_url ? (
+                                  <img
+                                    src={a.picture_url}
+                                    alt=""
+                                    className="h-8 w-8 shrink-0 rounded-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--label-3)]">
+                                    <Users className="h-4 w-4" />
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <span className="block truncate text-[13.5px] font-semibold text-[var(--text)]">
+                                    {a.name}
+                                  </span>
+                                  {a.nb_fan > 0 && (
+                                    <span className="block font-mono text-[11px] text-[var(--label-3)] tabular-nums">
+                                      {a.nb_fan >= 1000
+                                        ? `${(a.nb_fan / 1000).toFixed(a.nb_fan >= 100_000 ? 0 : 1)}K fans`
+                                        : `${a.nb_fan} fans`}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--text)]">
+                                {alreadyAdded ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-[var(--ok)]" />
+                                    Añadido
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="h-3.5 w-3.5" />
+                                    Añadir
+                                  </>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <div className="px-3 py-3 text-[12.5px] text-[var(--label-2)]">
+                          {searchingArtists
+                            ? "Buscando artistas..."
+                            : "No encontramos ningún artista con ese nombre."}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Chips de artistas seleccionados + botón Jugar */}
+                {selectedCustomArtists.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedCustomArtists.map((a) => (
+                        <span
+                          key={a.deezer_id ?? a.name}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/[0.08] py-1 pr-2 pl-1.5 text-[12.5px] font-medium text-[var(--text)]"
+                        >
+                          {a.picture_url ? (
+                            <img
+                              src={a.picture_url}
+                              alt=""
+                              className="h-5 w-5 shrink-0 rounded-full object-cover"
+                            />
+                          ) : (
+                            <Users className="ml-1 h-3.5 w-3.5 text-[var(--label-2)]" />
+                          )}
+                          <span>{a.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Quitar a ${a.name}`}
+                            onClick={() => handleRemoveCustomArtist(a)}
+                            className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-white/15 hover:text-[var(--text)]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                      {selectedCustomArtists.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCustomArtists([])}
+                          className="px-2 py-1 text-[11.5px] font-medium text-[var(--label-3)] hover:text-[var(--text)]"
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  loading={launchingId === "artists"}
+                  disabled={selectedCustomArtists.length === 0}
+                  onClick={() => void handleStartArtists()}
+                  rightIcon={<Play className="h-3.5 w-3.5 fill-current" />}
+                  className="w-full"
+                >
+                  {selectedCustomArtists.length === 0
+                    ? "Añade 1 o más artistas para jugar"
+                    : selectedCustomArtists.length === 1
+                      ? `Jugar solo con ${selectedCustomArtists[0].name}`
+                      : `Jugar con ${selectedCustomArtists.length} artistas`}
+                </Button>
+              </>
+            )}
           </div>
 
-          {/* Playlists recientes */}
-          {recentPlaylists.length > 0 && (
+          {/* Recientes (playlists o combos de artistas según la pestaña) */}
+          {customModeTab === "spotify" && recentPlaylists.length > 0 && (
             <div className="space-y-1.5 border-t border-[var(--separator)] pt-3">
               <div className="font-mono text-[10.5px] uppercase tracking-[0.05em] text-[var(--label-3)]">
-                Recientes
+                Playlists recientes
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {recentPlaylists.map((pl) => (
@@ -1723,6 +2175,31 @@ export default function SongPopPage() {
                       <SpotifyMark className="ml-1 h-3.5 w-3.5 shrink-0 text-[#1ed760]" />
                     )}
                     <span className="truncate font-medium">{pl.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {customModeTab === "artists" && recentArtistMixes.length > 0 && (
+            <div className="space-y-1.5 border-t border-[var(--separator)] pt-3">
+              <div className="font-mono text-[10.5px] uppercase tracking-[0.05em] text-[var(--label-3)]">
+                Listas recientes
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {recentArtistMixes.map((mix) => (
+                  <button
+                    key={mix.id}
+                    type="button"
+                    disabled={Boolean(launchingId)}
+                    onClick={() => {
+                      setSelectedCustomArtists(mix.artists);
+                      void handleStartArtists(mix.artists);
+                    }}
+                    className="inline-flex max-w-[240px] items-center gap-2 rounded-full border border-[var(--border)] bg-[#141416] py-1 pr-3 pl-2 text-[12px] text-[var(--label-2)] transition-colors hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+                  >
+                    <Users className="h-3.5 w-3.5 shrink-0 text-[var(--label-3)]" />
+                    <span className="truncate font-medium">{mix.label}</span>
                   </button>
                 ))}
               </div>

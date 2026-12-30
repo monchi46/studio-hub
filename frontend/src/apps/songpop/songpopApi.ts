@@ -30,7 +30,21 @@ export interface SongPopSuggestion {
   id: string;
   title: string;
   artist: string;
+  artists?: string[];
   cover_url?: string;
+}
+
+export interface SongPopArtistResult {
+  deezer_id: number;
+  name: string;
+  picture_url: string;
+  nb_fan: number;
+}
+
+export interface CustomArtistSelection {
+  name: string;
+  deezer_id?: number | null;
+  picture_url?: string;
 }
 
 export interface SongPopUserStats {
@@ -61,11 +75,12 @@ export interface SongPopPlaylistInfo {
 }
 
 export interface SongPopSessionResponse {
-  mode: "category" | "spotify";
+  mode: "category" | "spotify" | "artists";
   category_id?: string;
   source_mode?: "artists" | "playlist";
   label: string;
   min_year?: number | null;
+  selected_artists?: CustomArtistSelection[];
   playlist?: SongPopPlaylistInfo;
   tracks: SongPopTrack[];
   suggestions: SongPopSuggestion[];
@@ -118,6 +133,12 @@ export interface RecentSpotifyPlaylist {
   cover_url: string;
   artist_count: number;
   source_mode: "artists" | "playlist";
+}
+
+export interface RecentArtistMix {
+  id: string;
+  label: string;
+  artists: CustomArtistSelection[];
 }
 
 async function songpopFetch<T>(path: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
@@ -194,6 +215,39 @@ export function startSpotifySession(
   );
 }
 
+export function startArtistsSession(
+  artists: CustomArtistSelection[],
+  excludeIds: string[] = [],
+  count = 12,
+  minYear: number | null = null
+): Promise<SongPopSessionResponse> {
+  return songpopFetch<SongPopSessionResponse>(
+    "/api/songpop/session/artists",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        artists: artists.map((a) => ({ name: a.name, deezer_id: a.deezer_id ?? null })),
+        count,
+        exclude_ids: excludeIds,
+        min_year: minYear,
+      }),
+    },
+    35_000
+  );
+}
+
+export function searchSongPopArtists(
+  query: string,
+  signal?: AbortSignal
+): Promise<{ items: SongPopArtistResult[] }> {
+  const q = encodeURIComponent(query.trim());
+  return songpopFetch<{ items: SongPopArtistResult[] }>(
+    `/api/songpop/artists/search?q=${q}`,
+    { signal },
+    8_000
+  );
+}
+
 export function fetchDailyChallenge(): Promise<SongPopDailyResponse> {
   return songpopFetch<SongPopDailyResponse>("/api/songpop/daily", {}, 20_000);
 }
@@ -211,7 +265,7 @@ export function searchSongPopTracks(
 }
 
 export function submitSongPopResult(payload: {
-  mode: "daily" | "category" | "spotify";
+  mode: "daily" | "category" | "spotify" | "artists";
   category_id?: string | null;
   won: boolean;
   attempts: number;
@@ -333,4 +387,36 @@ export function saveMinYearPreference(year: number | null): void {
   } catch {
     /* ignore */
   }
+}
+
+const RECENT_ARTIST_MIXES_KEY = "monchihub_songpop_recent_artist_mixes_v1";
+
+export function loadRecentArtistMixes(): RecentArtistMix[] {
+  try {
+    const raw = localStorage.getItem(RECENT_ARTIST_MIXES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentArtistMix(
+  artists: CustomArtistSelection[],
+  label: string
+): RecentArtistMix[] {
+  const id = artists
+    .map((a) => (a.deezer_id ? `id:${a.deezer_id}` : a.name.toLowerCase().trim()))
+    .sort()
+    .join("|");
+  const entry: RecentArtistMix = { id, label, artists };
+  const existing = loadRecentArtistMixes().filter((m) => m.id !== id);
+  const next = [entry, ...existing].slice(0, 6);
+  try {
+    localStorage.setItem(RECENT_ARTIST_MIXES_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+  return next;
 }

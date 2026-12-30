@@ -432,6 +432,26 @@ async def _get_optional_user(
         return None
 
 
+def _extract_featured_artists(title: str) -> list[str]:
+    """Extrae colaboradores de expresiones como (feat. A, B & C), (ft. X), [with Y], (con Z)."""
+    if not title:
+        return []
+    found: list[str] = []
+    # Buscar dentro de paréntesis/corchetes o al final del título tras feat./ft./with/con
+    patterns = [
+        r"[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|con)\s+([^\)\]]+)[\)\]]",
+        r"\b(?:feat\.?|ft\.?|featuring)\s+([^\(\[\-–]+)$",
+    ]
+    for pat in patterns:
+        for m in re.finditer(pat, title, flags=re.IGNORECASE):
+            chunk = m.group(1).strip()
+            for part in re.split(r"\s*(?:,|&|\bx\b|×|\by\b|/|\+)\s*", chunk, flags=re.IGNORECASE):
+                cleaned = part.strip(" .-_")
+                if len(cleaned) >= 2 and cleaned not in found:
+                    found.append(cleaned)
+    return found
+
+
 def _deezer_track_to_item(
     raw: dict[str, Any],
     fallback_artist: str = "",
@@ -450,12 +470,20 @@ def _deezer_track_to_item(
 
     contributors = raw.get("contributors") or []
     artists_list: list[str] = []
+    seen_norm: set[str] = set()
+
+    def _add_artist(name: str) -> None:
+        cleaned = (name or "").strip()
+        n = _normalize_text(cleaned)
+        if cleaned and n and n not in seen_norm:
+            seen_norm.add(n)
+            artists_list.append(cleaned)
+
+    _add_artist(artist_name)
     for c in contributors:
-        name = (c.get("name") or "").strip()
-        if name and name not in artists_list:
-            artists_list.append(name)
-    if artist_name not in artists_list:
-        artists_list.insert(0, artist_name)
+        _add_artist(c.get("name") or "")
+    for feat in _extract_featured_artists(full_title):
+        _add_artist(feat)
 
     album_obj = raw.get("album") or fallback_album or {}
     album_id = str(album_obj.get("id") or "")
@@ -540,16 +568,18 @@ async def _fetch_deezer_artist_tracks(
     artist_name: str,
     limit: int = 15,
     min_year: int | None = None,
+    artist_id_override: int | None = None,
 ) -> list[dict[str, Any]]:
     norm_key = _normalize_text(artist_name)
-    cache_key = f"{norm_key}::y{min_year or 0}"
+    cache_id = f"id:{artist_id_override}" if artist_id_override else norm_key
+    cache_key = f"{cache_id}::y{min_year or 0}"
     now = time.monotonic()
     cached = _ARTIST_TRACKS_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _ARTIST_TTL_SEC:
         return cached[1]
 
     tracks: list[dict[str, Any]] = []
-    artist_id: int | None = PINNED_DEEZER_ARTIST_IDS.get(norm_key)
+    artist_id: int | None = artist_id_override or PINNED_DEEZER_ARTIST_IDS.get(norm_key)
     display_name = artist_name
 
     try:
@@ -720,19 +750,21 @@ def _strip_internal_fields(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]
     return [{k: v for k, v in t.items() if k != "album_id"} for t in tracks]
 
 
-def _build_suggestions(tracks: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _build_suggestions(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[str] = set()
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for t in tracks:
         key = f"{_normalize_text(t['artist'])}::{_normalize_text(t['title'])}"
         if key in seen:
             continue
         seen.add(key)
+        artists_list = t.get("artists") or [t["artist"]]
         out.append(
             {
                 "id": t["id"],
                 "title": t["title"],
                 "artist": t["artist"],
+                "artists": artists_list,
                 "cover_url": t.get("cover_url") or "",
             }
         )
@@ -954,8 +986,20 @@ class SpotifySessionRequest(BaseModel):
     min_year: int | None = Field(default=None, ge=1960, le=2035)
 
 
+class CustomArtistInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    deezer_id: int | None = Field(default=None, ge=1)
+
+
+class ArtistsSessionRequest(BaseModel):
+    artists: list[CustomArtistInput] = Field(min_length=1, max_length=15)
+    count: int = Field(default=12, ge=3, le=30)
+    exclude_ids: list[str] = Field(default_factory=list, max_length=250)
+    min_year: int | None = Field(default=None, ge=1960, le=2035)
+
+
 class GameResultRequest(BaseModel):
-    mode: Literal["daily", "category", "spotify"]
+    mode: Literal["daily", "category", "spotify", "artists"]
     category_id: str | None = Field(default=None, max_length=64)
     won: bool
     attempts: int = Field(ge=1, le=7)
@@ -1273,6 +1317,111 @@ async def get_daily_challenge(user: dict[str, Any] | None = Depends(_get_optiona
     }
 
 
+@router.post("/session/artists")
+async def create_artists_session(payload: ArtistsSessionRequest):
+    # Deduplicar artistas seleccionados preservando orden
+    dedup_artists: list[CustomArtistInput] = []
+    seen_a: set[str] = set()
+    for a in payload.artists:
+        clean_name = a.name.strip()
+        key = f"id:{a.deezer_id}" if a.deezer_id else _normalize_text(clean_name)
+        if not clean_name or not key or key in seen_a:
+            continue
+        seen_a.add(key)
+        dedup_artists.append(CustomArtistInput(name=clean_name, deezer_id=a.deezer_id))
+
+    if not dedup_artists:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selecciona al menos un artista para empezar.",
+        )
+
+    sem = asyncio.Semaphore(5)
+    per_artist_limit = 25 if len(dedup_artists) == 1 else (18 if len(dedup_artists) <= 3 else 14)
+
+    async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=14.0) as client:
+        async def _load(a: CustomArtistInput):
+            async with sem:
+                return await _fetch_deezer_artist_tracks(
+                    client,
+                    a.name,
+                    limit=per_artist_limit,
+                    min_year=payload.min_year,
+                    artist_id_override=a.deezer_id,
+                )
+
+        batches = await asyncio.gather(*(_load(a) for a in dedup_artists))
+        all_tracks = _dedupe_tracks([t for batch in batches for t in batch])
+
+        if not all_tracks:
+            if payload.min_year is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"No se encontraron temas con preview desde {payload.min_year} para los artistas elegidos. Prueba a bajar la fecha límite.",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="No se encontraron previews reproducibles para los artistas seleccionados.",
+            )
+
+        max_per_artist = payload.count if len(dedup_artists) == 1 else (4 if len(dedup_artists) <= 3 else 2)
+        picked = _pick_endless_batch(
+            all_tracks, payload.exclude_ids, payload.count, max_per_artist=max_per_artist
+        )
+        if payload.min_year is None and picked:
+            await _attach_release_years(client, picked, sem=sem)
+
+    names = [a.name for a in dedup_artists]
+    if len(names) == 1:
+        label = names[0]
+    elif len(names) == 2:
+        label = f"{names[0]} & {names[1]}"
+    else:
+        label = f"{names[0]}, {names[1]} +{len(names) - 2}"
+
+    return {
+        "mode": "artists",
+        "label": label,
+        "min_year": payload.min_year,
+        "selected_artists": [{"name": a.name, "deezer_id": a.deezer_id} for a in dedup_artists],
+        "tracks": _strip_internal_fields(picked),
+        "suggestions": _build_suggestions(all_tracks),
+    }
+
+
+@router.get("/artists/search")
+async def search_artists(q: str = Query(min_length=2, max_length=80)):
+    query = q.strip()
+    if len(query) < 2:
+        return {"items": []}
+    try:
+        async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=6.0) as client:
+            data = await _deezer_get_json(client, "/search/artist", {"q": query, "limit": 10})
+            rows = data.get("data") or []
+    except Exception:
+        return {"items": []}
+
+    items: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    for raw in rows:
+        aid = raw.get("id")
+        name = (raw.get("name") or "").strip()
+        if not aid or not name or int(aid) in seen_ids:
+            continue
+        seen_ids.add(int(aid))
+        items.append(
+            {
+                "deezer_id": int(aid),
+                "name": name,
+                "picture_url": raw.get("picture_medium") or raw.get("picture_small") or "",
+                "nb_fan": int(raw.get("nb_fan") or 0),
+            }
+        )
+        if len(items) >= 8:
+            break
+    return {"items": items}
+
+
 @router.get("/search")
 async def search_tracks(q: str = Query(min_length=2, max_length=100)):
     query = q.strip()
@@ -1280,12 +1429,12 @@ async def search_tracks(q: str = Query(min_length=2, max_length=100)):
         return {"items": []}
     try:
         async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=6.0) as client:
-            data = await _deezer_get_json(client, "/search", {"q": query, "limit": 12})
+            data = await _deezer_get_json(client, "/search", {"q": query, "limit": 16})
             rows = data.get("data") or []
     except Exception:
         return {"items": []}
 
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     seen: set[str] = set()
     for raw in rows:
         title = (raw.get("title") or "").strip()
@@ -1296,16 +1445,32 @@ async def search_tracks(q: str = Query(min_length=2, max_length=100)):
         if key in seen:
             continue
         seen.add(key)
+
+        artists_list: list[str] = [artist]
+        seen_a = {_normalize_text(artist)}
+        for c in raw.get("contributors") or []:
+            cname = (c.get("name") or "").strip()
+            cn = _normalize_text(cname)
+            if cname and cn and cn not in seen_a:
+                seen_a.add(cn)
+                artists_list.append(cname)
+        for feat in _extract_featured_artists(title):
+            fn = _normalize_text(feat)
+            if fn and fn not in seen_a:
+                seen_a.add(fn)
+                artists_list.append(feat)
+
         album = raw.get("album") or {}
         items.append(
             {
                 "id": f"dz:{raw.get('id', key)}",
                 "title": title,
                 "artist": artist,
+                "artists": artists_list,
                 "cover_url": album.get("cover_small") or album.get("cover_medium") or "",
             }
         )
-        if len(items) >= 10:
+        if len(items) >= 12:
             break
     return {"items": items}
 
