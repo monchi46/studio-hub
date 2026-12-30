@@ -50,7 +50,7 @@ const NAV_ITEMS = [
   { id: "splice", to: "/splice", label: "Sonidos", shortLabel: "Sonidos", devLabel: "Splice", icon: Music2 },
   { id: "visuals", to: "/visuals", label: "Visuales", shortLabel: "Visuales", devLabel: "Visuals", icon: Film },
   { id: "editor", to: "/editor", label: "Editor", shortLabel: "Editor", devLabel: "Editor", icon: Clapperboard },
-  { id: "songpop", to: "/songpop", label: "MonchiPop", shortLabel: "Pop", devLabel: "Pop", icon: Headphones },
+  { id: "songpop", to: "/songpop", label: "Songless", shortLabel: "Pop", devLabel: "Pop", icon: Headphones },
   { id: "rekordbox", to: "/yt-to-mp3", label: "YT to MP3", shortLabel: "MP3", devLabel: "YT·MP3", icon: Download },
   { id: "monchisync", to: "/monchi-sync", label: "MonchiSync", shortLabel: "Sync", devLabel: "FL·Sync", icon: FolderSync },
 ];

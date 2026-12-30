@@ -354,7 +354,7 @@ export function buildShareText(
     return "🟥";
   }).join("");
 
-  const header = dayKey ? `🎧 MonchiPop Diario · ${dayKey}` : `🎧 MonchiPop · ${modeLabel}`;
+  const header = dayKey ? `🎧 Songless Diario · ${dayKey}` : `🎧 Songless · ${modeLabel}`;
   const speaker = won ? "🔊" : "🔇";
   const result = won ? `${guesses.length}/${MAX_ATTEMPTS}` : `X/${MAX_ATTEMPTS}`;
   return `${header}\n${speaker} ${squares} (${result})\nmonchihub`;
