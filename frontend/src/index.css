@@ -73,7 +73,8 @@
 
 @layer base {
   html,
-  body {
+  body,
+  #root {
     background-color: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
@@ -81,6 +82,21 @@
     text-rendering: optimizeLegibility;
     overflow-x: clip;
     max-width: 100%;
+  }
+
+  /* Escudo negro opaco exactamente en el safe-area superior (notch/isla iPhone):
+     para PWAs ya instaladas con black-translucent evita que el contenido pase
+     por detrás del reloj/isla y que iOS genere el degradado/viñeta gris arriba.
+     En escritorio o con status-bar-style="black", env(safe-area-inset-top) es 0px. */
+  .mh-ios-status-shield {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: env(safe-area-inset-top, 0px);
+    background-color: #000000;
+    z-index: 80;
+    pointer-events: none;
   }
 
   code,

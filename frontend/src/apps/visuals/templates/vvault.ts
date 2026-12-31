@@ -10,7 +10,7 @@ import {
 } from "./types";
 
 // Caché de sprite difuminado y saturado para fondo vivo estilo Apple Music (vvault-01)
-// Se calcula UNA sola vez por portada (coste ~0.3 ms/frame al animar rotación y deriva)
+// Usa downscale bilineal nativo (GPU-acelerado incluso en iOS Safari donde ctx.filter va lento)
 let cachedBlurKey = "";
 let cachedBlurCanvas: HTMLCanvasElement | null = null;
 
@@ -18,17 +18,35 @@ function getBlurredCoverCanvas(img: HTMLImageElement): HTMLCanvasElement | null 
   const key = img.currentSrc || img.src || "cover";
   if (cachedBlurCanvas && cachedBlurKey === key) return cachedBlurCanvas;
   try {
+    // Paso 1: reducir a 24x24 para generar blur suave 100% en GPU sin coste CPU
+    const tiny = document.createElement("canvas");
+    tiny.width = 24;
+    tiny.height = 24;
+    const tctx = tiny.getContext("2d");
+    if (!tctx) return null;
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = "medium";
+    const s0 = Math.max(tiny.width / img.naturalWidth, tiny.height / img.naturalHeight) * 1.16;
+    const dw0 = img.naturalWidth * s0;
+    const dh0 = img.naturalHeight * s0;
+    tctx.drawImage(img, (tiny.width - dw0) / 2, (tiny.height - dh0) / 2, dw0, dh0);
+
+    // Paso 2: reescalar suave a 144x144 (efecto difusión orgánica tipo Apple Music)
     const c = document.createElement("canvas");
-    c.width = 220;
-    c.height = 220;
+    c.width = 144;
+    c.height = 144;
     const ctx = c.getContext("2d");
     if (!ctx) return null;
-    ctx.filter = "blur(20px) saturate(1.85) brightness(1.06)";
-    const scale = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight) * 1.24;
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
-    ctx.drawImage(img, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
-    ctx.filter = "none";
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(tiny, 0, 0, c.width, c.height);
+    // Realce cromático ligero sin usar ctx.filter
+    ctx.save();
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.globalAlpha = 0.45;
+    ctx.drawImage(tiny, 0, 0, c.width, c.height);
+    ctx.restore();
+
     cachedBlurCanvas = c;
     cachedBlurKey = key;
     return c;
@@ -37,7 +55,36 @@ function getBlurredCoverCanvas(img: HTMLImageElement): HTMLCanvasElement | null 
   }
 }
 
-/** Fondo vivo estilo Apple Music Now Playing: 2 capas orgánicas del sprite difuminado en deriva lenta. */
+// Caché de sombra flotante de portada (evita ctx.shadowBlur = 54 en CPU cada frame en iPhone)
+let cachedCoverShadowKey = "";
+let cachedCoverShadowCanvas: HTMLCanvasElement | null = null;
+const COVER_SHADOW_PAD = 96;
+
+function getCoverShadowSprite(w: number, h: number, radius: number): HTMLCanvasElement | null {
+  const key = `${w}x${h}|${radius}`;
+  if (cachedCoverShadowCanvas && cachedCoverShadowKey === key) return cachedCoverShadowCanvas;
+  try {
+    const c = document.createElement("canvas");
+    c.width = w + COVER_SHADOW_PAD * 2;
+    c.height = h + COVER_SHADOW_PAD * 2 + 26;
+    const cx = c.getContext("2d");
+    if (!cx) return null;
+    cx.shadowColor = "rgba(0, 0, 0, 0.56)";
+    cx.shadowBlur = 54;
+    cx.shadowOffsetY = 26;
+    cx.fillStyle = "#121215";
+    cx.beginPath();
+    cx.roundRect(COVER_SHADOW_PAD, COVER_SHADOW_PAD, w, h, radius);
+    cx.fill();
+    cachedCoverShadowCanvas = c;
+    cachedCoverShadowKey = key;
+    return c;
+  } catch {
+    return null;
+  }
+}
+
+/** Fondo vivo estilo Apple Music Now Playing: capas orgánicas del sprite difuminado en deriva lenta. */
 function drawAppleMusicBackdrop(
   ctx: CanvasRenderingContext2D,
   state: VisualRenderState
@@ -67,17 +114,19 @@ function drawAppleMusicBackdrop(
     ctx.drawImage(blurred, -s1 / 2, -s1 / 2, s1, s1);
     ctx.restore();
 
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = 0.22;
-    ctx.translate(
-      CANVAS_W * 0.62 + Math.cos(t * 0.29) * 120,
-      CANVAS_H * 0.72 + Math.sin(t * 0.31) * 120
-    );
-    ctx.rotate(-t * 0.07 + 1.4);
-    const s2 = 1280 + Math.cos(t * 0.19) * 85;
-    ctx.drawImage(blurred, -s2 / 2, -s2 / 2, s2, s2);
-    ctx.restore();
+    if (state.isExport) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = 0.22;
+      ctx.translate(
+        CANVAS_W * 0.62 + Math.cos(t * 0.29) * 120,
+        CANVAS_H * 0.72 + Math.sin(t * 0.31) * 120
+      );
+      ctx.rotate(-t * 0.07 + 1.4);
+      const s2 = 1280 + Math.cos(t * 0.19) * 85;
+      ctx.drawImage(blurred, -s2 / 2, -s2 / 2, s2, s2);
+      ctx.restore();
+    }
     ctx.restore();
   } else {
     const g1 = ctx.createRadialGradient(
@@ -496,14 +545,16 @@ function drawVvault01(ctx: CanvasRenderingContext2D, state: VisualRenderState) {
   ctx.fillStyle = aura;
   ctx.fillRect(cx - 140, cy - 90, coverSize + 280, coverSize + 260);
 
-  // Sombra flotante elevada bajo la portada
-  ctx.shadowColor = "rgba(0, 0, 0, 0.56)";
-  ctx.shadowBlur = 54;
-  ctx.shadowOffsetY = 26;
-  ctx.fillStyle = "#121215";
-  ctx.beginPath();
-  ctx.roundRect(cx, cy, coverSize, coverSize, 34);
-  ctx.fill();
+  // Sombra flotante elevada bajo la portada (pre-renderizada una vez en caché)
+  const shadowSprite = getCoverShadowSprite(coverSize, coverSize, 34);
+  if (shadowSprite) {
+    ctx.drawImage(shadowSprite, cx - COVER_SHADOW_PAD, cy - COVER_SHADOW_PAD);
+  } else {
+    ctx.fillStyle = "#121215";
+    ctx.beginPath();
+    ctx.roundRect(cx, cy, coverSize, coverSize, 34);
+    ctx.fill();
+  }
   ctx.restore();
 
   drawCoverRounded(ctx, state.coverImg, cx, cy, coverSize, coverSize, 34, "#231E1B");

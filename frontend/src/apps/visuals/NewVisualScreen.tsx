@@ -32,10 +32,10 @@ import {
   type VisualTemplateDef,
 } from "./templates/types";
 
-const ACTIVE_CANVAS_W = 360;
-const ACTIVE_CANVAS_H = 640;
-const NEIGHBOR_CANVAS_W = 270;
-const NEIGHBOR_CANVAS_H = 480;
+const ACTIVE_CANVAS_W = 306;
+const ACTIVE_CANVAS_H = 544;
+const NEIGHBOR_CANVAS_W = 216;
+const NEIGHBOR_CANVAS_H = 384;
 
 export interface MobileBeatPresetInput {
   trackId: string;
@@ -70,6 +70,7 @@ export interface NewVisualScreenProps {
   onToggleMute: () => void;
   onTogglePreview: () => void;
   onClose: () => void;
+  onPickAudioFile: (file: File | undefined) => void;
 
   // Trim
   startOffset: number;
@@ -102,6 +103,7 @@ export interface NewVisualScreenProps {
   activeCoverId: string | null;
   projectCoverUrl: string | null;
   activePalette: CoverPalette;
+  onPickCoverFile: (file: File | undefined) => void;
   onSelectPresetCover: (preset: MinimalCoverPreset) => void;
   onSelectSolidCover: (hex: string) => void;
   onUseProjectCover: () => void;
@@ -192,8 +194,7 @@ const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
   const startOffsetRef = useRef(startOffset);
   startOffsetRef.current = startOffset;
 
-  // Vecinas: pintado estático con debounce. Durante trim/slider renderVersion
-  // cambia muchas veces; coalescer evita repintar vecinas en cada paso.
+  // Vecinas: pintado estático diferido para priorizar la tarjeta activa y la respuesta táctil en iPhone.
   useEffect(() => {
     if (!isNear || isActive) return;
     let cancelled = false;
@@ -207,7 +208,7 @@ const CarouselSlideCanvas = memo(function CarouselSlideCanvas({
       ctx.setTransform(NEIGHBOR_CANVAS_W / CANVAS_W, 0, 0, NEIGHBOR_CANVAS_H / CANVAS_H, 0, 0);
       renderFnRef.current(tpl, ctx, CANVAS_W, CANVAS_H, 0, true);
       ctx.restore();
-    });
+    }, 90);
     return () => {
       cancelled = true;
       window.clearTimeout(id);
@@ -282,6 +283,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     onToggleMute,
     onTogglePreview,
     onClose,
+    onPickAudioFile,
     startOffset,
     clipDuration,
     endSec,
@@ -308,6 +310,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     activeCoverId,
     projectCoverUrl,
     activePalette,
+    onPickCoverFile,
     onSelectPresetCover,
     onSelectSolidCover,
     onUseProjectCover,
@@ -482,24 +485,25 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-black text-white select-none"
+      className="fixed inset-0 z-[55] flex flex-col overflow-hidden bg-black text-white select-none"
       style={{
-        paddingTop: "max(8px, env(safe-area-inset-top, 0px))",
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + 12px)",
         paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))",
       }}
     >
-      {/* Cabecera estilo New Snippet: ×  Nuevo visual   [altavoz]  [✓] */}
-      <header className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
+      {/* Cabecera estilo New Snippet: [× Salir]  Nuevo visual   [altavoz]  [✓] */}
+      <header className="relative z-30 flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5">
+        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85 transition-colors active:bg-white/10"
+            aria-label="Salir de Visuales"
+            className="flex min-h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-white/10 px-3 text-xs font-semibold text-white transition-colors active:bg-white/20"
           >
-            <X className="h-6 w-6" strokeWidth={2} />
+            <X className="h-4 w-4 shrink-0" strokeWidth={2.2} />
+            <span>Salir</span>
           </button>
-          <h1 className="truncate text-[17px] font-semibold tracking-tight text-white">
+          <h1 className="truncate text-[16px] font-semibold tracking-tight text-white">
             Nuevo visual
           </h1>
         </div>
@@ -547,7 +551,7 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
         >
           {templates.map((tpl, idx) => {
             const isActive = idx === activeIndex;
-            const isNear = Math.abs(idx - activeIndex) <= 2;
+            const isNear = Math.abs(idx - activeIndex) <= 1;
             return (
               <div
                 key={tpl.id}
@@ -956,11 +960,20 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
                 </div>
               )}
 
-              <label
-                htmlFor="visuals-audio-input"
-                onClick={() => setActiveSheet(null)}
-                className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 text-sm font-semibold text-white active:bg-white/20"
-              >
+              <label className="relative flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 text-sm font-semibold text-white active:bg-white/20">
+                <input
+                  type="file"
+                  accept="audio/*"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.currentTarget.value = "";
+                    if (file) {
+                      onPickAudioFile(file);
+                      setActiveSheet(null);
+                    }
+                  }}
+                />
                 <Music className="h-4 w-4" />
                 {audioFile ? `Cambiar archivo (${audioFile.name})` : "Subir audio externo (MP3, WAV, FLAC)"}
               </label>
@@ -1019,11 +1032,20 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
             <div className="space-y-4">
               {/* Subir desde galería + Portada del proyecto de Beats */}
               <div className="flex flex-wrap gap-2">
-                <label
-                  htmlFor="visuals-cover-input"
-                  onClick={() => setActiveSheet(null)}
-                  className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-white px-3.5 text-xs font-semibold text-black active:scale-[0.99]"
-                >
+                <label className="relative flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-white px-3.5 text-xs font-semibold text-black active:scale-[0.99]">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      if (file) {
+                        onPickCoverFile(file);
+                        setActiveSheet(null);
+                      }
+                    }}
+                  />
                   <Upload className="h-4 w-4" />
                   <span>Subir foto de galería</span>
                 </label>
@@ -1403,9 +1425,9 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
       {/* Pantalla Exporting estilo untitled + botón final con gesto fresco para Instagram Stories */}
       {(isExporting || exportedVideo) && (
         <div
-          className="fixed inset-0 z-[60] flex flex-col justify-between bg-[#0B0B0D] px-5 text-white"
+          className="fixed inset-0 z-[65] flex flex-col justify-between bg-[#0B0B0D] px-5 text-white"
           style={{
-            paddingTop: "max(10px, env(safe-area-inset-top, 0px))",
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 12px)",
             paddingBottom: "max(22px, env(safe-area-inset-bottom, 0px))",
           }}
         >

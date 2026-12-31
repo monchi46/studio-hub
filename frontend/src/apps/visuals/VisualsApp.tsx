@@ -150,6 +150,9 @@ const BG_PRESETS = [
   { id: "navy", label: "Noche", hex: "#0B1120" },
 ];
 
+const EMPTY_LAYOUT: LayoutMap = {};
+const EMPTY_STRINGS: string[] = [];
+
 export default function VisualsApp() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -306,7 +309,7 @@ export default function VisualsApp() {
     }
   });
   const layoutKey = `${template}::${selectedTrackId || selectedProjectId || "libre"}`;
-  const layout: LayoutMap = layoutByKey[layoutKey] || {};
+  const layout: LayoutMap = layoutByKey[layoutKey] ?? EMPTY_LAYOUT;
   const layoutOff = useCallback(
     (el: LayoutElementId): ElementOffset => layout[el] || { x: 0, y: 0 },
     [layout]
@@ -717,7 +720,7 @@ export default function VisualsApp() {
     authorInstagram ||
     (signatureHandle && signatureHandle.toLowerCase() !== "monchihub" ? signatureHandle : "");
   const collaboratorsInstagram = selectedBeatTrack
-    ? selectedBeatTrack.collaborators_instagram ?? []
+    ? selectedBeatTrack.collaborators_instagram ?? EMPTY_STRINGS
     : presetCollaborators;
   const instagramHandles = useMemo(
     () =>
@@ -964,7 +967,7 @@ export default function VisualsApp() {
   drawFrameRef.current = drawFrame;
 
   useEffect(() => {
-    if (!isPreviewing) {
+    if (!isPreviewing && !isMobileRef.current) {
       drawFrame(0);
     }
   }, [drawFrame, isPreviewing]);
@@ -974,7 +977,7 @@ export default function VisualsApp() {
     const onReturn = () => {
       if (document.visibilityState === "hidden") return;
       setRenderVersion((v) => v + 1);
-      if (!isPreviewing) drawFrame(0);
+      if (!isPreviewing && !isMobileRef.current) drawFrame(0);
     };
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("pageshow", onReturn);
@@ -1009,9 +1012,10 @@ export default function VisualsApp() {
       return;
     }
 
-    const graph = ensureAudioGraph();
-    if (graph && graph.ctx.state === "suspended") {
-      await graph.ctx.resume();
+    // No crear MediaElementAudioSourceNode durante la previsualización (el visual lee PCM
+    // determinista y evitar WebAudio en preview mejora la latencia y estabilidad en iOS).
+    if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+      await audioCtxRef.current.resume().catch(() => undefined);
     }
 
     audioElRef.current.muted = isMuted;
@@ -1506,15 +1510,23 @@ export default function VisualsApp() {
         id="visuals-audio-input"
         type="file"
         accept="audio/*"
-        className="hidden"
-        onChange={(e) => handleAudioSelect(e.target.files?.[0])}
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = "";
+          if (f) handleAudioSelect(f);
+        }}
       />
       <input
         id="visuals-cover-input"
         type="file"
         accept="image/*"
-        className="hidden"
-        onChange={(e) => handleCoverSelect(e.target.files?.[0])}
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = "";
+          if (f) handleCoverSelect(f);
+        }}
       />
 
       {isMobile ? (
@@ -1530,9 +1542,7 @@ export default function VisualsApp() {
             templates={ORDERED_TEMPLATES}
             activeTemplateId={template}
             onSelectTemplate={setTemplate}
-            renderTemplateToContext={(tpl, ctx, w, h, elapsed, paused) =>
-              renderTemplateToContext(tpl, ctx, w, h, elapsed, paused)
-            }
+            renderTemplateToContext={renderTemplateToContext}
             renderVersion={renderVersion}
             audioFile={audioFile}
             audioUrl={audioUrl}
@@ -1543,11 +1553,13 @@ export default function VisualsApp() {
             onToggleMute={() => setIsMuted((m) => !m)}
             onTogglePreview={() => void togglePreview()}
             onClose={() => {
+              cancelExport();
               stopPlayback();
               // navigate(-1) no hace nada si se entró directo a /visuals
               // (recarga, PWA o enlace): salir siempre al hub.
               navigate("/");
             }}
+            onPickAudioFile={(f) => handleAudioSelect(f)}
             startOffset={startOffset}
             clipDuration={clipDuration}
             endSec={endSec}
@@ -1590,6 +1602,7 @@ export default function VisualsApp() {
             activeCoverId={activeCoverId}
             projectCoverUrl={projectCoverUrl}
             activePalette={activePalette}
+            onPickCoverFile={(f) => handleCoverSelect(f)}
             onSelectPresetCover={handleSelectPresetCover}
             onSelectSolidCover={handleSelectSolidCover}
             onUseProjectCover={handleUseProjectCover}

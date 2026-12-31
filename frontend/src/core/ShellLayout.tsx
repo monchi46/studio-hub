@@ -81,16 +81,18 @@ export function ShellLayout({
   // página principal; dentro de cada app no aparece. Escritorio intacto.
   const isHubHome = location.pathname === "/";
   const isEditorWorkspace = /^\/editor\/.+/.test(location.pathname);
-  const showShellHeader = !isEditorWorkspace && (!isMobile || isHubHome);
-  const showShellTabbar = !isEditorWorkspace;
+  const isVisualsMobileFullscreen = isMobile && location.pathname === "/visuals";
+  const showShellHeader = !isEditorWorkspace && !isVisualsMobileFullscreen && (!isMobile || isHubHome);
+  const showShellTabbar = !isEditorWorkspace && !isVisualsMobileFullscreen;
   // Sin barra en móvil, el contenido asume el safe-area superior (isla/notch)
   // para que el título de la app no quede debajo; el respiro lo da el
   // pt-4/pt-2 que ya trae cada app, sin hueco extra. Excepción: el proyecto
-  // de Beats (/beats/:id), el Editor (/editor/:id) y el enlace compartido (/s/:slug)
+  // de Beats (/beats/:id), el Editor (/editor/:id), Visuales móvil y /s/:slug
   // ya aplican env(safe-area-inset-top) en su cabecera propia.
   const contentOwnsSafeTop =
     /^\/beats\/.+/.test(location.pathname) ||
     isEditorWorkspace ||
+    isVisualsMobileFullscreen ||
     location.pathname.startsWith("/s/");
   const contentNeedsSafeTop = isMobile && !isHubHome && !contentOwnsSafeTop;
   const showAllInUi = isAdmin && isDevView;
@@ -191,6 +193,8 @@ export function ShellLayout({
 
   return (
     <div className="min-h-dvh overflow-x-clip bg-[var(--bg)] text-[var(--text)]">
+      {/* Escudo opaco en el safe-area superior para eliminar la viñeta de iOS PWA */}
+      <div aria-hidden="true" className="mh-ios-status-shield" />
       {/* Barra superior discreta tipo YT to MP3 escritorio.
           En móvil solo en la principal (ver showShellHeader). */}
       {showShellHeader && (
