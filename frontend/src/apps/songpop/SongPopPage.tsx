@@ -2619,7 +2619,7 @@ export default function SongPopPage() {
           <CatMascot variant="cascos" size={58} className="shrink-0" />
           <div>
             <div className="yt-eyebrow">MonchiHub · Juego Musical</div>
-            <h1 className="yt-h1 mt-0.5">MonchiPop</h1>
+            <h1 className="yt-h1 mt-0.5">Songless</h1>
             <p className="yt-sub mt-1">
               Adivina el tema en 6 fragmentos (1s a 16s). Categorías, Reto Diario o tu playlist de Spotify.
             </p>
@@ -3239,7 +3239,7 @@ export default function SongPopPage() {
                       id: "mix-all",
                       name: "Mix Infinito (Todo)",
                       subtitle:
-                        "Mezcla aleatoria sin fin con todos los estilos y artistas de MonchiPop.",
+                        "Mezcla aleatoria sin fin con todos los estilos y artistas de Songless.",
                       badge: "ALL · ∞",
                       accent: "#ffffff",
                       artist_count: totalUnique,
@@ -3260,7 +3260,7 @@ export default function SongPopPage() {
                   </div>
 
                   <p className="line-clamp-2 text-[12.5px] leading-snug text-[var(--label-2)]">
-                    Mezcla aleatoria sin fin con todos los estilos y artistas de MonchiPop.
+                    Mezcla aleatoria sin fin con todos los estilos y artistas de Songless.
                   </p>
 
                   <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[11px] text-[var(--label-3)]">

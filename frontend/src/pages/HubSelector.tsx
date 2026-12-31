@@ -197,9 +197,9 @@ const LAUNCHER_MODULES: LauncherModule[] = [
   },
   {
     id: "songpop",
-    title: "MonchiPop",
-    shortTitle: "MonchiPop",
-    devTitle: "MonchiPop (Spotify)",
+    title: "Songless",
+    shortTitle: "Songless",
+    devTitle: "Songless (Spotify)",
     badge: "Spotify · Diario",
     badgeTone: "ok",
     description:
