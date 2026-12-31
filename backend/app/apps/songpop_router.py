@@ -35,9 +35,10 @@ HTTP_HEADERS = {
 _ARTIST_TRACKS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _PLAYLIST_META_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _DAILY_TRACK_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-# Caché permanente en memoria para años de lanzamiento y productores (no caducan)
+# Caché permanente en memoria para años de lanzamiento, productores y fotos de artistas
 _ALBUM_YEAR_CACHE: dict[str, int | None] = {}
 _PRODUCER_CREDITS_CACHE: dict[str, list[str]] = {}
+_ARTIST_PROFILE_CACHE: dict[str, dict[str, Any]] = {}
 _ARTIST_TTL_SEC = 600.0
 _PLAYLIST_TTL_SEC = 480.0
 _DAILY_TTL_SEC = 600.0
@@ -1005,12 +1006,18 @@ async def _parse_spotify_public_url(
 DifficultyMode = Literal["hits", "normal", "ball_knowledge"]
 
 
+class CustomArtistInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    deezer_id: int | None = Field(default=None, ge=1)
+
+
 class CategorySessionRequest(BaseModel):
     category_id: str = Field(min_length=1, max_length=64)
     count: int = Field(default=12, ge=3, le=30)
     exclude_ids: list[str] = Field(default_factory=list, max_length=250)
     min_year: int | None = Field(default=None, ge=1960, le=2035)
     difficulty: DifficultyMode = "normal"
+    custom_artists: list[CustomArtistInput] | None = Field(default=None, max_length=220)
 
 
 class SpotifySessionRequest(BaseModel):
@@ -1020,11 +1027,6 @@ class SpotifySessionRequest(BaseModel):
     exclude_ids: list[str] = Field(default_factory=list, max_length=250)
     min_year: int | None = Field(default=None, ge=1960, le=2035)
     difficulty: DifficultyMode = "normal"
-
-
-class CustomArtistInput(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    deezer_id: int | None = Field(default=None, ge=1)
 
 
 class ArtistsSessionRequest(BaseModel):
@@ -1043,6 +1045,80 @@ class GameResultRequest(BaseModel):
     score: int = Field(ge=0, le=5000)
     guesses: list[str] = Field(default_factory=list, max_length=8)
     day_key: str | None = Field(default=None, max_length=16)
+
+
+def _get_category_artist_names(category_id: str) -> tuple[str, list[str]]:
+    if category_id == "mix-all":
+        all_cat_artists: list[str] = []
+        seen_a: set[str] = set()
+        for c in CATEGORIES:
+            for a in c["artists"]:
+                na = _normalize_text(a)
+                if na not in seen_a:
+                    seen_a.add(na)
+                    all_cat_artists.append(a)
+        return "Mix Infinito (Todo)", all_cat_artists
+    cat = CATEGORY_BY_ID.get(category_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoría no encontrada.")
+    return cat["name"], list(cat["artists"])
+
+
+def _clean_artist_picture(url: str | None) -> str:
+    val = (url or "").strip()
+    if not val or "/artist//" in val:
+        return ""
+    return val
+
+
+async def _resolve_artist_profile(
+    client: httpx.AsyncClient,
+    artist_name: str,
+) -> dict[str, Any]:
+    norm_key = _normalize_text(artist_name)
+    cached = _ARTIST_PROFILE_CACHE.get(norm_key)
+    if cached is not None:
+        return {**cached, "name": artist_name}
+
+    pinned_id = PINNED_DEEZER_ARTIST_IDS.get(norm_key)
+    deezer_id: int | None = pinned_id
+    picture_url = ""
+
+    try:
+        if pinned_id is not None:
+            data = await _deezer_get_json(client, f"/artist/{pinned_id}")
+            picture_url = _clean_artist_picture(
+                data.get("picture_small") or data.get("picture_medium") or data.get("picture")
+            )
+        else:
+            data = await _deezer_get_json(client, "/search/artist", {"q": artist_name, "limit": 4})
+            rows = data.get("data") or []
+            chosen = None
+            for cand in rows:
+                if _normalize_text(cand.get("name", "")) == norm_key:
+                    chosen = cand
+                    break
+            if chosen is None and rows:
+                chosen = rows[0]
+            if chosen:
+                if chosen.get("id"):
+                    deezer_id = int(chosen["id"])
+                picture_url = _clean_artist_picture(
+                    chosen.get("picture_small")
+                    or chosen.get("picture_medium")
+                    or chosen.get("picture")
+                )
+    except Exception:
+        pass
+
+    profile = {
+        "name": artist_name,
+        "deezer_id": deezer_id,
+        "picture_url": picture_url,
+    }
+    if deezer_id is not None or picture_url:
+        _ARTIST_PROFILE_CACHE[norm_key] = profile
+    return profile
 
 
 @router.get("/categories")
@@ -1085,6 +1161,7 @@ async def list_categories(user: dict[str, Any] | None = Depends(_get_optional_us
                 "badge": c["badge"],
                 "accent": c["accent"],
                 "artist_count": len(c["artists"]),
+                "artists": c["artists"],
             }
             for c in CATEGORIES
         ],
@@ -1092,38 +1169,63 @@ async def list_categories(user: dict[str, Any] | None = Depends(_get_optional_us
     }
 
 
+@router.get("/categories/{category_id}/artists")
+async def list_category_artists(category_id: str):
+    _, artist_names = _get_category_artist_names(category_id)
+    sem = asyncio.Semaphore(10)
+    async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=10.0) as client:
+        async def _load_profile(name: str):
+            async with sem:
+                return await _resolve_artist_profile(client, name)
+
+        profiles = await asyncio.gather(*(_load_profile(a) for a in artist_names))
+
+    return {
+        "category_id": category_id,
+        "artists": profiles,
+    }
+
+
 @router.post("/session/category")
 async def create_category_session(payload: CategorySessionRequest):
-    if payload.category_id == "mix-all":
-        all_cat_artists: list[str] = []
-        seen_a: set[str] = set()
-        for c in CATEGORIES:
-            for a in c["artists"]:
-                na = _normalize_text(a)
-                if na not in seen_a:
-                    seen_a.add(na)
-                    all_cat_artists.append(a)
-        label = "Mix Infinito (Todo)"
-        artists = all_cat_artists
-    else:
-        cat = CATEGORY_BY_ID.get(payload.category_id)
-        if not cat:
-            raise HTTPException(status_code=404, detail="Categoría no encontrada.")
-        label = cat["name"]
-        artists = list(cat["artists"])
+    label, default_artists = _get_category_artist_names(payload.category_id)
 
-    random.shuffle(artists)
-    selected_artists = artists[: min(12, len(artists))]
+    artist_entries: list[tuple[str, int | None]] = []
+    if payload.custom_artists is not None:
+        seen_custom: set[str] = set()
+        for item in payload.custom_artists:
+            clean_name = item.name.strip()
+            if not clean_name:
+                continue
+            key = f"id:{item.deezer_id}" if item.deezer_id else _normalize_text(clean_name)
+            if not key or key in seen_custom:
+                continue
+            seen_custom.add(key)
+            artist_entries.append((clean_name, item.deezer_id))
+        if not artist_entries:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selecciona al menos 1 artista para empezar la partida.",
+            )
+    else:
+        artist_entries = [(name, None) for name in default_artists]
+
+    random.shuffle(artist_entries)
+    selected_artists = artist_entries[: min(12, len(artist_entries))]
+    per_artist_fetch = 20 if len(selected_artists) <= 2 else (15 if len(selected_artists) <= 5 else 12)
+    max_per_artist = 6 if len(selected_artists) == 1 else (4 if len(selected_artists) <= 4 else 2)
 
     sem = asyncio.Semaphore(5)
     async with httpx.AsyncClient(headers=HTTP_HEADERS, timeout=14.0) as client:
-        async def _load(name: str):
+        async def _load(entry: tuple[str, int | None]):
+            name, aid = entry
             async with sem:
                 return await _fetch_deezer_artist_tracks(
                     client,
                     name,
-                    limit=12,
+                    limit=per_artist_fetch,
                     min_year=payload.min_year,
+                    artist_id_override=aid,
                     difficulty=payload.difficulty,
                 )
 
@@ -1131,24 +1233,28 @@ async def create_category_session(payload: CategorySessionRequest):
         all_tracks = _dedupe_tracks([t for batch in batches for t in batch])
 
         # Si hay filtro estricto de año y salieron pocos temas, probamos una segunda tanda de artistas
-        if payload.min_year is not None and len(all_tracks) < 6 and len(artists) > len(selected_artists):
-            extra_artists = artists[len(selected_artists) : len(selected_artists) + 8]
+        if payload.min_year is not None and len(all_tracks) < 6 and len(artist_entries) > len(selected_artists):
+            extra_artists = artist_entries[len(selected_artists) : len(selected_artists) + 8]
             extra_batches = await asyncio.gather(*(_load(a) for a in extra_artists))
             all_tracks = _dedupe_tracks(all_tracks + [t for batch in extra_batches for t in batch])
 
         # Adjuntar release_year para mostrar el año al revelar (cuando no había min_year)
         if all_tracks and payload.min_year is None:
-            picked_preview = _pick_endless_batch(all_tracks, payload.exclude_ids, payload.count, max_per_artist=2)
+            picked_preview = _pick_endless_batch(
+                all_tracks, payload.exclude_ids, payload.count, max_per_artist=max_per_artist
+            )
             await _attach_release_years(client, picked_preview, sem=sem)
             picked = picked_preview
         else:
-            picked = _pick_endless_batch(all_tracks, payload.exclude_ids, payload.count, max_per_artist=2)
+            picked = _pick_endless_batch(
+                all_tracks, payload.exclude_ids, payload.count, max_per_artist=max_per_artist
+            )
 
     if not all_tracks:
         if payload.min_year is not None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"No se encontraron temas de esta categoría a partir de {payload.min_year}. Prueba a bajar la fecha límite.",
+                detail=f"No se encontraron temas de estos artistas a partir de {payload.min_year}. Prueba a bajar la fecha límite.",
             )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

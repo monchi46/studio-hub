@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Shuffle,
   SkipForward,
@@ -32,21 +33,20 @@ import {
 import { AlertBanner, Button, CatMascot, OledDisplay, Skeleton, SurfaceCard } from "../../core/ui";
 import { getToken } from "../../lib/api";
 import {
+  fetchCategoryArtists,
   fetchDailyChallenge,
   fetchSongPopCategories,
   fetchSongPopCredits,
   fetchSongPopLeaderboard,
-  loadDifficultyPreference,
+  loadAllScopeSetupPrefs,
   loadLocalDailyResult,
   loadLocalStats,
-  loadMinYearPreference,
   loadRecentArtistMixes,
   loadRecentPlaylists,
-  saveDifficultyPreference,
   saveLocalDailyResult,
-  saveMinYearPreference,
   saveRecentArtistMix,
   saveRecentPlaylist,
+  saveScopeSetupPrefs,
   searchSongPopArtists,
   searchSongPopTracks,
   startArtistsSession,
@@ -57,6 +57,7 @@ import {
   type CustomArtistSelection,
   type RecentArtistMix,
   type RecentSpotifyPlaylist,
+  type ScopeSetupPrefs,
   type SongPopArtistResult,
   type SongPopCategory,
   type SongPopDailyResponse,
@@ -236,6 +237,17 @@ function SpotifyMark({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
+const DEFAULT_SCOPE_PREFS: ScopeSetupPrefs = { minYear: null, difficulty: "normal" };
+
+function normalizeArtistKey(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export default function SongPopPage() {
   // --- Lobby state ---
   const [categories, setCategories] = useState<SongPopCategory[]>(FALLBACK_CATEGORIES);
@@ -247,12 +259,29 @@ export default function SongPopPage() {
   const [leaderboardTab, setLeaderboardTab] = useState<"daily" | "overall">("daily");
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
 
-  // --- Spotify / Custom Artists input & global filters (difficulty + release year) ---
+  // --- Preferencias independientes por categoría / modo (año mínimo + nivel) ---
+  const [scopePrefsMap, setScopePrefsMap] = useState<Record<string, ScopeSetupPrefs>>(() =>
+    loadAllScopeSetupPrefs()
+  );
+
+  const getScopePrefs = useCallback(
+    (scopeKey: string): ScopeSetupPrefs => scopePrefsMap[scopeKey] ?? DEFAULT_SCOPE_PREFS,
+    [scopePrefsMap]
+  );
+
+  const updateScopePrefs = useCallback((scopeKey: string, patch: Partial<ScopeSetupPrefs>) => {
+    setScopePrefsMap((prev) => {
+      const current = prev[scopeKey] ?? DEFAULT_SCOPE_PREFS;
+      const nextPrefs: ScopeSetupPrefs = { ...current, ...patch };
+      return saveScopeSetupPrefs(scopeKey, nextPrefs);
+    });
+    setLobbyError(null);
+  }, []);
+
+  // --- Spotify / Custom Artists input ---
   const [customModeTab, setCustomModeTab] = useState<"spotify" | "artists">("spotify");
   const [spotifyUrl, setSpotifyUrl] = useState("");
   const [spotifySourceMode, setSpotifySourceMode] = useState<"artists" | "playlist">("artists");
-  const [minYear, setMinYear] = useState<number | null>(() => loadMinYearPreference());
-  const [difficulty, setDifficulty] = useState<SongPopDifficulty>(() => loadDifficultyPreference());
   const [recentPlaylists, setRecentPlaylists] = useState<RecentSpotifyPlaylist[]>(() =>
     loadRecentPlaylists()
   );
@@ -268,17 +297,18 @@ export default function SongPopPage() {
   );
   const artistSearchWrapRef = useRef<HTMLDivElement>(null);
 
-  const handleChangeMinYear = (year: number | null) => {
-    setMinYear(year);
-    saveMinYearPreference(year);
-    if (lobbyError) setLobbyError(null);
-  };
-
-  const handleChangeDifficulty = (nextDiff: SongPopDifficulty) => {
-    setDifficulty(nextDiff);
-    saveDifficultyPreference(nextDiff);
-    if (lobbyError) setLobbyError(null);
-  };
+  // --- Pre-game Category Setup state (lista editable de artistas + año + nivel por categoría) ---
+  const [configuringCategory, setConfiguringCategory] = useState<SongPopCategory | null>(null);
+  const categoryArtistsCacheRef = useRef<Record<string, CustomArtistSelection[]>>({});
+  const [categoryBaseArtists, setCategoryBaseArtists] = useState<CustomArtistSelection[]>([]);
+  const [loadingCategoryPhotos, setLoadingCategoryPhotos] = useState(false);
+  const [removedCategoryKeys, setRemovedCategoryKeys] = useState<Set<string>>(() => new Set());
+  const [addedCategoryArtists, setAddedCategoryArtists] = useState<CustomArtistSelection[]>([]);
+  const [catArtistQuery, setCatArtistQuery] = useState("");
+  const [catArtistResults, setCatArtistResults] = useState<SongPopArtistResult[]>([]);
+  const [searchingCatArtists, setSearchingCatArtists] = useState(false);
+  const [catArtistDropdownOpen, setCatArtistDropdownOpen] = useState(false);
+  const catArtistSearchWrapRef = useRef<HTMLDivElement>(null);
 
   // --- Launch loading / errors ---
   const [launchingId, setLaunchingId] = useState<string | null>(null);
@@ -288,6 +318,7 @@ export default function SongPopPage() {
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [guesses, setGuesses] = useState<GuessEntry[]>([]);
   const [roundStatus, setRoundStatus] = useState<RoundStatus>("playing");
+  const roundStatusRef = useRef<RoundStatus>("playing");
   const [lastAwardedScore, setLastAwardedScore] = useState(0);
   const [loadingNextBatch, setLoadingNextBatch] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
@@ -309,11 +340,16 @@ export default function SongPopPage() {
   // --- Audio playback state ---
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const lastPositionRef = useRef<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioLoading, setAudioLoading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [previewDuration, setPreviewDuration] = useState(30);
+
+  useEffect(() => {
+    roundStatusRef.current = roundStatus;
+  }, [roundStatus]);
 
   const currentTrack: SongPopTrack | null = useMemo(() => {
     if (!session) return null;
@@ -336,6 +372,18 @@ export default function SongPopPage() {
     if (!currentTrack || skipCount <= 0) return [];
     return buildProgressiveHints(currentTrack, skipCount, artistAlreadyKnown);
   }, [currentTrack, skipCount, artistAlreadyKnown]);
+
+  const activeCategoryArtists = useMemo(() => {
+    const kept = categoryBaseArtists.filter(
+      (a) => !removedCategoryKeys.has(normalizeArtistKey(a.name))
+    );
+    return [...kept, ...addedCategoryArtists];
+  }, [categoryBaseArtists, removedCategoryKeys, addedCategoryArtists]);
+
+  const removedCategoryArtists = useMemo(() => {
+    if (removedCategoryKeys.size === 0) return [];
+    return categoryBaseArtists.filter((a) => removedCategoryKeys.has(normalizeArtistKey(a.name)));
+  }, [categoryBaseArtists, removedCategoryKeys]);
 
   // --- Load lobby metadata + leaderboard ---
   const refreshLobbyData = useCallback(async () => {
@@ -382,9 +430,43 @@ export default function SongPopPage() {
   }, [refreshLobbyData]);
 
   const inSession = Boolean(session);
+  const setupCatId = configuringCategory?.id ?? null;
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [inSession]);
+  }, [inSession, setupCatId]);
+
+  // Hidratar fotos de perfil de los artistas al abrir el configurador de una categoría
+  useEffect(() => {
+    if (!configuringCategory) {
+      setLoadingCategoryPhotos(false);
+      return;
+    }
+    const catId = configuringCategory.id;
+    const cached = categoryArtistsCacheRef.current[catId];
+    if (cached && cached.length > 0) {
+      setCategoryBaseArtists(cached);
+      setLoadingCategoryPhotos(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setLoadingCategoryPhotos(true);
+    void fetchCategoryArtists(catId, ctrl.signal)
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        const list = res.artists || [];
+        if (list.length > 0) {
+          categoryArtistsCacheRef.current[catId] = list;
+          setCategoryBaseArtists(list);
+        }
+      })
+      .catch(() => {
+        /* mantiene la lista de nombres ya cargada si falla la red */
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoadingCategoryPhotos(false);
+      });
+    return () => ctrl.abort();
+  }, [configuringCategory?.id]);
 
   // --- Audio helpers ---
   const stopAudio = useCallback((resetTime = true) => {
@@ -404,7 +486,10 @@ export default function SongPopPage() {
       }
     }
     setIsPlaying(false);
-    if (resetTime) setElapsedSec(0);
+    if (resetTime) {
+      lastPositionRef.current = 0;
+      setElapsedSec(0);
+    }
   }, []);
 
   const startPlayback = useCallback(
@@ -414,14 +499,16 @@ export default function SongPopPage() {
       setAudioError(null);
 
       const limit = limitOverride ?? unlockedLimitSec;
+      const isPlayingPhase = roundStatusRef.current === "playing";
       try {
         if (audio.src !== currentTrack.preview_url) {
           setAudioLoading(true);
           audio.src = currentTrack.preview_url;
           audio.load();
         }
-        if (audio.currentTime >= limit - 0.05 || roundStatus === "playing") {
+        if (audio.currentTime >= limit - 0.05 || isPlayingPhase) {
           audio.currentTime = 0;
+          lastPositionRef.current = 0;
           setElapsedSec(0);
         }
         await audio.play();
@@ -436,8 +523,45 @@ export default function SongPopPage() {
         }
       }
     },
-    [currentTrack, unlockedLimitSec, roundStatus]
+    [currentTrack, unlockedLimitSec]
   );
+
+  // Al revelarse la canción (ganando, fallando o con "Ni idea"), continuar o arrancar automáticamente por donde iba
+  const resumePlaybackOnReveal = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack?.preview_url) return;
+    setAudioError(null);
+    try {
+      if (audio.src !== currentTrack.preview_url) {
+        setAudioLoading(true);
+        audio.src = currentTrack.preview_url;
+        audio.load();
+      }
+      if (!audio.paused) {
+        setIsPlaying(true);
+        setAudioLoading(false);
+        return;
+      }
+      const resumeAt = Math.max(audio.currentTime || 0, lastPositionRef.current || 0);
+      const maxDur =
+        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 29.5;
+      const safePos = resumeAt < maxDur - 0.4 ? resumeAt : 0;
+      if (Math.abs((audio.currentTime || 0) - safePos) > 0.08) {
+        try {
+          audio.currentTime = safePos;
+        } catch {
+          /* ignore if metadata not yet loaded */
+        }
+      }
+      lastPositionRef.current = safePos;
+      setElapsedSec(safePos);
+      await audio.play();
+      setIsPlaying(true);
+      setAudioLoading(false);
+    } catch {
+      setAudioLoading(false);
+    }
+  }, [currentTrack]);
 
   const togglePlayback = useCallback(() => {
     if (isPlaying) {
@@ -446,6 +570,28 @@ export default function SongPopPage() {
       void startPlayback();
     }
   }, [isPlaying, stopAudio, startPlayback]);
+
+  const handleSeekRevealedAudio = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (roundStatusRef.current === "playing") return;
+      const audio = audioRef.current;
+      if (!audio) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const dur =
+        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : previewDuration;
+      const target = ratio * dur;
+      try {
+        audio.currentTime = target;
+      } catch {
+        /* ignore */
+      }
+      lastPositionRef.current = target;
+      setElapsedSec(target);
+    },
+    [previewDuration]
+  );
 
   // Smooth rAF playhead monitor & snippet cutoff
   useEffect(() => {
@@ -457,13 +603,15 @@ export default function SongPopPage() {
         return;
       }
       const cur = audio.currentTime || 0;
-      if (roundStatus === "playing" && cur >= unlockedLimitSec) {
+      if (roundStatusRef.current === "playing" && cur >= unlockedLimitSec) {
+        // Pausar exactamente en el límite sin volver a 0 para poder continuar desde aquí al revelarse
         audio.pause();
-        audio.currentTime = 0;
+        lastPositionRef.current = cur;
         setElapsedSec(unlockedLimitSec);
         setIsPlaying(false);
         return;
       }
+      lastPositionRef.current = cur;
       setElapsedSec(cur);
       rafRef.current = window.requestAnimationFrame(tick);
     };
@@ -522,6 +670,12 @@ export default function SongPopPage() {
       if (artistSearchWrapRef.current && !artistSearchWrapRef.current.contains(e.target as Node)) {
         setArtistDropdownOpen(false);
       }
+      if (
+        catArtistSearchWrapRef.current &&
+        !catArtistSearchWrapRef.current.contains(e.target as Node)
+      ) {
+        setCatArtistDropdownOpen(false);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
@@ -529,7 +683,7 @@ export default function SongPopPage() {
 
   // Debounced live artist search in Lobby ("Por artistas")
   useEffect(() => {
-    if (session || customModeTab !== "artists") {
+    if (session || configuringCategory || customModeTab !== "artists") {
       setArtistResults([]);
       setSearchingArtists(false);
       return;
@@ -561,7 +715,43 @@ export default function SongPopPage() {
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [artistQuery, customModeTab, session]);
+  }, [artistQuery, customModeTab, session, configuringCategory]);
+
+  // Debounced live artist search inside Category Pre-Game Setup ("Añadir artista")
+  useEffect(() => {
+    if (!configuringCategory || session) {
+      setCatArtistResults([]);
+      setSearchingCatArtists(false);
+      return;
+    }
+    const trimmed = catArtistQuery.trim();
+    if (trimmed.length < 2) {
+      setCatArtistResults([]);
+      setSearchingCatArtists(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setSearchingCatArtists(true);
+    const timer = window.setTimeout(() => {
+      void searchSongPopArtists(trimmed, ctrl.signal)
+        .then((res) => {
+          if (!ctrl.signal.aborted) {
+            setCatArtistResults(res.items || []);
+          }
+        })
+        .catch(() => {
+          /* ignore abort */
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setSearchingCatArtists(false);
+        });
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [catArtistQuery, configuringCategory, session]);
 
   // Debounced live Deezer search for autocomplete
   useEffect(() => {
@@ -633,6 +823,7 @@ export default function SongPopPage() {
   // --- Start sessions ---
   const resetRoundState = useCallback(() => {
     setGuesses([]);
+    roundStatusRef.current = "playing";
     setRoundStatus("playing");
     setLastAwardedScore(0);
     setQuery("");
@@ -644,22 +835,134 @@ export default function SongPopPage() {
     setRoundBanner(null);
     setTrackProducers(null);
     setLoadingProducers(false);
+    lastPositionRef.current = 0;
     setElapsedSec(0);
   }, []);
 
-  const handleStartCategory = async (cat: Pick<SongPopCategory, "id" | "name">) => {
+  const openCategorySetup = (cat: SongPopCategory) => {
     setLobbyError(null);
+    setConfiguringCategory(cat);
+    setRemovedCategoryKeys(new Set());
+    setAddedCategoryArtists([]);
+    setCatArtistQuery("");
+    setCatArtistResults([]);
+    setCatArtistDropdownOpen(false);
+
+    const cached = categoryArtistsCacheRef.current[cat.id];
+    if (cached && cached.length > 0) {
+      setCategoryBaseArtists(cached);
+      return;
+    }
+
+    if (cat.id === "mix-all") {
+      const seen = new Set<string>();
+      const all: CustomArtistSelection[] = [];
+      for (const c of categories) {
+        for (const name of c.artists || []) {
+          const k = normalizeArtistKey(name);
+          if (!seen.has(k)) {
+            seen.add(k);
+            all.push({ name });
+          }
+        }
+      }
+      setCategoryBaseArtists(all);
+    } else if (cat.artists && cat.artists.length > 0) {
+      setCategoryBaseArtists(cat.artists.map((name) => ({ name })));
+    } else {
+      setCategoryBaseArtists([]);
+    }
+  };
+
+  const handleRemoveCategoryBaseArtist = (artist: CustomArtistSelection) => {
+    const k = normalizeArtistKey(artist.name);
+    setRemovedCategoryKeys((prev) => {
+      const next = new Set(prev);
+      next.add(k);
+      return next;
+    });
+    if (lobbyError) setLobbyError(null);
+  };
+
+  const handleRestoreCategoryBaseArtist = (artist: CustomArtistSelection) => {
+    const k = normalizeArtistKey(artist.name);
+    setRemovedCategoryKeys((prev) => {
+      const next = new Set(prev);
+      next.delete(k);
+      return next;
+    });
+    if (lobbyError) setLobbyError(null);
+  };
+
+  const handleAddExtraCategoryArtist = (artist: CustomArtistSelection) => {
+    setLobbyError(null);
+    const k = normalizeArtistKey(artist.name);
+    const isBase = categoryBaseArtists.some((b) => normalizeArtistKey(b.name) === k);
+    if (isBase) {
+      // Si ya pertenece a la categoría pero estaba quitado, restaurarlo directamente
+      setRemovedCategoryKeys((prev) => {
+        if (!prev.has(k)) return prev;
+        const next = new Set(prev);
+        next.delete(k);
+        return next;
+      });
+    } else {
+      setAddedCategoryArtists((prev) => {
+        const exists = prev.some((p) =>
+          artist.deezer_id && p.deezer_id
+            ? p.deezer_id === artist.deezer_id
+            : normalizeArtistKey(p.name) === k
+        );
+        if (exists) return prev;
+        return [...prev, artist];
+      });
+    }
+    setCatArtistQuery("");
+    setCatArtistResults([]);
+    setCatArtistDropdownOpen(false);
+  };
+
+  const handleRemoveExtraCategoryArtist = (artist: CustomArtistSelection) => {
+    const k = normalizeArtistKey(artist.name);
+    setAddedCategoryArtists((prev) =>
+      prev.filter((p) =>
+        artist.deezer_id && p.deezer_id
+          ? p.deezer_id !== artist.deezer_id
+          : normalizeArtistKey(p.name) !== k
+      )
+    );
+  };
+
+  const handleStartCategory = async (
+    cat: Pick<SongPopCategory, "id" | "name">,
+    customArtistsOverride?: CustomArtistSelection[] | null
+  ) => {
+    const prefs = getScopePrefs(cat.id);
+    setLobbyError(null);
+    if (customArtistsOverride && customArtistsOverride.length === 0) {
+      setLobbyError("Deja o añade al menos 1 artista para empezar la partida.");
+      return;
+    }
     setLaunchingId(`cat:${cat.id}`);
     try {
-      const res = await startCategorySession(cat.id, [], 12, minYear, difficulty);
+      const res = await startCategorySession(
+        cat.id,
+        [],
+        12,
+        prefs.minYear,
+        prefs.difficulty,
+        customArtistsOverride ?? null
+      );
       playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
       resetRoundState();
+      setConfiguringCategory(null);
       setSession({
         mode: "category",
         label: res.label || cat.name,
         categoryId: cat.id,
-        minYear,
-        difficulty,
+        selectedArtists: customArtistsOverride && customArtistsOverride.length > 0 ? customArtistsOverride : undefined,
+        minYear: prefs.minYear,
+        difficulty: prefs.difficulty,
         tracks: res.tracks,
         suggestions: res.suggestions,
         trackIndex: 0,
@@ -682,6 +985,7 @@ export default function SongPopPage() {
   ) => {
     const targetUrl = (urlOverride ?? spotifyUrl).trim();
     const targetMode = modeOverride ?? spotifySourceMode;
+    const prefs = getScopePrefs("spotify");
     setLobbyError(null);
 
     if (!targetUrl) {
@@ -697,7 +1001,14 @@ export default function SongPopPage() {
 
     setLaunchingId("spotify");
     try {
-      const res = await startSpotifySession(targetUrl, targetMode, [], 12, minYear, difficulty);
+      const res = await startSpotifySession(
+        targetUrl,
+        targetMode,
+        [],
+        12,
+        prefs.minYear,
+        prefs.difficulty
+      );
       playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
       if (res.playlist) {
         const updated = saveRecentPlaylist({
@@ -716,8 +1027,8 @@ export default function SongPopPage() {
         label: res.playlist?.name || res.label || "Playlist de Spotify",
         spotifyUrl: targetUrl,
         sourceMode: targetMode,
-        minYear,
-        difficulty,
+        minYear: prefs.minYear,
+        difficulty: prefs.difficulty,
         playlist: res.playlist,
         tracks: res.tracks,
         suggestions: res.suggestions,
@@ -766,6 +1077,7 @@ export default function SongPopPage() {
           };
         });
         setGuesses(reconstructed);
+        roundStatusRef.current = existingResult.won ? "won" : "lost";
         setRoundStatus(existingResult.won ? "won" : "lost");
         setLastAwardedScore(existingResult.score);
         setDailyCompleted(true);
@@ -786,8 +1098,14 @@ export default function SongPopPage() {
       const attemptsUsed = finalGuesses.length;
       const score = won ? scoreForAttempt(attemptsUsed - 1, myStats.current_streak) : 0;
 
+      // Actualizar ref síncronamente antes del siguiente frame para que el audio no se corte al límite
+      roundStatusRef.current = won ? "won" : "lost";
       setRoundStatus(won ? "won" : "lost");
       setLastAwardedScore(score);
+
+      // Reproducir automáticamente el tema revelado continuando por donde estaba
+      void resumePlaybackOnReveal();
+
       setSession((prev) =>
         prev
           ? {
@@ -840,7 +1158,7 @@ export default function SongPopPage() {
           });
       }
     },
-    [session, myStats.current_streak]
+    [session, myStats.current_streak, resumePlaybackOnReveal]
   );
 
   const handleAddCustomArtist = (artist: CustomArtistSelection) => {
@@ -871,6 +1189,7 @@ export default function SongPopPage() {
 
   const handleStartArtists = async (artistsOverride?: CustomArtistSelection[]) => {
     const list = artistsOverride ?? selectedCustomArtists;
+    const prefs = getScopePrefs("artists");
     setLobbyError(null);
     if (!list.length) {
       setLobbyError("Busca y añade al menos 1 artista para crear tu lista.");
@@ -878,7 +1197,7 @@ export default function SongPopPage() {
     }
     setLaunchingId("artists");
     try {
-      const res = await startArtistsSession(list, [], 12, minYear, difficulty);
+      const res = await startArtistsSession(list, [], 12, prefs.minYear, prefs.difficulty);
       playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
       const updatedMixes = saveRecentArtistMix(list, res.label);
       setRecentArtistMixes(updatedMixes);
@@ -887,8 +1206,8 @@ export default function SongPopPage() {
         mode: "artists",
         label: res.label,
         selectedArtists: list,
-        minYear,
-        difficulty,
+        minYear: prefs.minYear,
+        difficulty: prefs.difficulty,
         tracks: res.tracks,
         suggestions: res.suggestions,
         trackIndex: 0,
@@ -997,20 +1316,27 @@ export default function SongPopPage() {
     stopAudio(true);
     setRoundBanner(null);
 
-    // Desde el Reto Diario, "Seguir jugando (Infinito)" arranca Mix Infinito con los filtros activos
+    // Desde el Reto Diario, "Seguir jugando (Infinito)" arranca Mix Infinito con las preferencias de mix-all
     if (session.mode === "daily") {
+      const mixPrefs = getScopePrefs("mix-all");
       setLoadingNextBatch(true);
       try {
         const exclude = [currentTrack?.id].filter(Boolean) as string[];
-        const res = await startCategorySession("mix-all", exclude, 12, minYear, difficulty);
+        const res = await startCategorySession(
+          "mix-all",
+          exclude,
+          12,
+          mixPrefs.minYear,
+          mixPrefs.difficulty
+        );
         playedIdsRef.current = new Set([res.tracks[0]?.id].filter(Boolean));
         resetRoundState();
         setSession({
           mode: "category",
           label: res.label || "Mix Infinito (Todo)",
           categoryId: "mix-all",
-          minYear,
-          difficulty,
+          minYear: mixPrefs.minYear,
+          difficulty: mixPrefs.difficulty,
           tracks: res.tracks,
           suggestions: res.suggestions,
           trackIndex: 0,
@@ -1044,7 +1370,14 @@ export default function SongPopPage() {
       const diff = session.difficulty ?? "normal";
       const res =
         session.mode === "category" && session.categoryId
-          ? await startCategorySession(session.categoryId, exclude, 12, session.minYear ?? null, diff)
+          ? await startCategorySession(
+              session.categoryId,
+              exclude,
+              12,
+              session.minYear ?? null,
+              diff,
+              session.selectedArtists ?? null
+            )
           : session.mode === "artists" && session.selectedArtists?.length
             ? await startArtistsSession(session.selectedArtists, exclude, 12, session.minYear ?? null, diff)
             : await startSpotifySession(
@@ -1089,6 +1422,7 @@ export default function SongPopPage() {
   const handleBackToLobby = () => {
     stopAudio(true);
     setSession(null);
+    setConfiguringCategory(null);
     resetRoundState();
     void refreshLobbyData();
   };
@@ -1316,13 +1650,15 @@ export default function SongPopPage() {
                 </div>
               </div>
             ) : (
-              /* Barra completa de 30s al revelar */
+              /* Barra completa de 30s al revelar (clickable para saltar) */
               <div className="space-y-2">
                 <div
                   role="progressbar"
                   aria-valuenow={Math.round(elapsedSec)}
                   aria-valuemax={Math.round(previewDuration)}
-                  className="relative h-3 w-full overflow-hidden rounded-full bg-white/[0.10]"
+                  onClick={handleSeekRevealedAudio}
+                  title="Toca para mover el punto de reproducción"
+                  className="relative h-3 w-full cursor-pointer overflow-hidden rounded-full bg-white/[0.10]"
                 >
                   <div
                     className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-75 ${
@@ -1767,8 +2103,512 @@ export default function SongPopPage() {
   }
 
   // ============================================================================
+  // VISTA PREVIA ANTES DE JUGAR UNA CATEGORÍA (AÑOS + NIVEL + ARTISTAS EDITABLES)
+  // ============================================================================
+  if (configuringCategory) {
+    const catPrefs = getScopePrefs(configuringCategory.id);
+    const hasCustomRoster = removedCategoryKeys.size > 0 || addedCategoryArtists.length > 0;
+    const activeCount = activeCategoryArtists.length;
+    const totalBase = categoryBaseArtists.length || configuringCategory.artist_count;
+    const isLaunchingCat = launchingId === `cat:${configuringCategory.id}`;
+
+    const activeKeysSet = new Set(activeCategoryArtists.map((a) => normalizeArtistKey(a.name)));
+
+    return (
+      <main className="yt-enter yt-safe-x mx-auto w-full max-w-[860px] space-y-4 px-4 pt-3 pb-12 sm:px-6">
+        {audioElement}
+
+        {/* Barra superior */}
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setConfiguringCategory(null);
+                setLobbyError(null);
+              }}
+              leftIcon={<ArrowLeft className="h-4 w-4" />}
+            >
+              Categorías
+            </Button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: configuringCategory.accent }}
+                />
+                <h1 className="truncate text-[19px] font-[740] tracking-[-0.02em] text-[var(--text)]">
+                  {configuringCategory.name}
+                </h1>
+                <span className="rounded-full bg-[var(--fill)] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--label-2)]">
+                  {configuringCategory.badge}
+                </span>
+              </div>
+              <p className="truncate text-[12.5px] text-[var(--label-2)]">
+                Configura nivel, fecha límite y artistas antes de empezar
+              </p>
+            </div>
+          </div>
+
+          <Button
+            variant="primary"
+            size="md"
+            loading={isLaunchingCat}
+            disabled={activeCount === 0}
+            onClick={() =>
+              void handleStartCategory(
+                configuringCategory,
+                hasCustomRoster ? activeCategoryArtists : null
+              )
+            }
+            rightIcon={<Play className="h-3.5 w-3.5 fill-current" />}
+            className="hidden sm:inline-flex"
+          >
+            Empezar partida
+          </Button>
+        </header>
+
+        {lobbyError && <AlertBanner tone="error">{lobbyError}</AlertBanner>}
+
+        {/* Bloque 1: Nivel (Hits / Normal / Ball Knowledge) + Fecha límite (Año mínimo) */}
+        <SurfaceCard padding="md" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-[var(--text)]" />
+              <h2 className="text-[14.5px] font-[700] tracking-[-0.01em] text-[var(--text)]">
+                Ajustes de {configuringCategory.name}
+              </h2>
+            </div>
+            <span className="font-mono text-[11px] text-[var(--label-2)] tabular-nums">
+              {DIFFICULTY_LABEL[catPrefs.difficulty]} ·{" "}
+              {catPrefs.minYear ? `Desde ${catPrefs.minYear}` : "Todos los años"}
+            </span>
+          </div>
+
+          {/* Nivel de temas */}
+          <div className="space-y-2">
+            <span className="block font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--label-2)]">
+              Nivel de temas
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="Nivel de conocimiento de temas"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+            >
+              {DIFFICULTY_OPTIONS.map((opt) => {
+                const active = catPrefs.difficulty === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() =>
+                      updateScopePrefs(configuringCategory.id, { difficulty: opt.id })
+                    }
+                    className={`flex min-h-[52px] flex-col justify-center rounded-[14px] border px-3.5 py-2 text-left transition-colors ${
+                      active
+                        ? opt.id === "ball_knowledge"
+                          ? "border-[#a855f7] bg-[#a855f7]/15 text-[var(--text)]"
+                          : opt.id === "hits"
+                            ? "border-[#f59e0b] bg-[#f59e0b]/15 text-[var(--text)]"
+                            : "border-white bg-white text-black"
+                        : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    <span className="text-[13.5px] font-[700] tracking-[-0.01em]">
+                      {opt.label}
+                    </span>
+                    <span
+                      className={`mt-0.5 text-[11.5px] ${
+                        active && opt.id === "normal"
+                          ? "text-black/70"
+                          : active
+                            ? "text-white/80"
+                            : "text-[var(--label-3)]"
+                      }`}
+                    >
+                      {opt.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Fecha límite · Año mínimo */}
+          <div className="space-y-2 border-t border-[var(--separator)] pt-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[var(--label-2)]" />
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--label-2)]">
+                  Fecha límite · Año mínimo
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="songpop-cat-min-year-select" className="sr-only">
+                  Año mínimo de lanzamiento para {configuringCategory.name}
+                </label>
+                <select
+                  id="songpop-cat-min-year-select"
+                  value={catPrefs.minYear ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    updateScopePrefs(configuringCategory.id, { minYear: v ? Number(v) : null });
+                  }}
+                  className="min-h-[36px] rounded-full border border-[var(--border-hi)] bg-[#101012] px-3.5 font-mono text-[12px] font-semibold text-[var(--text)] tabular-nums focus:border-white focus:outline-none"
+                >
+                  <option value="">Todos los años</option>
+                  {SELECTABLE_YEARS.map((y) => (
+                    <option key={y} value={y}>
+                      Desde {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Atajos de año mínimo">
+              {YEAR_PRESETS.map((preset) => {
+                const active = catPrefs.minYear === preset.value;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      updateScopePrefs(configuringCategory.id, { minYear: preset.value })
+                    }
+                    className={`min-h-[34px] rounded-full border px-3 font-mono text-[11.5px] font-semibold tabular-nums transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-[var(--border)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </SurfaceCard>
+
+        {/* Bloque 2: Lista editable de artistas (píldoras compactas con foto circular a la izquierda) */}
+        <SurfaceCard padding="md" className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Users className="h-4 w-4 text-[var(--text)]" />
+              <h2 className="text-[14.5px] font-[700] tracking-[-0.01em] text-[var(--text)]">
+                Artistas incluidos
+              </h2>
+              <span className="rounded-full bg-[var(--fill)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--text)] tabular-nums">
+                {activeCount}
+                {totalBase > 0 && !addedCategoryArtists.length ? `/${totalBase}` : ""} activos
+              </span>
+              {loadingCategoryPhotos && (
+                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--label-3)]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Cargando fotos...
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {hasCustomRoster && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRemovedCategoryKeys(new Set());
+                    setAddedCategoryArtists([]);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#141416] px-2.5 py-1 text-[11.5px] font-medium text-[var(--label-2)] transition-colors hover:border-[var(--border-hi)] hover:text-[var(--text)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Restaurar
+                </button>
+              )}
+              {activeCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRemovedCategoryKeys(
+                      new Set(categoryBaseArtists.map((a) => normalizeArtistKey(a.name)))
+                    );
+                    setAddedCategoryArtists([]);
+                  }}
+                  className="px-2 py-1 text-[11.5px] font-medium text-[var(--label-3)] transition-colors hover:text-[var(--text)]"
+                >
+                  Quitar todos
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setRemovedCategoryKeys(new Set())}
+                  className="px-2 py-1 text-[11.5px] font-medium text-[var(--text)] transition-colors hover:underline"
+                >
+                  Activar todos
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Buscador inline para añadir artistas extra a esta categoría */}
+          <div ref={catArtistSearchWrapRef} className="relative">
+            <div className="relative flex items-center">
+              <Plus className="pointer-events-none absolute left-3.5 h-4 w-4 text-[var(--label-3)]" />
+              <input
+                id="songpop-cat-add-artist-input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Añadir un artista extra a esta categoría"
+                placeholder="Añadir otro artista a esta categoría (ej. Yung Beef, Kanye, Mora)..."
+                value={catArtistQuery}
+                onFocus={() => {
+                  if (catArtistQuery.trim().length >= 2) setCatArtistDropdownOpen(true);
+                }}
+                onChange={(e) => {
+                  setCatArtistQuery(e.target.value);
+                  setCatArtistDropdownOpen(true);
+                }}
+                className="min-h-[40px] w-full rounded-full border border-[var(--border)] bg-[#101012] py-1.5 pr-10 pl-9 text-[13px] text-[var(--text)] placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)] focus:outline-none"
+              />
+              {searchingCatArtists ? (
+                <Loader2 className="absolute right-3.5 h-4 w-4 animate-spin text-[var(--label-3)]" />
+              ) : catArtistQuery ? (
+                <button
+                  type="button"
+                  aria-label="Limpiar búsqueda"
+                  onClick={() => {
+                    setCatArtistQuery("");
+                    setCatArtistResults([]);
+                    setCatArtistDropdownOpen(false);
+                  }}
+                  className="absolute right-2 flex h-7 w-7 items-center justify-center rounded-full text-[var(--label-3)] hover:bg-[var(--fill)] hover:text-[var(--text)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            {catArtistDropdownOpen && catArtistQuery.trim().length >= 2 && (
+              <div
+                id="songpop-cat-add-artist-results"
+                role="listbox"
+                className="absolute right-0 left-0 z-30 mt-1.5 max-h-[240px] overflow-y-auto rounded-[16px] border border-[var(--border-hi)] bg-[#141416] p-1.5 shadow-2xl"
+              >
+                {catArtistResults.length > 0 ? (
+                  catArtistResults.map((a) => {
+                    const alreadyActive = activeKeysSet.has(normalizeArtistKey(a.name));
+                    return (
+                      <button
+                        key={a.deezer_id}
+                        type="button"
+                        role="option"
+                        aria-selected={alreadyActive}
+                        disabled={alreadyActive}
+                        onClick={() =>
+                          handleAddExtraCategoryArtist({
+                            name: a.name,
+                            deezer_id: a.deezer_id,
+                            picture_url: a.picture_url,
+                          })
+                        }
+                        className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[11px] px-2.5 py-1.5 text-left transition-colors hover:bg-white/[0.08] disabled:opacity-50"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {a.picture_url ? (
+                            <img
+                              src={a.picture_url}
+                              alt=""
+                              className="h-7 w-7 shrink-0 rounded-full object-cover"
+                            />
+                          ) : (
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] font-mono text-[11px] font-bold uppercase text-[var(--label-2)]">
+                              {a.name.slice(0, 1)}
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <span className="block truncate text-[13px] font-semibold text-[var(--text)]">
+                              {a.name}
+                            </span>
+                            {a.nb_fan > 0 && (
+                              <span className="block font-mono text-[10.5px] text-[var(--label-3)] tabular-nums">
+                                {a.nb_fan >= 1000
+                                  ? `${(a.nb_fan / 1000).toFixed(a.nb_fan >= 100_000 ? 0 : 1)}K fans`
+                                  : `${a.nb_fan} fans`}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--fill)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)]">
+                          {alreadyActive ? (
+                            <>
+                              <Check className="h-3 w-3 text-[var(--ok)]" />
+                              Incluido
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" />
+                              Añadir
+                            </>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="px-3 py-2.5 text-[12px] text-[var(--label-2)]">
+                    {searchingCatArtists
+                      ? "Buscando artistas..."
+                      : "No encontramos ningún artista con ese nombre."}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Píldoras compactas con foto circular a la izquierda + nombre + quitar */}
+          {activeCategoryArtists.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-[11.5px] text-[var(--label-3)]">
+                Toca cualquier artista para quitarlo de esta partida:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {categoryBaseArtists
+                  .filter((a) => !removedCategoryKeys.has(normalizeArtistKey(a.name)))
+                  .map((artist) => (
+                    <button
+                      key={`base-${artist.deezer_id ?? artist.name}`}
+                      type="button"
+                      onClick={() => handleRemoveCategoryBaseArtist(artist)}
+                      title={`Quitar a ${artist.name}`}
+                      className="group inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[#151518] py-0.5 pr-2 pl-0.5 text-[11.5px] font-medium text-[var(--text)] transition-colors hover:border-[rgba(255,138,128,0.5)] hover:bg-[rgba(255,138,128,0.10)]"
+                    >
+                      {artist.picture_url ? (
+                        <img
+                          src={artist.picture_url}
+                          alt=""
+                          loading="lazy"
+                          className="h-[22px] w-[22px] shrink-0 rounded-full object-cover ring-1 ring-white/15"
+                        />
+                      ) : (
+                        <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-white/[0.09] font-mono text-[9.5px] font-bold uppercase text-[var(--label-2)]">
+                          {artist.name.slice(0, 1)}
+                        </span>
+                      )}
+                      <span className="max-w-[136px] truncate leading-none">{artist.name}</span>
+                      <X className="h-3 w-3 shrink-0 text-[var(--label-3)] transition-colors group-hover:text-[var(--err)]" />
+                    </button>
+                  ))}
+
+                {addedCategoryArtists.map((artist) => (
+                  <button
+                    key={`extra-${artist.deezer_id ?? artist.name}`}
+                    type="button"
+                    onClick={() => handleRemoveExtraCategoryArtist(artist)}
+                    title={`Quitar artista añadido: ${artist.name}`}
+                    className="group inline-flex items-center gap-1.5 rounded-full border border-[#a855f7]/55 bg-[#a855f7]/15 py-0.5 pr-2 pl-0.5 text-[11.5px] font-medium text-[var(--text)] transition-colors hover:border-[rgba(255,138,128,0.55)] hover:bg-[rgba(255,138,128,0.12)]"
+                  >
+                    {artist.picture_url ? (
+                      <img
+                        src={artist.picture_url}
+                        alt=""
+                        loading="lazy"
+                        className="h-[22px] w-[22px] shrink-0 rounded-full object-cover ring-1 ring-[#a855f7]/50"
+                      />
+                    ) : (
+                      <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[#a855f7]/30 font-mono text-[9.5px] font-bold uppercase text-white">
+                        {artist.name.slice(0, 1)}
+                      </span>
+                    )}
+                    <span className="max-w-[136px] truncate leading-none">{artist.name}</span>
+                    <X className="h-3 w-3 shrink-0 text-[#d8b4fe] transition-colors group-hover:text-[var(--err)]" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-[14px] border border-dashed border-[var(--border)] px-4 py-5 text-center text-[12.5px] text-[var(--label-2)]">
+              No hay ningún artista activo. Restaura los artistas de la categoría o busca uno arriba para añadirlo.
+            </div>
+          )}
+
+          {/* Artistas quitados (toca para volver a meterlos en 1 clic) */}
+          {removedCategoryArtists.length > 0 && (
+            <div className="space-y-1.5 border-t border-[var(--separator)] pt-3">
+              <div className="font-mono text-[10.5px] uppercase tracking-[0.05em] text-[var(--label-3)]">
+                Quitados ({removedCategoryArtists.length}) · toca para volver a incluir
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {removedCategoryArtists.map((artist) => (
+                  <button
+                    key={`removed-${artist.deezer_id ?? artist.name}`}
+                    type="button"
+                    onClick={() => handleRestoreCategoryBaseArtist(artist)}
+                    title={`Volver a incluir a ${artist.name}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--separator)] bg-[#111113] py-0.5 pr-2 pl-0.5 text-[11.5px] font-medium text-[var(--label-3)] opacity-75 transition-all hover:border-white/35 hover:text-[var(--text)] hover:opacity-100"
+                  >
+                    {artist.picture_url ? (
+                      <img
+                        src={artist.picture_url}
+                        alt=""
+                        loading="lazy"
+                        className="h-[20px] w-[20px] shrink-0 rounded-full object-cover grayscale"
+                      />
+                    ) : (
+                      <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-white/[0.06] font-mono text-[9px] font-bold uppercase">
+                        {artist.name.slice(0, 1)}
+                      </span>
+                    )}
+                    <span className="max-w-[128px] truncate leading-none line-through">
+                      {artist.name}
+                    </span>
+                    <Plus className="h-3 w-3 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </SurfaceCard>
+
+        {/* Barra inferior de arranque */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="font-mono text-[11.5px] text-[var(--label-2)] tabular-nums">
+            {activeCount} {activeCount === 1 ? "artista" : "artistas"} ·{" "}
+            {DIFFICULTY_LABEL[catPrefs.difficulty]} ·{" "}
+            {catPrefs.minYear ? `Desde ${catPrefs.minYear}` : "Todos los años"}
+          </p>
+          <Button
+            variant="primary"
+            size="lg"
+            loading={isLaunchingCat}
+            disabled={activeCount === 0}
+            onClick={() =>
+              void handleStartCategory(
+                configuringCategory,
+                hasCustomRoster ? activeCategoryArtists : null
+              )
+            }
+            rightIcon={<Play className="h-4 w-4 fill-current" />}
+            className="w-full sm:w-auto"
+          >
+            Empezar partida
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
+  // ============================================================================
   // VISTA DE LOBBY
   // ============================================================================
+  const activeCustomScope = customModeTab === "spotify" ? "spotify" : "artists";
+  const customScopePrefs = getScopePrefs(activeCustomScope);
+
   return (
     <main className="yt-enter yt-safe-x mx-auto w-full max-w-[1040px] space-y-6 px-4 pt-3 pb-12 sm:px-6">
       {audioElement}
@@ -1808,131 +2648,7 @@ export default function SongPopPage() {
 
       {lobbyError && <AlertBanner tone="error">{lobbyError}</AlertBanner>}
 
-      {/* Ajustes de partida antes de jugar: Nivel (Hits / Normal / Ball Knowledge) + Fecha límite (Año) */}
-      <SurfaceCard padding="md" className="space-y-4 border-white/[0.14]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4 text-[var(--text)]" />
-            <h2 className="text-[14.5px] font-[700] tracking-[-0.01em] text-[var(--text)]">
-              Ajustes antes de jugar
-            </h2>
-          </div>
-          <span className="font-mono text-[11px] text-[var(--label-2)] tabular-nums">
-            {DIFFICULTY_LABEL[difficulty]} · {minYear ? `Desde ${minYear}` : "Todos los años"}
-          </span>
-        </div>
-
-        {/* 1. Nivel: Hits / Normal / Ball Knowledge */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--label-2)]">
-              Nivel de temas
-            </span>
-            <span className="text-[11.5px] text-[var(--label-3)]">
-              Aplica a categorías, artistas y Spotify
-            </span>
-          </div>
-          <div
-            role="radiogroup"
-            aria-label="Nivel de conocimiento de temas"
-            className="grid grid-cols-1 gap-2 sm:grid-cols-3"
-          >
-            {DIFFICULTY_OPTIONS.map((opt) => {
-              const active = difficulty === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => handleChangeDifficulty(opt.id)}
-                  className={`flex min-h-[54px] flex-col justify-center rounded-[14px] border px-3.5 py-2.5 text-left transition-colors ${
-                    active
-                      ? opt.id === "ball_knowledge"
-                        ? "border-[#a855f7] bg-[#a855f7]/15 text-[var(--text)]"
-                        : opt.id === "hits"
-                          ? "border-[#f59e0b] bg-[#f59e0b]/15 text-[var(--text)]"
-                          : "border-white bg-white text-black"
-                      : "border-[var(--separator)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border-hi)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  <span className="text-[13.5px] font-[700] tracking-[-0.01em]">
-                    {opt.label}
-                  </span>
-                  <span
-                    className={`mt-0.5 text-[11.5px] ${
-                      active && opt.id === "normal"
-                        ? "text-black/70"
-                        : active
-                          ? "text-white/80"
-                          : "text-[var(--label-3)]"
-                    }`}
-                  >
-                    {opt.desc}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 2. Año mínimo / Fecha límite */}
-        <div className="space-y-2 border-t border-[var(--separator)] pt-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Calendar className="h-3.5 w-3.5 text-[var(--label-2)]" />
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--label-2)]">
-                Fecha límite · Año mínimo
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <label htmlFor="songpop-min-year-select" className="sr-only">
-                Año mínimo de lanzamiento
-              </label>
-              <select
-                id="songpop-min-year-select"
-                value={minYear ?? ""}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  handleChangeMinYear(v ? Number(v) : null);
-                }}
-                className="min-h-[36px] rounded-full border border-[var(--border-hi)] bg-[#101012] px-3.5 font-mono text-[12px] font-semibold text-[var(--text)] tabular-nums focus:border-white focus:outline-none"
-              >
-                <option value="">Todos los años</option>
-                {SELECTABLE_YEARS.map((y) => (
-                  <option key={y} value={y}>
-                    Desde {y}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Atajos de año mínimo">
-            {YEAR_PRESETS.map((preset) => {
-              const active = minYear === preset.value;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => handleChangeMinYear(preset.value)}
-                  className={`min-h-[36px] rounded-full border px-3.5 font-mono text-[12px] font-semibold tabular-nums transition-colors ${
-                    active
-                      ? "border-white bg-white text-black"
-                      : "border-[var(--border)] bg-[#141416] text-[var(--label-2)] hover:border-[var(--border-hi)] hover:text-[var(--text)]"
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </SurfaceCard>
-
-      {/* Bloque principal: Reto Diario + Spotify Playlist */}
+      {/* Bloque principal: Reto Diario + Spotify Playlist / Por Artistas */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Reto Diario */}
         <SurfaceCard padding="md" className="flex flex-col justify-between gap-4 lg:col-span-5">
@@ -2257,45 +2973,45 @@ export default function SongPopPage() {
                   )}
                 </div>
 
-                {/* Chips de artistas seleccionados + botón Jugar */}
+                {/* Chips de artistas seleccionados */}
                 {selectedCustomArtists.length > 0 && (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {selectedCustomArtists.map((a) => (
-                        <span
-                          key={a.deezer_id ?? a.name}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/[0.08] py-1 pr-2 pl-1.5 text-[12.5px] font-medium text-[var(--text)]"
-                        >
-                          {a.picture_url ? (
-                            <img
-                              src={a.picture_url}
-                              alt=""
-                              className="h-5 w-5 shrink-0 rounded-full object-cover"
-                            />
-                          ) : (
-                            <Users className="ml-1 h-3.5 w-3.5 text-[var(--label-2)]" />
-                          )}
-                          <span>{a.name}</span>
-                          <button
-                            type="button"
-                            aria-label={`Quitar a ${a.name}`}
-                            onClick={() => handleRemoveCustomArtist(a)}
-                            className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-white/15 hover:text-[var(--text)]"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      ))}
-                      {selectedCustomArtists.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedCustomArtists.map((a) => (
+                      <span
+                        key={a.deezer_id ?? a.name}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/[0.08] py-0.5 pr-2 pl-0.5 text-[12px] font-medium text-[var(--text)]"
+                      >
+                        {a.picture_url ? (
+                          <img
+                            src={a.picture_url}
+                            alt=""
+                            className="h-[22px] w-[22px] shrink-0 rounded-full object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-white/10 font-mono text-[9.5px] font-bold uppercase text-[var(--label-2)]">
+                            {a.name.slice(0, 1)}
+                          </span>
+                        )}
+                        <span>{a.name}</span>
                         <button
                           type="button"
-                          onClick={() => setSelectedCustomArtists([])}
-                          className="px-2 py-1 text-[11.5px] font-medium text-[var(--label-3)] hover:text-[var(--text)]"
+                          aria-label={`Quitar a ${a.name}`}
+                          onClick={() => handleRemoveCustomArtist(a)}
+                          className="flex h-4 w-4 items-center justify-center rounded-full text-[var(--label-2)] hover:bg-white/15 hover:text-[var(--text)]"
                         >
-                          Limpiar
+                          <X className="h-3 w-3" />
                         </button>
-                      )}
-                    </div>
+                      </span>
+                    ))}
+                    {selectedCustomArtists.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCustomArtists([])}
+                        className="px-2 py-1 text-[11.5px] font-medium text-[var(--label-3)] hover:text-[var(--text)]"
+                      >
+                        Limpiar
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -2317,6 +3033,64 @@ export default function SongPopPage() {
                 </Button>
               </>
             )}
+
+            {/* Ajustes inline compactos (Nivel + Año) solo para Spotify o Por Artistas */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--separator)] pt-2.5">
+              <div
+                role="radiogroup"
+                aria-label="Nivel de temas"
+                className="inline-flex rounded-full border border-[var(--border)] bg-[#101012] p-0.5"
+              >
+                {DIFFICULTY_OPTIONS.map((opt) => {
+                  const active = customScopePrefs.difficulty === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() =>
+                        updateScopePrefs(activeCustomScope, { difficulty: opt.id })
+                      }
+                      className={`min-h-[28px] rounded-full px-2.5 text-[11.5px] font-semibold transition-colors ${
+                        active
+                          ? opt.id === "ball_knowledge"
+                            ? "bg-[#a855f7] text-white"
+                            : opt.id === "hits"
+                              ? "bg-[#f59e0b] text-black"
+                              : "bg-white text-black"
+                          : "text-[var(--label-2)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[var(--label-3)]" />
+                <label htmlFor="songpop-custom-min-year" className="sr-only">
+                  Año mínimo de lanzamiento
+                </label>
+                <select
+                  id="songpop-custom-min-year"
+                  value={customScopePrefs.minYear ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    updateScopePrefs(activeCustomScope, { minYear: v ? Number(v) : null });
+                  }}
+                  className="min-h-[30px] rounded-full border border-[var(--border)] bg-[#101012] px-2.5 font-mono text-[11.5px] font-semibold text-[var(--text)] tabular-nums focus:border-[var(--border-hi)] focus:outline-none"
+                >
+                  <option value="">Todos los años</option>
+                  {SELECTABLE_YEARS.map((y) => (
+                    <option key={y} value={y}>
+                      Desde {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
           {/* Recientes (playlists o combos de artistas según la pestaña) */}
@@ -2381,13 +3155,11 @@ export default function SongPopPage() {
         </SurfaceCard>
       </section>
 
-      {/* Categorías curadas */}
+      {/* Categorías curadas (toca cualquiera para elegir año, nivel y artistas antes de jugar) */}
       <section className="space-y-3">
         <div className="yt-group-label">
           <span>Categorías · Modo Ilimitado</span>
-          <span className="yt-hint">
-            {minYear ? `Solo temas desde ${minYear}` : "Todos los años"} · 6 intentos
-          </span>
+          <span className="yt-hint">Elige una para ajustar años, nivel y artistas</span>
         </div>
 
         {loadingLobby && categories.length === 0 ? (
@@ -2399,13 +3171,13 @@ export default function SongPopPage() {
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {categories.map((cat) => {
-              const isBusy = launchingId === `cat:${cat.id}`;
+              const savedPrefs = getScopePrefs(cat.id);
               return (
                 <button
                   key={cat.id}
                   type="button"
                   disabled={Boolean(launchingId)}
-                  onClick={() => void handleStartCategory(cat)}
+                  onClick={() => openCategorySetup(cat)}
                   className="group flex min-h-[116px] flex-col justify-between gap-3 rounded-[20px] border border-[var(--border)] bg-[var(--group)] p-4 text-left transition-all duration-150 hover:border-[var(--border-hi)] hover:bg-[var(--group-2)] active:scale-[0.99] disabled:opacity-60"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -2420,11 +3192,7 @@ export default function SongPopPage() {
                       </span>
                     </div>
                     <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--fill)] text-[var(--label-2)] transition-colors group-hover:bg-white group-hover:text-black">
-                      {isBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                      )}
+                      <ArrowRight className="h-3.5 w-3.5" />
                     </span>
                   </div>
 
@@ -2432,48 +3200,94 @@ export default function SongPopPage() {
                     {cat.subtitle}
                   </p>
 
-                  <div className="flex items-center justify-between font-mono text-[11px] text-[var(--label-3)]">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[11px] text-[var(--label-3)]">
                     <span>{cat.badge}</span>
-                    <span>{cat.artist_count} artistas · ∞</span>
+                    <div className="flex items-center gap-1.5">
+                      {savedPrefs.difficulty !== "normal" && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                            savedPrefs.difficulty === "ball_knowledge"
+                              ? "bg-[#a855f7]/20 text-[#d8b4fe]"
+                              : "bg-[#f59e0b]/20 text-[#fcd34d]"
+                          }`}
+                        >
+                          {DIFFICULTY_LABEL[savedPrefs.difficulty]}
+                        </span>
+                      )}
+                      {savedPrefs.minYear && (
+                        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--text)] tabular-nums">
+                          {savedPrefs.minYear}+
+                        </span>
+                      )}
+                      <span>{cat.artist_count} artistas · ∞</span>
+                    </div>
                   </div>
                 </button>
               );
             })}
 
             {/* Mix Infinito: mezcla todas las categorías sin fin */}
-            <button
-              type="button"
-              disabled={Boolean(launchingId)}
-              onClick={() =>
-                void handleStartCategory({ id: "mix-all", name: "Mix Infinito (Todo)" })
-              }
-              className="group flex min-h-[116px] flex-col justify-between gap-3 rounded-[20px] border border-white/20 bg-white/[0.04] p-4 text-left transition-all duration-150 hover:border-white/40 hover:bg-white/[0.08] active:scale-[0.99] disabled:opacity-60"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Shuffle className="h-4 w-4 shrink-0 text-[var(--text)]" />
-                  <span className="text-[15.5px] font-[700] tracking-[-0.015em] text-[var(--text)]">
-                    Mix Infinito
-                  </span>
-                </div>
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-black transition-transform group-hover:scale-105">
-                  {launchingId === "cat:mix-all" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                  )}
-                </span>
-              </div>
+            {(() => {
+              const mixPrefs = getScopePrefs("mix-all");
+              const totalUnique = categories.reduce((acc, c) => acc + c.artist_count, 0);
+              return (
+                <button
+                  type="button"
+                  disabled={Boolean(launchingId)}
+                  onClick={() =>
+                    openCategorySetup({
+                      id: "mix-all",
+                      name: "Mix Infinito (Todo)",
+                      subtitle:
+                        "Mezcla aleatoria sin fin con todos los estilos y artistas de MonchiPop.",
+                      badge: "ALL · ∞",
+                      accent: "#ffffff",
+                      artist_count: totalUnique,
+                    })
+                  }
+                  className="group flex min-h-[116px] flex-col justify-between gap-3 rounded-[20px] border border-white/20 bg-white/[0.04] p-4 text-left transition-all duration-150 hover:border-white/40 hover:bg-white/[0.08] active:scale-[0.99] disabled:opacity-60"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Shuffle className="h-4 w-4 shrink-0 text-[var(--text)]" />
+                      <span className="text-[15.5px] font-[700] tracking-[-0.015em] text-[var(--text)]">
+                        Mix Infinito
+                      </span>
+                    </div>
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-black transition-transform group-hover:scale-105">
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  </div>
 
-              <p className="line-clamp-2 text-[12.5px] leading-snug text-[var(--label-2)]">
-                Mezcla aleatoria sin fin con todos los estilos y artistas de MonchiPop.
-              </p>
+                  <p className="line-clamp-2 text-[12.5px] leading-snug text-[var(--label-2)]">
+                    Mezcla aleatoria sin fin con todos los estilos y artistas de MonchiPop.
+                  </p>
 
-              <div className="flex items-center justify-between font-mono text-[11px] text-[var(--label-3)]">
-                <span>ALL · ∞</span>
-                <span>Ilimitado</span>
-              </div>
-            </button>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[11px] text-[var(--label-3)]">
+                    <span>ALL · ∞</span>
+                    <div className="flex items-center gap-1.5">
+                      {mixPrefs.difficulty !== "normal" && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                            mixPrefs.difficulty === "ball_knowledge"
+                              ? "bg-[#a855f7]/20 text-[#d8b4fe]"
+                              : "bg-[#f59e0b]/20 text-[#fcd34d]"
+                          }`}
+                        >
+                          {DIFFICULTY_LABEL[mixPrefs.difficulty]}
+                        </span>
+                      )}
+                      {mixPrefs.minYear && (
+                        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--text)] tabular-nums">
+                          {mixPrefs.minYear}+
+                        </span>
+                      )}
+                      <span>Ilimitado</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })()}
           </div>
         )}
       </section>

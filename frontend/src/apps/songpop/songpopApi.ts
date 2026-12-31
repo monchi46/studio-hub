@@ -9,6 +9,7 @@ export interface SongPopCategory {
   badge: string;
   accent: string;
   artist_count: number;
+  artists?: string[];
 }
 
 export interface SongPopTrack {
@@ -174,24 +175,43 @@ export function fetchSongPopCategories(): Promise<SongPopCategoriesResponse> {
   return songpopFetch<SongPopCategoriesResponse>("/api/songpop/categories", {}, 15_000);
 }
 
+export function fetchCategoryArtists(
+  categoryId: string,
+  signal?: AbortSignal
+): Promise<{ category_id: string; artists: CustomArtistSelection[] }> {
+  return songpopFetch<{ category_id: string; artists: CustomArtistSelection[] }>(
+    `/api/songpop/categories/${encodeURIComponent(categoryId)}/artists`,
+    { signal },
+    20_000
+  );
+}
+
 export function startCategorySession(
   categoryId: string,
   excludeIds: string[] = [],
   count = 12,
   minYear: number | null = null,
-  difficulty: SongPopDifficulty = "normal"
+  difficulty: SongPopDifficulty = "normal",
+  customArtists?: CustomArtistSelection[] | null
 ): Promise<SongPopSessionResponse> {
+  const body: Record<string, unknown> = {
+    category_id: categoryId,
+    count,
+    exclude_ids: excludeIds,
+    min_year: minYear,
+    difficulty,
+  };
+  if (customArtists && customArtists.length > 0) {
+    body.custom_artists = customArtists.map((a) => ({
+      name: a.name,
+      deezer_id: a.deezer_id ?? null,
+    }));
+  }
   return songpopFetch<SongPopSessionResponse>(
     "/api/songpop/session/category",
     {
       method: "POST",
-      body: JSON.stringify({
-        category_id: categoryId,
-        count,
-        exclude_ids: excludeIds,
-        min_year: minYear,
-        difficulty,
-      }),
+      body: JSON.stringify(body),
     },
     30_000
   );
@@ -461,4 +481,49 @@ export function saveDifficultyPreference(diff: SongPopDifficulty): void {
   } catch {
     /* ignore */
   }
+}
+
+export interface ScopeSetupPrefs {
+  minYear: number | null;
+  difficulty: SongPopDifficulty;
+}
+
+const SCOPE_PREFS_KEY = "monchihub_songpop_scope_prefs_v1";
+
+export function loadAllScopeSetupPrefs(): Record<string, ScopeSetupPrefs> {
+  try {
+    const raw = localStorage.getItem(SCOPE_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, ScopeSetupPrefs> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!v || typeof v !== "object") continue;
+      const obj = v as Record<string, unknown>;
+      const yr =
+        typeof obj.minYear === "number" && Number.isInteger(obj.minYear) && obj.minYear >= 1960 && obj.minYear <= 2035
+          ? obj.minYear
+          : null;
+      const diff: SongPopDifficulty =
+        obj.difficulty === "hits" || obj.difficulty === "ball_knowledge" ? obj.difficulty : "normal";
+      out[k] = { minYear: yr, difficulty: diff };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveScopeSetupPrefs(
+  scopeKey: string,
+  prefs: ScopeSetupPrefs
+): Record<string, ScopeSetupPrefs> {
+  const all = loadAllScopeSetupPrefs();
+  all[scopeKey] = prefs;
+  try {
+    localStorage.setItem(SCOPE_PREFS_KEY, JSON.stringify(all));
+  } catch {
+    /* ignore */
+  }
+  return all;
 }
