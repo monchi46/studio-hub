@@ -31,6 +31,7 @@ const BeatsLibraryPage = lazy(() => import("./apps/beats/BeatsLibraryPage"));
 const BeatsProjectPage = lazy(() => import("./apps/beats/BeatsProjectPage"));
 const BeatsSharedPage = lazy(() => import("./apps/beats/BeatsSharedPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const ApplicationsPage = lazy(() => import("./pages/ApplicationsPage"));
 
 const DEMO_USER_STORAGE_KEY = "studio_hub_demo_user";
 
@@ -150,6 +151,7 @@ function getAppSection(pathname: string): string {
   if (pathname.startsWith("/visuals")) return "visuals";
   if (pathname.startsWith("/editor")) return "editor";
   if (pathname.startsWith("/songpop")) return "songpop";
+  if (pathname.startsWith("/aplicaciones")) return "aplicaciones";
   if (pathname.startsWith("/rekordbox") || pathname.startsWith("/yt-to-mp3")) return "rekordbox";
   if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/s/")) return "share";
@@ -538,6 +540,12 @@ export function App() {
           <Route path="/digicam" element={renderProtected(<DigicamPage />, "digicam")} />
           <Route path="/songpop" element={renderProtected(<SongPopPage />, "songpop")} />
           <Route path="/monchi-editor" element={renderProtected(<MonchiEditorDownloadPage />, "editor")} />
+          <Route
+            path="/aplicaciones"
+            element={renderProtected(
+              <ApplicationsPage hiddenApps={hiddenApps} isAdmin={isAdmin} />
+            )}
+          />
           <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
           <Route
             path="/beats/:projectId"

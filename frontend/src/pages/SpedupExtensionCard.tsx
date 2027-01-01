@@ -63,7 +63,7 @@ function detectBrowser(): BrowserKind {
 }
 const LABEL: Record<BrowserKind,string> = {chrome:"Chrome",edge:"Edge",brave:"Brave",firefox:"Firefox",zen:"Zen",other:"tu navegador"};
 
-export function SpedupExtensionCard() {
+export function SpedupExtensionCard({ className = "mx-auto mt-6 hidden w-full max-w-[600px] md:block" }: { className?: string }) {
   const [busy,setBusy]=useState<string|null>(null);
   const [browser,setBrowser]=useState<BrowserKind>("other");
   const [guide,setGuide]=useState(false);
@@ -91,7 +91,7 @@ export function SpedupExtensionCard() {
     "Abre SoundCloud, recarga con F5 y busca el boton >> junto al volumen. Queda instalada aunque cierres el navegador.",
   ];
   return (
-    <section aria-label="Extension Spedup para SoundCloud" className="mx-auto mt-6 hidden w-full max-w-[600px] md:block">
+    <section aria-label="Extension Spedup para SoundCloud" className={className}>
       <div className="yt-module-card !cursor-default !gap-3 !p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-2">
