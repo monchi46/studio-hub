@@ -1,0 +1,31 @@
+MonchiHub Spedup para SoundCloud — instalación
+
+Qué hace
+- Añade un botón » junto al reproductor de SoundCloud (al lado del volumen).
+- Al pulsarlo se abre el menú: slider de cantidad (0.5x–2x, incluye slowed),
+  presets 1 / 1.25 / 1.5 / 2, interruptor Activado,
+  "Todas las canciones" (si está apagado, el spedup solo vale para la canción
+  actual y se quita al cambiar de tema) y "Mantener tono original"
+  (apagado = spedup clásico, la voz sube de tono).
+- Los ajustes se guardan y se recuerdan al volver.
+
+Chrome / Edge / Brave
+1. Descomprime el zip en una carpeta que no vayas a borrar.
+2. Abre chrome://extensions (o edge://extensions).
+3. Activa "Modo de desarrollador" arriba a la derecha.
+4. "Cargar descomprimida" y elige la carpeta "extension".
+5. Entra en soundcloud.com, dale al play y pulsa el botón » del reproductor.
+
+Zen / Firefox
+1. Descomprime el zip.
+2. Abre about:debugging#/runtime/this-firefox
+3. "Cargar complemento temporal" y elige el manifest.json de la carpeta
+   "extension". (Temporal: se quita al cerrar el navegador. Para dejarla fija
+   habría que firmarla en addons.mozilla.org o usar la edición Developer con
+   xpinstall.signatures.required en false.)
+
+Nota: es una extensión no publicada en tiendas; por eso se instala así.
+
+IMPORTANTE al actualizar: en about:debugging pulsa "Recargar" en la
+extensión y DESPUÉS recarga la pestaña de SoundCloud (F5). Sin recargar
+la pestaña, el reproductor viejo sigue sin el spedup.

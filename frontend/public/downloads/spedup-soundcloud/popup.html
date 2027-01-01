@@ -1,0 +1,14 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Spedup</title>
+<style>body{margin:0;width:200px;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:10px 12px 6px;box-sizing:border-box}
+.top{display:flex;justify-content:space-between;align-items:center}.big{font-size:20px;font-weight:800}
+input[type=range]{width:100%;accent-color:#fff;height:24px;margin:2px 0 0}
+.presets{display:flex;gap:5px;margin:4px 0 6px}.presets button{flex:1;background:#1c1c1e;color:#fff;border:1px solid #2c2c2e;border-radius:999px;padding:5px 0;cursor:pointer;font:600 11px/1 inherit}
+.presets button.sel{background:#fff;color:#000}
+label.row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid #1c1c1e;font-size:12px;cursor:pointer}
+input[type=checkbox]{accent-color:#fff;width:15px;height:15px;margin:0}</style></head><body>
+<div class="top"><span class="big" id="big">1.25x</span><input type="checkbox" id="enabled" title="Activado"></div>
+<input type="range" id="rate" min="0.5" max="2" step="0.01">
+<div class="presets" id="presets"></div>
+<label class="row">Todas <input type="checkbox" id="all"></label>
+<label class="row">Tono original <input type="checkbox" id="pitch"></label>
+<script src="popup.js"></script></body></html>
