@@ -7,7 +7,7 @@ import {
   Code2,
   Disc,
   Film,
-  Headphones,
+  Gamepad2,
   Home,
   LayoutGrid,
   Lightbulb,
@@ -49,7 +49,7 @@ const NAV_ITEMS = [
   { id: "splice", to: "/splice", label: "Sonidos", shortLabel: "Sonidos", devLabel: "Splice", icon: Music2 },
   { id: "visuals", to: "/visuals", label: "Visuales", shortLabel: "Visuales", devLabel: "Visuals", icon: Film },
   { id: "editor", to: "/editor", label: "Editor", shortLabel: "Editor", devLabel: "Editor", icon: Clapperboard },
-  { id: "songpop", to: "/songpop", label: "Songless", shortLabel: "Pop", devLabel: "Pop", icon: Headphones },
+  { id: "juegos", to: "/juegos", label: "Juegos", shortLabel: "Juegos", devLabel: "Juegos", icon: Gamepad2 },
   { id: "aplicaciones", to: "/aplicaciones", label: "Aplicaciones", shortLabel: "Apps", devLabel: "Apps", icon: LayoutGrid },
 ];
 
@@ -351,6 +351,8 @@ export function ShellLayout({
               ? location.pathname === "/"
               : item.to === "/aplicaciones"
                 ? ["/aplicaciones", "/yt-to-mp3", "/rekordbox", "/monchi-sync", "/monchi-editor"].includes(location.pathname)
+                : item.to === "/juegos"
+                  ? ["/juegos", "/songpop", "/abismo"].includes(location.pathname)
                 : location.pathname === item.to ||
                   (item.to === "/beats" && location.pathname.startsWith("/beats/")) ||
                   (item.to === "/editor" && location.pathname.startsWith("/editor/"));
