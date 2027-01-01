@@ -1,0 +1,736 @@
+import { BANK, type Q } from "./bank";
+
+export type AbismoMode = "diario" | "ilimitado" | "tematico" | "contrarreloj" | "fiesta";
+
+export type RarityTierId = "plancton" | "corriente" | "profundo" | "rara" | "abismal";
+
+export interface RarityTier {
+  id: RarityTierId;
+  label: string;
+  stamp: string;
+  emoji: string;
+  color: string;
+  glow: string;
+  bg: string;
+  border: string;
+}
+
+export interface OceanZone {
+  id: string;
+  name: string;
+  subtitle: string;
+  minDepth: number;
+  maxDepth: number;
+  accent: string;
+  bgTop: string;
+  bgMid: string;
+  bgBottom: string;
+  rayOpacity: number;
+}
+
+export interface AnswerEvaluation {
+  matchedIndex: number;
+  canonicalAnswer: string;
+  rarity: number; // 0..1 (0 = más común, 1 = más rara)
+  rarityPercent: number; // 1..99 (% estimado de gente que diría esta respuesta; menor = más rara)
+  rankFromRarest: number; // 1 = la más rara del banco
+  totalAnswers: number;
+  metres: number;
+  tier: RarityTier;
+  isTopRarest: boolean;
+  commonExample: string;
+  rarestExample: string;
+}
+
+export interface RoundRecord {
+  prompt: string;
+  category: string;
+  skipped: boolean;
+  playerIndex?: number;
+  answer?: string;
+  metres: number;
+  tier?: RarityTier;
+  rarity?: number;
+  commonExample: string;
+  rarestExample: string;
+}
+
+export interface DailyDiveRecord {
+  dayKey: string;
+  depth: number;
+  records: Array<{
+    prompt: string;
+    category: string;
+    skipped: boolean;
+    answer?: string;
+    metres: number;
+    tierId?: RarityTierId;
+    commonExample: string;
+    rarestExample: string;
+  }>;
+}
+
+export interface AbismoStats {
+  bestDepth: number;
+  totalDives: number;
+  totalAnswers: number;
+  abismalCount: number;
+  bestAnswerText: string;
+  bestAnswerMetres: number;
+}
+
+export const RARITY_TIERS: Record<RarityTierId, RarityTier> = {
+  plancton: {
+    id: "plancton",
+    label: "Muy común",
+    stamp: "PLANCTON",
+    emoji: "⚪",
+    color: "#cbd5e1",
+    glow: "rgba(203, 213, 225, 0.35)",
+    bg: "rgba(148, 163, 184, 0.14)",
+    border: "rgba(203, 213, 225, 0.32)",
+  },
+  corriente: {
+    id: "corriente",
+    label: "Común",
+    stamp: "CORRIENTE",
+    emoji: "🔵",
+    color: "#38bdf8",
+    glow: "rgba(56, 189, 248, 0.45)",
+    bg: "rgba(56, 189, 248, 0.14)",
+    border: "rgba(56, 189, 248, 0.38)",
+  },
+  profundo: {
+    id: "profundo",
+    label: "Poco común",
+    stamp: "PROFUNDA",
+    emoji: "🟢",
+    color: "#2dd4bf",
+    glow: "rgba(45, 212, 191, 0.5)",
+    bg: "rgba(45, 212, 191, 0.14)",
+    border: "rgba(45, 212, 191, 0.42)",
+  },
+  rara: {
+    id: "rara",
+    label: "Muy rara",
+    stamp: "RARA",
+    emoji: "🟣",
+    color: "#c084fc",
+    glow: "rgba(192, 132, 252, 0.55)",
+    bg: "rgba(168, 85, 247, 0.18)",
+    border: "rgba(192, 132, 252, 0.48)",
+  },
+  abismal: {
+    id: "abismal",
+    label: "1 en un abismo",
+    stamp: "ABISMAL",
+    emoji: "💎",
+    color: "#22d3ee",
+    glow: "rgba(34, 211, 238, 0.72)",
+    bg: "rgba(34, 211, 238, 0.18)",
+    border: "rgba(34, 211, 238, 0.65)",
+  },
+};
+
+export const OCEAN_ZONES: OceanZone[] = [
+  {
+    id: "superficie",
+    name: "Superficie",
+    subtitle: "Zona Fótica · 0 – 499 m",
+    minDepth: 0,
+    maxDepth: 500,
+    accent: "#38bdf8",
+    bgTop: "#062537",
+    bgMid: "#041624",
+    bgBottom: "#020a12",
+    rayOpacity: 0.28,
+  },
+  {
+    id: "crepusculo",
+    name: "Crepúsculo",
+    subtitle: "Zona Mesopelágica · 500 – 1.499 m",
+    minDepth: 500,
+    maxDepth: 1500,
+    accent: "#2dd4bf",
+    bgTop: "#071d38",
+    bgMid: "#051126",
+    bgBottom: "#020714",
+    rayOpacity: 0.14,
+  },
+  {
+    id: "medianoche",
+    name: "Medianoche",
+    subtitle: "Zona Batipelágica · 1.500 – 2.999 m",
+    minDepth: 1500,
+    maxDepth: 3000,
+    accent: "#818cf8",
+    bgTop: "#0b1130",
+    bgMid: "#06091e",
+    bgBottom: "#02030c",
+    rayOpacity: 0.05,
+  },
+  {
+    id: "abisal",
+    name: "Llanura Abisal",
+    subtitle: "Zona Abisal · 3.000 – 4.999 m",
+    minDepth: 3000,
+    maxDepth: 5000,
+    accent: "#c084fc",
+    bgTop: "#13092b",
+    bgMid: "#090418",
+    bgBottom: "#030109",
+    rayOpacity: 0.02,
+  },
+  {
+    id: "hadal",
+    name: "Fosa Hadal",
+    subtitle: "El Abismo · +5.000 m",
+    minDepth: 5000,
+    maxDepth: 11000,
+    accent: "#22d3ee",
+    bgTop: "#081224",
+    bgMid: "#060314",
+    bgBottom: "#000000",
+    rayOpacity: 0,
+  },
+];
+
+export const PLAYER_COLORS = [
+  { name: "Jugador 1", color: "#38bdf8", bg: "rgba(56, 189, 248, 0.16)", border: "rgba(56, 189, 248, 0.45)" },
+  { name: "Jugador 2", color: "#c084fc", bg: "rgba(192, 132, 252, 0.16)", border: "rgba(192, 132, 252, 0.45)" },
+  { name: "Jugador 3", color: "#2dd4bf", bg: "rgba(45, 212, 191, 0.16)", border: "rgba(45, 212, 191, 0.45)" },
+  { name: "Jugador 4", color: "#fbbf24", bg: "rgba(251, 191, 36, 0.16)", border: "rgba(251, 191, 36, 0.45)" },
+];
+
+export function getTierForRarity(rarity: number): RarityTier {
+  if (rarity >= 0.92) return RARITY_TIERS.abismal;
+  if (rarity >= 0.74) return RARITY_TIERS.rara;
+  if (rarity >= 0.48) return RARITY_TIERS.profundo;
+  if (rarity >= 0.24) return RARITY_TIERS.corriente;
+  return RARITY_TIERS.plancton;
+}
+
+export function getOceanZone(depth: number): OceanZone {
+  for (let i = OCEAN_ZONES.length - 1; i >= 0; i--) {
+    if (depth >= OCEAN_ZONES[i].minDepth) return OCEAN_ZONES[i];
+  }
+  return OCEAN_ZONES[0];
+}
+
+export function formatMetres(m: number): string {
+  return Math.round(m).toLocaleString("es-ES");
+}
+
+// --- Normalización y coincidencia tolerante en español ---
+
+const SPANISH_STOPWORDS = new Set([
+  "de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas", "en", "y", "e", "o", "al",
+  "san", "santa", "santo", "pan", "mar", "rio", "monte", "pico", "pena", "torre", "isla", "islas",
+  "gran", "nuevo", "nueva", "viejo", "vieja", "real", "nacional", "internacional", "espacial",
+  "museo", "parque", "ciudad", "guerra", "teatro", "palacio", "catedral", "arte", "artes",
+  "telescopio", "estacion", "festival", "club", "futbol", "juego", "videojuego", "pelicula",
+  "salir", "hacer", "jugar", "ver", "ir", "estar", "tipo", "zona", "marciales",
+]);
+
+const ALIAS_MAP: Record<string, string[]> = {
+  "paises bajos": ["holanda", "netherlands"],
+  "reino unido": ["inglaterra", "uk", "gran bretana", "reino unido de gran bretana"],
+  "estados unidos": ["eeuu", "usa", "ee uu", "america", "united states"],
+  "estacion espacial internacional": ["iss", "eei", "estacion espacial"],
+  "telescopio espacial hubble": ["hubble", "telescopio hubble"],
+  "republica checa": ["chequia"],
+  "corea del sur": ["corea", "surcorea"],
+  "ciudad del vaticano": ["vaticano"],
+  "nueva zelanda": ["new zealand"],
+  "sudafrica": ["africa del sur"],
+  "arabia saudita": ["arabia saudi"],
+  "emiratos arabes unidos": ["emiratos arabes", "eau", "dubai"],
+  "nueva york": ["new york", "nyc"],
+  "san francisco": ["sf"],
+  "los angeles": ["la"],
+  "barcelona": ["bcn"],
+  "impr pant": ["print screen", "prt sc", "imprpant", "imp pnt"],
+  "barra espaciadora": ["espacio", "space", "spacebar"],
+  "retroceso": ["backspace", "borrar"],
+  "escape": ["esc"],
+  "suprimir": ["supr", "delete", "del"],
+  "mayusculas": ["shift", "bloq mayus", "caps lock"],
+  "tabulador": ["tab"],
+  "control": ["ctrl"],
+};
+
+export function normalizeAbismoText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’`´"]/g, " ")
+    .replace(/^(el|la|los|las|un|una|unos|unas)\s+/, "")
+    .replace(/[^a-z0-9ñ ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function singularizeWord(w: string): string {
+  if (w.length <= 3) return w;
+  if (w.endsWith("ces") && w.length > 4) return w.slice(0, -3) + "z";
+  if (w.endsWith("es") && w.length > 4 && /[rlndzjs]$/.test(w.slice(0, -2))) return w.slice(0, -2);
+  if (w.endsWith("s") && !w.endsWith("ss") && w.length > 3) return w.slice(0, -1);
+  return w;
+}
+
+function singularizePhrase(norm: string): string {
+  return norm
+    .split(" ")
+    .map(singularizeWord)
+    .join(" ");
+}
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 2) return 3;
+  const prev = new Array<number>(n + 1);
+  const curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > 2) return 3;
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+function buildVariants(answer: string): { full: string[]; tokens: string[] } {
+  const fullSet = new Set<string>();
+  const base = normalizeAbismoText(answer);
+  if (base) fullSet.add(base);
+
+  // Separar alias entre paréntesis: "Del revés (Inside Out)" -> "del reves" y "inside out"
+  const parenMatch = answer.match(/\(([^)]+)\)/);
+  if (parenMatch) {
+    const inside = normalizeAbismoText(parenMatch[1]);
+    const outside = normalizeAbismoText(answer.replace(/\([^)]*\)/g, " "));
+    if (inside) fullSet.add(inside);
+    if (outside) fullSet.add(outside);
+  }
+
+  // Añadir alias manuales si coinciden
+  for (const variant of [...fullSet]) {
+    const aliases = ALIAS_MAP[variant];
+    if (aliases) {
+      for (const al of aliases) fullSet.add(al);
+    }
+  }
+
+  // Tokens distintivos para nombres compuestos (ej. "Edison" -> "Thomas Edison", "Hubble" -> "Telescopio espacial Hubble")
+  const tokens: string[] = [];
+  for (const v of fullSet) {
+    const parts = v.split(" ").filter(Boolean);
+    if (parts.length >= 2) {
+      for (const p of parts) {
+        if (p.length >= 4 && !SPANISH_STOPWORDS.has(p)) {
+          tokens.push(p);
+        }
+      }
+      // También aceptar subfrase sin la primera palabra si era genérica (ej. "Pan de masa madre" -> "masa madre")
+      if (parts.length >= 3 && SPANISH_STOPWORDS.has(parts[0])) {
+        const rest = parts.slice(1).filter((p, idx) => !(idx === 0 && SPANISH_STOPWORDS.has(p))).join(" ");
+        if (rest.length >= 5) fullSet.add(rest);
+      }
+    }
+  }
+
+  return { full: [...fullSet], tokens };
+}
+
+export function matchAnswerIndex(rawInput: string, answers: string[]): number {
+  const normIn = normalizeAbismoText(rawInput);
+  if (!normIn || normIn.length < 2) return -1;
+  const singIn = singularizePhrase(normIn);
+
+  const variantsList = answers.map((a) => buildVariants(a));
+
+  // 1. Coincidencia exacta (incluyendo alias y paréntesis)
+  for (let i = 0; i < variantsList.length; i++) {
+    if (variantsList[i].full.includes(normIn)) return i;
+  }
+
+  // 2. Coincidencia singular/plural exacta
+  for (let i = 0; i < variantsList.length; i++) {
+    if (variantsList[i].full.some((v) => singularizePhrase(v) === singIn)) return i;
+  }
+
+  // 3. Coincidencia por token distintivo en respuestas compuestas (ej. "Edison", "Hubble", "Perdido" no si corto)
+  if (normIn.length >= 4 && !SPANISH_STOPWORDS.has(normIn)) {
+    const tokenHits: number[] = [];
+    for (let i = 0; i < variantsList.length; i++) {
+      if (
+        variantsList[i].tokens.some(
+          (tok) => tok === normIn || singularizeWord(tok) === singIn
+        )
+      ) {
+        tokenHits.push(i);
+      }
+    }
+    if (tokenHits.length === 1) return tokenHits[0];
+  }
+
+  // 4. Tolerancia leve de erratas (Levenshtein) sobre variantes completas
+  if (normIn.length >= 5) {
+    let bestIdx = -1;
+    let bestDist = 3;
+    for (let i = 0; i < variantsList.length; i++) {
+      for (const v of variantsList[i].full) {
+        const maxAllowed = v.length >= 9 ? 2 : v.length >= 5 ? 1 : 0;
+        if (maxAllowed === 0) continue;
+        const d = levenshtein(normIn, v);
+        if (d <= maxAllowed && d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+    }
+    if (bestIdx >= 0) return bestIdx;
+  }
+
+  return -1;
+}
+
+export function evaluateAbismoAnswer(rawInput: string, q: Q): AnswerEvaluation | null {
+  const idx = matchAnswerIndex(rawInput, q.answers);
+  if (idx < 0) return null;
+
+  const total = q.answers.length;
+  const rarity = total <= 1 ? 1 : idx / (total - 1);
+  // Curva cuadrática suave idéntica en espíritu a la fórmula original (10 m → 1.000 m)
+  const metres = Math.round(15 + Math.pow(rarity, 1.85) * 985);
+  const tier = getTierForRarity(rarity);
+  // % estimado de jugadores que dirían esa respuesta (común ~68%, abismal ~1%)
+  const rarityPercent = Math.max(1, Math.min(72, Math.round(Math.pow(1 - rarity, 1.65) * 70 + 1)));
+
+  return {
+    matchedIndex: idx,
+    canonicalAnswer: q.answers[idx],
+    rarity,
+    rarityPercent,
+    rankFromRarest: total - idx,
+    totalAnswers: total,
+    metres,
+    tier,
+    isTopRarest: idx === total - 1,
+    commonExample: q.answers[0],
+    rarestExample: q.answers[total - 1],
+  };
+}
+
+// --- PRNG determinista (Mulberry32) + Fisher-Yates ---
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function fisherYates<T>(items: T[], rnd: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+export function getMadridDayKey(): string {
+  try {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Madrid",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    return fmt.format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function pickQuestions(mode: AbismoMode, category: string, playerCount = 2): Q[] {
+  const pool = mode === "tematico" ? BANK.filter((q) => q.category === category) : [...BANK];
+  if (mode === "diario") {
+    const dayKey = getMadridDayKey();
+    let hash = 2166136261;
+    for (let i = 0; i < dayKey.length; i++) {
+      hash ^= dayKey.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    // Intentar variedad de categorías en el reto diario (10 preguntas)
+    const shuffled = fisherYates(pool, mulberry32(hash));
+    const picked: Q[] = [];
+    const usedCats = new Set<string>();
+    for (const q of shuffled) {
+      if (!usedCats.has(q.category)) {
+        picked.push(q);
+        usedCats.add(q.category);
+        if (picked.length >= 10) break;
+      }
+    }
+    if (picked.length < 10) {
+      for (const q of shuffled) {
+        if (!picked.includes(q)) {
+          picked.push(q);
+          if (picked.length >= 10) break;
+        }
+      }
+    }
+    return picked;
+  }
+
+  const shuffled = fisherYates(pool, Math.random);
+  if (mode === "ilimitado" || mode === "contrarreloj") return shuffled;
+  if (mode === "tematico") return shuffled;
+  // Fiesta: 4 rondas por jugador (múltiplo exacto de playerCount para que todos jueguen igual)
+  const fiestaCount = Math.min(shuffled.length, Math.max(8, playerCount * 4));
+  return shuffled.slice(0, fiestaCount);
+}
+
+// --- Persistencia local ---
+
+const BEST_KEY = "abismo-best";
+const STATS_KEY = "abismo-stats-v1";
+const DAILY_KEY = "abismo-daily-v1";
+const SOUND_KEY = "abismo-sound-v1";
+
+export function loadAbismoStats(): AbismoStats {
+  const legacyBest = Number(localStorage.getItem(BEST_KEY) || 0) || 0;
+  try {
+    const raw = localStorage.getItem(STATS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AbismoStats>;
+      return {
+        bestDepth: Math.max(legacyBest, Number(parsed.bestDepth || 0)),
+        totalDives: Number(parsed.totalDives || 0),
+        totalAnswers: Number(parsed.totalAnswers || 0),
+        abismalCount: Number(parsed.abismalCount || 0),
+        bestAnswerText: parsed.bestAnswerText || "",
+        bestAnswerMetres: Number(parsed.bestAnswerMetres || 0),
+      };
+    }
+  } catch {
+    /* ignore */
+  }
+  return {
+    bestDepth: legacyBest,
+    totalDives: 0,
+    totalAnswers: 0,
+    abismalCount: 0,
+    bestAnswerText: "",
+    bestAnswerMetres: 0,
+  };
+}
+
+export function saveAbismoStats(next: AbismoStats): void {
+  try {
+    localStorage.setItem(BEST_KEY, String(next.bestDepth));
+    localStorage.setItem(STATS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadTodayDailyDive(): DailyDiveRecord | null {
+  const dayKey = getMadridDayKey();
+  try {
+    const raw = localStorage.getItem(DAILY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DailyDiveRecord;
+    if (parsed && parsed.dayKey === dayKey) return parsed;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function saveTodayDailyDive(depth: number, records: RoundRecord[]): DailyDiveRecord {
+  const entry: DailyDiveRecord = {
+    dayKey: getMadridDayKey(),
+    depth,
+    records: records.map((r) => ({
+      prompt: r.prompt,
+      category: r.category,
+      skipped: r.skipped,
+      answer: r.answer,
+      metres: r.metres,
+      tierId: r.tier?.id,
+      commonExample: r.commonExample,
+      rarestExample: r.rarestExample,
+    })),
+  };
+  try {
+    localStorage.setItem(DAILY_KEY, JSON.stringify(entry));
+  } catch {
+    /* ignore */
+  }
+  return entry;
+}
+
+export function loadSoundEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(SOUND_KEY);
+    return raw === null ? true : raw === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function saveSoundEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(SOUND_KEY, enabled ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function buildAbismoShareText(
+  modeLabel: string,
+  depth: number,
+  records: RoundRecord[],
+  dayKey?: string
+): string {
+  const zone = getOceanZone(depth);
+  const strip = records
+    .map((r) => (r.skipped ? "⬛" : r.tier?.emoji ?? "🔵"))
+    .join("");
+  const title = dayKey ? `🌊 Abismo Diario · ${dayKey}` : `🌊 Abismo · ${modeLabel}`;
+  const bestHit = records.reduce<RoundRecord | null>(
+    (acc, r) => (!r.skipped && (!acc || r.metres > acc.metres) ? r : acc),
+    null
+  );
+  const bestLine = bestHit?.answer ? `\n💎 Mejor jugada: «${bestHit.answer}» (+${formatMetres(bestHit.metres)} m)` : "";
+  return `${title}\n⬇️ ${formatMetres(depth)} m (${zone.name})\n${strip}${bestLine}\nmonchihub`;
+}
+
+// --- Efectos de sonido sintetizados (Web Audio API, sin archivos externos) ---
+
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioCtx(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  if (!sharedAudioCtx) {
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    try {
+      sharedAudioCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  if (sharedAudioCtx.state === "suspended") {
+    void sharedAudioCtx.resume().catch(() => undefined);
+  }
+  return sharedAudioCtx;
+}
+
+export const abismoSfx = {
+  /** Tick agudo ascendente mientras la barra de rareza avanza (suspense tipo Krillion / OneInAMoon) */
+  tick(progress01: number, enabled: boolean) {
+    if (!enabled) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      const freq = 260 + Math.pow(Math.max(0, Math.min(1, progress01)), 1.4) * 580;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.045);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.055, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.06);
+    } catch {
+      /* ignore */
+    }
+  },
+
+  /** Impacto al aterrizar el sello de rareza */
+  impact(tierId: RarityTierId, enabled: boolean) {
+    if (!enabled) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const chords: Record<RarityTierId, number[]> = {
+        plancton: [220, 261.6],
+        corriente: [293.7, 369.9],
+        profundo: [329.6, 440, 523.3],
+        rara: [392, 493.9, 587.3, 784],
+        abismal: [440, 554.4, 659.3, 880, 1108.7],
+      };
+      const notes = chords[tierId];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = tierId === "abismal" || tierId === "rara" ? "triangle" : "sine";
+        const t0 = now + idx * 0.045;
+        const dur = tierId === "abismal" ? 0.52 : 0.34;
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(tierId === "abismal" ? 0.09 : 0.07, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + dur + 0.02);
+      });
+    } catch {
+      /* ignore */
+    }
+  },
+
+  /** Rechazo suave cuando la respuesta no está en el banco */
+  reject(enabled: boolean) {
+    if (!enabled) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      [175, 138].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        const t0 = now + idx * 0.085;
+        osc.frequency.setValueAtTime(freq, t0);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.82, t0 + 0.08);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(0.07, t0 + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.09);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.1);
+      });
+    } catch {
+      /* ignore */
+    }
+  },
+};
