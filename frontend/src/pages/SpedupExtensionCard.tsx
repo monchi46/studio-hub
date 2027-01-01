@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, FastForward } from "lucide-react";
 import { Button } from "../core/ui";
 
@@ -52,11 +52,46 @@ async function download(kind: "chrome"|"firefox") {
   a.click(); setTimeout(()=>URL.revokeObjectURL(url), 4000);
 }
 
+type BrowserKind = "chrome"|"edge"|"brave"|"firefox"|"zen"|"other";
+function detectBrowser(): BrowserKind {
+  const ua = navigator.userAgent;
+  if (/Zen\//i.test(ua)) return "zen";
+  if (/Firefox\//i.test(ua)) return "firefox";
+  if (/Edg\//i.test(ua)) return "edge";
+  if (/Chrome\//i.test(ua)) return "chrome";
+  return "other";
+}
+const LABEL: Record<BrowserKind,string> = {chrome:"Chrome",edge:"Edge",brave:"Brave",firefox:"Firefox",zen:"Zen",other:"tu navegador"};
+
 export function SpedupExtensionCard() {
   const [busy,setBusy]=useState<string|null>(null);
-  const go = async (kind:"chrome"|"firefox") => { setBusy(kind); try{await download(kind);}catch{alert("No se pudo descargar, recarga la pagina");} setBusy(null); };
+  const [browser,setBrowser]=useState<BrowserKind>("other");
+  const [guide,setGuide]=useState(false);
+  const [copied,setCopied]=useState(false);
+  useEffect(()=>{ setBrowser(detectBrowser());
+    const nav:any=navigator;
+    if (nav.brave?.isBrave) nav.brave.isBrave().then((v:boolean)=>{ if(v) setBrowser("brave"); }).catch(()=>{});
+  },[]);
+  const isFirefox = browser==="firefox"||browser==="zen";
+  const kind = isFirefox ? "firefox" : "chrome";
+  const address = isFirefox ? "about:debugging" : browser==="edge" ? "edge://extensions" : browser==="brave" ? "brave://extensions" : "chrome://extensions";
+  const go = async (k:"chrome"|"firefox") => { setBusy(k); try{await download(k); setGuide(true);}catch{alert("No se pudo descargar, recarga la pagina");} setBusy(null); };
+  const copyAddress = async () => { try{ await navigator.clipboard.writeText(address); setCopied(true); setTimeout(()=>setCopied(false),2000);}catch{} };
+  const steps = isFirefox ? [
+    "Descomprime el zip que se acaba de descargar.",
+    `Abre una pestana nueva, pega ${address} y pulsa Enter.`,
+    "Pulsa Este Firefox y despues Cargar complemento temporal.",
+    "Elige manifest.json dentro de la carpeta descomprimida.",
+    "Abre SoundCloud, recarga con F5 y busca el boton >> junto al volumen. Al cerrar el navegador habra que cargarla otra vez, hasta que este firmada en Mozilla.",
+  ] : [
+    "Descomprime el zip que se acaba de descargar.",
+    `Abre una pestana nueva, pega ${address} y pulsa Enter.`,
+    "Activa Modo de desarrollador, arriba a la derecha.",
+    "Pulsa Cargar descomprimida y elige la carpeta descomprimida, la que contiene manifest.json.",
+    "Abre SoundCloud, recarga con F5 y busca el boton >> junto al volumen. Queda instalada aunque cierres el navegador.",
+  ];
   return (
-    <section aria-label="Extension Spedup para SoundCloud" className="mx-auto mt-6 w-full max-w-[600px]">
+    <section aria-label="Extension Spedup para SoundCloud" className="mx-auto mt-6 hidden w-full max-w-[600px] md:block">
       <div className="yt-module-card !cursor-default !gap-3 !p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-2">
@@ -66,23 +101,38 @@ export function SpedupExtensionCard() {
             <p className="text-[13.5px] leading-[1.45] text-[var(--label-2)]">
               Boton junto al reproductor de SoundCloud para poner las canciones en spedup: cantidad a elegir, una cancion o todas. Extension v1.2.
             </p>
+            <p className="text-[12.5px] text-[var(--label-2)]">Estas en <b className="text-[var(--text)]">{LABEL[browser]}</b>, te descargo la version correcta.</p>
           </div>
           <span className="rounded-full bg-[#ffffff] px-2.5 py-0.5 text-[11px] font-semibold text-[#000000]">Extension</span>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button type="button" variant="primary" size="md" disabled={!!busy} onClick={()=>go("chrome")} rightIcon={<Download className="h-4 w-4" />} className="w-full sm:w-auto">
-            {busy==="chrome"?"Descargando...":"Chrome / Edge"}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Button type="button" variant="primary" size="md" disabled={!!busy} onClick={()=>go(kind)} rightIcon={<Download className="h-4 w-4" />} className="w-full sm:w-auto">
+            {busy?"Descargando...":`Anadir a ${LABEL[browser]}`}
           </Button>
-          <Button type="button" variant="primary" size="md" disabled={!!busy} onClick={()=>go("firefox")} rightIcon={<Download className="h-4 w-4" />} className="w-full sm:w-auto">
-            {busy==="firefox"?"Descargando...":"Firefox / Zen"}
-          </Button>
+          <button type="button" onClick={()=>setGuide(g=>!g)} className="text-[13px] font-semibold text-[var(--label-2)] underline underline-offset-4">
+            {guide?"Ocultar guia":"Ver como se instala"}
+          </button>
+          <button type="button" onClick={()=>go(isFirefox?"chrome":"firefox")} className="text-[12.5px] text-[var(--label-2)] underline underline-offset-4">
+            {isFirefox?"Descargar para Chrome / Edge":"Descargar para Firefox / Zen"}
+          </button>
         </div>
-        <details className="text-[13px] leading-[1.5] text-[var(--label-2)]">
-          <summary className="cursor-pointer font-semibold text-[var(--text)]">Como se instala</summary>
-          <p className="mt-2"><b>Chrome/Edge:</b> descomprime el zip, abre <code>chrome://extensions</code>, activa Modo de desarrollador y pulsa Cargar descomprimida eligiendo la carpeta.</p>
-          <p className="mt-1"><b>Firefox/Zen:</b> abre <code>about:debugging</code>, Este Firefox, Cargar complemento temporal y elige <code>manifest.json</code>. Al cerrar el navegador hay que cargarla otra vez.</p>
-          <p className="mt-1">La instalacion de un clic llegara cuando este publicada en Chrome Web Store y firmada en Mozilla (AMO); hasta entonces los navegadores exigen este paso.</p>
-        </details>
+        {guide && (
+          <div className="rounded-2xl bg-[var(--surface-2,#262629)] p-4">
+            <strong className="text-[14px] text-[var(--text)]">Instalar en {LABEL[browser]}, paso a paso</strong>
+            <ol className="mt-3 space-y-2.5">
+              {steps.map((step,i)=>(
+                <li key={i} className="flex gap-3 text-[13px] leading-[1.45] text-[var(--label-2)]">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-black">{i+1}</span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+            <button type="button" onClick={copyAddress} className="mt-3 rounded-full border border-white/25 px-3 py-1.5 text-[12.5px] font-semibold text-[var(--text)]">
+              {copied?"Copiado":`Copiar ${address}`}
+            </button>
+            <p className="mt-3 text-[12px] leading-[1.45] text-[var(--label-2)]">La instalacion de un clic llegara cuando este en la tienda de Chrome y firmada en Mozilla; hasta entonces el navegador pide este paso.</p>
+          </div>
+        )}
       </div>
     </section>
   );
