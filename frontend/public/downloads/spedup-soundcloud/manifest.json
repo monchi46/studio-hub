@@ -1,0 +1,70 @@
+{
+  "action": {
+    "default_icon": {
+      "128": "icons/icon128.png",
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    },
+    "default_popup": "popup.html",
+    "default_title": "MonchiHub Spedup"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "spedup@monchihub",
+      "strict_min_version": "128.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://soundcloud.com/*",
+        "https://*.soundcloud.com/*"
+      ],
+      "js": [
+        "page-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://soundcloud.com/*",
+        "https://*.soundcloud.com/*"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "description": "Botón spedup junto al reproductor de SoundCloud: cantidad a elegir, para una canción o para todas.",
+  "host_permissions": [
+    "https://soundcloud.com/*",
+    "https://*.soundcloud.com/*"
+  ],
+  "icons": {
+    "128": "icons/icon128.png",
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png"
+  },
+  "manifest_version": 3,
+  "name": "MonchiHub Spedup para SoundCloud",
+  "permissions": [
+    "storage"
+  ],
+  "version": "1.2.0",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "page-main.js"
+      ],
+      "matches": [
+        "https://soundcloud.com/*",
+        "https://*.soundcloud.com/*"
+      ]
+    }
+  ]
+}

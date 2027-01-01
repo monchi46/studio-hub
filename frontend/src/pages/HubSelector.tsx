@@ -16,6 +16,7 @@ import { useDevView } from "../core/DevViewContext";
 import { useIsMobile } from "../core/useIsMobile";
 import { Button, CatMascot, type MascotVariant } from "../core/ui";
 import type { User } from "../lib/types";
+import { SpedupExtensionCard } from "./SpedupExtensionCard";
 
 interface HubSelectorProps {
   isAdmin?: boolean;
@@ -537,6 +538,7 @@ export function HubSelector({
           ← → cambiar botón · Enter abrir
         </p>
       </section>
+      <SpedupExtensionCard />
     </main>
   );
 }
