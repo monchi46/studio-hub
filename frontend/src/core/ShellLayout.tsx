@@ -6,11 +6,10 @@ import {
   Clapperboard,
   Code2,
   Disc,
-  Download,
   Film,
-  FolderSync,
   Headphones,
   Home,
+  LayoutGrid,
   Lightbulb,
   LogIn,
   LogOut,
@@ -51,8 +50,7 @@ const NAV_ITEMS = [
   { id: "visuals", to: "/visuals", label: "Visuales", shortLabel: "Visuales", devLabel: "Visuals", icon: Film },
   { id: "editor", to: "/editor", label: "Editor", shortLabel: "Editor", devLabel: "Editor", icon: Clapperboard },
   { id: "songpop", to: "/songpop", label: "Songless", shortLabel: "Pop", devLabel: "Pop", icon: Headphones },
-  { id: "rekordbox", to: "/yt-to-mp3", label: "YT to MP3", shortLabel: "MP3", devLabel: "YT·MP3", icon: Download },
-  { id: "monchisync", to: "/monchi-sync", label: "MonchiSync", shortLabel: "Sync", devLabel: "FL·Sync", icon: FolderSync },
+  { id: "aplicaciones", to: "/aplicaciones", label: "Aplicaciones", shortLabel: "Apps", devLabel: "Apps", icon: LayoutGrid },
 ];
 
 export function ShellLayout({
@@ -97,12 +95,7 @@ export function ShellLayout({
   const contentNeedsSafeTop = isMobile && !isHubHome && !contentOwnsSafeTop;
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  // En móvil YT to MP3 y MonchiSync no aparecen en la barra: son apps de escritorio.
-  const visibleLinks = NAV_ITEMS.filter(
-    (item) =>
-      (showAllInUi || !hiddenSet.has(item.id)) &&
-      (!isMobile || (item.id !== "rekordbox" && item.id !== "monchisync"))
-  );
+  const visibleLinks = NAV_ITEMS.filter((item) => showAllInUi || !hiddenSet.has(item.id));
 
   // Tab pill glide: la píldora activa de la barra inferior viaja a la
   // pestaña nueva; el borde delantero llega primero y el trasero alcanza
@@ -356,8 +349,8 @@ export function ShellLayout({
           const isActive =
             item.to === "/"
               ? location.pathname === "/"
-              : item.to === "/yt-to-mp3"
-                ? location.pathname === "/yt-to-mp3" || location.pathname === "/rekordbox"
+              : item.to === "/aplicaciones"
+                ? ["/aplicaciones", "/yt-to-mp3", "/rekordbox", "/monchi-sync", "/monchi-editor"].includes(location.pathname)
                 : location.pathname === item.to ||
                   (item.to === "/beats" && location.pathname.startsWith("/beats/")) ||
                   (item.to === "/editor" && location.pathname.startsWith("/editor/"));

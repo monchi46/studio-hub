@@ -5,9 +5,8 @@ import {
   Camera,
   Clapperboard,
   Disc,
-  Download,
   Film,
-  FolderSync,
+  LayoutGrid,
   Headphones,
   Music2,
   Radar,
@@ -16,7 +15,6 @@ import { useDevView } from "../core/DevViewContext";
 import { useIsMobile } from "../core/useIsMobile";
 import { Button, CatMascot, type MascotVariant } from "../core/ui";
 import type { User } from "../lib/types";
-import { SpedupExtensionCard } from "./SpedupExtensionCard";
 
 interface HubSelectorProps {
   isAdmin?: boolean;
@@ -223,48 +221,21 @@ const LAUNCHER_MODULES: LauncherModule[] = [
     ],
   },
   {
-    id: "rekordbox",
-    title: "YT to MP3",
-    shortTitle: "YT to MP3",
-    devTitle: "YT to MP3 (Escritorio)",
-    badge: "Windows",
+    id: "aplicaciones",
+    title: "Aplicaciones",
+    shortTitle: "Aplicaciones",
+    devTitle: "Aplicaciones",
+    badge: "Windows · Navegador",
     badgeTone: "ok",
     description:
-      "App de escritorio para Spotify, SoundCloud y YouTube en 320 real + análisis RGB y exportación a USB Pioneer.",
+      "MonchiSync, Monchi Editor, YT to MP3 y la extensión Spedup para SoundCloud, todo junto.",
     devDescription:
-      "Instalador Wizard .exe con yt-dlp, FFmpeg, Deno, modo 320 real y puente RBXport.",
-    to: "/yt-to-mp3",
-    icon: Download,
-    mascot: "vueltas",
-    vizType: "bars",
-    vizCap: "20 kHz · FLAC / 320 · USB",
-    bars: [
-      { h0: "58%", h1: "86%" },
-      { h0: "64%", h1: "92%" },
-      { h0: "70%", h1: "96%", hi: true },
-      { h0: "62%", h1: "90%" },
-      { h0: "68%", h1: "95%", hi: true },
-      { h0: "60%", h1: "88%" },
-      { h0: "66%", h1: "92%", hi: true },
-      { h0: "56%", h1: "84%" },
-    ],
-  },
-  {
-    id: "monchisync",
-    title: "MonchiSync",
-    shortTitle: "MonchiSync",
-    devTitle: "MonchiSync (FL Studio)",
-    badge: "Windows · FL",
-    badgeTone: "ok",
-    description:
-      "Vigilante en la bandeja de Windows: exporta un beat en FL Studio y súbelo a Mis Beats al instante.",
-    devDescription:
-      "Watchdog recursivo, pre-despertar de Render, agrupación WAV+MP3 y subida v1/v2 en un clic.",
-    to: "/monchi-sync",
-    icon: FolderSync,
+      "Instaladores Windows desde GitHub Releases y extensión Spedup con detección de navegador.",
+    to: "/aplicaciones",
+    icon: LayoutGrid,
     mascot: "feliz_caotico",
     vizType: "bars",
-    vizCap: "FL Studio → Mis Beats",
+    vizCap: "MonchiSync · Editor · MP3 · Spedup",
     bars: [
       { h0: "42%", h1: "78%" },
       { h0: "72%", h1: "98%", hi: true },
@@ -301,12 +272,7 @@ export function HubSelector({
 
   const showAllInUi = isAdmin && isDevView;
   const hiddenSet = new Set(hiddenApps);
-  // En móvil YT to MP3 y MonchiSync no aparecen: son apps de escritorio (Windows).
-  const items = LAUNCHER_MODULES.filter(
-    (m) =>
-      (showAllInUi || !hiddenSet.has(m.id)) &&
-      (!isMobile || (m.id !== "rekordbox" && m.id !== "monchisync"))
-  );
+  const items = LAUNCHER_MODULES.filter((m) => showAllInUi || !hiddenSet.has(m.id));
 
   const [selected, setSelected] = useState(0);
   const [now, setNow] = useState(() => new Date());
@@ -538,7 +504,6 @@ export function HubSelector({
           ← → cambiar botón · Enter abrir
         </p>
       </section>
-      <SpedupExtensionCard />
     </main>
   );
 }
