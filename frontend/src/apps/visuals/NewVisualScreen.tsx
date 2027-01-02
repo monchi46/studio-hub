@@ -89,6 +89,8 @@ export interface NewVisualScreenProps {
 
   // Beat selector
   beatProjects: BeatProject[];
+  hasSession: boolean;
+  onRequestLogin: () => void;
   selectedProjectId: string;
   onSelectProjectId: (id: string) => void;
   projectTracks: BeatTrack[];
@@ -298,6 +300,8 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
     onTrimPointerUp,
     waveContainerRef,
     beatProjects,
+    hasSession,
+    onRequestLogin,
     selectedProjectId,
     onSelectProjectId,
     projectTracks,
@@ -888,6 +892,16 @@ export default function NewVisualScreen(props: NewVisualScreenProps) {
             </div>
 
             <div className="space-y-3">
+              {!hasSession && (
+                <button
+                  type="button"
+                  onClick={onRequestLogin}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white px-4 text-sm font-semibold text-black active:bg-white/85"
+                >
+                  <Disc3 className="h-4 w-4" />
+                  Inicia sesión para usar tus Beats
+                </button>
+              )}
               {beatProjects.length > 0 && (
                 <div className="space-y-2 rounded-2xl border border-white/10 bg-black/40 p-3">
                   <div className="flex items-center justify-between">

@@ -28,6 +28,7 @@ import {
   fetchBeatProjects,
   fetchCurrentUser,
   getBeatVersionDownloadUrl,
+  getToken,
 } from "../../lib/api";
 import type { BeatProject, BeatTrack } from "../../lib/types";
 import {
@@ -219,6 +220,7 @@ export default function VisualsApp() {
   }, []);
 
   const [beatProjects, setBeatProjects] = useState<BeatProject[]>([]);
+  const [hasSession, setHasSession] = useState<boolean>(() => Boolean(getToken()));
   const [presetCollaborators, setPresetCollaborators] = useState<string[]>([]);
   const [presetBpm, setPresetBpm] = useState<number | null>(null);
   const [presetKey, setPresetKey] = useState<string | null>(null);
@@ -593,13 +595,15 @@ export default function VisualsApp() {
     [handleAudioSelect, loadRemoteCover]
   );
 
-  useEffect(() => {
-    let active = true;
-    const glyph = getInstagramGlyphImg();
-    if (!glyph.complete) glyph.onload = () => drawFrameRef.current(0);
+  const loadSessionData = useCallback(() => {
+    if (!getToken()) {
+      setHasSession(false);
+      setBeatProjects([]);
+      return;
+    }
+    setHasSession(true);
     void fetchCurrentUser()
       .then((user) => {
-        if (!active) return;
         const author = normalizeInstagramHandle(user.instagram_handle);
         if (!author) return;
         setAuthorInstagram(author);
@@ -610,26 +614,33 @@ export default function VisualsApp() {
       .catch(() => {
         /* sin sesión/perfil */
       });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
     void fetchBeatProjects()
       .then((res) => {
-        if (!active) return;
         setBeatProjects(res.items);
         if (res.items.length > 0) {
           setSelectedProjectId((prev) => prev || res.items[0].id);
         }
       })
       .catch(() => undefined);
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    const glyph = getInstagramGlyphImg();
+    if (!glyph.complete) glyph.onload = () => drawFrameRef.current(0);
+    loadSessionData();
+    const onAuthSuccess = () => loadSessionData();
+    const onUnauthorized = () => {
+      setHasSession(false);
+      setBeatProjects([]);
+      setProjectTracks([]);
+    };
+    window.addEventListener("studiohub:auth-success", onAuthSuccess);
+    window.addEventListener("studiohub:unauthorized", onUnauthorized);
+    return () => {
+      window.removeEventListener("studiohub:auth-success", onAuthSuccess);
+      window.removeEventListener("studiohub:unauthorized", onUnauthorized);
+    };
+  }, [loadSessionData]);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -1590,6 +1601,8 @@ export default function VisualsApp() {
             }}
             waveContainerRef={mobileWaveRef}
             beatProjects={beatProjects}
+            hasSession={hasSession}
+            onRequestLogin={() => window.dispatchEvent(new CustomEvent("studiohub:auth-required"))}
             selectedProjectId={selectedProjectId}
             onSelectProjectId={setSelectedProjectId}
             projectTracks={projectTracks}
@@ -1858,6 +1871,16 @@ export default function VisualsApp() {
                   </div>
                 )}
 
+                {!hasSession && (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("studiohub:auth-required"))}
+                    className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 px-3 text-[12px] font-semibold text-[var(--text-primary)]"
+                  >
+                    <Disc3 className="h-4 w-4" />
+                    Inicia sesión para elegir un beat de Beats
+                  </button>
+                )}
                 {beatProjects.length > 0 && (
                   <div className="mt-3 rounded-[16px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">

@@ -38,6 +38,7 @@ interface ShellLayoutProps {
   hiddenApps?: string[];
   onOpenAuth: () => void;
   onLogout: () => void;
+  authChecking?: boolean;
   children: ReactNode;
   hubMode?: boolean;
 }
@@ -60,6 +61,7 @@ export function ShellLayout({
   hiddenApps = [],
   onOpenAuth,
   onLogout,
+  authChecking = false,
   children,
 }: ShellLayoutProps) {
   const location = useLocation();
@@ -270,7 +272,9 @@ export function ShellLayout({
             </Link>
           )}
 
-          {user ? (
+          {authChecking && !user ? (
+            <span className="yt-pill-btn" aria-label="Verificando sesión">Sesión…</span>
+          ) : user ? (
             <>
               <Link
                 to="/profile"
