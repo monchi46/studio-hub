@@ -34,6 +34,9 @@ const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const ApplicationsPage = lazy(() => import("./pages/ApplicationsPage"));
 const GamesPage = lazy(() => import("./pages/GamesPage"));
 const AbismoPage = lazy(() => import("./apps/abismo/AbismoPage"));
+const HigherLowerPage = lazy(() => import("./apps/games/HigherLowerPage"));
+const FeatChainPage = lazy(() => import("./apps/games/FeatChainPage"));
+const CoverGuessPage = lazy(() => import("./apps/games/CoverGuessPage"));
 
 const DEMO_USER_STORAGE_KEY = "studio_hub_demo_user";
 
@@ -154,7 +157,14 @@ function getAppSection(pathname: string): string {
   if (pathname.startsWith("/editor")) return "editor";
   if (pathname.startsWith("/songpop")) return "songpop";
   if (pathname.startsWith("/aplicaciones")) return "aplicaciones";
-  if (pathname.startsWith("/juegos") || pathname.startsWith("/abismo")) return "juegos";
+  if (
+    pathname.startsWith("/juegos") ||
+    pathname.startsWith("/abismo") ||
+    pathname.startsWith("/higher-lower") ||
+    pathname.startsWith("/cadena-feats") ||
+    pathname.startsWith("/adivina-portada")
+  )
+    return "juegos";
   if (pathname.startsWith("/rekordbox") || pathname.startsWith("/yt-to-mp3")) return "rekordbox";
   if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/s/")) return "share";
@@ -619,6 +629,9 @@ export function App() {
           <Route path="/digicam" element={renderPublic(<DigicamPage />, "digicam")} />
           <Route path="/songpop" element={renderPublic(<SongPopPage />, "songpop")} />
           <Route path="/abismo" element={renderPublic(<AbismoPage />, "abismo")} />
+          <Route path="/higher-lower" element={renderPublic(<HigherLowerPage />, "higher-lower")} />
+          <Route path="/cadena-feats" element={renderPublic(<FeatChainPage />, "cadena-feats")} />
+          <Route path="/adivina-portada" element={renderPublic(<CoverGuessPage />, "adivina-portada")} />
           <Route path="/juegos" element={renderPublic(<GamesPage hiddenApps={hiddenApps} />)} />
           <Route path="/monchi-editor" element={renderPublic(<MonchiEditorDownloadPage />, "editor")} />
           <Route

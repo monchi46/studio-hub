@@ -24,6 +24,7 @@ export interface SongPopTrack {
   cover_url: string;
   preview_url: string;
   external_url: string;
+  rank?: number;
   source: "deezer" | "spotify";
 }
 

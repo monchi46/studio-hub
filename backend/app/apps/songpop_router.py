@@ -779,7 +779,7 @@ def _dedupe_tracks(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _strip_internal_fields(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{k: v for k, v in t.items() if k not in ("album_id", "rank")} for t in tracks]
+    return [{k: v for k, v in t.items() if k != "album_id"} for t in tracks]
 
 
 def _build_suggestions(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:

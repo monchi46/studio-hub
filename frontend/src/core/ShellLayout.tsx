@@ -356,7 +356,7 @@ export function ShellLayout({
               : item.to === "/aplicaciones"
                 ? ["/aplicaciones", "/yt-to-mp3", "/rekordbox", "/monchi-sync", "/monchi-editor"].includes(location.pathname)
                 : item.to === "/juegos"
-                  ? ["/juegos", "/songpop", "/abismo"].includes(location.pathname)
+                  ? ["/juegos", "/songpop", "/abismo", "/higher-lower", "/cadena-feats", "/adivina-portada"].includes(location.pathname)
                 : location.pathname === item.to ||
                   (item.to === "/beats" && location.pathname.startsWith("/beats/")) ||
                   (item.to === "/editor" && location.pathname.startsWith("/editor/"));
