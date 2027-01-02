@@ -284,11 +284,82 @@ const ALIAS_MAP: Record<string, string[]> = {
   "mayusculas": ["shift", "bloq mayus", "caps lock"],
   "tabulador": ["tab"],
   "control": ["ctrl"],
+
+  // Consolas: nombre completo, abreviatura y apodos
+  "nes": ["nintendo entertainment system", "nintendo electronic system", "nintendo nes", "la nes"],
+  "nintendo entertainment system": ["nes", "nintendo electronic system"],
+  "super nintendo": ["snes", "super nintendo entertainment system", "super famicom"],
+  "snes": ["super nintendo", "super nintendo entertainment system"],
+  "nintendo 64": ["n64", "nintendo sesenta y cuatro"],
+  "gamecube": ["nintendo gamecube", "ngc", "gc"],
+  "wii": ["nintendo wii"], "wii u": ["nintendo wii u"],
+  "nintendo switch": ["switch", "la switch"], "nintendo switch 2": ["switch 2"],
+  "game boy": ["gameboy", "gb"], "game boy color": ["gbc", "gameboy color"],
+  "game boy advance": ["gba", "gameboy advance"], "nintendo ds": ["nds", "ds"],
+  "nintendo 3ds": ["3ds"], "playstation": ["ps1", "psx", "play station", "playstation 1", "playstation one"],
+  "playstation 2": ["ps2", "play station 2"], "playstation 3": ["ps3"], "playstation 4": ["ps4"],
+  "playstation 5": ["ps5"], "psp": ["playstation portable"], "playstation vita": ["ps vita", "psvita", "vita"],
+  "xbox": ["xbox original"], "xbox 360": ["x360"], "xbox one": ["xone"],
+  "xbox series x": ["series x", "xsx"], "xbox series s": ["series s", "xss"],
+  "sega mega drive": ["mega drive", "sega genesis", "genesis"], "sega master system": ["master system"],
+  "sega saturn": ["saturn"], "dreamcast": ["sega dreamcast"], "atari 2600": ["atari vcs"],
+  "pc engine": ["turbografx 16", "turbografx"], "neo geo": ["neogeo"],
+  // Siglas y nombres completos generales
+  "mma": ["artes marciales mixtas", "mixed martial arts"], "artes marciales mixtas": ["mma"],
+  "rpg": ["rol", "juego de rol", "role playing game"], "rol": ["rpg", "juego de rol"],
+  "fps": ["shooter en primera persona", "first person shooter", "disparos en primera persona"],
+  "moba": ["multiplayer online battle arena"], "battle royale": ["br"],
+  "cpu": ["procesador", "unidad central de procesamiento", "central processing unit"],
+  "gpu": ["tarjeta grafica", "unidad de procesamiento grafico", "graphics processing unit"],
+  "ram": ["memoria ram", "memoria de acceso aleatorio", "random access memory"],
+  "memoria ram": ["ram"], "ssd": ["disco ssd", "unidad de estado solido", "solid state drive"],
+  "disco ssd": ["ssd"], "hdd": ["disco duro", "hard disk drive"], "usb": ["universal serial bus"],
+  "hdmi": ["high definition multimedia interface"], "gps": ["sistema de posicionamiento global", "global positioning system"],
+  "pdf": ["portable document format", "formato de documento portatil"],
+  "jpg": ["jpeg", "joint photographic experts group"], "jpeg": ["jpg"],
+  "png": ["portable network graphics"], "gif": ["graphics interchange format"],
+  "svg": ["scalable vector graphics"], "mp3": ["mpeg audio layer 3"], "mp4": ["mpeg 4"],
+  "docx": ["documento de word", "word"], "xlsx": ["hoja de calculo de excel", "excel"],
+  "pptx": ["presentacion de powerpoint", "powerpoint"], "html": ["hypertext markup language"],
+  "css": ["hojas de estilo en cascada", "cascading style sheets"], "sql": ["structured query language"],
+  "php": ["hypertext preprocessor"], "javascript": ["js"], "typescript": ["ts"],
+  "c mas mas": ["c++", "cpp"], "c almohadilla": ["c#", "csharp", "c sharp"],
+  "mnac": ["museo nacional de arte de cataluna", "museu nacional dart de catalunya"],
+  "fib": ["festival internacional de benicassim"], "bbk live": ["bilbao bbk live"],
+  "fc barcelona": ["barcelona", "barca", "futbol club barcelona"],
+  "real madrid": ["madrid", "real madrid club de futbol"],
+  "atletico de madrid": ["atleti", "atletico", "club atletico de madrid"],
+  "sevilla fc": ["sevilla", "sevilla futbol club"], "valencia cf": ["valencia", "valencia club de futbol"],
+  "rc celta": ["celta", "celta de vigo", "real club celta de vigo"],
+  "ca osasuna": ["osasuna", "club atletico osasuna"], "rcd mallorca": ["mallorca", "real club deportivo mallorca"],
+  "rcd espanyol": ["espanyol", "real club deportivo espanyol"], "cd leganes": ["leganes", "club deportivo leganes"],
+  "ud las palmas": ["las palmas", "union deportiva las palmas"],
+  "wall e": ["walle", "wall-e"], "del reves": ["inside out", "intensamente"],
+  "indomable": ["brave"], "coda": ["coda senales del corazon"],
+  "onu": ["organizacion de las naciones unidas", "naciones unidas", "united nations"],
+  "ue": ["union europea", "european union"], "union europea": ["ue"],
+  "oms": ["organizacion mundial de la salud"], "otan": ["organizacion del tratado del atlantico norte", "nato"],
+  "adn": ["acido desoxirribonucleico", "dna"], "arn": ["acido ribonucleico", "rna"],
+  "wifi": ["wi fi", "wireless fidelity"], "ia": ["inteligencia artificial", "ai"],
+  "inteligencia artificial": ["ia", "ai"],
+};
+
+const ROMAN_NUMBERS: Record<string, string> = {
+  i: "1", ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9", x: "10",
+  xi: "11", xii: "12", xiii: "13", xiv: "14", xv: "15", xvi: "16", xvii: "17", xviii: "18", xix: "19", xx: "20",
+};
+const NUMBER_WORDS: Record<string, string> = {
+  uno: "1", una: "1", dos: "2", tres: "3", cuatro: "4", cinco: "5", seis: "6", siete: "7", ocho: "8", nueve: "9", diez: "10",
+  once: "11", doce: "12", trece: "13", catorce: "14", quince: "15", dieciseis: "16", diecisiete: "17", dieciocho: "18", diecinueve: "19", veinte: "20",
 };
 
 export function normalizeAbismoText(raw: string): string {
-  return raw
+  const cleaned = raw
     .toLowerCase()
+    .replace(/c\+\+/g, " c mas mas ")
+    .replace(/c#/g, " c almohadilla ")
+    .replace(/f#/g, " f almohadilla ")
+    .replace(/\.([a-z0-9]{2,5})\b/g, " $1")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/['’`´"]/g, " ")
@@ -296,6 +367,11 @@ export function normalizeAbismoText(raw: string): string {
     .replace(/[^a-z0-9ñ ]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  // Felipe II = Felipe 2 = Felipe dos; PlayStation 2 = PlayStation II.
+  return cleaned
+    .split(" ")
+    .map((w) => ROMAN_NUMBERS[w] || NUMBER_WORDS[w] || w)
+    .join(" ");
 }
 
 function singularizeWord(w: string): string {
