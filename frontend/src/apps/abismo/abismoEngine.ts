@@ -75,6 +75,7 @@ export interface DailyDiveRecord {
 
 export interface AbismoStats {
   bestDepth: number;
+  bestByMode: Record<AbismoMode, number>;
   totalDives: number;
   totalAnswers: number;
   abismalCount: number;
@@ -376,6 +377,27 @@ function buildVariants(answer: string): { full: string[]; tokens: string[] } {
   return { full: [...fullSet], tokens };
 }
 
+function compactText(s: string): string {
+  return singularizePhrase(s).replace(/ /g, "");
+}
+
+function phoneticText(s: string): string {
+  return compactText(s)
+    .replace(/h/g, "")
+    .replace(/ll/g, "y")
+    .replace(/qu/g, "k")
+    .replace(/c(?=[ei])/g, "s")
+    .replace(/z/g, "s")
+    .replace(/g(?=[ei])/g, "j")
+    .replace(/v/g, "b")
+    .replace(/y/g, "i")
+    .replace(/(.)\1+/g, "$1");
+}
+
+function uniqueHit(hits: number[]): number {
+  return hits.length === 1 ? hits[0] : -1;
+}
+
 export function matchAnswerIndex(rawInput: string, answers: string[]): number {
   const normIn = normalizeAbismoText(rawInput);
   if (!normIn || normIn.length < 2) return -1;
@@ -408,10 +430,41 @@ export function matchAnswerIndex(rawInput: string, answers: string[]): number {
     if (tokenHits.length === 1) return tokenHits[0];
   }
 
+  // 3b. Alias flexible: sin espacios, orden cambiado, palabras extra o que faltan,
+  // iniciales y grafías que suenan igual en español (b/v, ll/y, h muda, qu/k…).
+  // Solo vale si apunta a una única respuesta, para no regalar puntos por ambigüedad.
+  {
+    const compactIn = compactText(normIn);
+    const phoneticIn = phoneticText(normIn);
+    const inTokens = singIn.split(" ").filter((t) => t && !SPANISH_STOPWORDS.has(t));
+    const hits = new Set<number>();
+    variantsList.forEach((variants, i) => {
+      for (const v of variants.full) {
+        const singV = singularizePhrase(v);
+        const vTokens = singV.split(" ").filter((t) => t && !SPANISH_STOPWORDS.has(t));
+        const initials = vTokens.map((t) => t[0]).join("");
+        if (
+          compactText(v) === compactIn ||
+          (phoneticIn.length >= 4 && phoneticText(v) === phoneticIn) ||
+          (initials.length >= 2 && initials === compactIn) ||
+          (inTokens.length > 0 && vTokens.length > 0 &&
+            (inTokens.every((t) => vTokens.includes(t)) ||
+              vTokens.every((t) => inTokens.includes(t))))
+        ) {
+          hits.add(i);
+          break;
+        }
+      }
+    });
+    const hit = uniqueHit([...hits]);
+    if (hit >= 0) return hit;
+  }
+
   // 4. Tolerancia leve de erratas (Levenshtein) sobre variantes completas
   if (normIn.length >= 5) {
     let bestIdx = -1;
     let bestDist = 3;
+    let tied = false;
     for (let i = 0; i < variantsList.length; i++) {
       for (const v of variantsList[i].full) {
         const maxAllowed = v.length >= 9 ? 2 : v.length >= 5 ? 1 : 0;
@@ -420,10 +473,13 @@ export function matchAnswerIndex(rawInput: string, answers: string[]): number {
         if (d <= maxAllowed && d < bestDist) {
           bestDist = d;
           bestIdx = i;
+          tied = false;
+        } else if (d <= maxAllowed && d === bestDist && i !== bestIdx) {
+          tied = true;
         }
       }
     }
-    if (bestIdx >= 0) return bestIdx;
+    if (bestIdx >= 0 && !tied) return bestIdx;
   }
 
   return -1;
@@ -494,7 +550,7 @@ export function getMadridDayKey(): string {
   }
 }
 
-export function pickQuestions(mode: AbismoMode, category: string, playerCount = 2): Q[] {
+export function pickQuestions(mode: AbismoMode, category: string, playerCount = 2, fiestaRounds = 4): Q[] {
   const pool = mode === "tematico" ? BANK.filter((q) => q.category === category) : [...BANK];
   if (mode === "diario") {
     const dayKey = getMadridDayKey();
@@ -528,9 +584,11 @@ export function pickQuestions(mode: AbismoMode, category: string, playerCount = 
   const shuffled = fisherYates(pool, Math.random);
   if (mode === "ilimitado" || mode === "contrarreloj") return shuffled;
   if (mode === "tematico") return shuffled;
-  // Fiesta: 4 rondas por jugador (múltiplo exacto de playerCount para que todos jueguen igual)
-  const fiestaCount = Math.min(shuffled.length, Math.max(8, playerCount * 4));
-  return shuffled.slice(0, fiestaCount);
+  // Fiesta: rondas elegidas por jugador (múltiplo exacto para que todos jueguen igual)
+  const fiestaCount = Math.max(playerCount, playerCount * Math.max(1, fiestaRounds));
+  const out: Q[] = [];
+  while (out.length < fiestaCount) out.push(...fisherYates(pool, Math.random));
+  return out.slice(0, fiestaCount);
 }
 
 // --- Persistencia local ---
@@ -538,6 +596,7 @@ export function pickQuestions(mode: AbismoMode, category: string, playerCount = 
 const BEST_KEY = "abismo-best";
 const STATS_KEY = "abismo-stats-v1";
 const DAILY_KEY = "abismo-daily-v1";
+const DAILY_PROGRESS_KEY = "abismo-daily-progress-v1";
 const SOUND_KEY = "abismo-sound-v1";
 
 export function loadAbismoStats(): AbismoStats {
@@ -546,8 +605,13 @@ export function loadAbismoStats(): AbismoStats {
     const raw = localStorage.getItem(STATS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AbismoStats>;
+      const modes: AbismoMode[] = ["diario", "ilimitado", "tematico", "contrarreloj", "fiesta"];
+      const bestByMode = Object.fromEntries(
+        modes.map((m) => [m, Number((parsed as AbismoStats).bestByMode?.[m] || 0)])
+      ) as Record<AbismoMode, number>;
       return {
-        bestDepth: Math.max(legacyBest, Number(parsed.bestDepth || 0)),
+        bestDepth: Math.max(legacyBest, Number(parsed.bestDepth || 0), ...Object.values(bestByMode)),
+        bestByMode,
         totalDives: Number(parsed.totalDives || 0),
         totalAnswers: Number(parsed.totalAnswers || 0),
         abismalCount: Number(parsed.abismalCount || 0),
@@ -560,6 +624,7 @@ export function loadAbismoStats(): AbismoStats {
   }
   return {
     bestDepth: legacyBest,
+    bestByMode: { diario: 0, ilimitado: 0, tematico: 0, contrarreloj: 0, fiesta: 0 },
     totalDives: 0,
     totalAnswers: 0,
     abismalCount: 0,
@@ -607,10 +672,45 @@ export function saveTodayDailyDive(depth: number, records: RoundRecord[]): Daily
   };
   try {
     localStorage.setItem(DAILY_KEY, JSON.stringify(entry));
+    localStorage.removeItem(DAILY_PROGRESS_KEY);
   } catch {
     /* ignore */
   }
   return entry;
+}
+
+export interface DailyProgress {
+  dayKey: string;
+  depth: number;
+  roundIndex: number;
+  records: DailyDiveRecord["records"];
+}
+
+export function loadDailyProgress(): DailyProgress | null {
+  try {
+    const raw = localStorage.getItem(DAILY_PROGRESS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DailyProgress;
+    if (parsed && parsed.dayKey === getMadridDayKey() && Array.isArray(parsed.records)) return parsed;
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function saveDailyProgress(depth: number, roundIndex: number, records: RoundRecord[]): void {
+  try {
+    const entry: DailyProgress = {
+      dayKey: getMadridDayKey(), depth, roundIndex,
+      records: records.map((r) => ({
+        prompt: r.prompt, category: r.category, skipped: r.skipped, answer: r.answer,
+        metres: r.metres, tierId: r.tier?.id, commonExample: r.commonExample, rarestExample: r.rarestExample,
+      })),
+    };
+    localStorage.setItem(DAILY_PROGRESS_KEY, JSON.stringify(entry));
+  } catch { /* ignore */ }
+}
+
+export function clearDailyProgress(): void {
+  try { localStorage.removeItem(DAILY_PROGRESS_KEY); } catch { /* ignore */ }
 }
 
 export function loadSoundEnabled(): boolean {

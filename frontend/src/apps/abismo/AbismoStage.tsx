@@ -581,37 +581,12 @@ export function KrillionDescentReveal({
         )}
       </div>
 
-      {/* Pie tras aterrizar: puesto + comparativa común vs nicho + botón blanco MonchiHub */}
+      {/* Pie tras aterrizar: solo botón de continuar */}
       <div
         className={`transition-opacity duration-200 ${
           settled ? "opacity-100" : "pointer-events-none opacity-40"
         }`}
       >
-        <p className="mt-2.5 text-center font-mono text-[10.5px] text-[var(--label-3)] tabular-nums">
-          {evaluation.isTopRarest
-            ? `¡La respuesta más nicho del banco! (#1 de ${evaluation.totalAnswers})`
-            : `Puesto #${evaluation.rankFromRarest} más nicho de ${evaluation.totalAnswers} respuestas`}
-        </p>
-
-        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-            <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--label-3)]">
-              Más común (Superficie)
-            </span>
-            <span className="mt-0.5 block truncate text-[13px] font-semibold text-[var(--label-2)]">
-              {evaluation.commonExample}
-            </span>
-          </div>
-          <div className="rounded-[12px] border border-[var(--border-hi)] bg-[var(--surface)] px-3 py-2">
-            <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-white/75">
-              💎 Más nicho (1.000 m)
-            </span>
-            <span className="mt-0.5 block truncate text-[13px] font-semibold text-white">
-              {evaluation.rarestExample}
-            </span>
-          </div>
-        </div>
-
         <button
           type="button"
           onClick={() => {
