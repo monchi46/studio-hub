@@ -16,14 +16,12 @@ import { isMonchiEditorDesktop } from "./apps/editor/desktopBridge";
 const DesktopEditorBar = lazy(() =>
   import("./apps/editor/DesktopEditorBar").then((m) => ({ default: m.DesktopEditorBar }))
 );
-const SpliceApp = lazy(() => import("./apps/splice/SpliceApp"));
 const RadarView = lazy(() => import("./apps/splice/RadarView"));
 const VisualsApp = lazy(() => import("./apps/visuals/VisualsApp"));
 const EditorProjectsPage = lazy(() => import("./apps/editor/EditorProjectsPage"));
 const EditorWorkspacePage = lazy(() => import("./apps/editor/EditorWorkspacePage"));
 const YtToMp3Page = lazy(() => import("./apps/ytmp3/YtToMp3Page"));
 const MonchiSyncPage = lazy(() => import("./apps/monchisync/MonchiSyncPage"));
-const DigicamPage = lazy(() => import("./apps/digicam/DigicamPage"));
 const SongPopPage = lazy(() => import("./apps/songpop/SongPopPage"));
 const MonchiEditorDownloadPage = lazy(() => import("./apps/editor/MonchiEditorDownloadPage"));
 const AdminApp = lazy(() => import("./apps/admin/AdminApp"));
@@ -152,7 +150,6 @@ function RouteErrorBoundary({ children }: { children: ReactNode }) {
 function getAppSection(pathname: string): string {
   if (pathname.startsWith("/beats")) return "beats";
   if (pathname.startsWith("/splice/radar")) return "radar";
-  if (pathname.startsWith("/splice")) return "splice";
   if (pathname.startsWith("/visuals")) return "visuals";
   if (pathname.startsWith("/editor")) return "editor";
   if (pathname.startsWith("/songpop")) return "songpop";
@@ -603,10 +600,6 @@ export function App() {
             }
           />
           <Route
-            path="/splice"
-            element={renderProtected(<SpliceApp initialDemoMode={isDemoSession} />, "splice", "Sonidos")}
-          />
-          <Route
             path="/splice/radar"
             element={renderProtected(
               <RadarView initialDemoMode={isDemoSession} isAdmin={user?.role === "admin"} />,
@@ -626,7 +619,6 @@ export function App() {
           <Route path="/yt-to-mp3" element={renderPublic(<YtToMp3Page />, "rekordbox")} />
           <Route path="/rekordbox" element={renderPublic(<YtToMp3Page />, "rekordbox")} />
           <Route path="/monchi-sync" element={renderPublic(<MonchiSyncPage />, "monchisync")} />
-          <Route path="/digicam" element={renderPublic(<DigicamPage />, "digicam")} />
           <Route path="/songpop" element={renderPublic(<SongPopPage />, "songpop")} />
           <Route path="/abismo" element={renderPublic(<AbismoPage />, "abismo")} />
           <Route path="/higher-lower" element={renderPublic(<HigherLowerPage />, "higher-lower")} />

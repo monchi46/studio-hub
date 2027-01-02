@@ -1,7 +1,7 @@
 {
   "name": "monchihub",
   "short_name": "monchihub",
-  "description": "Tu estudio de producción musical: sonidos, beats y visuales 9:16.",
+  "description": "Tu estudio de producción musical: beats, radar y visuales 9:16.",
   "start_url": "/beats",
   "display": "standalone",
   "background_color": "#000000",

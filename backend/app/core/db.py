@@ -51,7 +51,7 @@ async def check_db_health() -> bool:
         return False
 
 
-VALID_HUB_APPS = ("splice", "radar", "beats", "visuals", "editor", "rekordbox", "monchisync", "desktop", "digicam", "songpop")
+VALID_HUB_APPS = ("radar", "beats", "visuals", "editor", "rekordbox", "monchisync", "desktop", "songpop")
 
 
 async def ensure_core_schema(pool: asyncpg.Pool) -> None:
@@ -123,8 +123,6 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
             pass  # sin pg_trgm se sigue con tsvector + ILIKE
         await conn.execute(
             """
-            ALTER TABLE splice.samples ADD COLUMN IF NOT EXISTS lufs DOUBLE PRECISION;
-            ALTER TABLE splice.samples ADD COLUMN IF NOT EXISTS synth_name TEXT;
             CREATE TABLE IF NOT EXISTS splice.radar_dismissed (
                 user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
                 radar_item_id UUID NOT NULL REFERENCES splice.radar_items(id) ON DELETE CASCADE,
@@ -137,7 +135,6 @@ async def ensure_splice_schema(pool: asyncpg.Pool) -> None:
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 PRIMARY KEY (user_id, radar_item_id)
             );
-            CREATE INDEX IF NOT EXISTS idx_splice_samples_user_created ON splice.samples (user_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_splice_radar_source_pub ON splice.radar_items (source, published_at DESC);
             DELETE FROM splice.radar_items WHERE source IN ('Rekkerd', 'Bedroom Producers Blog', 'r/SamplePacks');
             ALTER TABLE splice.radar_items ADD COLUMN IF NOT EXISTS download_url TEXT;

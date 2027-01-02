@@ -12,8 +12,6 @@ import type {
   HealthResponse,
   RadarItem,
   RadarSourceStat,
-  SampleFacets,
-  SampleItem,
   SharedProjectResponse,
   User,
   UserCover,
@@ -266,84 +264,6 @@ export async function deleteAdminUser(userId: string): Promise<{ ok: boolean }> 
   return apiFetch(`/api/admin/users/${userId}`, {
     method: "DELETE",
   });
-}
-
-export async function fetchSampleFacets(): Promise<SampleFacets> {
-  return apiFetch("/api/splice/facets");
-}
-
-export async function fetchSamples(params: {
-  q?: string;
-  category?: string;
-  favoritesOnly?: boolean;
-  bpmMin?: number;
-  bpmMax?: number;
-  musicalKey?: string;
-  tag?: string;
-  synthName?: string;
-  sort?: string;
-}): Promise<{ items: SampleItem[]; count: number }> {
-  const sp = new URLSearchParams();
-  if (params.q) sp.set("q", params.q);
-  if (params.category && params.category !== "all") sp.set("category", params.category);
-  if (params.favoritesOnly) sp.set("favorites_only", "true");
-  if (params.bpmMin) sp.set("bpm_min", String(params.bpmMin));
-  if (params.bpmMax) sp.set("bpm_max", String(params.bpmMax));
-  if (params.musicalKey) sp.set("musical_key", params.musicalKey);
-  if (params.tag) sp.set("tag", params.tag);
-  if (params.synthName) sp.set("synth_name", params.synthName);
-  if (params.sort && params.sort !== "recent") sp.set("sort", params.sort);
-  return apiFetch(`/api/splice/samples?${sp.toString()}`);
-}
-
-export async function fetchSimilarSamples(
-  sampleId: string,
-  limit = 12
-): Promise<{ items: SampleItem[]; count: number }> {
-  return apiFetch(`/api/splice/samples/${sampleId}/similar?limit=${limit}`);
-}
-
-export async function downloadCustomKitZip(name: string, sampleIds: string[]): Promise<Blob> {
-  const token = getToken();
-  const headers = new Headers({ "Content-Type": "application/json" });
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const resp = await fetch(`${API_BASE}/api/splice/kit-download`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ name, sample_ids: sampleIds }),
-  });
-  if (!resp.ok) {
-    const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
-    throw new Error(errBody.detail || `Error HTTP ${resp.status}`);
-  }
-  return resp.blob();
-}
-
-export async function toggleSampleFavorite(
-  sampleId: string
-): Promise<{ sample_id: string; is_favorite: boolean }> {
-  return apiFetch(`/api/splice/samples/${sampleId}/favorite`, {
-    method: "POST",
-  });
-}
-
-export async function uploadPackOrSample(
-  file: File,
-  packName?: string
-): Promise<{ uploaded: SampleItem[]; uploaded_count: number; skipped_duplicates: string[] }> {
-  const form = new FormData();
-  form.append("file", file);
-  if (packName) form.append("pack_name", packName);
-  return apiFetch("/api/splice/upload", {
-    method: "POST",
-    body: form,
-  });
-}
-
-export function getSampleDownloadUrl(sampleId: string): string {
-  const token = getToken();
-  const base = `${API_BASE}/api/splice/samples/${sampleId}/download`;
-  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
 export async function fetchRadarItems(params: {

@@ -58,44 +58,8 @@ CREATE TABLE IF NOT EXISTS core.feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_core_feedback_status_created ON core.feedback (status, created_at DESC);
 
--- 2. Schema SPLICE (Samples, presets, embeddings y radar de descubrimiento)
+-- 2. Schema SPLICE (radar de descubrimiento)
 CREATE SCHEMA IF NOT EXISTS splice;
-
-CREATE TABLE IF NOT EXISTS splice.samples (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID REFERENCES core.users(id) ON DELETE SET NULL,
-    filename TEXT NOT NULL,
-    pack_name TEXT,
-    format TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'one-shot', -- one-shot | loop | preset | midi
-    duration_ms INTEGER NOT NULL DEFAULT 0,
-    bpm INTEGER,
-    musical_key TEXT,
-    size_bytes BIGINT NOT NULL DEFAULT 0,
-    sha256_hash TEXT UNIQUE NOT NULL,
-    drive_file_id TEXT,
-    b2_preview_url TEXT,
-    b2_preview_key TEXT,
-    lufs DOUBLE PRECISION,
-    synth_name TEXT,
-    tags TEXT[] NOT NULL DEFAULT '{}',
-    embedding vector(128),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_splice_samples_created_at ON splice.samples (created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_splice_samples_bpm ON splice.samples (bpm);
-CREATE INDEX IF NOT EXISTS idx_splice_samples_key ON splice.samples (musical_key);
-CREATE INDEX IF NOT EXISTS idx_splice_samples_format ON splice.samples (format);
-
-CREATE TABLE IF NOT EXISTS splice.favorites (
-    user_id UUID NOT NULL REFERENCES core.users(id) ON DELETE CASCADE,
-    sample_id UUID NOT NULL REFERENCES splice.samples(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (user_id, sample_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_splice_favorites_user ON splice.favorites (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS splice.radar_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -191,7 +155,6 @@ CREATE TABLE IF NOT EXISTS beats.comments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_splice_samples_user_created ON splice.samples (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_splice_radar_source_pub ON splice.radar_items (source, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_beats_covers_user ON beats.user_covers (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_beats_projects_owner_updated ON beats.projects (owner_id, updated_at DESC);
