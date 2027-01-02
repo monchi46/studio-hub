@@ -260,6 +260,7 @@ const SPANISH_STOPWORDS = new Set([
 ]);
 
 const ALIAS_MAP: Record<string, string[]> = {
+  "skateboarding": ["skate", "monopatin"], "monopatin": ["skate","skateboarding"],
   "paises bajos": ["holanda", "netherlands"],
   "reino unido": ["inglaterra", "uk", "gran bretana", "reino unido de gran bretana"],
   "estados unidos": ["eeuu", "usa", "ee uu", "america", "united states"],
@@ -392,7 +393,7 @@ function singularizePhrase(norm: string): string {
 function levenshtein(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
-  if (Math.abs(m - n) > 2) return 3;
+  if (Math.abs(m - n) > 3) return 4;
   const prev = new Array<number>(n + 1);
   const curr = new Array<number>(n + 1);
   for (let j = 0; j <= n; j++) prev[j] = j;
@@ -404,7 +405,7 @@ function levenshtein(a: string, b: string): number {
       curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
       if (curr[j] < rowMin) rowMin = curr[j];
     }
-    if (rowMin > 2) return 3;
+    if (rowMin > 3) return 4;
     for (let j = 0; j <= n; j++) prev[j] = curr[j];
   }
   return prev[n];
@@ -559,6 +560,22 @@ export function matchAnswerIndex(rawInput: string, answers: string[]): number {
   }
 
   return -1;
+}
+
+export function suggestAbismoAnswer(rawInput: string, answers: string[]): string | null {
+  const normIn = normalizeAbismoText(rawInput);
+  if (normIn.length < 3) return null;
+  let best: string | null = null; let bestScore = Infinity; let tied=false;
+  answers.forEach((answer)=>{
+    for (const v of buildVariants(answer).full) {
+      const d = levenshtein(normIn, v);
+      const score = d / Math.max(normIn.length, v.length);
+      const close = d <= (v.length>=12?3:v.length>=7?2:1) || score <= .34;
+      if (close && score < bestScore-.001) {best=answer;bestScore=score;tied=false;}
+      else if (close && Math.abs(score-bestScore)<=.001 && best!==answer) tied=true;
+    }
+  });
+  return tied ? null : best;
 }
 
 export function evaluateAbismoAnswer(rawInput: string, q: Q): AnswerEvaluation | null {
