@@ -94,15 +94,12 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
             SELECT
                 (SELECT COUNT(*) FROM core.users) AS users_count,
                 (SELECT COUNT(*) FROM core.access_requests WHERE status = 'pending') AS pending_requests_count,
-                (SELECT COUNT(*) FROM splice.samples) AS samples_count,
-                (SELECT COUNT(*) FROM splice.favorites) AS favorites_count,
                 (SELECT COUNT(*) FROM splice.radar_items) AS radar_items_count,
                 (SELECT COUNT(*) FROM beats.tracks) AS beats_count,
                 (SELECT COUNT(*) FROM beats.projects) AS beats_projects_count,
                 (SELECT COUNT(*) FROM beats.track_versions) AS beats_versions_count,
                 (SELECT COUNT(*) FROM core.feedback WHERE status = 'open') AS open_feedback_count,
                 pg_database_size(current_database())::bigint AS neon_db_bytes,
-                (SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM splice.samples) AS splice_bytes,
                 (SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM beats.track_versions) AS beats_bytes
             """
         )
@@ -110,7 +107,6 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
 
     c = dict(counts) if counts else {}
     neon_db_bytes = int(c.pop("neon_db_bytes", 0) or 0)
-    splice_bytes = int(c.pop("splice_bytes", 0) or 0)
     beats_bytes = int(c.pop("beats_bytes", 0) or 0)
     beats_projects_count = int(c.pop("beats_projects_count", 0) or 0)
     beats_versions_count = int(c.pop("beats_versions_count", 0) or 0)
@@ -129,9 +125,8 @@ async def admin_overview(_admin: dict = Depends(get_current_admin)):
         "storage": {
             "neon_db_bytes": neon_db_bytes,
             "neon_quota_bytes": int(os.getenv("NEON_QUOTA_BYTES", str(512 * 1024 * 1024))),
-            "splice_bytes": splice_bytes,
             "beats_bytes": beats_bytes,
-            "total_media_bytes": splice_bytes + beats_bytes,
+            "total_media_bytes": beats_bytes,
             "media_quota_bytes": int(os.getenv("B2_QUOTA_BYTES", str(10 * 1024 * 1024 * 1024))),
             "beats_projects_count": beats_projects_count,
             "beats_versions_count": beats_versions_count,
@@ -311,15 +306,7 @@ async def list_users(_admin: dict = Depends(get_current_admin)):
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            WITH splice_agg AS (
-                SELECT user_id,
-                       COUNT(*)::int AS samples_count,
-                       COALESCE(SUM(size_bytes), 0)::bigint AS splice_bytes
-                FROM splice.samples
-                WHERE user_id IS NOT NULL
-                GROUP BY user_id
-            ),
-            beats_agg AS (
+            WITH beats_agg AS (
                 SELECT p.owner_id AS user_id,
                        COUNT(DISTINCT p.id)::int AS beats_projects_count,
                        COUNT(DISTINCT t.id)::int AS beats_tracks_count,
@@ -334,14 +321,11 @@ async def list_users(_admin: dict = Depends(get_current_admin)):
                    u.username,
                    u.role,
                    u.created_at,
-                   COALESCE(s.samples_count, 0) AS samples_count,
-                   COALESCE(s.splice_bytes, 0)::bigint AS splice_bytes,
                    COALESCE(b.beats_projects_count, 0) AS beats_projects_count,
                    COALESCE(b.beats_tracks_count, 0) AS beats_tracks_count,
                    COALESCE(b.beats_bytes, 0)::bigint AS beats_bytes,
-                   (COALESCE(s.splice_bytes, 0) + COALESCE(b.beats_bytes, 0))::bigint AS total_bytes
+                   COALESCE(b.beats_bytes, 0)::bigint AS total_bytes
             FROM core.users u
-            LEFT JOIN splice_agg s ON s.user_id = u.id
             LEFT JOIN beats_agg b ON b.user_id = u.id
             ORDER BY total_bytes DESC, u.created_at DESC
             """

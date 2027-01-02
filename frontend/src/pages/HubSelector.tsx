@@ -2,7 +2,6 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
-  Camera,
   Clapperboard,
   Disc,
   Film,
@@ -100,28 +99,6 @@ const LAUNCHER_MODULES: LauncherModule[] = [
     ],
   },
   {
-    id: "splice",
-    requiresAuth: true,
-    title: "Librería de Sonidos",
-    shortTitle: "Sonidos",
-    devTitle: "Splice Vault",
-    badge: "DSP · BPM/Key",
-    badgeTone: "neutral",
-    description:
-      "Sube tus packs en ZIP o RAR. Detectamos BPM y tonalidad automáticamente para encontrar cualquier sonido.",
-    devDescription:
-      "Ingesta segura ZIP/RAR con análisis DSP de BPM/Key, previews en B2 y originales WAV en Drive.",
-    to: "/splice",
-    icon: Music2,
-    mascot: "vinilo",
-    vizType: "explorer",
-    vizCap: "WAV · Previews",
-    explorerLines: [
-      { left: "Analog_Tape_Kick_04.wav", right: "132 · Fm" },
-      { left: "UKG_Reese_Sub_Loop.wav", right: "134 · Am" },
-    ],
-  },
-  {
     id: "visuals",
     title: "Visuales 9:16",
     shortTitle: "Visuales",
@@ -171,32 +148,6 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       { h0: "46%", h1: "70%" },
       { h0: "62%", h1: "90%", hi: true },
       { h0: "50%", h1: "78%" },
-    ],
-  },
-  {
-    id: "digicam",
-    title: "Digicam",
-    shortTitle: "Digicam",
-    devTitle: "Digicam",
-    badge: "Foto · Vídeo",
-    badgeTone: "white",
-    description:
-      "Looks de cámara digital de los 2000 para tus fotos y vídeos, con fecha y stickers tuyos.",
-    devDescription:
-      "Shaders WebGL en el navegador, stickers en IndexedDB y exportación limpia sin marca de agua.",
-    to: "/digicam",
-    icon: Camera,
-    mascot: "camara",
-    vizType: "bars",
-    vizCap: "CCD · VHS · Fecha",
-    bars: [
-      { h0: "46%", h1: "78%" },
-      { h0: "68%", h1: "96%", hi: true },
-      { h0: "54%", h1: "84%" },
-      { h0: "74%", h1: "100%", hi: true },
-      { h0: "50%", h1: "76%" },
-      { h0: "64%", h1: "92%", hi: true },
-      { h0: "56%", h1: "82%" },
     ],
   },
   {

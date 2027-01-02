@@ -47,15 +47,6 @@ export interface SampleItem {
   created_at: string;
 }
 
-export interface SampleFacets {
-  keys: string[];
-  tags: { tag: string; count: number }[];
-  synths: { synth: string; count: number }[];
-  bpm_min: number | null;
-  bpm_max: number | null;
-  total_count: number;
-}
-
 export interface RadarItem {
   id: string;
   title: string;
@@ -131,7 +122,6 @@ export interface AdminOverview {
   storage?: {
     neon_db_bytes: number;
     neon_quota_bytes?: number;
-    splice_bytes: number;
     beats_bytes: number;
     total_media_bytes: number;
     media_quota_bytes?: number;
@@ -141,8 +131,6 @@ export interface AdminOverview {
   stats: {
     users_count: number;
     pending_requests_count: number;
-    samples_count: number;
-    favorites_count: number;
     radar_items_count: number;
     beats_count: number;
     open_feedback_count?: number;
@@ -167,8 +155,6 @@ export interface AdminUserItem {
   username: string;
   role: string;
   created_at: string;
-  samples_count?: number;
-  splice_bytes?: number;
   beats_projects_count?: number;
   beats_tracks_count?: number;
   beats_bytes?: number;

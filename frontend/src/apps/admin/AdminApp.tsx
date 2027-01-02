@@ -75,13 +75,11 @@ function formatUptime(sec = 0): string {
 }
 
 const HUB_APP_CONTROLS = [
-  { id: "splice", label: "Splice Vault", desc: "Librería de samples, DSP y Kit Builder" },
   { id: "radar", label: "Radar de Packs", desc: "Buscador en Reddit, AudioTools y Kits4Beats" },
   { id: "beats", label: "Beats & Masters", desc: "Proyectos, maquetas, versiones y /s/" },
   { id: "visuals", label: "Visuals 9:16 IG", desc: "Exportador de Reels MP4 en el navegador" },
   { id: "editor", label: "Editor de Vídeos", desc: "Editor tipo CapCut en el navegador con exportación MP4" },
   { id: "rekordbox", label: "Pioneer USB Sync", desc: "Preparador de USB Rekordbox, Beatgrid y Hot Cues" },
-  { id: "digicam", label: "Digicam", desc: "Looks digicam para foto y vídeo con stickers, en el navegador" },
   { id: "songpop", label: "Songless", desc: "Juego de adivinar canciones por fragmentos con categorías, Reto Diario y playlists de Spotify" },
   { id: "monchisync", label: "MonchiSync (FL Studio)", desc: "App de bandeja de Windows para subir exports de FL Studio a Mis Beats" },
   { id: "desktop", label: "App de Escritorio", desc: "Enlace de descarga de la app Tauri" },
@@ -522,8 +520,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             const quota = overview?.storage?.media_quota_bytes ?? 10 * 1024 ** 3;
             const free = Math.max(0, quota - used);
             const usedPct = Math.min(100, (used / Math.max(1, quota)) * 100);
-            const splicePct = Math.min(100, ((overview?.storage?.splice_bytes ?? 0) / Math.max(1, quota)) * 100);
-            const beatsPct = Math.min(100 - splicePct, ((overview?.storage?.beats_bytes ?? 0) / Math.max(1, quota)) * 100);
+            const beatsPct = Math.min(100, ((overview?.storage?.beats_bytes ?? 0) / Math.max(1, quota)) * 100);
             return (
               <>
                 <OledDisplay className="mt-3 flex items-baseline justify-between px-3 py-2 font-mono tabular-nums">
@@ -536,7 +533,6 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                 </OledDisplay>
                 <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
                   <div className="flex h-full w-full">
-                    <div className="bg-[var(--accent)]" style={{ width: `${Math.max(splicePct > 0 ? 1 : 0, splicePct)}%` }} />
                     <div className="bg-white" style={{ width: `${Math.max(beatsPct > 0 ? 1 : 0, beatsPct)}%` }} />
                   </div>
                 </div>
@@ -544,10 +540,6 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                   <div className="flex items-center justify-between">
                     <span className="font-sans text-[var(--status-online)]">Disponible libre</span>
                     <span className="text-[var(--status-online)]">{formatBytes(free)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-sans text-[var(--text-secondary)]">● Splice</span>
-                    <span>{formatBytes(overview?.storage?.splice_bytes ?? 0)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="font-sans text-white">● Beats</span>
@@ -604,10 +596,6 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
             <Database className="h-4 w-4 text-[var(--accent)]" />
           </div>
           <div className="mt-3 space-y-1.5 font-mono text-xs tabular-nums">
-            <div className="flex items-center justify-between">
-              <span className="font-sans text-[var(--text-secondary)]">Samples Splice</span>
-              <span>{overview?.stats.samples_count ?? 0}</span>
-            </div>
             <div className="flex items-center justify-between">
               <span className="font-sans text-[var(--text-secondary)]">Proyectos Beats</span>
               <span>{overview?.storage?.beats_projects_count ?? 0}</span>
@@ -959,9 +947,7 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
                   ...users.map((item) => item.total_bytes ?? 0)
                 );
                 const totalBytes = u.total_bytes ?? 0;
-                const spliceBytes = u.splice_bytes ?? 0;
                 const beatsBytes = u.beats_bytes ?? 0;
-                const splicePct = (spliceBytes / maxUserBytes) * 100;
                 const beatsPct = (beatsBytes / maxUserBytes) * 100;
                 const quotaPct = (totalBytes / quotaBytes) * 100;
 
@@ -1002,15 +988,11 @@ export default function AdminApp({ user, onAuthSuccess, onHiddenAppsChange }: Ad
 
                     <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                       <div className="flex h-full w-full">
-                        <div className="bg-[var(--accent)]" style={{ width: `${splicePct}%` }} />
                         <div className="bg-white" style={{ width: `${beatsPct}%` }} />
                       </div>
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-secondary)]">
-                      <span>
-                        ● Sonidos: {u.samples_count ?? 0} ({formatBytes(spliceBytes)})
-                      </span>
                       <span>
                         ● Beats: {u.beats_projects_count ?? 0} proy · {u.beats_tracks_count ?? 0}{" "}
                         pistas ({formatBytes(beatsBytes)})
