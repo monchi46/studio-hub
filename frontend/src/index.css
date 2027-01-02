@@ -1221,3 +1221,8 @@
   max-width: 0;
   opacity: 0;
 }
+
+/* Gatos pixel art: nunca suavizar al escalar */
+img[src*="/mascot/"] {
+  image-rendering: pixelated;
+}

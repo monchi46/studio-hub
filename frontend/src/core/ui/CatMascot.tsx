@@ -97,7 +97,7 @@ const POKE_REACTIONS: MascotVariant[] = [
 
 export interface CatMascotProps {
   variant: MascotVariant;
-  /** Size in px (multiples of 32/64 look sharpest, e.g. 48, 64, 80, 96, 128). */
+  /** Size in px; snapped to a multiple of 32 so the 64px pixel art stays sharp. */
   size?: number;
   className?: string;
   alt?: string;
@@ -122,6 +122,10 @@ export function CatMascot({
   }, []);
 
   const activeVariant: MascotVariant = pokeVariant ?? variant;
+  // GIF nativo 64x64: escalar a 52/72/84px en pantallas de ordenador
+  // (DPR 1) reparte cada píxel de forma desigual y se ve borroso.
+  // Múltiplos de 32 (32/64/96/128) mantienen el pixel art nítido.
+  const snappedSize = Math.max(32, Math.round(size / 32) * 32);
 
   function handlePoke() {
     if (!interactive) return;
@@ -136,19 +140,19 @@ export function CatMascot({
     <img
       src={MASCOT_SRC[activeVariant]}
       alt={alt ?? MASCOT_LABEL[activeVariant]}
-      width={size}
-      height={size}
+      width={snappedSize}
+      height={snappedSize}
       draggable={false}
       onClick={interactive ? handlePoke : undefined}
       title={interactive ? "Púlsame" : undefined}
       style={{
-        width: size,
-        height: size,
+        width: snappedSize,
+        height: snappedSize,
         imageRendering: "pixelated",
       }}
       className={`inline-block shrink-0 select-none object-contain ${
         interactive
-          ? "cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
+          ? "cursor-pointer"
           : ""
       } ${className}`}
     />
