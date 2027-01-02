@@ -37,6 +37,7 @@ import {
   loadSoundEnabled,
   loadTodayDailyDive,
   pickQuestions,
+  suggestAbismoAnswer,
   saveAbismoStats,
   saveDailyProgress,
   saveSoundEnabled,
@@ -95,6 +96,7 @@ export default function AbismoPage() {
   const [phase, setPhase] = useState<"answering" | "revealing">("answering");
   const [currentEval, setCurrentEval] = useState<AnswerEvaluation | null>(null);
   const [rejectMsg, setRejectMsg] = useState<string | null>(null);
+  const [suggestion, setSuggestion] = useState<string | null>(null);
   const [shakeNonce, setShakeNonce] = useState(0);
   const [skipToast, setSkipToast] = useState<string | null>(null);
   const [timeLeft, setTimeLeft] = useState(60);
@@ -299,7 +301,7 @@ export default function AbismoPage() {
           setDepth(progress.depth);
           setRecords(restored);
           setInput(""); setPhase("answering"); setCurrentEval(null);
-          setRejectMsg(null); setSkipToast(null); setDone(false);
+          setRejectMsg(null); setSuggestion(null); setSkipToast(null); setDone(false);
           setNewBestInRun(false); setCopiedShare(false); setRevealed(new Set());
           return;
         }
@@ -319,7 +321,7 @@ export default function AbismoPage() {
       setPlunging(false);
       setPhase("answering");
       setCurrentEval(null);
-      setRejectMsg(null);
+      setRejectMsg(null); setSuggestion(null);
       setSkipToast(null);
       setTimeLeft(60);
       setScores(Array(players).fill(0));
@@ -344,7 +346,7 @@ export default function AbismoPage() {
     setCurrentEval(null);
     setPlunging(false);
     setInput("");
-    setRejectMsg(null);
+    setRejectMsg(null); setSuggestion(null);
 
     if (roundIndex + 1 >= questions.length) {
       if (mode === "ilimitado" || mode === "contrarreloj" || mode === "tematico") {
@@ -366,23 +368,25 @@ export default function AbismoPage() {
     setRoundIndex(nextIdx);
   }, [commitEvaluationResult, currentEval, currentQ, finishDive, mode, players, fiestaRounds, questions, roundIndex, selectedCat]);
 
-  const handleSubmit = () => {
+  const handleSubmit = (override?: string) => {
     if (!currentQ || !mode || phase !== "answering" || actionLockRef.current) return;
     actionLockRef.current = true;
     window.setTimeout(() => { actionLockRef.current = false; }, 400);
-    const raw = input.trim();
+    const raw = (override ?? input).trim();
     if (!raw) return;
 
     const evaluation = evaluateAbismoAnswer(raw, currentQ);
     if (!evaluation) {
-      setRejectMsg("No aparece en el banco. Prueba otra respuesta o salta.");
+      const sug = suggestAbismoAnswer(raw, currentQ.answers);
+      setSuggestion(sug);
+      setRejectMsg(sug ? `¿Querías decir «${sug}»?` : "No aparece en el banco. Prueba otra respuesta o salta.");
       setShakeNonce((n) => n + 1);
       abismoSfx.reject(soundEnabled);
       return;
     }
 
     committedEvalRef.current = null;
-    setRejectMsg(null);
+    setRejectMsg(null); setSuggestion(null);
     setSkipToast(null);
     setCurrentEval(evaluation);
     setPhase("revealing");
@@ -408,7 +412,7 @@ export default function AbismoPage() {
     const nextRecords = [...recordsRef.current, skippedRecord];
     recordsRef.current = nextRecords;
     setRecords(nextRecords);
-    setRejectMsg(null);
+    setRejectMsg(null); setSuggestion(null);
     setInput("");
 
     setSkipToast(`Saltada · 💎 Más nicho era «${rarest}»`);
@@ -478,7 +482,7 @@ export default function AbismoPage() {
         {/* Cabecera estilo Songless / MonchiHub con el Gato */}
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <CatMascot variant="buzo" size={62} className="shrink-0" />
+            <CatMascot variant="feliz_caotico" size={62} className="shrink-0" />
             <div>
               <div className="yt-eyebrow">
                 MonchiHub · Trivia Ilimitada · {BANK.length} preguntas
@@ -1149,8 +1153,9 @@ export default function AbismoPage() {
             <div className="mb-3.5 flex items-center gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
               <CatMascot variant={promptCatMascot} size={40} interactive={false} />
               <p className="text-[13px] leading-snug text-[var(--label-2)]">
-                {rejectMsg ? (
+                {rejectMsg ? (<>
                   <span className="font-medium text-[var(--err)]">{rejectMsg}</span>
+                  {suggestion ? <button type="button" onClick={() => { setInput(suggestion); handleSubmit(suggestion); }} className="ml-2 rounded-full bg-white px-3 py-1 text-xs font-bold text-black">Sí, esa</button> : null}</>
                 ) : (
                   "Piensa en una respuesta válida pero de nicho: cuanto menos obvia sea, más profundo caerá el gato."
                 )}
@@ -1164,7 +1169,7 @@ export default function AbismoPage() {
                 value={input}
                 onChange={(e) => {
                   setInput(e.target.value);
-                  if (rejectMsg) setRejectMsg(null);
+                  if (rejectMsg) setRejectMsg(null); setSuggestion(null);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
