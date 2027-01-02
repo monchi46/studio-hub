@@ -17,7 +17,15 @@ export type MascotVariant =
   | "lagrima"
   | "llorando"
   | "feliz_caotico"
-  | "taladro";
+  | "taladro"
+  | "camara"
+  | "claqueta"
+  | "buzo"
+  | "gamer"
+  | "cantando"
+  | "nube_sync"
+  | "dj_mesa"
+  | "turbo";
 
 export const MASCOT_SRC: Record<MascotVariant, string> = {
   idle: "/mascot/idle_sentado.gif",
@@ -37,6 +45,14 @@ export const MASCOT_SRC: Record<MascotVariant, string> = {
   llorando: "/mascot/meme_llorando_triste.gif",
   feliz_caotico: "/mascot/meme_feliz_caotico.gif",
   taladro: "/mascot/meme_taladro.gif",
+  camara: "/mascot/camara_digicam.gif",
+  claqueta: "/mascot/editor_claqueta.gif",
+  buzo: "/mascot/abismo_buzo.gif",
+  gamer: "/mascot/juegos_mando.gif",
+  cantando: "/mascot/songless_cantando.gif",
+  nube_sync: "/mascot/monchisync_nube.gif",
+  dj_mesa: "/mascot/dj_mesa.gif",
+  turbo: "/mascot/spedup_turbo.gif",
 };
 
 const MASCOT_LABEL: Record<MascotVariant, string> = {
@@ -57,6 +73,14 @@ const MASCOT_LABEL: Record<MascotVariant, string> = {
   llorando: "Gatito llorando triste",
   feliz_caotico: "Gatito feliz caótico",
   taladro: "Mini gatito taladrando al gatito bizco",
+  camara: "Gatito sacando fotos con su digicam",
+  claqueta: "Gatito director con claqueta de cine",
+  buzo: "Gatito buceando en el abismo",
+  gamer: "Gatito jugando con un mando retro",
+  cantando: "Gatito cantando con micrófono",
+  nube_sync: "Gatito sincronizando beats a la nube",
+  dj_mesa: "Gatito DJ con gafas de sol y mesa",
+  turbo: "Gatito en modo spedup a toda velocidad",
 };
 
 const POKE_REACTIONS: MascotVariant[] = [
@@ -66,6 +90,9 @@ const POKE_REACTIONS: MascotVariant[] = [
   "feliz_caotico",
   "taladro",
   "sorprendido",
+  "camara",
+  "dj_mesa",
+  "turbo",
 ];
 
 export interface CatMascotProps {

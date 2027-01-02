@@ -155,7 +155,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Línea de tiempo multipista, cursor centrado en móvil, reversa local, IndexedDB y exportación H.264 + AAC.",
     to: "/editor",
     icon: Clapperboard,
-    mascot: "picaro",
+    mascot: "claqueta",
     vizType: "bars",
     vizCap: "9:16 · Reversa · Audio AAC",
     bars: [
@@ -181,7 +181,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Shaders WebGL en el navegador, stickers en IndexedDB y exportación limpia sin marca de agua.",
     to: "/digicam",
     icon: Camera,
-    mascot: "picaro",
+    mascot: "camara",
     vizType: "bars",
     vizCap: "CCD · VHS · Fecha",
     bars: [
@@ -205,7 +205,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
     devDescription: "Songless y Abismo en un menú.",
     to: "/juegos",
     icon: Gamepad2,
-    mascot: "feliz_caotico",
+    mascot: "gamer",
     vizType: "bars",
     vizCap: "Songless · Abismo",
     bars: [{h0:"42%",h1:"78%"},{h0:"72%",h1:"98%",hi:true},{h0:"56%",h1:"84%"},{h0:"66%",h1:"94%",hi:true},{h0:"48%",h1:"76%"},{h0:"70%",h1:"96%",hi:true},{h0:"54%",h1:"82%"}],
@@ -223,7 +223,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
       "Instaladores Windows desde GitHub Releases y extensión Spedup con detección de navegador.",
     to: "/aplicaciones",
     icon: LayoutGrid,
-    mascot: "feliz_caotico",
+    mascot: "nube_sync",
     vizType: "bars",
     vizCap: "MonchiSync · Editor · MP3 · Spedup",
     bars: [

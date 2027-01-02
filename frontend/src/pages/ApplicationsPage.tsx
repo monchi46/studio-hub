@@ -48,7 +48,7 @@ const APPS: DownloadableApp[] = [
       "Exporta un beat en FL Studio y súbelo a Mis Beats en un clic, sin abrir el navegador.",
     detailTo: "/monchi-sync",
     icon: FolderSync,
-    mascot: "feliz_caotico",
+    mascot: "nube_sync",
     tagPattern: /^monchi-sync-v/i,
     tagPrefix: "monchi-sync-",
     fallbackVersion: "v1.1.2",
@@ -63,7 +63,7 @@ const APPS: DownloadableApp[] = [
       "El editor completo para Windows, con efectos pesados y exportación rápida usando tu GPU.",
     detailTo: "/monchi-editor",
     icon: Clapperboard,
-    mascot: "cascos",
+    mascot: "claqueta",
     tagPattern: /^monchi-editor-v/i,
     tagPrefix: "monchi-editor-",
     fallbackVersion: "v1.5.6",
@@ -78,7 +78,7 @@ const APPS: DownloadableApp[] = [
       "Descarga música en 320 real, analiza BPM y grid, y exporta tu USB para Pioneer.",
     detailTo: "/yt-to-mp3",
     icon: MonitorDown,
-    mascot: "vueltas",
+    mascot: "dj_mesa",
     tagPattern: /^v\d+\.\d+\.\d+$/i,
     tagPrefix: "",
     fallbackVersion: "v1.9.8",
@@ -180,7 +180,7 @@ export function ApplicationsPage({ hiddenApps = [], isAdmin = false }: Applicati
             para tu navegador.
           </p>
         </div>
-        <CatMascot variant="feliz_caotico" size={72} className="hidden shrink-0 sm:inline-block" />
+        <CatMascot variant="nube_sync" size={72} className="hidden shrink-0 sm:inline-block" />
       </header>
 
       {apps.length > 0 ? (

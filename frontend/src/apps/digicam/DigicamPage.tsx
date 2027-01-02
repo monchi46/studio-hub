@@ -449,7 +449,7 @@ export default function DigicamPage() {
       {/* Cabecera mínima */}
       <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
         <div className="flex min-w-0 items-center gap-3">
-          <CatMascot variant="idle" size={52} className="shrink-0" />
+          <CatMascot variant="camara" size={54} className="shrink-0" />
           <div className="min-w-0">
             <h1 className="yt-h1">Digicam</h1>
             <p className="mt-0.5 text-[13px] text-[var(--label-2)]">

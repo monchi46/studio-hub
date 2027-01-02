@@ -478,7 +478,7 @@ export default function AbismoPage() {
         {/* Cabecera estilo Songless / MonchiHub con el Gato */}
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <CatMascot variant="feliz_caotico" size={62} className="shrink-0" />
+            <CatMascot variant="buzo" size={62} className="shrink-0" />
             <div>
               <div className="yt-eyebrow">
                 MonchiHub · Trivia Ilimitada · {BANK.length} preguntas

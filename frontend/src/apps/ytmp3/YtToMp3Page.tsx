@@ -136,7 +136,7 @@ export function YtToMp3Page() {
               </p>
             </div>
           </div>
-          <CatMascot variant="cascos" size={76} className="hidden sm:inline-block" />
+          <CatMascot variant="dj_mesa" size={76} className="hidden sm:inline-block" />
         </div>
 
         {/* Aviso de disculpas sobre la versión web */}

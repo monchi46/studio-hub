@@ -3,8 +3,8 @@ import { ArrowLeft, ArrowRight, Gamepad2, Headphones, Waves } from "lucide-react
 import { CatMascot } from "../core/ui";
 
 const GAMES = [
-  { id: "songpop", title: "Songless", badge: "Spotify · Diario", desc: "Adivina el tema desde 1 segundo con categorías, Reto Diario y tus playlists.", to: "/songpop", icon: Headphones, mascot: "cascos" as const },
-  { id: "abismo", title: "Abismo", badge: "Trivia · Ilimitado", desc: "Responde lo que quieras: cuanto más rara sea tu respuesta válida, más profundo bajas.", to: "/abismo", icon: Waves, mascot: "feliz_caotico" as const },
+  { id: "songpop", title: "Songless", badge: "Spotify · Diario", desc: "Adivina el tema desde 1 segundo con categorías, Reto Diario y tus playlists.", to: "/songpop", icon: Headphones, mascot: "cantando" as const },
+  { id: "abismo", title: "Abismo", badge: "Trivia · Ilimitado", desc: "Responde lo que quieras: cuanto más rara sea tu respuesta válida, más profundo bajas.", to: "/abismo", icon: Waves, mascot: "buzo" as const },
 ];
 export default function GamesPage({ hiddenApps = [] }: { hiddenApps?: string[] }) {
   const games = GAMES.filter((g) => !hiddenApps.includes(g.id));
@@ -14,7 +14,7 @@ export default function GamesPage({ hiddenApps = [] }: { hiddenApps?: string[] }
       <header className="mt-6 mb-6 flex flex-wrap items-end justify-between gap-4">
         <div><p className="yt-eyebrow flex items-center gap-2"><Gamepad2 className="h-3.5 w-3.5" />MonchiHub · Para jugar</p>
         <h1 className="yt-h1 mt-1">Juegos</h1><p className="yt-sub mt-1.5">Todos los juegos de MonchiHub en un sitio.</p></div>
-        <CatMascot variant="feliz_caotico" size={72} className="hidden shrink-0 sm:inline-block" />
+        <CatMascot variant="gamer" size={72} className="hidden shrink-0 sm:inline-block" />
       </header>
       <section className="grid gap-3 md:grid-cols-2">
         {games.map((g) => { const Icon = g.icon; return (

@@ -136,7 +136,7 @@ export function MonchiEditorDownloadPage() {
       <div className="flex flex-col items-start justify-between gap-6 rounded-[24px] border border-[var(--border)] bg-[var(--group)] p-6 sm:flex-row sm:items-center sm:p-8">
         <div className="flex items-start gap-4">
           <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[18px] border border-[var(--border)] bg-[var(--surface)]">
-            <CatMascot variant="cascos" size={54} interactive={false} />
+            <CatMascot variant="claqueta" size={54} interactive={false} />
           </div>
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--label-3)]">

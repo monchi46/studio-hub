@@ -45,6 +45,14 @@ MASCOT_FILES = [
     ("llorando", "meme_llorando_triste"),
     ("feliz_caotico", "meme_feliz_caotico"),
     ("taladro", "meme_taladro"),
+    ("camara", "camara_digicam"),
+    ("claqueta", "editor_claqueta"),
+    ("buzo", "abismo_buzo"),
+    ("gamer", "juegos_mando"),
+    ("cantando", "songless_cantando"),
+    ("nube_sync", "monchisync_nube"),
+    ("dj_mesa", "dj_mesa"),
+    ("turbo", "spedup_turbo"),
 ]
 
 

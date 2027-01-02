@@ -168,7 +168,7 @@ export function MonchiSyncPage() {
               </p>
             </div>
           </div>
-          <CatMascot variant="feliz_caotico" size={76} className="hidden sm:inline-block" />
+          <CatMascot variant="nube_sync" size={76} className="hidden sm:inline-block" />
         </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-3">

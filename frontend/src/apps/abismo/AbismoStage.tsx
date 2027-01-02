@@ -106,7 +106,7 @@ export function CatDepthHud({
               />
             )}
             <CatMascot
-              variant={plunging ? "loading" : zone.mascot}
+              variant={plunging ? "buzo" : zone.mascot}
               size={34}
               interactive={false}
             />
@@ -496,7 +496,7 @@ export function KrillionDescentReveal({
 
               <div className={settled ? "abismo-cat-land" : "abismo-cat-fall"}>
                 <CatMascot
-                  variant={settled ? evaluation.tier.mascot : "loading"}
+                  variant={settled ? evaluation.tier.mascot : fastMode ? "turbo" : "buzo"}
                   size={40}
                   interactive={false}
                 />

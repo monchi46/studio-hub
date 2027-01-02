@@ -53,11 +53,27 @@ const MASCOT_COVER_LABELS: Record<MascotVariant, string> = {
   llorando: "Gatito llorando",
   feliz_caotico: "Gatito feliz caótico",
   taladro: "Gatito taladro",
+  camara: "Gatito Digicam",
+  claqueta: "Gatito director",
+  buzo: "Gatito buzo",
+  gamer: "Gatito gamer",
+  cantando: "Gatito cantando",
+  nube_sync: "Gatito nube sync",
+  dj_mesa: "Gatito DJ",
+  turbo: "Gatito turbo >>",
 };
 
-/** Los 17 GIF del gato, en orden de selector (cascos primero: es el de Beats). */
+/** Los 25 GIF del gato, en orden de selector (cascos primero: es el de Beats). */
 export const MASCOT_COVER_VARIANTS: MascotVariant[] = [
   "cascos",
+  "dj_mesa",
+  "cantando",
+  "turbo",
+  "camara",
+  "claqueta",
+  "buzo",
+  "gamer",
+  "nube_sync",
   "idle",
   "ovillo",
   "vinilo",
@@ -93,6 +109,14 @@ export const DEFAULT_MASCOT_COVER_ID = "mascot:cascos";
  */
 const FALLBACK_VARIANTS: MascotVariant[] = [
   "cascos",
+  "dj_mesa",
+  "cantando",
+  "turbo",
+  "camara",
+  "claqueta",
+  "buzo",
+  "gamer",
+  "nube_sync",
   "idle",
   "ovillo",
   "vinilo",

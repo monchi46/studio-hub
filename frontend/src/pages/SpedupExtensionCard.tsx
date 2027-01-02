@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Download, FastForward } from "lucide-react";
-import { Button } from "../core/ui";
+import { Button, CatMascot } from "../core/ui";
 
 const FILES = ["manifest.json","content.js","content.css","page-main.js","popup.html","popup.js","LEEME-INSTALACION.txt"];
 const ICONS: Record<string,string> = {"16": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAXklEQVR4nNWTQRLAIAgDk47//3J6rC1BrXqRWxizAwIEICzEtWLeAii1kJ5uSAbdraB+JCnoLmAGMvQHLYgFOEMGSSsYhaQANwGXKzDRMn/HGQB/d+HVwswiEccf0w1TkzsjGzHgOwAAAABJRU5ErkJggg==", "48": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAA1ElEQVR4nO3ZUQ6AMAgD0GK8/5XnCVwGY7RL6LdGXpwbRAMwcHEedgG7aQA7DWCnAew0gJ3rAe/qhWP8dxxmlnaPN8tvYPbAv0Ij93jjWkKKCPc3oIYIfcRKiPAupILY2kYVENvnABuRcpAxEWknMQuR2kowEOm9UDXiSDNXiTjWjVYhjgGqutcjgMrWOx1QPTekAhhDTxqANbEtj5SzZO4q3lFzC6AwJ4eXkELxQBCgUjwQACgVDzgBasUDDoBi8QBg6J983DSAnQaw0wB2GsDO9YAPpjWeY4KXOtUAAAAASUVORK5CYII=", "128": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAADCElEQVR4nO2dSY6DQBAEk9H8/8ue00iW5QVD0xVdmfEBQkmI5YDYJN0UbPmpFgi1JABzEoA5CcCcBGBOAjAnAZiTAMxJAOYkAHMSgDkJwJwEYE4CMCcBmJMAzEkA5iQAcxKAOQnAnARgTgIwJwGYkwDMSQDmJABzEoA5CcCcBGDO7+wD3m7nP0betq2NRzXTrwCdTt4Ij2pKbgGU8SkelZQ9A1DGp3hUUfoQSBmf4lFB+VsAZXyKx2zKA5A441M8ZoIIQOKMT/GYBSYAiTM+xWMGqAAkzvgUj6vBBSBxxqd4XAkyAIkzPsXjKrABSJzxKR5XgA5A4oxP8RgNPgCJMz7FYyRLBCBxxqd4jGKZACTO+BSPESwVgMQZn+JxluUCkDjjUzzOsGQAEmd8isdRlg1A4oxP8TjC0gFInPEpHt+yfAASZ3yKxze0CEDijE/x2EubACTO+BSPPbQKQOKMT/H4RLsAJM74FI93tAxA4oxP8XhF2wAkzvgUj2e0DkDijE/xeKR9ABJnfIrHPRYBSJzxKR7/2AQgccaneEhmAUic8SkedgFInPEJHpYBdDl5IzzsAiCMTvKwCoAyOsVDMgqAMjrF4x+LACijUzzuaR8AZXSKxyOtA6CMTvF4RtsAKKNTPF7RMgDK6BSPd7QLgDI6xeMTrQKgjE7x2EObACijUzz20iIAyugUj29YPgDK6BSPb1k6AMroFI8jLBsAZXSKx1GWDIAyOsXjDMsFQBmd4nGWpQKgjE7xGMEyAVBGp3iMYokAKKNTPEaCD4AyOsVjNOgAKKNTPK4AGwBldIrHVSADoIxO8bgSXACU0SkeV4MKgDI6xWMGmAAoo1M8ZoEIgDI6xWMm5QFQRqd4zKY0AMroFI8KygKgjE7xqKIkAMroFI9KpgdAGZ3iUc0mqf7HNaGM8reAUEsCMCcBmJMAzEkA5iQAcxKAOQnAnARgTgIwJwGYkwDMSQDmJABzEoA5CcCcBGBOAjAnAZiTAMxJAOYkAHMSgDkJwJwEYE4CMCcBmJMAzPkD2yGhDhjv4UUAAAAASUVORK5CYII="};
@@ -103,7 +103,10 @@ export function SpedupExtensionCard({ className = "mx-auto mt-6 hidden w-full ma
             </p>
             <p className="text-[12.5px] text-[var(--label-2)]">Estas en <b className="text-[var(--text)]">{LABEL[browser]}</b>, te descargo la version correcta.</p>
           </div>
-          <span className="rounded-full bg-[#ffffff] px-2.5 py-0.5 text-[11px] font-semibold text-[#000000]">Extension</span>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <span className="rounded-full bg-[#ffffff] px-2.5 py-0.5 text-[11px] font-semibold text-[#000000]">Extension</span>
+            <CatMascot variant="turbo" size={52} />
+          </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Button type="button" variant="primary" size="md" disabled={!!busy} onClick={()=>go(kind)} rightIcon={<Download className="h-4 w-4" />} className="w-full sm:w-auto">
