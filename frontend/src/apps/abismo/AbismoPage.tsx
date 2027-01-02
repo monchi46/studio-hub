@@ -31,11 +31,14 @@ import {
   formatMetres,
   getMadridDayKey,
   getOceanZone,
+  clearDailyProgress,
   loadAbismoStats,
+  loadDailyProgress,
   loadSoundEnabled,
   loadTodayDailyDive,
   pickQuestions,
   saveAbismoStats,
+  saveDailyProgress,
   saveSoundEnabled,
   saveTodayDailyDive,
   type AbismoMode,
@@ -78,6 +81,8 @@ export default function AbismoPage() {
   const [selectedCat, setSelectedCat] = useState<string>(() => categories[0]?.name || "Geografía");
   const [catPickerOpen, setCatPickerOpen] = useState(false);
   const [players, setPlayers] = useState(2);
+  const [fiestaRounds, setFiestaRounds] = useState(4);
+  const [revealed, setRevealed] = useState<Set<number>>(new Set());
 
   // --- Estado de partida ---
   const [questions, setQuestions] = useState<Q[]>([]);
@@ -106,6 +111,10 @@ export default function AbismoPage() {
   const depthRef = useRef(0);
   const recordsRef = useRef<RoundRecord[]>([]);
   const committedEvalRef = useRef<AnswerEvaluation | null>(null);
+  const actionLockRef = useRef(false);
+  const finishedRef = useRef(false);
+  const dailyDayRef = useRef<string | null>(null);
+  const finishRef = useRef<((d: number, r: RoundRecord[], m: AbismoMode) => void) | null>(null);
 
   depthRef.current = depth;
   recordsRef.current = records;
@@ -145,7 +154,7 @@ export default function AbismoPage() {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(id);
-          setDone(true);
+          window.setTimeout(() => finishRef.current?.(depthRef.current, recordsRef.current, "contrarreloj"), 0);
           return 0;
         }
         return prev - 1;
@@ -156,6 +165,8 @@ export default function AbismoPage() {
 
   const finishDive = useCallback(
     (finalDepth: number, finalRecords: RoundRecord[], activeMode: AbismoMode) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
       setDone(true);
       setPhase("answering");
       setCurrentEval(null);
@@ -164,18 +175,25 @@ export default function AbismoPage() {
         const next: AbismoStats = {
           ...prev,
           bestDepth: Math.max(prev.bestDepth, finalDepth),
+          bestByMode: {
+            ...prev.bestByMode,
+            [activeMode]: Math.max(prev.bestByMode?.[activeMode] || 0, finalDepth),
+          },
           totalDives: prev.totalDives + 1,
         };
         saveAbismoStats(next);
         return next;
       });
-      if (activeMode === "diario" && finalRecords.length > 0) {
+      if (activeMode === "diario" && finalRecords.length > 0 && dailyDayRef.current === getMadridDayKey()) {
+        clearDailyProgress();
         const saved = saveTodayDailyDive(finalDepth, finalRecords);
         setTodayDaily(saved);
       }
     },
     []
   );
+
+  finishRef.current = finishDive;
 
   // Acredita los metros y actualiza el HUD justo al aterrizar el gato (sin spoilear durante la caída)
   const commitEvaluationResult = useCallback(
@@ -216,6 +234,10 @@ export default function AbismoPage() {
         const nextStats: AbismoStats = {
           ...prev,
           bestDepth: Math.max(prev.bestDepth, nextDepth),
+          bestByMode: {
+            ...prev.bestByMode,
+            [activeMode]: Math.max(prev.bestByMode?.[activeMode] || 0, nextDepth),
+          },
           totalAnswers: prev.totalAnswers + 1,
           abismalCount: prev.abismalCount + (evaluation.tier.id === "abismal" ? 1 : 0),
           bestAnswerText:
@@ -257,7 +279,32 @@ export default function AbismoPage() {
         return;
       }
 
-      const qs = pickQuestions(targetMode, chosenCat, players);
+      finishedRef.current = false;
+      actionLockRef.current = false;
+      dailyDayRef.current = targetMode === "diario" ? getMadridDayKey() : null;
+      const qs = pickQuestions(targetMode, chosenCat, players, fiestaRounds);
+      if (targetMode === "diario") {
+        const progress = loadDailyProgress();
+        if (progress && progress.records.length > 0 && progress.records.length < qs.length) {
+          const restored: RoundRecord[] = progress.records.map((r) => ({
+            prompt: r.prompt, category: r.category, skipped: r.skipped, answer: r.answer,
+            metres: r.metres, tier: r.tierId ? RARITY_TIERS[r.tierId] : undefined,
+            commonExample: r.commonExample, rarestExample: r.rarestExample,
+          }));
+          depthRef.current = progress.depth;
+          recordsRef.current = restored;
+          setMode("diario");
+          setQuestions(qs);
+          setRoundIndex(Math.min(progress.records.length, qs.length - 1));
+          setDepth(progress.depth);
+          setRecords(restored);
+          setInput(""); setPhase("answering"); setCurrentEval(null);
+          setRejectMsg(null); setSkipToast(null); setDone(false);
+          setNewBestInRun(false); setCopiedShare(false); setRevealed(new Set());
+          return;
+        }
+        saveDailyProgress(0, 0, []);
+      }
       seenInfiniteRef.current = new Set(qs[0] ? [qs[0].prompt] : []);
       committedEvalRef.current = null;
       depthRef.current = 0;
@@ -280,15 +327,19 @@ export default function AbismoPage() {
       setDone(false);
       setNewBestInRun(false);
       setCopiedShare(false);
+      setRevealed(new Set());
     },
-    [players, selectedCat, todayDaily]
+    [players, fiestaRounds, selectedCat, todayDaily]
   );
 
   const advanceRound = useCallback(() => {
-    if (!mode) return;
+    if (!mode || actionLockRef.current) return;
+    actionLockRef.current = true;
+    window.setTimeout(() => { actionLockRef.current = false; }, 350);
     if (currentEval && currentQ) {
       commitEvaluationResult(currentEval, currentQ, mode, roundIndex);
     }
+    if (mode === "diario") saveDailyProgress(depthRef.current, roundIndex + 1, recordsRef.current);
     setPhase("answering");
     setCurrentEval(null);
     setPlunging(false);
@@ -296,8 +347,8 @@ export default function AbismoPage() {
     setRejectMsg(null);
 
     if (roundIndex + 1 >= questions.length) {
-      if (mode === "ilimitado" || mode === "contrarreloj") {
-        const fresh = pickQuestions(mode, selectedCat, players);
+      if (mode === "ilimitado" || mode === "contrarreloj" || mode === "tematico") {
+        const fresh = pickQuestions(mode, selectedCat, players, fiestaRounds);
         const filtered = fresh.filter((q) => !seenInfiniteRef.current.has(q.prompt));
         const nextBatch = filtered.length >= 10 ? filtered : fresh;
         if (filtered.length < 10) seenInfiniteRef.current.clear();
@@ -313,10 +364,12 @@ export default function AbismoPage() {
     const nextIdx = roundIndex + 1;
     if (questions[nextIdx]) seenInfiniteRef.current.add(questions[nextIdx].prompt);
     setRoundIndex(nextIdx);
-  }, [commitEvaluationResult, currentEval, currentQ, finishDive, mode, players, questions, roundIndex, selectedCat]);
+  }, [commitEvaluationResult, currentEval, currentQ, finishDive, mode, players, fiestaRounds, questions, roundIndex, selectedCat]);
 
   const handleSubmit = () => {
-    if (!currentQ || !mode || phase !== "answering") return;
+    if (!currentQ || !mode || phase !== "answering" || actionLockRef.current) return;
+    actionLockRef.current = true;
+    window.setTimeout(() => { actionLockRef.current = false; }, 400);
     const raw = input.trim();
     if (!raw) return;
 
@@ -337,7 +390,9 @@ export default function AbismoPage() {
   };
 
   const handleSkip = () => {
-    if (!currentQ || !mode || phase !== "answering") return;
+    if (!currentQ || !mode || phase !== "answering" || actionLockRef.current) return;
+    actionLockRef.current = true;
+    window.setTimeout(() => { actionLockRef.current = false; }, 400);
     const rarest = currentQ.answers[currentQ.answers.length - 1];
     const common = currentQ.answers[0];
     const playerIdx = mode === "fiesta" ? roundIndex % players : undefined;
@@ -361,13 +416,15 @@ export default function AbismoPage() {
     skipToastTimerRef.current = window.setTimeout(() => setSkipToast(null), 3200);
 
     if (roundIndex + 1 >= questions.length) {
-      if (mode === "ilimitado" || mode === "contrarreloj") {
+      if (mode === "ilimitado" || mode === "contrarreloj" || mode === "tematico") {
+        actionLockRef.current = false;
         advanceRound();
       } else {
         finishDive(depthRef.current, nextRecords, mode);
       }
       return;
     }
+    if (mode === "diario") saveDailyProgress(depthRef.current, roundIndex + 1, nextRecords);
     const nextIdx = roundIndex + 1;
     if (questions[nextIdx]) seenInfiniteRef.current.add(questions[nextIdx].prompt);
     setRoundIndex(nextIdx);
@@ -447,6 +504,12 @@ export default function AbismoPage() {
                 <span className="text-[var(--label-3)]">abismales</span>
               </div>
             )}
+            {(Object.keys(MODE_LABELS) as AbismoMode[]).filter((m) => (stats.bestByMode?.[m] || 0) > 0).map((m) => (
+              <div key={m} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--group)] px-3 py-1.5">
+                <span className="text-[var(--label-3)]">{MODE_LABELS[m]}</span>
+                <strong className="text-white">{formatMetres(stats.bestByMode[m])} m</strong>
+              </div>
+            ))}
             {stats.bestAnswerText && (
               <div className="inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-full border border-[var(--border)] bg-[var(--group)] px-3 py-1.5">
                 <span className="text-[var(--label-3)]">Mejor:</span>
@@ -639,7 +702,7 @@ export default function AbismoPage() {
                     </span>
                   </div>
                   <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
-                    Turnos en el mismo móvil o PC (4 rondas por jugador).
+                    Turnos en el mismo móvil o PC. Elige jugadores y rondas por jugador.
                   </p>
                 </div>
               </div>
@@ -664,6 +727,15 @@ export default function AbismoPage() {
                       }`}
                     >
                       {n}J
+                    </button>
+                  ))}
+                </div>
+                <div role="radiogroup" aria-label="Rondas por jugador" className="inline-flex rounded-full border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                  {[2, 4, 6, 8].map((n) => (
+                    <button key={n} type="button" role="radio" aria-checked={fiestaRounds === n}
+                      onClick={() => setFiestaRounds(n)}
+                      className={`min-h-[32px] min-w-[34px] rounded-full px-2.5 font-mono text-[12px] font-bold transition-colors ${fiestaRounds === n ? "bg-white text-black" : "text-[var(--label-2)] hover:text-white"}`}>
+                      {n}R
                     </button>
                   ))}
                 </div>
@@ -868,6 +940,17 @@ export default function AbismoPage() {
                     <p className="truncate text-[13px] text-[var(--label-2)]">
                       {cleanPrompt(rec.prompt)}
                     </p>
+                    <button type="button" onClick={() => setRevealed((prev) => { const n = new Set(prev); if (n.has(idx)) n.delete(idx); else n.add(idx); return n; })}
+                      className="mt-1 font-mono text-[10.5px] font-semibold text-[var(--label-2)] underline underline-offset-2">
+                      {revealed.has(idx) ? "Ocultar respuestas" : "Ver respuestas del banco"}
+                    </button>
+                    {revealed.has(idx) && (
+                      <p className="mt-1.5 flex flex-wrap gap-1">
+                        {(BANK.find((b) => b.prompt === rec.prompt)?.answers || []).map((a) => (
+                          <span key={a} className={`rounded-full border px-2 py-0.5 text-[11px] ${a === rec.answer ? "border-white bg-white font-bold text-black" : "border-[var(--border)] text-[var(--label-2)]"}`}>{a}</span>
+                        ))}
+                      </p>
+                    )}
                     <p className="mt-0.5 text-[13px] font-semibold text-white">
                       {rec.skipped ? (
                         <span className="text-[var(--label-3)]">
@@ -961,7 +1044,7 @@ export default function AbismoPage() {
           )}
 
           {/* Terminar en Ilimitado */}
-          {mode === "ilimitado" && records.length > 0 && (
+          {(mode === "ilimitado" || mode === "tematico") && records.length > 0 && (
             <button
               type="button"
               onClick={() => finishDive(depthRef.current, recordsRef.current, mode)}
@@ -1041,14 +1124,14 @@ export default function AbismoPage() {
                 }}
               >
                 <Flame className="h-3 w-3" />
-                Turno: {activePlayerMeta.name}
+                Turno: {activePlayerMeta.name} · Ronda {Math.floor(roundIndex / players) + 1}/{fiestaRounds}
               </span>
             )}
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--group)] px-3 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--label-2)]">
               {currentQ?.category}
               <span className="opacity-40">·</span>
               {roundIndex + 1}
-              {mode !== "ilimitado" && mode !== "contrarreloj" ? `/${questions.length}` : ""}
+              {mode !== "ilimitado" && mode !== "contrarreloj" && mode !== "tematico" ? `/${questions.length}` : ""}
             </span>
           </div>
 
@@ -1074,6 +1157,7 @@ export default function AbismoPage() {
               </p>
             </div>
 
+            <form onSubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
             <div key={`input-wrap-${shakeNonce}`} className={shakeNonce > 0 && rejectMsg ? "abismo-shake" : ""}>
               <input
                 ref={inputRef}
@@ -1091,15 +1175,18 @@ export default function AbismoPage() {
                 placeholder="Escribe tu respuesta…"
                 autoComplete="off"
                 autoCorrect="off"
+                autoCapitalize="words"
+                enterKeyHint="go"
+                inputMode="text"
                 spellCheck={false}
-                className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--fill)] px-4 py-3.5 text-[17px] font-medium text-white outline-none transition-colors placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)]"
+                onFocus={(e) => window.setTimeout(() => e.currentTarget.scrollIntoView({ block: "center", behavior: "smooth" }), 250)}
+                className="min-h-[52px] w-full scroll-mt-24 rounded-[16px] border border-[var(--border)] bg-[var(--fill)] px-4 py-3.5 text-[17px] font-medium text-white outline-none transition-colors placeholder:text-[var(--label-3)] focus:border-[var(--border-hi)]"
               />
             </div>
 
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
               <button
-                type="button"
-                onClick={handleSubmit}
+                type="submit"
                 disabled={!input.trim()}
                 className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-white px-5 text-[15px] font-[700] text-black transition-all hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-35"
               >
@@ -1116,6 +1203,7 @@ export default function AbismoPage() {
                 Saltar
               </button>
             </div>
+            </form>
           </div>
         )}
 
