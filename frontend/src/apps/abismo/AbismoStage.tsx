@@ -1,156 +1,51 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowRight, Crown, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowRight, Crown, Sparkles } from "lucide-react";
+import { CatMascot } from "../../core/ui";
 import {
   OCEAN_ZONES,
+  RARITY_TIER_LIST,
   abismoSfx,
   formatMetres,
   getOceanZone,
-  getTierForRarity,
+  getTierForMetres,
   type AnswerEvaluation,
 } from "./abismoEngine";
 
-// Burbujas deterministas (cero re-cálculos en render)
-const BUBBLES = Array.from({ length: 16 }, (_, idx) => {
-  const seed = (idx * 37 + 13) % 100;
-  const size = 3 + (idx % 4) * 2.5;
-  const left = 4 + ((idx * 19 + seed) % 92);
-  const dur = 8 + (idx % 6) * 2.2;
-  const delay = -((idx * 1.7) % 11);
-  const drift = ((idx % 2 === 0 ? 1 : -1) * (10 + (idx % 5) * 6));
-  const alpha = idx % 3 === 0 ? 0.34 : 0.18;
-  return { id: idx, size, left, dur, delay, drift, alpha };
+// Partículas sutiles que suben dentro del pozo durante la caída para dar sensación de velocidad vertical
+const SHAFT_DUST = Array.from({ length: 14 }, (_, idx) => {
+  const left = 10 + ((idx * 17 + 9) % 76);
+  const size = idx % 3 === 0 ? 3 : 2;
+  const dur = 1.8 + (idx % 5) * 0.45;
+  const delay = -((idx * 0.55) % 2.5);
+  const alpha = idx % 3 === 0 ? 0.34 : 0.16;
+  return { id: idx, left, size, dur, delay, alpha };
 });
 
-const BURST_PARTICLES = Array.from({ length: 14 }, (_, idx) => {
-  const angle = (idx / 14) * Math.PI * 2 + (idx % 2) * 0.18;
-  const dist = 48 + (idx % 3) * 24;
+const BURST_PARTICLES = Array.from({ length: 12 }, (_, idx) => {
+  const angle = (idx / 12) * Math.PI * 2 + (idx % 2) * 0.2;
+  const dist = 42 + (idx % 3) * 20;
   return {
     id: idx,
     bx: `${Math.round(Math.cos(angle) * dist)}px`,
     by: `${Math.round(Math.sin(angle) * dist)}px`,
-    size: 4 + (idx % 3) * 2,
+    size: 4 + (idx % 3) * 1.5,
   };
 });
 
-/** Fondo oceánico vivo que oscurece y cambia de espectro según tu profundidad */
-export function AbyssBackdrop({
-  depth,
-  plunging,
-}: {
-  depth: number;
-  plunging: boolean;
-}) {
-  const zone = getOceanZone(depth);
+// Geometría del pozo vertical estilo Krillion (0 m arriba -> 1.000 m abajo)
+const TRACK_HEIGHT = 720;
+const TOP_PAD = 42;
+const USABLE_SPAN = 626; // 0 m = 42px, 1.000 m = 668px
+const VIEWPORT_HEIGHT = 232;
+const RULER_TICKS = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
 
-  return (
-    <div
-      aria-hidden="true"
-      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-1000 ${
-        plunging ? "abismo-stage--plunging" : ""
-      }`}
-      style={{
-        background: `radial-gradient(120% 70% at 50% -10%, ${zone.bgTop} 0%, ${zone.bgMid} 48%, ${zone.bgBottom} 100%)`,
-      }}
-    >
-      {/* Rayos de luz solar en zonas superficiales que se disuelven al bajar al abismo */}
-      <div
-        className="abismo-god-ray absolute -top-24 left-1/2 h-[72vh] w-[140vw] -translate-x-1/2 transition-opacity duration-1000"
-        style={{
-          opacity: zone.rayOpacity,
-          background:
-            "repeating-linear-gradient(108deg, rgba(125,211,252,0.18) 0px, rgba(125,211,252,0.18) 34px, transparent 34px, transparent 118px)",
-          maskImage: "linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, transparent 100%)",
-          WebkitMaskImage: "linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, transparent 100%)",
-        }}
-      />
-
-      {/* Halo bioluminiscente sutil en el fondo cuando pasas de 1.500 m */}
-      <div
-        className="absolute inset-x-0 bottom-0 h-[45vh] transition-opacity duration-1000"
-        style={{
-          opacity: depth >= 1500 ? 0.35 : 0.08,
-          background: `radial-gradient(75% 65% at 50% 100%, ${zone.accent}33 0%, transparent 72%)`,
-        }}
-      />
-
-      {/* Burbujas / nieve marina ascendente */}
-      {BUBBLES.map((b) => (
-        <span
-          key={b.id}
-          className="abismo-bubble"
-          style={
-            {
-              left: `${b.left}%`,
-              width: `${b.size}px`,
-              height: `${b.size}px`,
-              background:
-                depth >= 2500 && b.id % 3 === 0
-                  ? zone.accent
-                  : "rgba(224, 242, 254, 0.72)",
-              boxShadow:
-                depth >= 2500 && b.id % 3 === 0
-                  ? `0 0 10px ${zone.accent}`
-                  : "none",
-              "--bubble-dur": `${b.dur}s`,
-              "--bubble-delay": `${b.delay}s`,
-              "--bubble-drift": `${b.drift}px`,
-              "--bubble-alpha": b.alpha,
-            } as CSSProperties
-          }
-        />
-      ))}
-    </div>
-  );
+function metresToY(m: number): number {
+  const clamped = Math.max(0, Math.min(1000, m));
+  return TOP_PAD + (clamped / 1000) * USABLE_SPAN;
 }
 
-/** Icono SVG minimalista de krill / sumergible bioluminiscente para el medidor de profundidad */
-export function KrillExplorerMark({
-  accent,
-  className = "h-7 w-7",
-}: {
-  accent: string;
-  className?: string;
-}) {
-  return (
-    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
-      {/* Cuerpo curvo estilo krill estilizado */}
-      <path
-        d="M11 15C14 9.5 23 9 28 14C31.5 17.5 31 24 26.5 27.5C23.5 29.8 19 30.2 15.5 29"
-        stroke={accent}
-        strokeWidth="3.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M14.5 19.5C17.5 16.5 22.5 17 24.5 20.5"
-        stroke="#ffffff"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeOpacity="0.85"
-      />
-      {/* Antenas */}
-      <path
-        d="M11.5 14.5C8.5 12 6.5 12 5 13.5M10.5 17C7.5 16.5 5.8 17.5 4.8 19.2"
-        stroke={accent}
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeOpacity="0.8"
-      />
-      {/* Ojo bioluminiscente */}
-      <circle cx="14.2" cy="14.2" r="2.2" fill="#ffffff" />
-      <circle cx="14.5" cy="14.2" r="0.9" fill="#020617" />
-      {/* Cola */}
-      <path
-        d="M15.5 29L10.5 32.5M15.5 29L13 34.2"
-        stroke={accent}
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-/** Telemetría viva de inmersión: odómetro rodante + krill buceando + barra de zonas oceánicas */
-export function DiverDepthHud({
+/** Telemetría de profundidad estilo MonchiHub: gato reactivo + odómetro + barra por zonas */
+export function CatDepthHud({
   depth,
   lastDelta,
   deltaNonce,
@@ -171,7 +66,7 @@ export function DiverDepthHud({
     const endVal = depth;
     if (startVal === endVal) return;
 
-    const duration = Math.min(950, Math.max(420, Math.abs(endVal - startVal) * 0.9));
+    const duration = Math.min(900, Math.max(380, Math.abs(endVal - startVal) * 0.8));
     let raf = 0;
     const t0 = performance.now();
 
@@ -193,31 +88,33 @@ export function DiverDepthHud({
   }, [depth]);
 
   const zone = getOceanZone(displayDepth);
-  const maxVisualDepth = 6000;
+  const maxVisualDepth = 5500;
   const pct = Math.min(100, (displayDepth / maxVisualDepth) * 100);
 
   return (
-    <div className="relative rounded-[20px] border border-white/[0.11] bg-black/45 px-3.5 py-3 backdrop-blur-md">
+    <div className="rounded-[18px] border border-[var(--border)] bg-[var(--group)] px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          {/* Ojo de buey con el krill sumergiéndose */}
-          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black/55">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* Gato MonchiHub en su cápsula de profundidad */}
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)]">
             {plunging && (
               <span
-                key={`sonar-${deltaNonce}`}
+                key={`ring-${deltaNonce}`}
                 aria-hidden="true"
-                className="abismo-sonar-ring pointer-events-none absolute inset-0 rounded-full border-2"
+                className="abismo-impact-ring pointer-events-none absolute inset-0 rounded-xl border"
                 style={{ borderColor: zone.accent }}
               />
             )}
-            <div className={plunging ? "abismo-diver-plunge" : "abismo-diver-bob"}>
-              <KrillExplorerMark accent={zone.accent} className="h-7 w-7" />
-            </div>
+            <CatMascot
+              variant={plunging ? "loading" : zone.mascot}
+              size={34}
+              interactive={false}
+            />
           </div>
 
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
-              <span className="font-mono text-[22px] font-[760] leading-none tracking-tight text-white tabular-nums sm:text-[25px]">
+              <span className="font-mono text-[20px] font-[760] leading-none tracking-tight text-white tabular-nums sm:text-[22px]">
                 {formatMetres(displayDepth)} m
               </span>
               {lastDelta > 0 && deltaNonce > 0 && (
@@ -230,12 +127,12 @@ export function DiverDepthHud({
                 </span>
               )}
             </div>
-            <div className="mt-1 flex items-center gap-1.5">
+            <div className="mt-0.5 flex items-center gap-1.5">
               <span
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: zone.accent, boxShadow: `0 0 8px ${zone.accent}` }}
+                style={{ backgroundColor: zone.accent }}
               />
-              <span className="truncate font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-white/70">
+              <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.05em] text-[var(--label-2)]">
                 {zone.name}
               </span>
             </div>
@@ -244,45 +141,38 @@ export function DiverDepthHud({
 
         {!compact && (
           <div className="hidden text-right sm:block">
-            <span className="block font-mono text-[10px] uppercase tracking-[0.05em] text-white/40">
-              Zona actual
+            <span className="block font-mono text-[9.5px] uppercase tracking-[0.05em] text-[var(--label-3)]">
+              Profundidad acumulada
             </span>
-            <span className="block font-mono text-[11px] text-white/70">
-              {zone.subtitle.split("·")[1]?.trim() || zone.subtitle}
+            <span className="block font-mono text-[11px] text-[var(--label-2)]">
+              {zone.subtitle}
             </span>
           </div>
         )}
       </div>
 
-      {/* Barra de profundidad con marcas de capas oceánicas */}
-      <div className="mt-3 space-y-1.5">
-        <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+      {/* Barra limpia de progreso de zonas estilo MonchiHub */}
+      <div className="mt-2">
+        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--fill)]">
           <div
-            className="h-full rounded-full transition-[width,background-color] duration-300 ease-out"
+            className="h-full rounded-full transition-[width] duration-300 ease-out"
             style={{
-              width: `${Math.max(2, pct)}%`,
-              background: `linear-gradient(90deg, #38bdf8 0%, ${zone.accent} 100%)`,
-              boxShadow: `0 0 12px ${zone.accent}88`,
+              width: `${Math.max(pct, displayDepth > 0 ? 3 : 0)}%`,
+              backgroundColor: zone.accent,
             }}
           />
-          {OCEAN_ZONES.slice(1).map((z) => {
-            const left = Math.min(98, (z.minDepth / maxVisualDepth) * 100);
-            return (
-              <span
-                key={z.id}
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 w-px bg-black/75"
-                style={{ left: `${left}%` }}
-              />
-            );
-          })}
         </div>
-        <div className="flex justify-between font-mono text-[9.5px] text-white/40 tabular-nums">
-          <span>0 m</span>
-          <span className={displayDepth >= 500 ? "text-white/75" : ""}>500 m</span>
-          <span className={displayDepth >= 1500 ? "text-white/75" : ""}>1.5k</span>
-          <span className={displayDepth >= 3000 ? "text-white/75" : ""}>3k</span>
-          <span className={displayDepth >= 5000 ? "font-semibold text-[#22d3ee]" : ""}>5k+</span>
+        <div className="mt-1 flex items-center justify-between font-mono text-[9.5px] text-[var(--label-3)] tabular-nums">
+          {OCEAN_ZONES.map((z, idx) => (
+            <span
+              key={z.id}
+              className={
+                displayDepth >= z.minDepth ? "font-semibold text-[var(--label-2)]" : ""
+              }
+            >
+              {idx === 0 ? "0 m" : idx === 4 ? "5k+" : `${z.minDepth >= 1000 ? `${z.minDepth / 1000}k` : `${z.minDepth} m`}`}
+            </span>
+          ))}
         </div>
       </div>
     </div>
@@ -290,293 +180,453 @@ export function DiverDepthHud({
 }
 
 /**
- * Animación central inspirada en Krillion original y OneInAMoon:
- * 1) El marcador con tu respuesta se desliza con suspense por la escala de rareza
- *    mientras los metros suben y suenan ticks ascendentes.
- * 2) Al aterrizar, cae el sello de rango con rebote + ráfaga bioluminiscente
- *    y muestra la respuesta más común y el "1 en un abismo".
- * Tocar o pulsar Enter acelera si aún está animando; si ya aterrizó, avanza.
+ * Animación vertical estilo Krillion protagonizada por el gato de MonchiHub:
+ * El gato cae poco a poco por el pozo (0 m → 1.000 m) atravesando capas y marcas de
+ * profundidad según cuánto de nicho sea tu respuesta, con cámara que sigue el descenso
+ * y aterrizaje con reacción del gato.
  */
-export function RarityRevealCard({
+export function KrillionDescentReveal({
   evaluation,
   soundEnabled,
+  onContinue,
+  onSettled,
+  fastMode = false,
   autoAdvanceMs,
-  onNext,
-  nextLabel = "Siguiente pregunta",
 }: {
   evaluation: AnswerEvaluation;
   soundEnabled: boolean;
-  autoAdvanceMs?: number | null;
-  onNext: () => void;
-  nextLabel?: string;
+  onContinue: () => void;
+  onSettled?: () => void;
+  fastMode?: boolean;
+  autoAdvanceMs?: number;
 }) {
-  const [animRarity, setAnimRarity] = useState(0);
-  const [animMetres, setAnimMetres] = useState(0);
-  const [landed, setLanded] = useState(false);
+  const [liveMetres, setLiveMetres] = useState(0);
+  const [settled, setSettled] = useState(false);
 
   const rafRef = useRef<number | null>(null);
-  const skippedRef = useRef(false);
-  const lastStepTickRef = useRef(-1);
+  const settledRef = useRef(false);
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
 
-  const finishImmediately = () => {
-    if (skippedRef.current) return;
-    skippedRef.current = true;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    setAnimRarity(evaluation.rarity);
-    setAnimMetres(evaluation.metres);
-    setLanded(true);
+  // Duración proporcional a lo nicho que sea la respuesta:
+  // Respuesta obvia (~50 m) para pronto arriba; respuesta nicho/abismal (~900 m) sigue bajando con suspense!
+  const descentDuration = useMemo(() => {
+    const base = 580 + (evaluation.metres / 1000) * 1920; // 600 ms → 2.500 ms
+    return Math.round(fastMode ? base * 0.58 : base);
+  }, [evaluation.metres, fastMode]);
+
+  const skipToEnd = () => {
+    if (settledRef.current) return;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    settledRef.current = true;
+    setLiveMetres(evaluation.metres);
+    setSettled(true);
     abismoSfx.impact(evaluation.tier.id, soundEnabled);
+    onSettledRef.current?.();
   };
 
   useEffect(() => {
-    skippedRef.current = false;
-    lastStepTickRef.current = -1;
-    setAnimRarity(0);
-    setAnimMetres(0);
-    setLanded(false);
+    settledRef.current = false;
+    setLiveMetres(0);
+    setSettled(false);
 
-    // Duración ligeramente mayor cuanto más rara sea (más suspense tipo Krillion!)
-    const duration = Math.round(720 + evaluation.rarity * 620);
-    const t0 = performance.now();
+    const startTime = performance.now();
+    let lastHundredTick = 0;
+    let lastTierId = getTierForMetres(0).id;
 
     const frame = (now: number) => {
-      if (skippedRef.current) return;
-      const p = Math.min(1, (now - t0) / duration);
-      // Ease-out quartic: sale rápido y frena con suspense al cruzar umbrales
-      const eased = 1 - Math.pow(1 - p, 4);
-      const curR = evaluation.rarity * eased;
-      const curM = Math.round(evaluation.metres * eased);
+      const p = Math.min(1, (now - startTime) / descentDuration);
+      // Curva estilo Krillion: baja constante y legible "poco a poco" y frena suave al acercarse a la profundidad real
+      const eased = 0.35 * p + 0.65 * (1 - Math.pow(1 - p, 2.8));
+      const mNow = Math.round(evaluation.metres * eased);
+      setLiveMetres(mNow);
 
-      setAnimRarity(curR);
-      setAnimMetres(curM);
-
-      // Ticks sonoros cada ~9% de recorrido para sensación de ruleta/escala viva
-      const bucket = Math.floor(curR * 11);
-      if (bucket > lastStepTickRef.current && p < 0.96) {
-        lastStepTickRef.current = bucket;
-        abismoSfx.tick(curR, soundEnabled);
+      // Tick de audio al cruzar cada marca de 100 m o al cambiar de capa
+      const hundredBucket = Math.floor(mNow / 100);
+      const liveTierNow = getTierForMetres(mNow);
+      if (hundredBucket > lastHundredTick || liveTierNow.id !== lastTierId) {
+        lastHundredTick = hundredBucket;
+        lastTierId = liveTierNow.id;
+        abismoSfx.tick(Math.min(1, mNow / 1000), soundEnabled);
       }
 
       if (p < 1) {
         rafRef.current = requestAnimationFrame(frame);
       } else {
-        skippedRef.current = true;
-        setAnimRarity(evaluation.rarity);
-        setAnimMetres(evaluation.metres);
-        setLanded(true);
+        settledRef.current = true;
+        setLiveMetres(evaluation.metres);
+        setSettled(true);
         abismoSfx.impact(evaluation.tier.id, soundEnabled);
+        onSettledRef.current?.();
       }
     };
 
     rafRef.current = requestAnimationFrame(frame);
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [evaluation, soundEnabled]);
+  }, [evaluation, descentDuration, soundEnabled]);
 
-  // Auto-avance suave en modo contrarreloj tras aterrizar el sello
+  // Avance automático opcional en modo Contrarreloj
   useEffect(() => {
-    if (!landed || !autoAdvanceMs) return;
-    const timer = window.setTimeout(onNext, autoAdvanceMs);
-    return () => window.clearTimeout(timer);
-  }, [landed, autoAdvanceMs, onNext]);
+    if (!settled || !autoAdvanceMs) return;
+    const id = window.setTimeout(onContinue, autoAdvanceMs);
+    return () => window.clearTimeout(id);
+  }, [settled, autoAdvanceMs, onContinue]);
 
-  // Atajo Enter / Espacio: primero salta la animación, luego pasa a la siguiente pregunta
+  // Enter / Espacio: si sigue bajando, termina el descenso; si ya aterrizó, pasa a la siguiente pregunta
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" && e.code !== "Space") return;
-      e.preventDefault();
-      if (!landed) {
-        finishImmediately();
-      } else {
-        onNext();
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (!settledRef.current) {
+          skipToEnd();
+        } else {
+          onContinue();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [landed, onNext, evaluation]);
+  }, [onContinue]);
 
-  const liveTier = useMemo(() => getTierForRarity(animRarity), [animRarity]);
-  const markerPct = Math.max(4, Math.min(96, animRarity * 100));
-  const showBurst = landed && (evaluation.tier.id === "rara" || evaluation.tier.id === "abismal");
+  const activeTier = settled ? evaluation.tier : getTierForMetres(liveMetres);
+  const catY = metresToY(liveMetres);
+  const maxScroll = TRACK_HEIGHT - VIEWPORT_HEIGHT;
+  const cameraY = Math.max(0, Math.min(maxScroll, catY - VIEWPORT_HEIGHT * 0.54));
+  const minimapPct = Math.min(100, (liveMetres / 1000) * 100);
+  const showBurst =
+    settled && (evaluation.tier.id === "rara" || evaluation.tier.id === "abismal");
 
   return (
-    <div
-      onClick={() => {
-        if (!landed) finishImmediately();
-      }}
-      className="abismo-card-in relative overflow-hidden rounded-[24px] border bg-black/60 p-4 backdrop-blur-md transition-colors duration-300 sm:p-5"
-      style={{
-        borderColor: landed ? evaluation.tier.border : "rgba(255,255,255,0.14)",
-        boxShadow: landed ? `0 0 36px -12px ${evaluation.tier.glow}` : "none",
-      }}
-    >
-      {/* Cabecera: tu respuesta + contador rodante de metros */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="abismo-card-in rounded-[22px] border border-[var(--border)] bg-[var(--group)] p-3.5 sm:p-4">
+      {/* Cabecera: Tu respuesta + contador de metros vivo */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-white/45">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--label-3)]">
             Tu respuesta
           </span>
-          <h2 className="mt-0.5 truncate text-[22px] font-[760] tracking-[-0.02em] text-white sm:text-[26px]">
+          <p className="mt-0.5 truncate text-[19px] font-[760] leading-tight tracking-[-0.02em] text-white sm:text-[22px]">
             {evaluation.canonicalAnswer}
-          </h2>
+          </p>
         </div>
 
         <div className="text-right">
           <span
-            className="block font-mono text-[28px] font-[800] leading-none tracking-tight tabular-nums sm:text-[32px]"
-            style={{ color: liveTier.color }}
+            className="block font-mono text-[24px] font-[800] leading-none tracking-tight tabular-nums sm:text-[27px]"
+            style={{ color: activeTier.color }}
           >
-            +{formatMetres(animMetres)} m
+            +{formatMetres(liveMetres)} m
           </span>
-          <span className="mt-1 block font-mono text-[10.5px] uppercase tracking-[0.05em] text-white/50">
-            {landed ? `~${evaluation.rarityPercent}% la diría` : "Calculando profundidad…"}
+          <span className="mt-0.5 block font-mono text-[10px] uppercase tracking-[0.05em] text-[var(--label-3)] tabular-nums">
+            {settled ? `~${evaluation.rarityPercent}% la diría` : "Bajando al abismo…"}
           </span>
         </div>
       </div>
 
-      {/* Escala horizontal de rareza con marcador deslizante (Krillion × OneInAMoon) */}
-      <div className="mt-5 space-y-2">
-        <div className="relative pt-7">
-          {/* Etiqueta flotante deslizándose sobre la barra */}
-          <div
-            className="pointer-events-none absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.04em] shadow-lg transition-colors duration-150"
-            style={{
-              left: `${markerPct}%`,
-              backgroundColor: "#090d16",
-              borderColor: liveTier.border,
-              color: liveTier.color,
-            }}
-          >
-            {liveTier.emoji} {liveTier.stamp}
-          </div>
+      {/* POZO VERTICAL ESTILO KRILLION (cámara siguiendo al gato mientras desciende poco a poco) */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (!settled) skipToEnd();
+        }}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && !settled) {
+            e.preventDefault();
+            skipToEnd();
+          }
+        }}
+        aria-label={settled ? `Profundidad alcanzada: ${evaluation.metres} metros` : "Toca para acelerar el descenso"}
+        className={`relative mt-3 overflow-hidden rounded-[16px] border border-[var(--border)] bg-[#08080a] select-none ${
+          !settled ? "abismo-shaft--dropping cursor-pointer" : ""
+        }`}
+        style={{ height: VIEWPORT_HEIGHT }}
+      >
+        {/* Polvo ascendente que da sensación física de caída vertical */}
+        {SHAFT_DUST.map((d) => (
+          <span
+            key={d.id}
+            aria-hidden="true"
+            className="abismo-shaft-dust"
+            style={
+              {
+                left: `${d.left}%`,
+                width: `${d.size}px`,
+                height: `${d.size}px`,
+                "--dust-dur": `${d.dur}s`,
+                "--dust-delay": `${d.delay}s`,
+                "--dust-alpha": settled ? d.alpha * 0.35 : d.alpha,
+              } as CSSProperties
+            }
+          />
+        ))}
 
-          {/* Barra con 5 segmentos de rareza */}
-          <div className="relative h-4 w-full overflow-hidden rounded-full border border-white/10 bg-white/[0.06]">
-            {/* Relleno animado */}
+        {/* Pista vertical deslizable (0 m arriba → 1.000 m abajo) */}
+        <div
+          className="relative w-full will-change-transform"
+          style={{
+            height: TRACK_HEIGHT,
+            transform: `translate3d(0, ${-cameraY}px, 0)`,
+          }}
+        >
+          {/* Bandas de profundidad sombreadas de más clara arriba a negro absoluto abajo */}
+          {RARITY_TIER_LIST.map((t, idx) => {
+            const topPx = metresToY(t.minMetres);
+            const bottomPx = idx === RARITY_TIER_LIST.length - 1 ? TRACK_HEIGHT : metresToY(RARITY_TIER_LIST[idx + 1].minMetres);
+            const shadeAlphas = [0.065, 0.042, 0.026, 0.014, 0];
+            const isActiveLayer = activeTier.id === t.id;
+            return (
+              <div
+                key={t.id}
+                className="pointer-events-none absolute inset-x-0 border-t border-white/[0.06]"
+                style={{
+                  top: topPx,
+                  height: bottomPx - topPx,
+                  backgroundColor: `rgba(255, 255, 255, ${shadeAlphas[idx]})`,
+                }}
+              >
+                <span
+                  className="absolute right-8 top-1.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] transition-colors duration-200"
+                  style={{
+                    color: isActiveLayer ? t.color : "rgba(235,235,245,0.28)",
+                  }}
+                >
+                  {t.layerName}
+                </span>
+              </div>
+            );
+          })}
+
+          {/* Regla vertical de metros cada 100 m */}
+          {RULER_TICKS.map((tick) => {
+            const y = metresToY(tick);
+            const passed = liveMetres >= tick;
+            return (
+              <div
+                key={tick}
+                className="pointer-events-none absolute inset-x-0 flex items-center"
+                style={{ top: y }}
+              >
+                <span
+                  className={`w-[58px] pr-2 text-right font-mono text-[10px] tabular-nums transition-colors duration-150 ${
+                    passed ? "font-semibold text-white/75" : "text-white/25"
+                  }`}
+                >
+                  {formatMetres(tick)} m
+                </span>
+                <div
+                  className="h-px flex-1 border-t border-dashed transition-colors duration-150"
+                  style={{
+                    borderColor: passed
+                      ? "rgba(255, 255, 255, 0.14)"
+                      : "rgba(255, 255, 255, 0.05)",
+                  }}
+                />
+                <div className="w-7" />
+              </div>
+            );
+          })}
+
+          {/* Estela vertical desde 0 m hasta donde ha bajado el gato */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-[94px] w-[3px] -translate-x-1/2 rounded-full"
+            style={{
+              top: TOP_PAD,
+              height: Math.max(0, catY - TOP_PAD),
+              background: `linear-gradient(180deg, rgba(255,255,255,0.12) 0%, ${activeTier.color} 100%)`,
+              boxShadow: `0 0 12px ${activeTier.glow}`,
+            }}
+          />
+
+          {/* Línea horizontal de aterrizaje cuando el gato frena */}
+          {settled && (
             <div
-              className="h-full rounded-full"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-16 h-px"
               style={{
-                width: `${Math.max(3, animRarity * 100)}%`,
-                background:
-                  "linear-gradient(90deg, #94a3b8 0%, #38bdf8 28%, #2dd4bf 55%, #a855f7 80%, #22d3ee 100%)",
-                boxShadow: `0 0 18px ${liveTier.glow}`,
+                top: catY,
+                background: `linear-gradient(90deg, transparent 0%, ${activeTier.color} 22%, ${activeTier.color} 78%, transparent 100%)`,
+                opacity: 0.65,
               }}
             />
-            {/* Líneas divisorias de umbrales */}
-            {[24, 48, 74, 92].map((pct) => (
-              <span
-                key={pct}
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 w-px bg-black/75"
-                style={{ left: `${pct}%` }}
-              />
-            ))}
-          </div>
-        </div>
+          )}
 
-        <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.04em] text-white/45">
-          <span>Todo el mundo</span>
-          <span>Rara</span>
-          <span className="text-[#22d3ee]/85">1 en un abismo</span>
-        </div>
-      </div>
+          {/* EL GATO DE MONCHIHUB BAJANDO EN EL POZO */}
+          <div
+            className="pointer-events-none absolute left-[94px] flex -translate-y-1/2 items-center gap-3"
+            style={{ top: catY }}
+          >
+            {/* Cápsula del gato alineada sobre la línea vertical */}
+            <div
+              className="relative -ml-[26px] flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-2xl border bg-[#121214]"
+              style={{
+                borderColor: settled ? activeTier.border : "rgba(255,255,255,0.22)",
+                boxShadow: settled ? `0 0 22px ${activeTier.glow}` : "0 8px 20px rgba(0,0,0,0.55)",
+              }}
+            >
+              {settled && (
+                <span
+                  aria-hidden="true"
+                  className="abismo-impact-ring pointer-events-none absolute inset-0 rounded-2xl border-2"
+                  style={{ borderColor: activeTier.color }}
+                />
+              )}
 
-      {/* Sello de impacto al aterrizar + partículas bioluminiscentes */}
-      <div className="relative mt-5 flex min-h-[60px] flex-col items-center justify-center">
-        {landed ? (
-          <>
-            {showBurst && (
-              <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                {BURST_PARTICLES.map((pt) => (
+              {/* Partículas de celebración al aterrizar en Muy nicho o Abismal */}
+              {showBurst &&
+                BURST_PARTICLES.map((p) => (
                   <span
-                    key={pt.id}
+                    key={p.id}
+                    aria-hidden="true"
                     className="abismo-burst-dot"
                     style={
                       {
-                        width: `${pt.size}px`,
-                        height: `${pt.size}px`,
-                        backgroundColor:
-                          pt.id % 2 === 0 ? evaluation.tier.color : "#ffffff",
-                        boxShadow: `0 0 10px ${evaluation.tier.color}`,
-                        "--bx": pt.bx,
-                        "--by": pt.by,
+                        width: `${p.size}px`,
+                        height: `${p.size}px`,
+                        backgroundColor: p.id % 2 === 0 ? activeTier.color : "#ffffff",
+                        "--bx": p.bx,
+                        "--by": p.by,
                       } as CSSProperties
                     }
                   />
                 ))}
-              </div>
-            )}
 
-            <div
-              className="abismo-stamp-slam inline-flex items-center gap-2 rounded-full border px-4 py-1.5 font-mono text-[13px] font-black uppercase tracking-[0.08em]"
-              style={{
-                backgroundColor: evaluation.tier.bg,
-                borderColor: evaluation.tier.border,
-                color: evaluation.tier.color,
-                boxShadow: `0 0 24px ${evaluation.tier.glow}`,
-              }}
-            >
-              {evaluation.isTopRarest ? (
-                <Crown className="h-4 w-4 shrink-0" />
-              ) : (
-                <Sparkles className="h-4 w-4 shrink-0" />
-              )}
-              <span>
-                {evaluation.isTopRarest
-                  ? "¡LA MÁS RARA DEL BANCO!"
-                  : `${evaluation.tier.stamp} · ${evaluation.tier.label}`}
-              </span>
+              <div className={settled ? "abismo-cat-land" : "abismo-cat-fall"}>
+                <CatMascot
+                  variant={settled ? evaluation.tier.mascot : "loading"}
+                  size={40}
+                  interactive={false}
+                />
+              </div>
             </div>
 
-            <p className="mt-2 font-mono text-[11.5px] text-white/60 tabular-nums">
-              Puesto #{evaluation.rankFromRarest} más rara de {evaluation.totalAnswers} respuestas
-            </p>
-          </>
-        ) : (
-          <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-white/40">
-            Toca o pulsa Enter para acelerar
-          </p>
+            {/* Etiqueta flotante junto al gato */}
+            <div className="min-w-0 pr-8">
+              {settled ? (
+                <div className="abismo-stamp-slam inline-flex flex-col items-start gap-0.5">
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] font-[800] uppercase tracking-[0.06em]"
+                    style={{
+                      color: evaluation.tier.id === "abismal" ? "#000000" : evaluation.tier.color,
+                      backgroundColor:
+                        evaluation.tier.id === "abismal" ? "#ffffff" : evaluation.tier.bg,
+                      borderColor: evaluation.tier.border,
+                    }}
+                  >
+                    {evaluation.tier.id === "abismal" ? (
+                      <Crown className="h-3 w-3" />
+                    ) : evaluation.tier.id === "rara" ? (
+                      <Sparkles className="h-3 w-3" />
+                    ) : null}
+                    {evaluation.tier.stamp} · {evaluation.tier.label}
+                  </span>
+                  <span className="pl-1 text-[11.5px] font-medium text-[var(--label-2)]">
+                    {evaluation.tier.reaction}
+                  </span>
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#161618]/90 px-2.5 py-1 font-mono text-[11px] font-semibold text-white/90 tabular-nums">
+                  <ArrowDown className="h-3 w-3 animate-bounce" style={{ color: activeTier.color }} />
+                  <span>{formatMetres(liveMetres)} m</span>
+                  <span className="text-white/40">·</span>
+                  <span style={{ color: activeTier.color }}>{activeTier.stamp}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Viñetas superior e inferior para enmarcar el pozo OLED */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-7 bg-gradient-to-b from-[#08080a] to-transparent"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[#08080a] to-transparent"
+        />
+
+        {/* Mini-regla global a la derecha (0 m → 1.000 m completo a golpe de vista) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2.5 top-3 bottom-3 flex w-2 flex-col items-center"
+        >
+          <div className="relative h-full w-1 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="w-full rounded-full"
+              style={{
+                height: `${Math.max(minimapPct, 2)}%`,
+                backgroundColor: activeTier.color,
+              }}
+            />
+          </div>
+          <span
+            className="absolute left-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black"
+            style={{
+              top: `${minimapPct}%`,
+              backgroundColor: activeTier.color,
+              boxShadow: `0 0 8px ${activeTier.glow}`,
+            }}
+          />
+        </div>
+
+        {/* Aviso sutil de toque para acelerar mientras baja */}
+        {!settled && (
+          <span className="pointer-events-none absolute bottom-2 left-3 font-mono text-[10px] uppercase tracking-[0.06em] text-white/35">
+            Toca o pulsa Enter para saltar caída
+          </span>
         )}
       </div>
 
-      {/* Comparativa: más común vs 1 en un abismo (aparece al aterrizar) */}
-      {landed && (
-        <div className="abismo-card-in mt-4 space-y-3 border-t border-white/10 pt-4">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="rounded-[14px] border border-white/[0.08] bg-white/[0.04] px-3 py-2">
-              <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-white/45">
-                Más común
-              </span>
-              <span className="mt-0.5 block truncate text-[13px] font-semibold text-white/80">
-                {evaluation.commonExample}
-              </span>
-            </div>
+      {/* Pie tras aterrizar: puesto + comparativa común vs nicho + botón blanco MonchiHub */}
+      <div
+        className={`transition-opacity duration-200 ${
+          settled ? "opacity-100" : "pointer-events-none opacity-40"
+        }`}
+      >
+        <p className="mt-2.5 text-center font-mono text-[10.5px] text-[var(--label-3)] tabular-nums">
+          {evaluation.isTopRarest
+            ? `¡La respuesta más nicho del banco! (#1 de ${evaluation.totalAnswers})`
+            : `Puesto #${evaluation.rankFromRarest} más nicho de ${evaluation.totalAnswers} respuestas`}
+        </p>
 
-            <div className="rounded-[14px] border border-[#22d3ee]/25 bg-[#22d3ee]/[0.07] px-3 py-2">
-              <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#22d3ee]/85">
-                💎 1 en un abismo
-              </span>
-              <span className="mt-0.5 block truncate text-[13px] font-semibold text-white">
-                {evaluation.rarestExample}
-              </span>
-            </div>
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--label-3)]">
+              Más común (Superficie)
+            </span>
+            <span className="mt-0.5 block truncate text-[13px] font-semibold text-[var(--label-2)]">
+              {evaluation.commonExample}
+            </span>
           </div>
-
-          <button
-            type="button"
-            onClick={onNext}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-white px-5 text-[14.5px] font-[700] text-black transition-transform active:scale-[0.985]"
-          >
-            <span>{nextLabel}</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          <div className="rounded-[12px] border border-[var(--border-hi)] bg-[var(--surface)] px-3 py-2">
+            <span className="block font-mono text-[9.5px] uppercase tracking-[0.06em] text-white/75">
+              💎 Más nicho (1.000 m)
+            </span>
+            <span className="mt-0.5 block truncate text-[13px] font-semibold text-white">
+              {evaluation.rarestExample}
+            </span>
+          </div>
         </div>
-      )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (!settled) {
+              skipToEnd();
+            } else {
+              onContinue();
+            }
+          }}
+          className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-white px-5 text-[14.5px] font-[700] text-black transition-transform hover:bg-[var(--accent-hover)] active:scale-[0.985]"
+        >
+          <span>{settled ? "Siguiente pregunta" : "Ver resultado"}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 }

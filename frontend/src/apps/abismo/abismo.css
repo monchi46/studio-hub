@@ -1,139 +1,124 @@
 /* ============================================================================
- * Abismo — Animaciones submarinas inspiradas en Krillion y OneInAMoon
- * GPU-friendly (solo transform/opacity), fluido en iPhone y escritorio.
+ * Abismo — Animaciones de descenso vertical estilo Krillion para MonchiHub
+ * Estética MonchiHub (#000 / #1c1c1e / #ffffff + CatMascot pixel art).
+ * GPU-friendly (solo transform y opacity).
  * ============================================================================ */
 
-@keyframes abismo-bubble-rise {
+@keyframes abismo-shaft-dust {
   0% {
-    transform: translate3d(0, 108vh, 0) scale(0.75);
+    transform: translate3d(0, 110%, 0);
     opacity: 0;
   }
-  12% {
-    opacity: var(--bubble-alpha, 0.32);
+  15% {
+    opacity: var(--dust-alpha, 0.25);
   }
   85% {
-    opacity: var(--bubble-alpha, 0.28);
+    opacity: var(--dust-alpha, 0.2);
   }
   100% {
-    transform: translate3d(var(--bubble-drift, 14px), -12vh, 0) scale(1.08);
+    transform: translate3d(0, -25%, 0);
     opacity: 0;
   }
 }
 
-.abismo-bubble {
+.abismo-shaft-dust {
   position: absolute;
   bottom: 0;
   border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.85);
   pointer-events: none;
   will-change: transform, opacity;
-  animation: abismo-bubble-rise var(--bubble-dur, 12s) linear infinite;
-  animation-delay: var(--bubble-delay, 0s);
+  animation: abismo-shaft-dust var(--dust-dur, 2.6s) linear infinite;
+  animation-delay: var(--dust-delay, 0s);
 }
 
-.abismo-stage--plunging .abismo-bubble {
-  animation-duration: calc(var(--bubble-dur, 12s) * 0.34);
+.abismo-shaft--dropping .abismo-shaft-dust {
+  animation-duration: calc(var(--dust-dur, 2.6s) * 0.28);
 }
 
-@keyframes abismo-rays-sway {
+@keyframes abismo-cat-fall {
   0%, 100% {
-    transform: translate3d(-2%, 0, 0) skewX(-12deg);
+    transform: translate3d(0, -2px, 0) rotate(-3deg);
   }
   50% {
-    transform: translate3d(3%, 0, 0) skewX(-8deg);
+    transform: translate3d(0, 3px, 0) rotate(3deg);
   }
 }
 
-.abismo-god-ray {
-  animation: abismo-rays-sway 11s ease-in-out infinite;
+.abismo-cat-fall {
+  animation: abismo-cat-fall 0.42s ease-in-out infinite;
   will-change: transform;
 }
 
-@keyframes abismo-diver-bob {
-  0%, 100% {
-    transform: translate3d(0, -3px, 0) rotate(-2deg);
-  }
-  50% {
-    transform: translate3d(0, 4px, 0) rotate(2.5deg);
-  }
-}
-
-@keyframes abismo-diver-plunge {
+@keyframes abismo-cat-land {
   0% {
-    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    transform: scale(1.24, 0.78) translate3d(0, 6px, 0);
   }
-  28% {
-    transform: translate3d(0, -6px, 0) rotate(-8deg) scale(0.95);
+  42% {
+    transform: scale(0.92, 1.1) translate3d(0, -5px, 0);
   }
-  65% {
-    transform: translate3d(0, 14px, 0) rotate(12deg) scale(1.08);
+  72% {
+    transform: scale(1.04, 0.97) translate3d(0, 1px, 0);
   }
   100% {
-    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    transform: scale(1, 1) translate3d(0, 0, 0);
   }
 }
 
-.abismo-diver-bob {
-  animation: abismo-diver-bob 3.2s ease-in-out infinite;
-  will-change: transform;
-}
-
-.abismo-diver-plunge {
-  animation: abismo-diver-plunge 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.abismo-cat-land {
+  animation: abismo-cat-land 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform;
 }
 
 @keyframes abismo-stamp-slam {
   0% {
     opacity: 0;
-    transform: scale(2.15) rotate(-10deg);
-    filter: blur(4px);
+    transform: scale(1.9) rotate(-6deg);
   }
-  55% {
+  58% {
     opacity: 1;
-    transform: scale(0.91) rotate(2.5deg);
-    filter: blur(0);
+    transform: scale(0.94) rotate(1.5deg);
   }
-  78% {
-    transform: scale(1.05) rotate(-1deg);
+  80% {
+    transform: scale(1.03) rotate(-0.5deg);
   }
   100% {
     opacity: 1;
     transform: scale(1) rotate(0deg);
-    filter: blur(0);
   }
 }
 
 .abismo-stamp-slam {
-  animation: abismo-stamp-slam 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: abismo-stamp-slam 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 
 @keyframes abismo-shake {
   0%, 100% { transform: translate3d(0, 0, 0); }
-  18% { transform: translate3d(-8px, 0, 0); }
-  36% { transform: translate3d(7px, 0, 0); }
-  54% { transform: translate3d(-5px, 0, 0); }
-  72% { transform: translate3d(4px, 0, 0); }
-  88% { transform: translate3d(-2px, 0, 0); }
+  18% { transform: translate3d(-7px, 0, 0); }
+  36% { transform: translate3d(6px, 0, 0); }
+  54% { transform: translate3d(-4px, 0, 0); }
+  72% { transform: translate3d(3px, 0, 0); }
+  88% { transform: translate3d(-1px, 0, 0); }
 }
 
 .abismo-shake {
-  animation: abismo-shake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  animation: abismo-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 @keyframes abismo-card-in {
   0% {
     opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.985);
+    transform: translate3d(0, 10px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .abismo-card-in {
-  animation: abismo-card-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: abismo-card-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes abismo-burst-dot {
@@ -153,14 +138,37 @@
   top: 50%;
   border-radius: 9999px;
   pointer-events: none;
-  animation: abismo-burst-dot 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: abismo-burst-dot 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
-@keyframes abismo-sonar {
+@keyframes abismo-float-delta {
   0% {
-    transform: scale(0.85);
-    opacity: 0.55;
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.9);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.95);
+  }
+}
+
+.abismo-float-delta {
+  animation: abismo-float-delta 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes abismo-impact-ring {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.65;
   }
   100% {
     transform: scale(1.9);
@@ -168,45 +176,21 @@
   }
 }
 
-.abismo-sonar-ring {
-  animation: abismo-sonar 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.abismo-impact-ring {
+  animation: abismo-impact-ring 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
-@keyframes abismo-float-delta {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.86);
-  }
-  20% {
-    opacity: 1;
-    transform: translate3d(0, -4px, 0) scale(1.06);
-  }
-  80% {
-    opacity: 1;
-    transform: translate3d(0, -14px, 0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(0, -24px, 0) scale(0.95);
-  }
-}
-
-.abismo-float-delta {
-  animation: abismo-float-delta 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .abismo-bubble,
-  .abismo-god-ray,
-  .abismo-diver-bob,
-  .abismo-diver-plunge,
+  .abismo-shaft-dust,
+  .abismo-cat-fall,
+  .abismo-cat-land,
   .abismo-stamp-slam,
   .abismo-shake,
   .abismo-card-in,
   .abismo-burst-dot,
-  .abismo-sonar-ring,
-  .abismo-float-delta {
+  .abismo-float-delta,
+  .abismo-impact-ring {
     animation: none !important;
   }
 }

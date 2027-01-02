@@ -1,3 +1,4 @@
+import type { MascotVariant } from "../../core/ui/CatMascot";
 import { BANK, type Q } from "./bank";
 
 export type AbismoMode = "diario" | "ilimitado" | "tematico" | "contrarreloj" | "fiesta";
@@ -8,6 +9,11 @@ export interface RarityTier {
   id: RarityTierId;
   label: string;
   stamp: string;
+  layerName: string;
+  reaction: string;
+  mascot: MascotVariant;
+  minMetres: number;
+  maxMetres: number;
   emoji: string;
   color: string;
   glow: string;
@@ -21,18 +27,15 @@ export interface OceanZone {
   subtitle: string;
   minDepth: number;
   maxDepth: number;
+  mascot: MascotVariant;
   accent: string;
-  bgTop: string;
-  bgMid: string;
-  bgBottom: string;
-  rayOpacity: number;
 }
 
 export interface AnswerEvaluation {
   matchedIndex: number;
   canonicalAnswer: string;
   rarity: number; // 0..1 (0 = más común, 1 = más rara)
-  rarityPercent: number; // 1..99 (% estimado de gente que diría esta respuesta; menor = más rara)
+  rarityPercent: number; // 1..72 (% estimado de gente que diría esta respuesta; menor = más rara)
   rankFromRarest: number; // 1 = la más rara del banco
   totalAnswers: number;
   metres: number;
@@ -83,131 +86,154 @@ export const RARITY_TIERS: Record<RarityTierId, RarityTier> = {
   plancton: {
     id: "plancton",
     label: "Muy común",
-    stamp: "PLANCTON",
-    emoji: "⚪",
-    color: "#cbd5e1",
-    glow: "rgba(203, 213, 225, 0.35)",
-    bg: "rgba(148, 163, 184, 0.14)",
-    border: "rgba(203, 213, 225, 0.32)",
+    stamp: "SUPERFICIE",
+    layerName: "Superficie · Muy común",
+    reaction: "Demasiado obvia…",
+    mascot: "cansado",
+    minMetres: 0,
+    maxMetres: 149,
+    emoji: "⬜",
+    color: "#a1a1aa",
+    glow: "rgba(255, 255, 255, 0.14)",
+    bg: "rgba(255, 255, 255, 0.06)",
+    border: "rgba(255, 255, 255, 0.14)",
   },
   corriente: {
     id: "corriente",
     label: "Común",
-    stamp: "CORRIENTE",
-    emoji: "🔵",
-    color: "#38bdf8",
-    glow: "rgba(56, 189, 248, 0.45)",
-    bg: "rgba(56, 189, 248, 0.14)",
-    border: "rgba(56, 189, 248, 0.38)",
+    stamp: "CAPA MEDIA",
+    layerName: "Capa media · Común",
+    reaction: "No está mal, pero sube la apuesta",
+    mascot: "la_roca",
+    minMetres: 150,
+    maxMetres: 349,
+    emoji: "▫️",
+    color: "#e4e4e7",
+    glow: "rgba(228, 228, 231, 0.22)",
+    bg: "rgba(255, 255, 255, 0.08)",
+    border: "rgba(255, 255, 255, 0.20)",
   },
   profundo: {
     id: "profundo",
     label: "Poco común",
     stamp: "PROFUNDA",
+    layerName: "Subsuelo · Poco común",
+    reaction: "Buen ojo, ya bajamos",
+    mascot: "picaro",
+    minMetres: 350,
+    maxMetres: 619,
     emoji: "🟢",
-    color: "#2dd4bf",
-    glow: "rgba(45, 212, 191, 0.5)",
-    bg: "rgba(45, 212, 191, 0.14)",
-    border: "rgba(45, 212, 191, 0.42)",
+    color: "#8fd6a4",
+    glow: "rgba(143, 214, 164, 0.34)",
+    bg: "rgba(143, 214, 164, 0.12)",
+    border: "rgba(143, 214, 164, 0.34)",
   },
   rara: {
     id: "rara",
-    label: "Muy rara",
-    stamp: "RARA",
-    emoji: "🟣",
-    color: "#c084fc",
-    glow: "rgba(192, 132, 252, 0.55)",
-    bg: "rgba(168, 85, 247, 0.18)",
-    border: "rgba(192, 132, 252, 0.48)",
+    label: "Muy nicho",
+    stamp: "NICHO",
+    layerName: "Zona nicho · Muy rara",
+    reaction: "¡Qué respuesta más nicho!",
+    mascot: "sorprendido",
+    minMetres: 620,
+    maxMetres: 859,
+    emoji: "🟡",
+    color: "#d4b88a",
+    glow: "rgba(212, 184, 138, 0.38)",
+    bg: "rgba(212, 184, 138, 0.14)",
+    border: "rgba(212, 184, 138, 0.42)",
   },
   abismal: {
     id: "abismal",
     label: "1 en un abismo",
     stamp: "ABISMAL",
+    layerName: "El Abismo · 1 en un abismo",
+    reaction: "¡LOCURA TOTAL! Directo al fondo",
+    mascot: "feliz_caotico",
+    minMetres: 860,
+    maxMetres: 1000,
     emoji: "💎",
-    color: "#22d3ee",
-    glow: "rgba(34, 211, 238, 0.72)",
-    bg: "rgba(34, 211, 238, 0.18)",
-    border: "rgba(34, 211, 238, 0.65)",
+    color: "#ffffff",
+    glow: "rgba(255, 255, 255, 0.55)",
+    bg: "rgba(255, 255, 255, 0.16)",
+    border: "rgba(255, 255, 255, 0.55)",
   },
 };
+
+export const RARITY_TIER_LIST: RarityTier[] = [
+  RARITY_TIERS.plancton,
+  RARITY_TIERS.corriente,
+  RARITY_TIERS.profundo,
+  RARITY_TIERS.rara,
+  RARITY_TIERS.abismal,
+];
 
 export const OCEAN_ZONES: OceanZone[] = [
   {
     id: "superficie",
     name: "Superficie",
-    subtitle: "Zona Fótica · 0 – 499 m",
+    subtitle: "0 – 499 m",
     minDepth: 0,
     maxDepth: 500,
-    accent: "#38bdf8",
-    bgTop: "#062537",
-    bgMid: "#041624",
-    bgBottom: "#020a12",
-    rayOpacity: 0.28,
+    mascot: "idle",
+    accent: "#a1a1aa",
   },
   {
     id: "crepusculo",
-    name: "Crepúsculo",
-    subtitle: "Zona Mesopelágica · 500 – 1.499 m",
+    name: "Capa media",
+    subtitle: "500 – 1.499 m",
     minDepth: 500,
     maxDepth: 1500,
-    accent: "#2dd4bf",
-    bgTop: "#071d38",
-    bgMid: "#051126",
-    bgBottom: "#020714",
-    rayOpacity: 0.14,
+    mascot: "la_roca",
+    accent: "#e4e4e7",
   },
   {
     id: "medianoche",
-    name: "Medianoche",
-    subtitle: "Zona Batipelágica · 1.500 – 2.999 m",
+    name: "Subsuelo",
+    subtitle: "1.500 – 2.999 m",
     minDepth: 1500,
     maxDepth: 3000,
-    accent: "#818cf8",
-    bgTop: "#0b1130",
-    bgMid: "#06091e",
-    bgBottom: "#02030c",
-    rayOpacity: 0.05,
+    mascot: "picaro",
+    accent: "#8fd6a4",
   },
   {
     id: "abisal",
-    name: "Llanura Abisal",
-    subtitle: "Zona Abisal · 3.000 – 4.999 m",
+    name: "Zona Nicho",
+    subtitle: "3.000 – 4.999 m",
     minDepth: 3000,
     maxDepth: 5000,
-    accent: "#c084fc",
-    bgTop: "#13092b",
-    bgMid: "#090418",
-    bgBottom: "#030109",
-    rayOpacity: 0.02,
+    mascot: "sorprendido",
+    accent: "#d4b88a",
   },
   {
     id: "hadal",
-    name: "Fosa Hadal",
-    subtitle: "El Abismo · +5.000 m",
+    name: "El Abismo",
+    subtitle: "+5.000 m",
     minDepth: 5000,
     maxDepth: 11000,
-    accent: "#22d3ee",
-    bgTop: "#081224",
-    bgMid: "#060314",
-    bgBottom: "#000000",
-    rayOpacity: 0,
+    mascot: "feliz_caotico",
+    accent: "#ffffff",
   },
 ];
 
 export const PLAYER_COLORS = [
-  { name: "Jugador 1", color: "#38bdf8", bg: "rgba(56, 189, 248, 0.16)", border: "rgba(56, 189, 248, 0.45)" },
-  { name: "Jugador 2", color: "#c084fc", bg: "rgba(192, 132, 252, 0.16)", border: "rgba(192, 132, 252, 0.45)" },
-  { name: "Jugador 3", color: "#2dd4bf", bg: "rgba(45, 212, 191, 0.16)", border: "rgba(45, 212, 191, 0.45)" },
-  { name: "Jugador 4", color: "#fbbf24", bg: "rgba(251, 191, 36, 0.16)", border: "rgba(251, 191, 36, 0.45)" },
+  { name: "Jugador 1", color: "#ffffff", bg: "rgba(255, 255, 255, 0.12)", border: "rgba(255, 255, 255, 0.38)" },
+  { name: "Jugador 2", color: "#8fd6a4", bg: "rgba(143, 214, 164, 0.14)", border: "rgba(143, 214, 164, 0.42)" },
+  { name: "Jugador 3", color: "#d4b88a", bg: "rgba(212, 184, 138, 0.14)", border: "rgba(212, 184, 138, 0.42)" },
+  { name: "Jugador 4", color: "#ff8a80", bg: "rgba(255, 138, 128, 0.14)", border: "rgba(255, 138, 128, 0.42)" },
 ];
 
-export function getTierForRarity(rarity: number): RarityTier {
-  if (rarity >= 0.92) return RARITY_TIERS.abismal;
-  if (rarity >= 0.74) return RARITY_TIERS.rara;
-  if (rarity >= 0.48) return RARITY_TIERS.profundo;
-  if (rarity >= 0.24) return RARITY_TIERS.corriente;
+export function getTierForMetres(metres: number): RarityTier {
+  if (metres >= 860) return RARITY_TIERS.abismal;
+  if (metres >= 620) return RARITY_TIERS.rara;
+  if (metres >= 350) return RARITY_TIERS.profundo;
+  if (metres >= 150) return RARITY_TIERS.corriente;
   return RARITY_TIERS.plancton;
+}
+
+export function getTierForRarity(rarity: number): RarityTier {
+  const metres = Math.round(15 + Math.pow(Math.max(0, Math.min(1, rarity)), 1.85) * 985);
+  return getTierForMetres(metres);
 }
 
 export function getOceanZone(depth: number): OceanZone {
