@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { PlayerProvider, useGlobalPlayer } from "./core/audio/PlayerContext";
 import { DevViewProvider } from "./core/DevViewContext";
 import { ThemeProvider } from "./core/ThemeContext";
@@ -198,6 +198,71 @@ function ScrollManager() {
   return null;
 }
 
+function AuthRequired({ label, onOpenAuth }: { label: string; onOpenAuth: () => void }) {
+  useEffect(() => {
+    onOpenAuth();
+    // Solo al entrar en el módulo: si cancela, queda el botón sin reabrir en bucle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <main className="yt-enter mx-auto flex max-w-xl flex-col items-center px-4 py-16 text-center sm:px-6">
+      <CatMascot variant="picaro" size={96} />
+      <h1 className="mt-4 text-[24px] font-[720] tracking-[-0.02em] text-[var(--text)]">
+        {label} necesita sesión
+      </h1>
+      <p className="mt-2 max-w-sm text-[14px] leading-relaxed text-[var(--label-2)]">
+        Inicia sesión y volverás directamente aquí. El resto de MonchiHub puedes usarlo sin cuenta.
+      </p>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenAuth}
+          className="min-h-[44px] rounded-full bg-white px-5 text-[14px] font-semibold text-black hover:bg-[#e5e5ea]"
+        >
+          Iniciar sesión
+        </button>
+        <Link
+          to="/"
+          className="inline-flex min-h-[44px] items-center rounded-full border border-white/15 bg-[#262626] px-5 text-[14px] font-medium text-white hover:bg-[#323232]"
+        >
+          Volver al inicio
+        </Link>
+      </div>
+    </main>
+  );
+}
+
+function LoginRoute({
+  authChecking,
+  user,
+  backendStatus,
+  onRetryHealth,
+  onAuthSuccess,
+}: {
+  authChecking: boolean;
+  user: User | null;
+  backendStatus: BackendStatus;
+  onRetryHealth: () => void;
+  onAuthSuccess: (user: User) => void;
+}) {
+  const location = useLocation();
+  const rawNext = new URLSearchParams(location.search).get("next") || "/";
+  const next =
+    rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/login")
+      ? rawNext
+      : "/";
+  if (authChecking) return <BootLoadingScreen sessionCheck />;
+  if (user) return <Navigate to={next} replace />;
+  return (
+    <WelcomePage
+      backendStatus={backendStatus}
+      onRetryHealth={onRetryHealth}
+      onAuthSuccess={onAuthSuccess}
+    />
+  );
+}
+
 export function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("waking");
   const [user, setUser] = useState<User | null>(() => {
@@ -304,6 +369,12 @@ export function App() {
   }, [user]);
 
   useEffect(() => {
+    const onAuthRequired = () => setAuthModalOpen(true);
+    window.addEventListener("studiohub:auth-required", onAuthRequired);
+    return () => window.removeEventListener("studiohub:auth-required", onAuthRequired);
+  }, []);
+
+  useEffect(() => {
     const onUnauthorized = () => {
       sessionStorage.removeItem(DEMO_USER_STORAGE_KEY);
       setUser(null);
@@ -317,6 +388,7 @@ export function App() {
     if (u.id === "demo-producer") {
       sessionStorage.setItem(DEMO_USER_STORAGE_KEY, JSON.stringify(u));
     }
+    window.dispatchEvent(new CustomEvent("studiohub:auth-success"));
   }, []);
 
   function handleLogout() {
@@ -393,6 +465,7 @@ export function App() {
       hiddenApps={hiddenApps}
       onOpenAuth={() => setAuthModalOpen(true)}
       onLogout={handleLogout}
+      authChecking={authChecking}
       hubMode={hubMode}
     >
       <RouteErrorBoundary>{node}</RouteErrorBoundary>
@@ -405,27 +478,33 @@ export function App() {
     </ShellLayout>
   );
 
-  const renderProtected = (node: ReactNode, appId?: string, hubMode = false) => {
+  const renderHidden = () =>
+    withShell(
+      <main className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
+        <AlertBanner tone="warning">
+          Este módulo está oculto actualmente por el administrador.
+        </AlertBanner>
+      </main>
+    );
+
+  // Módulos locales/públicos: se entra sin sesión. Si hay token guardado se
+  // verifica en segundo plano sin bloquear la entrada.
+  const renderPublic = (node: ReactNode, appId?: string, hubMode = false) => {
+    if (user && appId && !isAdmin && hiddenApps.includes(appId)) return renderHidden();
+    return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>, hubMode);
+  };
+
+  // Solo lo que usa datos de cuenta en el backend pide sesión. La URL no
+  // cambia: al iniciar sesión se abre directamente el módulo pedido.
+  const renderProtected = (node: ReactNode, appId?: string, label = "Este módulo") => {
     if (authChecking) return <BootLoadingScreen sessionCheck />;
     if (!user) {
-      return (
-        <WelcomePage
-          backendStatus={backendStatus}
-          onRetryHealth={() => void checkHealth()}
-          onAuthSuccess={handleAuthSuccess}
-        />
-      );
-    }
-    if (appId && !isAdmin && hiddenApps.includes(appId)) {
       return withShell(
-        <main className="mx-auto max-w-xl px-4 py-16 text-center sm:px-6">
-          <AlertBanner tone="warning">
-            Este módulo está oculto actualmente por el administrador.
-          </AlertBanner>
-        </main>
+        <AuthRequired key={label} label={label} onOpenAuth={() => setAuthModalOpen(true)} />
       );
     }
-    return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>, hubMode);
+    if (appId && !isAdmin && hiddenApps.includes(appId)) return renderHidden();
+    return withShell(<Suspense fallback={<RouteSkeleton />}>{node}</Suspense>);
   };
 
   return (
@@ -488,10 +567,10 @@ export function App() {
             }
           />
 
-          {/* Inicio: Página de bienvenida para visitantes nuevos; HubSelector al iniciar sesión */}
+          {/* Inicio público: módulos visibles sin sesión */}
           <Route
             path="/"
-            element={renderProtected(
+            element={renderPublic(
               <HubSelector
                 isAdmin={isAdmin}
                 hiddenApps={hiddenApps}
@@ -504,62 +583,61 @@ export function App() {
           <Route
             path="/login"
             element={
-              authChecking ? (
-                <BootLoadingScreen sessionCheck />
-              ) : user ? (
-                <Navigate to="/" replace />
-              ) : (
-                <WelcomePage
-                  backendStatus={backendStatus}
-                  onRetryHealth={() => void checkHealth()}
-                  onAuthSuccess={handleAuthSuccess}
-                />
-              )
+              <LoginRoute
+                authChecking={authChecking}
+                user={user}
+                backendStatus={backendStatus}
+                onRetryHealth={() => void checkHealth()}
+                onAuthSuccess={handleAuthSuccess}
+              />
             }
           />
           <Route
             path="/splice"
-            element={renderProtected(<SpliceApp initialDemoMode={isDemoSession} />, "splice")}
+            element={renderProtected(<SpliceApp initialDemoMode={isDemoSession} />, "splice", "Sonidos")}
           />
           <Route
             path="/splice/radar"
             element={renderProtected(
               <RadarView initialDemoMode={isDemoSession} isAdmin={user?.role === "admin"} />,
-              "radar"
+              "radar",
+              "Radar"
             )}
           />
-          <Route path="/visuals" element={renderProtected(<VisualsApp />, "visuals")} />
-          <Route path="/editor" element={renderProtected(<EditorProjectsPage />, "editor")} />
+          <Route path="/visuals" element={renderPublic(<VisualsApp />, "visuals")} />
+          <Route path="/editor" element={renderPublic(<EditorProjectsPage />, "editor")} />
           <Route
             path="/editor/:projectId"
-            element={renderProtected(
+            element={renderPublic(
               <EditorWorkspacePage userInstagramHandle={user?.instagram_handle ?? undefined} />,
               "editor"
             )}
           />
-          <Route path="/yt-to-mp3" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
-          <Route path="/rekordbox" element={renderProtected(<YtToMp3Page />, "rekordbox")} />
-          <Route path="/monchi-sync" element={renderProtected(<MonchiSyncPage />, "monchisync")} />
-          <Route path="/digicam" element={renderProtected(<DigicamPage />, "digicam")} />
-          <Route path="/songpop" element={renderProtected(<SongPopPage />, "songpop")} />
-          <Route path="/abismo" element={renderProtected(<AbismoPage />, "abismo")} />
-          <Route path="/juegos" element={renderProtected(<GamesPage hiddenApps={hiddenApps} />)} />
-          <Route path="/monchi-editor" element={renderProtected(<MonchiEditorDownloadPage />, "editor")} />
+          <Route path="/yt-to-mp3" element={renderPublic(<YtToMp3Page />, "rekordbox")} />
+          <Route path="/rekordbox" element={renderPublic(<YtToMp3Page />, "rekordbox")} />
+          <Route path="/monchi-sync" element={renderPublic(<MonchiSyncPage />, "monchisync")} />
+          <Route path="/digicam" element={renderPublic(<DigicamPage />, "digicam")} />
+          <Route path="/songpop" element={renderPublic(<SongPopPage />, "songpop")} />
+          <Route path="/abismo" element={renderPublic(<AbismoPage />, "abismo")} />
+          <Route path="/juegos" element={renderPublic(<GamesPage hiddenApps={hiddenApps} />)} />
+          <Route path="/monchi-editor" element={renderPublic(<MonchiEditorDownloadPage />, "editor")} />
           <Route
             path="/aplicaciones"
-            element={renderProtected(
+            element={renderPublic(
               <ApplicationsPage hiddenApps={hiddenApps} isAdmin={isAdmin} />
             )}
           />
-          <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats")} />
+          <Route path="/beats" element={renderProtected(<BeatsLibraryPage />, "beats", "Beats")} />
           <Route
             path="/beats/:projectId"
-            element={renderProtected(<BeatsProjectPage />, "beats")}
+            element={renderProtected(<BeatsProjectPage />, "beats", "Beats")}
           />
           <Route
             path="/profile"
             element={renderProtected(
-              user ? <ProfilePage user={user} onUserUpdated={handleAuthSuccess} /> : null
+              user ? <ProfilePage user={user} onUserUpdated={handleAuthSuccess} /> : null,
+              undefined,
+              "Tu perfil"
             )}
           />
           {/* Páginas legales públicas, accesibles sin login (OAuth de Google) */}

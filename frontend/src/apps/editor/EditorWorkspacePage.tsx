@@ -40,7 +40,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { fetchBeatProjectDetail, fetchBeatProjects } from "../../lib/api";
+import { fetchBeatProjectDetail, fetchBeatProjects, getToken } from "../../lib/api";
 import type { BeatProject, BeatProjectDetail, BeatTrack } from "../../lib/types";
 import { AlertBanner, Button, CatMascot, Modal } from "../../core/ui";
 import {
@@ -1151,19 +1151,29 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
   }, [ytImportUrl, ytImporting, handleImportFiles, showToast]);
 
   // Load Beats list when opening "Mis beats" tab
-  const loadBeatsList = useCallback(async () => {
-    if (beatProjects.length > 0 || beatsLoading) return;
-    setBeatsLoading(true);
-    setBeatsError(null);
-    try {
-      const res = await fetchBeatProjects();
-      setBeatProjects(res.items || []);
-    } catch (e) {
-      setBeatsError(e instanceof Error ? e.message : "No se pudieron cargar tus beats");
-    } finally {
-      setBeatsLoading(false);
-    }
-  }, [beatProjects.length, beatsLoading]);
+  const loadBeatsList = useCallback(
+    async (force = false, promptLogin = false) => {
+      if (!force && (beatProjects.length > 0 || beatsLoading)) return;
+      if (!getToken()) {
+        setBeatsError("Inicia sesión para usar tus beats de Beats.");
+        if (promptLogin) {
+          window.dispatchEvent(new CustomEvent("studiohub:auth-required"));
+        }
+        return;
+      }
+      setBeatsLoading(true);
+      setBeatsError(null);
+      try {
+        const res = await fetchBeatProjects();
+        setBeatProjects(res.items || []);
+      } catch (e) {
+        setBeatsError(e instanceof Error ? e.message : "No se pudieron cargar tus beats");
+      } finally {
+        setBeatsLoading(false);
+      }
+    },
+    [beatProjects.length, beatsLoading]
+  );
 
   const updateProjectBpm = useCallback(
     (raw: number) => {
@@ -1232,15 +1242,23 @@ export function EditorWorkspacePage({ userInstagramHandle }: EditorWorkspacePage
   }, []);
 
   useEffect(() => {
-    if (
-      mediaSourceTab === "beats" ||
-      railTab === "audio" ||
-      mobileSheet === "audio" ||
-      (exportModalOpen && exportVisualsMode)
-    ) {
-      void loadBeatsList();
+    const wantsBeats =
+      mediaSourceTab === "beats" || railTab === "audio" || mobileSheet === "audio";
+    if (wantsBeats || (exportModalOpen && exportVisualsMode)) {
+      // Solo pedir login al abrir Beats/audio, nunca al exportar trabajo local.
+      void loadBeatsList(false, wantsBeats);
     }
   }, [mediaSourceTab, railTab, mobileSheet, exportModalOpen, exportVisualsMode, loadBeatsList]);
+
+  useEffect(() => {
+    const onAuthSuccess = () => {
+      if (mediaSourceTab === "beats" || railTab === "audio" || mobileSheet === "audio") {
+        void loadBeatsList(true);
+      }
+    };
+    window.addEventListener("studiohub:auth-success", onAuthSuccess);
+    return () => window.removeEventListener("studiohub:auth-success", onAuthSuccess);
+  }, [mediaSourceTab, railTab, mobileSheet, loadBeatsList]);
 
   async function handleOpenBeatProject(bp: BeatProject) {
     setBeatsLoading(true);

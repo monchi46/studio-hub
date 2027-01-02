@@ -8,6 +8,7 @@ import {
   Film,
   LayoutGrid,
   Gamepad2,
+  Lock,
   Music2,
   Radar,
 } from "lucide-react";
@@ -34,6 +35,7 @@ interface LauncherModule {
   to: string;
   icon: typeof Music2;
   mascot: MascotVariant;
+  requiresAuth?: boolean;
   vizType: "bars" | "explorer";
   vizCap: string;
   bars?: Array<{ h0: string; h1: string; hi?: boolean }>;
@@ -43,6 +45,7 @@ interface LauncherModule {
 const LAUNCHER_MODULES: LauncherModule[] = [
   {
     id: "beats",
+    requiresAuth: true,
     title: "Mis Beats",
     shortTitle: "Beats",
     devTitle: "Beats & Masters",
@@ -70,6 +73,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
   },
   {
     id: "radar",
+    requiresAuth: true,
     title: "Radar de Packs",
     shortTitle: "Radar",
     devTitle: "Radar de Packs",
@@ -97,6 +101,7 @@ const LAUNCHER_MODULES: LauncherModule[] = [
   },
   {
     id: "splice",
+    requiresAuth: true,
     title: "Librería de Sonidos",
     shortTitle: "Sonidos",
     devTitle: "Splice Vault",
@@ -317,9 +322,9 @@ export function HubSelector({
       <header className="mb-5 flex flex-wrap items-end justify-between gap-3 md:mb-12">
         <div>
           <div className="yt-eyebrow min-w-0 break-all">
-            MonchiHub · {user?.username ? `@${user.username}` : "Tu Estudio"}
+            MonchiHub · {user?.username ? `@${user.username}` : "Sin sesión"}
           </div>
-          <h1 className="yt-h1 mt-1">{isDevView ? "Tu Estudio (Dev)" : "Tu Estudio"}</h1>
+          <h1 className="yt-h1 mt-1">{isDevView ? "Tu Estudio (Dev)" : user ? "Tu Estudio" : "Explora MonchiHub"}</h1>
         </div>
         <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--group)] px-3.5 py-1.5 font-mono text-[12px] text-[var(--label-2)] tabular-nums">
           <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
@@ -355,8 +360,15 @@ export function HubSelector({
                         {isDevView ? item.devTitle : item.title}
                       </span>
                     </span>
-                    <span className="mt-1.5 inline-block rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--label-2)]">
-                      {item.badge}
+                    <span className="mt-1.5 flex flex-wrap gap-1">
+                      <span className="inline-block rounded-full bg-[var(--fill)] px-2 py-0.5 text-[11px] font-semibold text-[var(--label-2)]">
+                        {item.badge}
+                      </span>
+                      {item.requiresAuth && !user && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-black">
+                          <Lock className="h-3 w-3" /> Sesión
+                        </span>
+                      )}
                     </span>
                   </span>
                 </button>
@@ -435,8 +447,15 @@ export function HubSelector({
                     {isDevView ? active.devTitle : active.title}
                   </strong>
                 </div>
-                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}>
-                  {active.badge}
+                <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pillClass}`}>
+                    {active.badge}
+                  </span>
+                  {active.requiresAuth && !user && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-black">
+                      <Lock className="h-3 w-3" /> Sesión
+                    </span>
+                  )}
                 </span>
               </div>
 
@@ -485,7 +504,7 @@ export function HubSelector({
               rightIcon={<ArrowRight className="h-4 w-4" />}
               className="w-full shrink-0 sm:w-auto"
             >
-              Abrir
+              {active.requiresAuth && !user ? "Iniciar sesión" : "Abrir"}
             </Button>
           </div>
         </div>
